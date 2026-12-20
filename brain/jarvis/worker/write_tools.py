@@ -406,6 +406,15 @@ def _short(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def describe_found(audit: WriteAudit) -> str:
+    """What one write call did, from its audit record: sizes and the exit code, never content."""
+    if audit.verdict != "allowed":
+        return "refused" if audit.verdict == "denied" else "failed"
+    if audit.exit_code is not None:
+        return f"exit {audit.exit_code}" + (", timed out" if audit.timed_out else "")
+    return f"{audit.bytes} bytes written"
+
+
 def describe_call(name: str, args: Any) -> str:
     """The job note for one call: the path or the start of the command, redacted (never content)."""
     args = args if isinstance(args, dict) else {}

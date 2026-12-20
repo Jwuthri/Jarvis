@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import stat
 import threading
 import time
@@ -71,6 +72,9 @@ class ToolResult:
 
 
 # Argument checks.
+
+_NUMBERED_LINE = re.compile(r"^ *\d+\t")
+
 
 def _check_args(args: dict[str, Any], allowed: set[str]) -> None:
     unknown = sorted(set(args) - allowed)
@@ -606,6 +610,32 @@ def _short(value: Any, limit: int) -> str:
     text = redact(value if isinstance(value, str) else repr(value))
     text = "".join(ch if ch.isprintable() else " " for ch in text)
     return text if len(text) <= limit else "…" + text[-(limit - 1) :]
+
+
+def describe_found(name: str, result: ToolResult) -> str:
+    """What one read call found, as counts only (never names or content from inside a file): the
+    result's lines are counted, not shown."""
+    if result.is_error:
+        return "refused" if result.verdict == "denied" else "failed"
+    lines = result.content.split("\n")
+    if name == "list_dir":
+        return _count(sum(line.startswith(("dir   ", "file  ", "other ")) for line in lines), "entry", "entries")
+    if name == "read_file":
+        return _count(sum(bool(_NUMBERED_LINE.match(line)) for line in lines), "line", "lines")
+    # find_files and search_text: a header, one line per result, then bracketed notes.
+    found = sum(bool(line) and not line.startswith("[") for line in lines[1:])
+    if name == "find_files":
+        return _count(found, "file", "files")
+    if name == "search_text":
+        return _count(found, "match", "matches")
+    return "done"
+
+
+def with_found(note: str, found: str) -> str:
+    """``note → found`` within NOTE_MAX_CHARS, cutting the note rather than what was found."""
+    tail = f" → {found}"
+    room = NOTE_MAX_CHARS - len(tail)
+    return (note if len(note) <= room else note[: room - 1] + "…") + tail
 
 
 def describe_call(name: str, args: Any) -> str:
