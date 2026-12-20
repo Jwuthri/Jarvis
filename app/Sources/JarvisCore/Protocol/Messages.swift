@@ -1,0 +1,688 @@
+import Foundation
+
+// The JSON messages of protocol/jarvis.v1.json. Field names follow the wire (snake_case) through
+// CodingKeys. Fields whose set of values may grow in a minor version (states, phases, codes) are kept as
+// String, so that a newer brain never makes a message undecodable; the model interprets them.
+
+public let protocolVersion = 1
+
+// MARK: - Shared parts
+
+public struct CapturePace: Codable, Sendable, Equatable {
+    public var screenFps: Double
+    public var cameraFps: Double
+    public var heartbeatS: Double
+
+    public init(screenFps: Double, cameraFps: Double, heartbeatS: Double) {
+        self.screenFps = screenFps
+        self.cameraFps = cameraFps
+        self.heartbeatS = heartbeatS
+    }
+
+    /// No frames: the pace before the first welcome.
+    public static let paused = CapturePace(screenFps: 0, cameraFps: 0, heartbeatS: 30)
+
+    enum CodingKeys: String, CodingKey {
+        case screenFps = "screen_fps", cameraFps = "camera_fps", heartbeatS = "heartbeat_s"
+    }
+}
+
+public struct PendingConfirm: Codable, Sendable, Equatable {
+    public var confirmId: String
+    public var jobId: String?
+    public var action: String
+    public var detail: String
+    public var question: String
+    public var tier: String
+    public var expiresMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case confirmId = "confirm_id", jobId = "job_id", action, detail, question, tier, expiresMs = "expires_ms"
+    }
+}
+
+public struct PendingQuestion: Codable, Sendable, Equatable {
+    public var questionId: String
+    public var jobId: String
+    public var text: String
+    public var expiresMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case questionId = "question_id", jobId = "job_id", text, expiresMs = "expires_ms"
+    }
+}
+
+public struct JobSummary: Codable, Sendable, Equatable {
+    public var jobId: String
+    public var state: String
+    public var access: String?
+    public var elapsedS: Double
+    public var goal: String?
+    public var notes: [String]?
+    public var summary: String?
+    public var reason: String?
+    public var costUsd: Double?
+    public var undo: Bool?
+    public var dryRun: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id", state, access, elapsedS = "elapsed_s", goal, notes, summary, reason
+        case costUsd = "cost_usd", undo, dryRun = "dry_run"
+    }
+}
+
+public struct MemoryItem: Codable, Sendable, Equatable, Identifiable {
+    public var memoryId: String
+    public var text: String
+    public var source: String
+    public var created: String
+
+    public var id: String { memoryId }
+
+    enum CodingKeys: String, CodingKey {
+        case memoryId = "memory_id", text, source, created
+    }
+}
+
+public struct WelcomeSync: Codable, Sendable, Equatable {
+    public var confirms: [PendingConfirm]
+    public var questions: [PendingQuestion]
+    public var jobs: [JobSummary]
+    public var halted: Bool
+    public var pace: CapturePace
+}
+
+public struct AudioRates: Codable, Sendable, Equatable {
+    public var inRate: Int
+    public var outRate: Int
+
+    public init(inRate: Int, outRate: Int) {
+        self.inRate = inRate
+        self.outRate = outRate
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case inRate = "in_rate", outRate = "out_rate"
+    }
+}
+
+public struct VideoCaps: Codable, Sendable, Equatable {
+    public var video: String
+    public var maxFps: Double
+
+    enum CodingKeys: String, CodingKey {
+        case video, maxFps = "max_fps"
+    }
+}
+
+public struct ClientInfo: Codable, Sendable, Equatable {
+    public var kind: String
+    public var version: String
+    public var tools: [ClientTool]
+
+    public init(kind: String, version: String, tools: [ClientTool]) {
+        self.kind = kind
+        self.version = version
+        self.tools = tools
+    }
+}
+
+public struct ClientTool: Codable, Sendable, Equatable {
+    public var name: String
+    public var description: String
+    public var parameters: JSONValue
+}
+
+// MARK: - Client to brain
+
+public struct Hello: Codable, Sendable, Equatable {
+    public var v: Int
+    public var token: String
+    public var sessionId: String?
+    public var client: ClientInfo
+    public var micRates: [Int]
+
+    public init(v: Int, token: String, sessionId: String?, client: ClientInfo, micRates: [Int]) {
+        self.v = v
+        self.token = token
+        self.sessionId = sessionId
+        self.client = client
+        self.micRates = micRates
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case v, token, sessionId = "session_id", client, micRates = "mic_rates"
+    }
+}
+
+public struct LiveStart: Codable, Sendable, Equatable {
+    public var voice: String?
+    public var language: String?
+
+    public init(voice: String? = nil, language: String? = nil) {
+        self.voice = voice
+        self.language = language
+    }
+}
+
+public struct TextInput: Codable, Sendable, Equatable {
+    public var text: String
+}
+
+public struct MediaState: Codable, Sendable, Equatable {
+    public var mic: String
+    public var screen: String
+    public var camera: String
+    public var w: Int?
+    public var h: Int?
+
+    public init(mic: String, screen: String, camera: String, w: Int? = nil, h: Int? = nil) {
+        self.mic = mic
+        self.screen = screen
+        self.camera = camera
+        self.w = w
+        self.h = h
+    }
+}
+
+public struct Playback: Codable, Sendable, Equatable {
+    public var response: Int
+    public var playedMs: Int
+    public var state: String
+    public var underruns: Int
+
+    public init(response: Int, playedMs: Int, state: String, underruns: Int) {
+        self.response = response
+        self.playedMs = playedMs
+        self.state = state
+        self.underruns = underruns
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case response, playedMs = "played_ms", state, underruns
+    }
+}
+
+public struct ConfirmReply: Codable, Sendable, Equatable {
+    public var confirmId: String
+    public var yes: Bool
+    public var via: String
+
+    enum CodingKeys: String, CodingKey {
+        case confirmId = "confirm_id", yes, via
+    }
+}
+
+public struct QuestionReply: Codable, Sendable, Equatable {
+    public var questionId: String
+    public var text: String
+    public var via: String
+
+    enum CodingKeys: String, CodingKey {
+        case questionId = "question_id", text, via
+    }
+}
+
+public struct JobText: Codable, Sendable, Equatable {
+    public var jobId: String
+    public var text: String
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id", text
+    }
+}
+
+public struct JobRef: Codable, Sendable, Equatable {
+    public var jobId: String
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id"
+    }
+}
+
+public struct MemoryRef: Codable, Sendable, Equatable {
+    public var memoryId: String
+
+    enum CodingKeys: String, CodingKey {
+        case memoryId = "memory_id"
+    }
+}
+
+public struct Reason: Codable, Sendable, Equatable {
+    public var reason: String?
+
+    public init(reason: String? = nil) {
+        self.reason = reason
+    }
+}
+
+public struct Clock: Codable, Sendable, Equatable {
+    public var tUs: Int
+
+    public init(tUs: Int) {
+        self.tUs = tUs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tUs = "t_us"
+    }
+}
+
+public struct ClientResult: Codable, Sendable, Equatable {
+    public var callId: String
+    public var ok: Bool
+    public var output: JSONValue
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case callId = "call_id", ok, output, error
+    }
+
+    public init(callId: String, ok: Bool, output: JSONValue, error: String?) {
+        self.callId = callId
+        self.ok = ok
+        self.output = output
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        callId = try container.decode(String.self, forKey: .callId)
+        ok = try container.decode(Bool.self, forKey: .ok)
+        // "output" is required but may be null, which decodeIfPresent would read as absent.
+        guard container.contains(.output) else {
+            throw DecodingError.keyNotFound(CodingKeys.output, .init(codingPath: container.codingPath, debugDescription: "output is required"))
+        }
+        output = try container.decode(JSONValue.self, forKey: .output)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+public struct SnapshotFailed: Codable, Sendable, Equatable {
+    public var id: Int
+    public var reason: String
+
+    public init(id: Int, reason: String) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
+/// Every client to brain message.
+public enum ClientMessage: Sendable, Equatable {
+    case hello(Hello)
+    case liveStart(LiveStart)
+    case liveStop
+    case text(TextInput)
+    case mediaState(MediaState)
+    case playback(Playback)
+    case confirmReply(ConfirmReply)
+    case questionReply(QuestionReply)
+    case taskSteer(JobText)
+    case taskStop(JobRef)
+    case taskUndo(JobRef)
+    case memoryList
+    case memoryDelete(MemoryRef)
+    case halt(Reason)
+    case resume(Reason)
+    case wake(Reason)
+    case ping(Clock)
+    case clientResult(ClientResult)
+    case snapshotFailed(SnapshotFailed)
+
+    public static let allTypes: Set<String> = [
+        "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
+        "task.steer", "task.stop", "task.undo", "memory.list", "memory.delete", "halt", "resume", "wake", "ping",
+        "client.result", "snapshot.failed",
+    ]
+
+    public var type: String {
+        switch self {
+        case .hello: "hello"
+        case .liveStart: "live.start"
+        case .liveStop: "live.stop"
+        case .text: "text"
+        case .mediaState: "media.state"
+        case .playback: "playback"
+        case .confirmReply: "confirm.reply"
+        case .questionReply: "question.reply"
+        case .taskSteer: "task.steer"
+        case .taskStop: "task.stop"
+        case .taskUndo: "task.undo"
+        case .memoryList: "memory.list"
+        case .memoryDelete: "memory.delete"
+        case .halt: "halt"
+        case .resume: "resume"
+        case .wake: "wake"
+        case .ping: "ping"
+        case .clientResult: "client.result"
+        case .snapshotFailed: "snapshot.failed"
+        }
+    }
+}
+
+// MARK: - Brain to client
+
+public struct Welcome: Codable, Sendable, Equatable {
+    public var v: Int
+    public var sessionId: String
+    public var resumed: Bool
+    public var provider: String
+    public var model: String
+    public var voice: String
+    public var audio: AudioRates
+    public var caps: VideoCaps
+    public var sync: WelcomeSync
+
+    enum CodingKeys: String, CodingKey {
+        case v, sessionId = "session_id", resumed, provider, model, voice, audio, caps, sync
+    }
+}
+
+public struct BrainState: Codable, Sendable, Equatable {
+    public var live: String
+    public var worker: String
+    public var halted: Bool
+}
+
+public struct Transcript: Codable, Sendable, Equatable {
+    public var role: String
+    public var text: String
+    public var final: Bool
+    public var turn: Int
+    public var cut: Bool?
+}
+
+public struct ResponseRef: Codable, Sendable, Equatable {
+    public var response: Int
+}
+
+public struct AudioEnd: Codable, Sendable, Equatable {
+    public var response: Int
+    public var totalSamples: Int
+
+    enum CodingKeys: String, CodingKey {
+        case response, totalSamples = "total_samples"
+    }
+}
+
+public struct SnapshotRequest: Codable, Sendable, Equatable {
+    public var id: Int
+    public var source: String
+}
+
+public struct SnapshotRef: Codable, Sendable, Equatable {
+    public var id: Int
+}
+
+public struct ToolProgress: Codable, Sendable, Equatable {
+    public var callId: String
+    public var name: String
+    public var phase: String
+    public var text: String
+
+    enum CodingKeys: String, CodingKey {
+        case callId = "call_id", name, phase, text
+    }
+}
+
+public struct TaskProgress: Codable, Sendable, Equatable {
+    public var jobId: String
+    public var phase: String
+    public var text: String
+    public var costUsd: Double
+    public var access: String?
+    public var undo: Bool?
+    public var dryRun: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id", phase, text, costUsd = "cost_usd", access, undo, dryRun = "dry_run"
+    }
+}
+
+public struct ConfirmClosed: Codable, Sendable, Equatable {
+    public var confirmId: String
+    public var outcome: String
+    public var by: String
+
+    enum CodingKeys: String, CodingKey {
+        case confirmId = "confirm_id", outcome, by
+    }
+}
+
+public struct QuestionClosed: Codable, Sendable, Equatable {
+    public var questionId: String
+    public var outcome: String
+
+    enum CodingKeys: String, CodingKey {
+        case questionId = "question_id", outcome
+    }
+}
+
+public struct MemoryAdded: Codable, Sendable, Equatable {
+    public var memoryId: String
+    public var text: String
+    public var source: String
+
+    enum CodingKeys: String, CodingKey {
+        case memoryId = "memory_id", text, source
+    }
+}
+
+public struct MemoryItems: Codable, Sendable, Equatable {
+    public var items: [MemoryItem]
+}
+
+public struct Usage: Codable, Sendable, Equatable {
+    public var usdSession: Double
+    public var usdHour: Double
+    public var usdToday: Double
+    public var capHourUsd: Double
+    public var capDayUsd: Double
+    public var estimated: Bool
+
+    public init(usdSession: Double, usdHour: Double, usdToday: Double, capHourUsd: Double, capDayUsd: Double, estimated: Bool) {
+        self.usdSession = usdSession
+        self.usdHour = usdHour
+        self.usdToday = usdToday
+        self.capHourUsd = capHourUsd
+        self.capDayUsd = capDayUsd
+        self.estimated = estimated
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case usdSession = "usd_session", usdHour = "usd_hour", usdToday = "usd_today"
+        case capHourUsd = "cap_hour_usd", capDayUsd = "cap_day_usd", estimated
+    }
+}
+
+public struct BrainError: Codable, Sendable, Equatable {
+    public var code: String
+    public var message: String
+    public var fatal: Bool
+}
+
+public struct ClientCall: Codable, Sendable, Equatable {
+    public var callId: String
+    public var name: String
+    public var args: JSONValue
+    public var deadlineS: Double
+
+    enum CodingKeys: String, CodingKey {
+        case callId = "call_id", name, args, deadlineS = "deadline_s"
+    }
+}
+
+/// Every brain to client message. A type this client does not know decodes as `unknown`, so a newer
+/// brain's additions are ignored instead of breaking the connection.
+public enum BrainMessage: Sendable, Equatable {
+    case welcome(Welcome)
+    case state(BrainState)
+    case transcript(Transcript)
+    case audioBegin(ResponseRef)
+    case audioFlush(ResponseRef)
+    case audioEnd(AudioEnd)
+    case capturePace(CapturePace)
+    case snapshotRequest(SnapshotRequest)
+    case snapshotCancel(SnapshotRef)
+    case tool(ToolProgress)
+    case task(TaskProgress)
+    case confirmRequest(PendingConfirm)
+    case confirmClosed(ConfirmClosed)
+    case question(PendingQuestion)
+    case questionClosed(QuestionClosed)
+    case memoryAdded(MemoryAdded)
+    case memoryItems(MemoryItems)
+    case usage(Usage)
+    case error(BrainError)
+    case pong(Clock)
+    case clientCall(ClientCall)
+    case unknown(type: String)
+
+    public static let allTypes: Set<String> = [
+        "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
+        "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "question",
+        "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
+    ]
+}
+
+// MARK: - Coding
+
+private struct TypeKey: Decodable {
+    let type: String
+}
+
+private enum TypeCodingKey: String, CodingKey {
+    case type
+}
+
+/// Encodes `body`'s fields and adds "type".
+private func encodeTagged(_ type: String, _ body: (any Encodable)?, to encoder: Encoder) throws {
+    if let body {
+        try body.encode(to: encoder)
+    }
+    var container = encoder.container(keyedBy: TypeCodingKey.self)
+    try container.encode(type, forKey: .type)
+}
+
+extension ClientMessage: Codable {
+    public init(from decoder: Decoder) throws {
+        let type = try TypeKey(from: decoder).type
+        switch type {
+        case "hello": self = .hello(try Hello(from: decoder))
+        case "live.start": self = .liveStart(try LiveStart(from: decoder))
+        case "live.stop": self = .liveStop
+        case "text": self = .text(try TextInput(from: decoder))
+        case "media.state": self = .mediaState(try MediaState(from: decoder))
+        case "playback": self = .playback(try Playback(from: decoder))
+        case "confirm.reply": self = .confirmReply(try ConfirmReply(from: decoder))
+        case "question.reply": self = .questionReply(try QuestionReply(from: decoder))
+        case "task.steer": self = .taskSteer(try JobText(from: decoder))
+        case "task.stop": self = .taskStop(try JobRef(from: decoder))
+        case "task.undo": self = .taskUndo(try JobRef(from: decoder))
+        case "memory.list": self = .memoryList
+        case "memory.delete": self = .memoryDelete(try MemoryRef(from: decoder))
+        case "halt": self = .halt(try Reason(from: decoder))
+        case "resume": self = .resume(try Reason(from: decoder))
+        case "wake": self = .wake(try Reason(from: decoder))
+        case "ping": self = .ping(try Clock(from: decoder))
+        case "client.result": self = .clientResult(try ClientResult(from: decoder))
+        case "snapshot.failed": self = .snapshotFailed(try SnapshotFailed(from: decoder))
+        default:
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "unknown client message type \(type)"))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        let body: (any Encodable)? = switch self {
+        case .hello(let m): m
+        case .liveStart(let m): m
+        case .liveStop, .memoryList: nil
+        case .text(let m): m
+        case .mediaState(let m): m
+        case .playback(let m): m
+        case .confirmReply(let m): m
+        case .questionReply(let m): m
+        case .taskSteer(let m): m
+        case .taskStop(let m), .taskUndo(let m): m
+        case .memoryDelete(let m): m
+        case .halt(let m), .resume(let m), .wake(let m): m
+        case .ping(let m): m
+        case .clientResult(let m): m
+        case .snapshotFailed(let m): m
+        }
+        try encodeTagged(type, body, to: encoder)
+    }
+}
+
+extension BrainMessage: Codable {
+    public init(from decoder: Decoder) throws {
+        let type = try TypeKey(from: decoder).type
+        switch type {
+        case "welcome": self = .welcome(try Welcome(from: decoder))
+        case "state": self = .state(try BrainState(from: decoder))
+        case "transcript": self = .transcript(try Transcript(from: decoder))
+        case "audio.begin": self = .audioBegin(try ResponseRef(from: decoder))
+        case "audio.flush": self = .audioFlush(try ResponseRef(from: decoder))
+        case "audio.end": self = .audioEnd(try AudioEnd(from: decoder))
+        case "capture.pace": self = .capturePace(try CapturePace(from: decoder))
+        case "snapshot.request": self = .snapshotRequest(try SnapshotRequest(from: decoder))
+        case "snapshot.cancel": self = .snapshotCancel(try SnapshotRef(from: decoder))
+        case "tool": self = .tool(try ToolProgress(from: decoder))
+        case "task": self = .task(try TaskProgress(from: decoder))
+        case "confirm.request": self = .confirmRequest(try PendingConfirm(from: decoder))
+        case "confirm.closed": self = .confirmClosed(try ConfirmClosed(from: decoder))
+        case "question": self = .question(try PendingQuestion(from: decoder))
+        case "question.closed": self = .questionClosed(try QuestionClosed(from: decoder))
+        case "memory.added": self = .memoryAdded(try MemoryAdded(from: decoder))
+        case "memory.items": self = .memoryItems(try MemoryItems(from: decoder))
+        case "usage": self = .usage(try Usage(from: decoder))
+        case "error": self = .error(try BrainError(from: decoder))
+        case "pong": self = .pong(try Clock(from: decoder))
+        case "client.call": self = .clientCall(try ClientCall(from: decoder))
+        default: self = .unknown(type: type)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        let (type, body): (String, (any Encodable)?) = switch self {
+        case .welcome(let m): ("welcome", m)
+        case .state(let m): ("state", m)
+        case .transcript(let m): ("transcript", m)
+        case .audioBegin(let m): ("audio.begin", m)
+        case .audioFlush(let m): ("audio.flush", m)
+        case .audioEnd(let m): ("audio.end", m)
+        case .capturePace(let m): ("capture.pace", m)
+        case .snapshotRequest(let m): ("snapshot.request", m)
+        case .snapshotCancel(let m): ("snapshot.cancel", m)
+        case .tool(let m): ("tool", m)
+        case .task(let m): ("task", m)
+        case .confirmRequest(let m): ("confirm.request", m)
+        case .confirmClosed(let m): ("confirm.closed", m)
+        case .question(let m): ("question", m)
+        case .questionClosed(let m): ("question.closed", m)
+        case .memoryAdded(let m): ("memory.added", m)
+        case .memoryItems(let m): ("memory.items", m)
+        case .usage(let m): ("usage", m)
+        case .error(let m): ("error", m)
+        case .pong(let m): ("pong", m)
+        case .clientCall(let m): ("client.call", m)
+        case .unknown(let type): (type, nil)
+        }
+        try encodeTagged(type, body, to: encoder)
+    }
+}
+
+public enum MessageCoding {
+    /// One JSON text message for the socket.
+    public static func encode(_ message: ClientMessage) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(message), as: UTF8.self)
+    }
+
+    /// Decode one JSON text message from the brain.
+    public static func decode(_ text: String) throws -> BrainMessage {
+        try JSONDecoder().decode(BrainMessage.self, from: Data(text.utf8))
+    }
+}

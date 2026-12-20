@@ -1,0 +1,181 @@
+import Foundation
+
+/// How the app starts the Python brain: where the repository is, the exact command, and how to read the
+/// address the brain prints. Pure, so it is tested without starting anything.
+public enum BrainLaunch {
+    /// The file that marks a Jarvis repository.
+    static let marker = "brain/jarvis/__main__.py"
+    static let python = ".venv/bin/python"
+
+    public enum Problem: Error, Equatable, CustomStringConvertible {
+        case repositoryNotFound(searched: [String])
+        case notARepository(String)
+        case noPython(String)
+
+        public var description: String {
+            switch self {
+            case .repositoryNotFound(let searched):
+                "The Jarvis repository was not found (looked above \(searched.joined(separator: ", "))). "
+                    + "Build the app with app/scripts/build-app.sh inside the repository, or set its folder with: "
+                    + "defaults write \(BrainSettings.defaultsDomain) \(BrainSettings.repositoryKey) /path/to/Jarvis"
+            case .notARepository(let path):
+                "\(path) is not a Jarvis repository (it has no \(marker))."
+            case .noPython(let path):
+                "No Python environment at \(path). Create it in the repository: python3 -m venv .venv, "
+                    + "then .venv/bin/pip install -r requirements.txt"
+            }
+        }
+    }
+
+    /// The repository: the configured folder when one is set, else the first folder above the app
+    /// bundle that holds the brain.
+    public static func repository(configured: String?, bundle: URL, isFile: (String) -> Bool) throws -> URL {
+        if let configured, !configured.isEmpty {
+            let url = URL(fileURLWithPath: configured, isDirectory: true).standardizedFileURL
+            guard isFile(url.appendingPathComponent(marker).path) else { throw Problem.notARepository(url.path) }
+            return url
+        }
+        var folder = bundle.standardizedFileURL.deletingLastPathComponent()
+        while folder.path != "/" {
+            if isFile(folder.appendingPathComponent(marker).path) { return folder }
+            folder = folder.deletingLastPathComponent()
+        }
+        throw Problem.repositoryNotFound(searched: [bundle.deletingLastPathComponent().path])
+    }
+
+    /// The repository's Python, which must exist.
+    public static func pythonExecutable(repository: URL, isFile: (String) -> Bool) throws -> URL {
+        let url = repository.appendingPathComponent(python)
+        guard isFile(url.path) else { throw Problem.noPython(url.path) }
+        return url
+    }
+
+    /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
+    public static func arguments(_ settings: BrainSettings) -> [String] {
+        ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"] + settings.extraArguments
+    }
+
+    /// The brain's environment: the app's own (the provider packages find their credentials there; the
+    /// app never reads them), with the repository's brain folder first on PYTHONPATH and unbuffered output.
+    public static func environment(inherited: [String: String], repository: URL) -> [String: String] {
+        var environment = inherited
+        let brain = repository.appendingPathComponent("brain").path
+        if let existing = inherited["PYTHONPATH"], !existing.isEmpty {
+            environment["PYTHONPATH"] = brain + ":" + existing
+        } else {
+            environment["PYTHONPATH"] = brain
+        }
+        environment["PYTHONUNBUFFERED"] = "1"
+        return environment
+    }
+
+    /// The brain's address from its start-up line "Open http://localhost:PORT/#t=TOKEN", or nil for any
+    /// other line.
+    public static func address(fromLine line: String) -> BrainAddress? {
+        let prefix = "Open http://localhost:"
+        guard line.hasPrefix(prefix) else { return nil }
+        let rest = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let slash = rest.firstIndex(of: "/"), let port = Int(rest[..<slash]), (1...65535).contains(port) else { return nil }
+        let tail = rest[slash...]
+        guard tail.hasPrefix("/#t=") else { return nil }
+        let token = String(tail.dropFirst(4))
+        guard !token.isEmpty, token.count <= 256, !token.contains(where: \.isWhitespace) else { return nil }
+        return BrainAddress(port: port, token: token)
+    }
+}
+
+/// Where the brain listens and the token its hello needs. The token is a secret: never log it.
+public struct BrainAddress: Sendable, Equatable, CustomStringConvertible {
+    public var port: Int
+    public var token: String
+
+    public init(port: Int, token: String) {
+        self.port = port
+        self.token = token
+    }
+
+    public var sessionURL: URL { URL(string: "ws://127.0.0.1:\(port)/v1/session")! }
+    /// The brain accepts a socket only with Origin equal to "http://" + Host.
+    public var origin: String { "http://127.0.0.1:\(port)" }
+
+    public var description: String { "127.0.0.1:\(port)" }
+}
+
+/// What the brain is started with. Until the settings screen exists these come from the app's defaults
+/// (`defaults write <domain> <key> <value>`).
+public struct BrainSettings: Sendable, Equatable {
+    public static let defaultsDomain = "dev.jarvis.app"
+    public static let repositoryKey = "JarvisRepository"
+    public static let backendKey = "JarvisBackend"
+    public static let extraArgumentsKey = "JarvisBrainArguments"
+
+    public var repository: String?
+    public var backend: String
+    public var extraArguments: [String]
+
+    public init(repository: String?, backend: String, extraArguments: [String]) {
+        self.repository = repository
+        self.backend = backend
+        self.extraArguments = extraArguments
+    }
+
+    /// Read the settings: the user's defaults first, then the repository folder the build script wrote
+    /// into Info.plist, then openai as the backend (the web page's start script uses it too).
+    public static func load(defaults: [String: Any], infoPlist: [String: Any]) -> BrainSettings {
+        let repository = (defaults[repositoryKey] as? String) ?? (infoPlist[repositoryKey] as? String)
+        let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "openai"
+        let extra = defaults[extraArgumentsKey] as? [String] ?? []
+        return BrainSettings(repository: repository, backend: backend, extraArguments: extra)
+    }
+}
+
+/// When a brain that died is started again. A brain that never printed its address failed at start-up
+/// (a missing package, a busy state folder): starting it again would fail the same way, so the user is
+/// shown why instead. A brain that ran is restarted at most `maxRestarts` times per `window` seconds.
+public struct RestartPolicy: Sendable {
+    public let maxRestarts: Int
+    public let window: Double
+    private var restarts: [Double] = []
+
+    public init(maxRestarts: Int = 3, window: Double = 60) {
+        self.maxRestarts = maxRestarts
+        self.window = window
+    }
+
+    /// The delay before a restart, or nil to give up and show the reason.
+    public mutating func restartDelay(now: Double, wasReady: Bool) -> Double? {
+        guard wasReady else { return nil }
+        restarts.removeAll { now - $0 > window }
+        guard restarts.count < maxRestarts else { return nil }
+        restarts.append(now)
+        return Double(1 << (restarts.count - 1))
+    }
+
+    /// A manual restart by the user starts a fresh count.
+    public mutating func reset() { restarts.removeAll() }
+}
+
+/// The newest lines of the brain's log, to show why it stopped.
+public struct LogTail: Sendable {
+    public let capacity: Int
+    public private(set) var lines: [String] = []
+    private var partial = ""
+
+    public init(capacity: Int = 20) { self.capacity = capacity }
+
+    /// Add raw output; complete lines are kept, a trailing partial line waits for its end.
+    public mutating func append(_ text: String) {
+        partial += text
+        while let newline = partial.firstIndex(of: "\n") {
+            let line = String(partial[..<newline])
+            partial = String(partial[partial.index(after: newline)...])
+            if !line.isEmpty { lines.append(line) }
+        }
+        if lines.count > capacity { lines.removeFirst(lines.count - capacity) }
+    }
+
+    /// The last line that reads like an error, else the last line.
+    public var reason: String? {
+        lines.last { $0.contains("ERROR") || $0.contains("Error") || $0.contains("error:") } ?? lines.last
+    }
+}

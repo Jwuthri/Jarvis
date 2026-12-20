@@ -1,0 +1,700 @@
+import Foundation
+import Observation
+
+/// What the model asks of the platform side: the socket, the voice player, the send queue and the
+/// capture devices. The app's controller implements it; tests record the calls.
+@MainActor
+public protocol SessionEffects: AnyObject {
+    /// Send one message on the welcomed socket; false when there is none.
+    func send(_ message: ClientMessage) -> Bool
+    /// A new brain session: the player forgets every response.
+    func resetVoice()
+    /// Silence the player now without telling the brain (STOP, a lost socket).
+    func silenceVoice()
+    func gateChanged(_ gate: LiveGate)
+    func paceChanged(_ pace: CapturePace)
+    func dropFrames(_ kind: FrameKind)
+    func dropSnapshot(id: UInt16) -> Bool
+    func dropSnapshots() -> [UInt16]
+    func enqueueSnapshot(id: UInt16, image: Data)
+    /// Make the next allowed window frame a forced one.
+    func forceScreenFrame()
+    /// Take a native-resolution snapshot of the shared window; the answer comes to `snapshotTaken`.
+    func takeSnapshot(id: UInt16, ticket: SnapshotTicket)
+    func startAudio() async throws
+    func stopAudio() async
+    /// Show the system window picker; nil when the user cancelled.
+    func openShare() async throws -> ShareInfo?
+    func closeShare()
+    /// Open the camera; returns its name.
+    func openCamera() async throws -> String
+    func closeCamera()
+}
+
+/// Which socket and which share a snapshot was asked for, so its image is sent only if both still stand.
+public struct SnapshotTicket: Equatable, Sendable {
+    public let link: Int
+    public let share: Int
+}
+
+/// The app's state, built from the brain's messages and the user's actions (the logic of app.js). The
+/// client holds no policy: it captures, plays, shows and forwards. All decisions are the brain's.
+@MainActor
+@Observable
+public final class SessionModel {
+    public static let transcriptMaxLines = 300
+    public static let taskNotesMax = 5
+    public static let toolNoticeSeconds = 4.0
+    public static let confirmArmSeconds = 1.0
+    /// Brain states in which mic audio is uploaded. In standby the brain only listens for the user's
+    /// voice to wake; in connecting it keeps the audio of a voice wake for the new connection.
+    static let uploadStates: Set<String> = ["connecting", "listening", "hearing", "thinking", "speaking", "standby"]
+    static let memoryRefusedCodes: Set<String> = ["memory_off", "control_running"]
+
+    // MARK: State shown by the views
+
+    public private(set) var brainProcess: BrainProcessStatus = .notStarted
+    public private(set) var link: LinkStatus = .connecting
+    public private(set) var welcome: Welcome?
+    public private(set) var brainLive = "off"
+    public private(set) var brainHalted = false
+    public private(set) var liveRequested = false
+    public private(set) var starting = false
+    public private(set) var haltRequested = false
+    public private(set) var pace = CapturePace.paused
+    public private(set) var share: SourceState = .off
+    public private(set) var shareSize: (width: Int, height: Int)?
+    public private(set) var camera: SourceState = .off
+    public private(set) var usage: Usage?
+    public private(set) var transcript: [TranscriptLine] = []
+    public private(set) var runningTools: [(callId: String, name: String)] = []
+    public private(set) var toolNotice: (text: String, until: Double)?
+    public private(set) var job: JobView?
+    public private(set) var confirms: [ConfirmCard] = []
+    public private(set) var questions: [QuestionCard] = []
+    public private(set) var memory = MemoryPanelState()
+    public private(set) var notice: String?
+    public var stats = LinkStats()
+    public var micActive = false
+
+    // MARK: Private bookkeeping
+
+    @ObservationIgnored private weak var effects: SessionEffects?
+    @ObservationIgnored private let now: @MainActor () -> Double
+    @ObservationIgnored private var transcriptSession = ""
+    @ObservationIgnored private var localLines = 0
+    @ObservationIgnored private var encodingSnapshots: Set<UInt16> = []
+    /// Counts welcomes, so a snapshot taken for an old socket is not sent on a new one.
+    @ObservationIgnored public private(set) var linkEpoch = 0
+    /// Counts shares, so a snapshot of a window no longer shared is not sent.
+    @ObservationIgnored private var shareEpoch = 0
+    @ObservationIgnored private var lastGate = LiveGate()
+
+    public init(effects: SessionEffects?, now: @escaping @MainActor () -> Double = { Date().timeIntervalSince1970 }) {
+        self.effects = effects
+        self.now = now
+    }
+
+    public func attach(_ effects: SessionEffects) { self.effects = effects }
+
+    // MARK: Derived state
+
+    public var connected: Bool { link == .open }
+    var isFailed: Bool { if case .failed = link { true } else { false } }
+    public var halted: Bool { haltRequested || brainHalted }
+
+    /// The state label: the brain's state, or the link's when not connected.
+    public var stateLabel: String {
+        if connected { return halted ? "halted" : brainLive }
+        if case .failed = link { return "offline" }
+        if case .reconnecting = link { return "reconnecting" }
+        return "connecting"
+    }
+
+    public var controlRunning: Bool { job.map { $0.isControl && $0.state == .running } ?? false }
+    public var canStartSource: Bool { connected && liveRequested && !controlRunning }
+    public var canType: Bool { connected && liveRequested }
+    public var showsResume: Bool { halted || (connected && brainLive == "capped") }
+    public var showsWake: Bool { stateLabel == "standby" }
+    public var runningJobId: String? { job?.state == .running ? job?.id : nil }
+    public var undoJobId: String? {
+        guard let job, job.isEnded, job.undo, !job.undoing else { return nil }
+        return job.id
+    }
+
+    /// The tool status line: a notice for a few seconds, else the newest running tool.
+    public func toolStatus(now: Double) -> (text: String, isNotice: Bool)? {
+        if let toolNotice, now < toolNotice.until { return (toolNotice.text, true) }
+        guard let running = runningTools.last else { return nil }
+        return (Display.toolRunningText[running.name] ?? "Running \(running.name)...", false)
+    }
+
+    /// The control banner while a control job runs.
+    public var controlBanner: String? {
+        guard let job, controlRunning else { return nil }
+        return job.dryRun
+            ? "Jarvis is looking at your screen. Dry run: nothing is clicked or typed. Move the mouse or say: Jarvis, stop."
+            : "Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop."
+    }
+
+    // MARK: Brain process and link
+
+    public func brainProcessChanged(_ status: BrainProcessStatus) {
+        brainProcess = status
+        if case .stopped(let reason) = status { showNotice("The brain stopped: \(reason)") }
+    }
+
+    public func linkChanged(_ status: LinkStatus, welcome newWelcome: Welcome? = nil) {
+        link = status
+        if status == .open, let newWelcome { onWelcome(newWelcome) }
+        if case .failed(let message) = status {
+            // Nothing could receive the window or the camera any more.
+            releaseShare()
+            releaseCamera()
+            showNotice(message)
+        }
+        updateGate()
+    }
+
+    private func onWelcome(_ welcome: Welcome) {
+        clearNotice()
+        linkEpoch += 1
+        self.welcome = welcome
+        brainHalted = welcome.sync.halted
+        if !welcome.resumed {
+            // A new brain session numbers responses and transcript turns from the start again.
+            effects?.resetVoice()
+            usage = nil
+        }
+        transcriptSession = welcome.sessionId
+        setPace(welcome.sync.pace)
+        // A job outlives the voice session and the socket, so the panel is redrawn from the brain's state.
+        syncJob(welcome.sync.jobs)
+        // A client stopped with STOP shows no card: a confirmation the brain still holds then times out.
+        confirms = []
+        if !halted { welcome.sync.confirms.forEach(openConfirm) }
+        questions = welcome.sync.questions.compactMap(questionCard)
+        memory.deleting = []
+        if memory.open { refreshMemory() }
+        // Frames queued for the old socket were dropped, so the brain may lack the current view.
+        if share.isOn { effects?.forceScreenFrame() }
+        // End session may have been clicked while the socket was down.
+        if !liveRequested && welcome.resumed { _ = effects?.send(.liveStop) }
+        // A new brain session knows nothing of the mic, window and camera; states sent while the socket
+        // was down were lost.
+        sendMediaState()
+        if liveRequested && !welcome.resumed { _ = effects?.send(.liveStart(LiveStart())) }
+    }
+
+    /// The socket closed (it may come back).
+    public func socketLost() {
+        // The rest of a response cannot arrive on a dead socket; the player keeps its account, so a
+        // resumed session's audio.flush gets the right played_ms.
+        effects?.silenceVoice()
+        effects?.dropFrames(.screen)
+        effects?.dropFrames(.camera)
+        _ = effects?.dropSnapshots()  // the brain times them out
+        encodingSnapshots.removeAll()
+        // A tool's final phase may have been lost with the socket.
+        runningTools = []
+        micActive = false
+        if job?.undoing == true { job?.undoing = false }
+        memory.loading = false
+        memory.deleting = []
+    }
+
+    // MARK: Brain messages
+
+    public func receive(_ message: BrainMessage) {
+        switch message {
+        case .state(let state):
+            // A halt the brain made itself (the spoken stop phrase) pauses frames as STOP does.
+            if state.halted && !brainHalted {
+                effects?.dropFrames(.screen)
+                effects?.dropFrames(.camera)
+            }
+            brainLive = state.live
+            brainHalted = state.halted
+            updateGate()
+        case .transcript(let transcript):
+            onTranscript(transcript)
+        case .capturePace(let pace):
+            setPace(pace)
+        case .snapshotRequest(let request):
+            onSnapshotRequest(request)
+        case .snapshotCancel(let ref):
+            guard let id = UInt16(exactly: ref.id) else { return }
+            encodingSnapshots.remove(id)
+            _ = effects?.dropSnapshot(id: id)
+        case .tool(let tool):
+            onTool(tool)
+        case .task(let task):
+            onTask(task)
+            updateGate()
+        case .confirmRequest(let request):
+            if !halted { openConfirm(request) }
+        case .confirmClosed(let closed):
+            confirms.removeAll { $0.id == closed.confirmId }
+        case .question(let question):
+            if let card = questionCard(question) {
+                questions.removeAll { $0.id == card.id }
+                questions.append(card)
+            }
+        case .questionClosed(let closed):
+            questions.removeAll { $0.id == closed.questionId }
+        case .memoryItems(let list):
+            memory.items = list.items
+            memory.loading = false
+            memory.deleting = []
+            memory.refusal = nil
+        case .memoryAdded(let added):
+            showSystemLine("remembered: \(added.text)")
+            if memory.open { refreshMemory() }
+        case .usage(let usage):
+            self.usage = usage
+        case .error(let error):
+            if error.code == "undo_failed", job?.undoing == true { job?.undoing = false }
+            if Self.memoryRefusedCodes.contains(error.code), memory.loading || !memory.deleting.isEmpty {
+                memory.loading = false
+                memory.deleting = []
+                memory.refusal = error.message
+            }
+            showSystemLine("brain error \(error.code): \(error.message)")
+            if error.fatal { showNotice("The brain reported a fatal error (\(error.code)): \(error.message)") }
+        case .clientCall(let call):
+            // This client offers no client-executed tools (hello lists none), so any call is refused.
+            _ = effects?.send(.clientResult(ClientResult(callId: call.callId, ok: false, output: .null, error: "this client has no tool named \(call.name)")))
+        case .welcome, .pong, .audioBegin, .audioEnd, .audioFlush, .unknown:
+            // The link handles welcome and pong; the voice path handles audio; unknown types are ignored.
+            break
+        }
+    }
+
+    // MARK: Transcript
+
+    private func onTranscript(_ message: Transcript) {
+        guard let role = TranscriptLine.Role(rawValue: message.role), role == .user || role == .model else { return }
+        let key = "\(transcriptSession):\(message.role):\(message.turn)"
+        let cut = message.cut == true
+        // A cut line holds what the user heard; the full text may still arrive and must not replace it.
+        if !cut, transcript.last(where: { $0.id == key })?.cut == true { return }
+        upsertLine(key, role: role, text: message.text, final: message.final, cut: cut)
+    }
+
+    private func upsertLine(_ key: String, role: TranscriptLine.Role, text: String, final: Bool, cut: Bool) {
+        if let index = transcript.lastIndex(where: { $0.id == key }) {
+            transcript[index].text = text
+            transcript[index].final = final
+            transcript[index].cut = cut
+            return
+        }
+        transcript.append(TranscriptLine(id: key, role: role, text: text, final: final, cut: cut))
+        if transcript.count > Self.transcriptMaxLines { transcript.removeFirst(transcript.count - Self.transcriptMaxLines) }
+    }
+
+    public func showSystemLine(_ text: String) {
+        localLines += 1
+        upsertLine("system:\(localLines)", role: .system, text: text, final: true, cut: false)
+    }
+
+    // MARK: Tools
+
+    private func onTool(_ tool: ToolProgress) {
+        if tool.phase == "start" {
+            runningTools.removeAll { $0.callId == tool.callId }
+            runningTools.append((tool.callId, tool.name))
+            return
+        }
+        runningTools.removeAll { $0.callId == tool.callId }
+        if tool.phase == "error" || tool.phase == "denied" {
+            let text = tool.text.isEmpty ? "\(tool.name) \(tool.phase == "error" ? "failed" : "was refused")" : tool.text
+            toolNotice = (text, now() + Self.toolNoticeSeconds)
+        }
+    }
+
+    // MARK: Jobs
+
+    private func onTask(_ task: TaskProgress) {
+        switch task.phase {
+        case "started", "waiting":
+            if task.phase == "waiting", job?.id == task.jobId { return }  // already shown
+            job = JobView(
+                id: task.jobId, state: task.phase == "waiting" ? .waiting : .running, access: task.access ?? "read",
+                dryRun: task.dryRun == true, goal: task.text, notes: [], result: nil, costUsd: task.costUsd,
+                startedAt: now(), elapsedS: 0
+            )
+        case "note", "done", "failed", "stopped", "undone":
+            guard var current = job, current.id == task.jobId else { return }
+            if task.phase == "undone" {
+                guard current.isEnded, current.undo || current.undoing else { return }
+                current.undo = false
+                current.undoing = false
+                current.undoneText = task.text
+                job = current
+                return
+            }
+            // Notes come only while the job runs; a job ends from running, or from waiting when not allowed.
+            if task.phase == "note" ? current.state != .running : !current.isLive { return }
+            current.costUsd = task.costUsd
+            if task.phase == "note" {
+                current.notes = Array((current.notes + [task.text]).suffix(Self.taskNotesMax))
+            } else {
+                current.state = JobView.State(rawValue: task.phase)!
+                current.result = task.text
+                current.elapsedS = max(0, now() - current.startedAt)
+                current.stopping = false
+                current.undo = Self.undoOffered(access: current.access, undo: task.undo)
+            }
+            job = current
+        default:
+            break  // a phase this client does not know
+        }
+    }
+
+    /// welcome.sync.jobs: the brain's current or last job. Fields the entry lacks are kept from the
+    /// panel when it shows the same job, so a socket drop does not blank what was already received.
+    private func syncJob(_ jobs: [JobSummary]) {
+        guard let entry = jobs.last, let state = JobView.State(rawValue: entry.state) else {
+            job = nil
+            return
+        }
+        let known = job?.id == entry.jobId ? job : nil
+        let result: String? = switch state {
+        case .done: entry.summary
+        case .failed, .stopped: entry.reason
+        case .waiting, .running: nil
+        }
+        let access = entry.access ?? "read"
+        job = JobView(
+            id: entry.jobId, state: state, access: access, dryRun: entry.dryRun == true,
+            goal: entry.goal ?? known?.goal ?? "",
+            notes: Array((entry.notes ?? known?.notes ?? []).suffix(Self.taskNotesMax)),
+            result: result, costUsd: entry.costUsd ?? known?.costUsd,
+            startedAt: now() - entry.elapsedS, elapsedS: entry.elapsedS,
+            undo: Self.undoOffered(access: access, undo: entry.undo), undoneText: known?.undoneText
+        )
+    }
+
+    /// Only when the brain says so, and never for a control job, which cannot be undone.
+    static func undoOffered(access: String, undo: Bool?) -> Bool { undo == true && access != "control" }
+
+    // MARK: Confirmations and questions
+
+    private func openConfirm(_ request: PendingConfirm) {
+        confirms.removeAll { $0.id == request.confirmId }
+        guard request.expiresMs > 0 else { return }
+        let t = now()
+        let dryRun = job.map { $0.id == request.jobId && $0.isControl && $0.dryRun } ?? false
+        confirms.append(ConfirmCard(
+            id: request.confirmId, jobId: request.jobId, action: request.action, question: request.question,
+            deadline: t + Double(request.expiresMs) / 1000, armedAt: t + Self.confirmArmSeconds, dryRun: dryRun
+        ))
+    }
+
+    private func questionCard(_ question: PendingQuestion) -> QuestionCard? {
+        guard question.expiresMs > 0 else { return nil }
+        return QuestionCard(id: question.questionId, jobId: question.jobId, text: question.text, deadline: now() + Double(question.expiresMs) / 1000)
+    }
+
+    /// A person's click (or Enter/Space, via "key") on Allow or Deny. Nothing else can answer a card.
+    public func answerConfirm(_ id: String, yes: Bool, via: String) {
+        guard let index = confirms.firstIndex(where: { $0.id == id }), confirms[index].answer == nil else { return }
+        if yes && now() < confirms[index].armedAt { return }
+        guard send(.confirmReply(ConfirmReply(confirmId: id, yes: yes, via: via)), failure: "your answer was not sent") else { return }
+        confirms[index].answer = yes ? .yes : .no
+    }
+
+    public func answerQuestion(_ id: String, text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let index = questions.firstIndex(where: { $0.id == id }), !questions[index].answered else { return }
+        guard send(.questionReply(QuestionReply(questionId: id, text: text, via: "typed")), failure: "your answer was not sent") else { return }
+        questions[index].answered = true
+    }
+
+    /// Once its time is up the brain has closed a card, so it goes. Called every second.
+    public func tick() {
+        let t = now()
+        confirms.removeAll { t >= $0.deadline }
+        questions.removeAll { t >= $0.deadline }
+        if let toolNotice, t >= toolNotice.until { self.toolNotice = nil }
+    }
+
+    // MARK: Memory
+
+    public func toggleMemory() {
+        memory.open.toggle()
+        if memory.open { refreshMemory() }
+    }
+
+    public func refreshMemory() {
+        memory.refusal = nil
+        memory.loading = effects?.send(.memoryList) ?? false
+    }
+
+    /// The Delete button, after the user agreed.
+    public func deleteMemory(_ id: String) {
+        guard !memory.deleting.contains(id) else { return }
+        guard send(.memoryDelete(MemoryRef(memoryId: id)), failure: "nothing was deleted") else { return }
+        memory.deleting.insert(id)
+    }
+
+    // MARK: Pace and snapshots
+
+    private func setPace(_ pace: CapturePace) {
+        self.pace = pace
+        effects?.paceChanged(pace)
+        // No frame may reach the brain after it set its source's rate to 0, not even one already queued.
+        if pace.screenFps == 0 { effects?.dropFrames(.screen) }
+        if pace.cameraFps == 0 { effects?.dropFrames(.camera) }
+    }
+
+    private func onSnapshotRequest(_ request: SnapshotRequest) {
+        guard let id = UInt16(exactly: request.id) else { return }
+        guard request.source == "screen" else { return failSnapshot(id, "capture_failed") }
+        guard !halted else { return failSnapshot(id, "capture_failed") }
+        guard share.isOn else { return failSnapshot(id, "not_sharing") }
+        encodingSnapshots.insert(id)
+        effects?.takeSnapshot(id: id, ticket: SnapshotTicket(link: linkEpoch, share: shareEpoch))
+    }
+
+    /// The snapshot asked for with `takeSnapshot` is ready (or failed).
+    public func snapshotTaken(id: UInt16, ticket: SnapshotTicket, result: Result<Data, Error>) {
+        guard encodingSnapshots.remove(id) != nil else { return }  // cancelled by the brain
+        guard ticket.link == linkEpoch, connected else { return }  // for a socket that is gone
+        guard case .success(let image) = result else { return failSnapshot(id, "capture_failed") }
+        guard share.isOn, ticket.share == shareEpoch else { return failSnapshot(id, "not_sharing") }
+        guard !halted else { return failSnapshot(id, "capture_failed") }
+        effects?.enqueueSnapshot(id: id, image: image)
+    }
+
+    private func failSnapshot(_ id: UInt16, _ reason: String) {
+        _ = effects?.send(.snapshotFailed(SnapshotFailed(id: Int(id), reason: reason)))
+    }
+
+    private func abandonSnapshots(_ reason: String) {
+        for id in effects?.dropSnapshots() ?? [] { failSnapshot(id, reason) }
+        for id in encodingSnapshots { failSnapshot(id, reason) }
+        encodingSnapshots.removeAll()
+    }
+
+    // MARK: User actions
+
+    /// Start: the audio engine (which asks for the microphone), then live.start.
+    public func start() async {
+        guard !starting, !liveRequested, connected, let effects else { return }
+        starting = true
+        do {
+            try await effects.startAudio()
+        } catch {
+            starting = false
+            showNotice("Could not start audio: \(error.localizedDescription)")
+            return
+        }
+        starting = false
+        liveRequested = true
+        clearNotice()
+        // Start is the user's own go-ahead, so it lifts a STOP pressed before this live run.
+        if halted { resume() }
+        sendMediaState()
+        _ = effects.send(.liveStart(LiveStart()))
+        updateGate()
+    }
+
+    public func stop() async {
+        guard liveRequested || starting else { return }
+        liveRequested = false
+        releaseShare()
+        releaseCamera()
+        // live.stop first: screen or camera "off" during a live run would make the model start a reply.
+        _ = effects?.send(.liveStop)
+        sendMediaState()
+        micActive = false
+        updateGate()
+        await effects?.stopAudio()
+    }
+
+    public func halt(reason: String) {
+        let sent = effects?.send(.halt(Reason(reason: reason))) ?? false
+        haltRequested = true
+        effects?.silenceVoice()
+        // Frames pause while stopped; the window stays shared and the camera on until the user ends them.
+        effects?.dropFrames(.screen)
+        effects?.dropFrames(.camera)
+        abandonSnapshots("capture_failed")
+        // The brain closes every open confirmation on halt as not allowed.
+        confirms = []
+        if !sent { showNotice("Not connected to the brain: STOP silenced Jarvis here but could not reach the brain.") }
+        updateGate()
+    }
+
+    /// Resume. At a cost cap the view asks first (`Display.capQuestion`), since it grants more spending.
+    public func resume() {
+        haltRequested = false
+        _ = effects?.send(.resume(Reason()))
+        clearNotice()
+        updateGate()
+    }
+
+    public func wake(reason: String) {
+        guard brainLive == "standby", !halted else { return }
+        _ = send(.wake(Reason(reason: reason)), failure: "Jarvis was not woken")
+    }
+
+    /// Typed text; returns whether it was sent (the view keeps the text otherwise).
+    public func sendText(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if halted {
+            showNotice("Jarvis is stopped: it does not listen, watch or read. Press Resume, then send again.")
+            return false
+        }
+        guard send(.text(TextInput(text: text)), failure: "the text was not sent") else { return false }
+        localLines += 1
+        upsertLine("typed:\(localLines)", role: .typed, text: text, final: true, cut: false)
+        return true
+    }
+
+    public func stopJob() {
+        guard let id = runningJobId else { return }
+        guard send(.taskStop(JobRef(jobId: id)), failure: "the job was not stopped") else { return }
+        job?.stopping = true
+    }
+
+    /// Undo changes, after the user agreed.
+    public func undoJob() {
+        guard let id = undoJobId else { return }
+        guard send(.taskUndo(JobRef(jobId: id)), failure: "nothing was undone") else { return }
+        job?.undoing = true
+    }
+
+    public func startSharing() async {
+        guard share == .off, canStartSource, let effects else { return }
+        share = .starting
+        let info: ShareInfo?
+        do {
+            info = try await effects.openShare()
+        } catch {
+            share = .off
+            showNotice("Window sharing did not start: \(error.localizedDescription)")
+            return
+        }
+        guard let info else {
+            share = .off
+            return
+        }
+        // The session ended, or the connection failed for good, while the picker was open.
+        if !liveRequested || isFailed {
+            effects.closeShare()
+            share = .off
+            return
+        }
+        clearNotice()
+        shareEpoch += 1
+        share = .on(label: info.label)
+        shareSize = info.width.flatMap { w in info.height.map { (w, $0) } }
+        stats.screenFrames = 0
+        sendMediaState()
+        updateGate()
+    }
+
+    /// The user stopped sharing (here or from the system's own control).
+    public func stopSharing() {
+        guard share.isOn else { return }
+        releaseShare()
+        sendMediaState()
+    }
+
+    /// Sharing failed while running (a frame could not be read or encoded).
+    public func shareFailed(_ message: String) {
+        guard share.isOn else { return }
+        stopSharing()
+        showNotice("Window sharing stopped: \(message)")
+    }
+
+    private func releaseShare() {
+        guard share != .off else { return }
+        if share.isOn { effects?.closeShare() }
+        share = .off
+        shareSize = nil
+        effects?.dropFrames(.screen)
+        abandonSnapshots("not_sharing")
+    }
+
+    public func startCamera() async {
+        guard camera == .off, canStartSource, let effects else { return }
+        camera = .starting
+        let label: String
+        do {
+            label = try await effects.openCamera()
+        } catch {
+            camera = .off
+            showNotice("The camera did not start: \(error.localizedDescription)")
+            return
+        }
+        if !liveRequested || isFailed {
+            effects.closeCamera()
+            camera = .off
+            return
+        }
+        // The brain sends no frames to a voice model without vision; the user should not think it sees.
+        if welcome?.caps.video == "none" {
+            showNotice("This voice model cannot see images: the camera is on, but Jarvis does not see it.")
+        } else {
+            clearNotice()
+        }
+        camera = .on(label: label)
+        stats.cameraFrames = 0
+        sendMediaState()
+    }
+
+    public func stopCamera() {
+        guard camera.isOn else { return }
+        releaseCamera()
+        sendMediaState()
+    }
+
+    public func cameraFailed(_ message: String) {
+        guard camera.isOn else { return }
+        stopCamera()
+        showNotice("The camera was turned off: \(message)")
+    }
+
+    private func releaseCamera() {
+        guard camera != .off else { return }
+        if camera.isOn { effects?.closeCamera() }
+        camera = .off
+        effects?.dropFrames(.camera)
+    }
+
+    public func showNotice(_ text: String) { notice = text }
+    public func clearNotice() { notice = nil }
+
+    // MARK: Helpers
+
+    private func sendMediaState() {
+        var state = MediaState(mic: liveRequested ? "on" : "muted", screen: share.isOn ? "on" : "off", camera: camera.isOn ? "on" : "off")
+        if share.isOn, let shareSize {
+            state.w = shareSize.width
+            state.h = shareSize.height
+        }
+        _ = effects?.send(.mediaState(state))
+    }
+
+    /// Send, or show that it could not go out.
+    private func send(_ message: ClientMessage, failure: String) -> Bool {
+        if effects?.send(message) == true { return true }
+        showNotice("Not connected to the brain: \(failure).")
+        return false
+    }
+
+    private func updateGate() {
+        let gate = LiveGate(
+            upload: connected && liveRequested && !halted && Self.uploadStates.contains(brainLive),
+            frames: connected && liveRequested && !halted,
+            halted: halted
+        )
+        guard gate != lastGate else { return }
+        lastGate = gate
+        effects?.gateChanged(gate)
+    }
+}

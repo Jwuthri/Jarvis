@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import JarvisCore
+
+@Suite struct BrainLaunchTests {
+    private let repo = URL(fileURLWithPath: "/work/Jarvis")
+
+    private func files(_ paths: String...) -> (String) -> Bool { { Set(paths).contains($0) } }
+
+    @Test func findsTheRepositoryAboveTheBundle() throws {
+        let bundle = URL(fileURLWithPath: "/work/Jarvis/app/build/Jarvis.app")
+        let found = try BrainLaunch.repository(configured: nil, bundle: bundle, isFile: files("/work/Jarvis/brain/jarvis/__main__.py"))
+        #expect(found.path == "/work/Jarvis")
+    }
+
+    @Test func configuredFolderWins() throws {
+        let bundle = URL(fileURLWithPath: "/Applications/Jarvis.app")
+        let found = try BrainLaunch.repository(configured: "/work/Jarvis/", bundle: bundle, isFile: files("/work/Jarvis/brain/jarvis/__main__.py"))
+        #expect(found.path == "/work/Jarvis")
+        #expect(throws: BrainLaunch.Problem.notARepository("/elsewhere")) {
+            try BrainLaunch.repository(configured: "/elsewhere", bundle: bundle, isFile: files())
+        }
+    }
+
+    @Test func noRepositoryIsExplained() {
+        #expect(throws: BrainLaunch.Problem.self) {
+            try BrainLaunch.repository(configured: nil, bundle: URL(fileURLWithPath: "/Applications/Jarvis.app"), isFile: files())
+        }
+    }
+
+    @Test func pythonMustExist() throws {
+        #expect(try BrainLaunch.pythonExecutable(repository: repo, isFile: files("/work/Jarvis/.venv/bin/python")).path == "/work/Jarvis/.venv/bin/python")
+        #expect(throws: BrainLaunch.Problem.noPython("/work/Jarvis/.venv/bin/python")) {
+            try BrainLaunch.pythonExecutable(repository: repo, isFile: files())
+        }
+    }
+
+    @Test func argumentsAndEnvironment() {
+        let settings = BrainSettings(repository: nil, backend: "fake", extraArguments: ["--write-root", "/work/x"])
+        #expect(BrainLaunch.arguments(settings) == ["-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--write-root", "/work/x"])
+        let env = BrainLaunch.environment(inherited: ["PATH": "/usr/bin", "PYTHONPATH": "/extra"], repository: repo)
+        #expect(env["PYTHONPATH"] == "/work/Jarvis/brain:/extra")
+        #expect(env["PYTHONUNBUFFERED"] == "1")
+        #expect(env["PATH"] == "/usr/bin")
+        #expect(BrainLaunch.environment(inherited: [:], repository: repo)["PYTHONPATH"] == "/work/Jarvis/brain")
+    }
+
+    @Test func readsTheAddressLine() {
+        #expect(BrainLaunch.address(fromLine: "Open http://localhost:8791/#t=abc-DEF_123\n") == BrainAddress(port: 8791, token: "abc-DEF_123"))
+        #expect(BrainLaunch.address(fromLine: "2026 INFO jarvis: listening on 127.0.0.1:8791") == nil)
+        #expect(BrainLaunch.address(fromLine: "Open http://localhost:0/#t=abc") == nil)
+        #expect(BrainLaunch.address(fromLine: "Open http://localhost:80/#t=") == nil)
+        #expect(BrainLaunch.address(fromLine: "Open http://localhost:80/?t=abc") == nil)
+    }
+
+    @Test func addressGivesHostAndOriginTheBrainAccepts() {
+        let address = BrainAddress(port: 50123, token: "secret")
+        #expect(address.sessionURL.absoluteString == "ws://127.0.0.1:50123/v1/session")
+        #expect(address.origin == "http://127.0.0.1:50123")
+        #expect(!"\(address)".contains("secret"), "the token never appears in logs")
+    }
+
+    @Test func settingsPrecedence() {
+        let plist: [String: Any] = ["JarvisRepository": "/built/here"]
+        var settings = BrainSettings.load(defaults: [:], infoPlist: plist)
+        #expect(settings == BrainSettings(repository: "/built/here", backend: "openai", extraArguments: []))
+        settings = BrainSettings.load(defaults: ["JarvisRepository": "/mine", "JarvisBackend": "fake", "JarvisBrainArguments": ["--no-memory"]], infoPlist: plist)
+        #expect(settings == BrainSettings(repository: "/mine", backend: "fake", extraArguments: ["--no-memory"]))
+    }
+
+    @Test func restartPolicy() {
+        var policy = RestartPolicy()
+        #expect(policy.restartDelay(now: 0, wasReady: false) == nil, "a brain that never started is not restarted")
+        #expect(policy.restartDelay(now: 0, wasReady: true) == 1)
+        #expect(policy.restartDelay(now: 1, wasReady: true) == 2)
+        #expect(policy.restartDelay(now: 2, wasReady: true) == 4)
+        #expect(policy.restartDelay(now: 3, wasReady: true) == nil, "three restarts per minute at most")
+        #expect(policy.restartDelay(now: 70, wasReady: true) == 1, "the window slides")
+        policy.reset()
+        #expect(policy.restartDelay(now: 71, wasReady: true) == 1)
+    }
+
+    @Test func logTail() {
+        var tail = LogTail(capacity: 2)
+        tail.append("a\nb ERROR boom\nc")
+        #expect(tail.lines == ["a", "b ERROR boom"])
+        tail.append("d\n")
+        #expect(tail.lines == ["b ERROR boom", "cd"])
+        #expect(tail.reason == "b ERROR boom")
+    }
+}
+
+@Suite struct LinkPolicyTests {
+    @Test func helloOfTheMacClient() throws {
+        let text = try MessageCoding.encode(LinkPolicy.hello(token: "tok", sessionId: "s-1"))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(object["type"] as? String == "hello")
+        #expect(object["v"] as? Int == 1)
+        #expect(object["session_id"] as? String == "s-1")
+        #expect(object["mic_rates"] as? [Int] == [16000, 24000])
+        let client = try #require(object["client"] as? [String: Any])
+        #expect(client["kind"] as? String == "mac")
+        #expect((client["tools"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test func backoffThenGiveUpAfterSixtySeconds() {
+        var policy = LinkPolicy()
+        var now = 0.0
+        var delays: [Double] = []
+        while case .retry(let delay) = policy.afterClose(code: 1006, reason: "", now: now) {
+            delays.append(delay)
+            now += delay
+        }
+        #expect(Array(delays.prefix(5)) == [0.5, 1, 2, 4, 5])
+        #expect(now <= 60 && now > 50)
+        #expect(policy.afterClose(code: nil, reason: "", now: now) == .fail("Lost the connection to the brain for 60 s."))
+    }
+
+    @Test func welcomeResetsTheWindow() {
+        var policy = LinkPolicy()
+        _ = policy.afterClose(code: 1006, reason: "", now: 0)
+        _ = policy.afterClose(code: 1006, reason: "", now: 1)
+        policy.welcomed()
+        #expect(policy.afterClose(code: 1006, reason: "", now: 100) == .retry(after: 0.5))
+    }
+
+    @Test func fatalCodesDoNotRetry() {
+        var policy = LinkPolicy()
+        guard case .fail(let text) = policy.afterClose(code: 4403, reason: "Origin x", now: 0) else {
+            Issue.record("4403 must fail")
+            return
+        }
+        #expect(text.contains("(brain said: Origin x)"))
+        for code in [4400, 4401, 4409] {
+            if case .retry = policy.afterClose(code: code, reason: "", now: 0) { Issue.record("\(code) must fail") }
+        }
+    }
+}

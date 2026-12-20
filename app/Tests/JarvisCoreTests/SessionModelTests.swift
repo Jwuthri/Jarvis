@@ -1,0 +1,500 @@
+import Foundation
+import Testing
+@testable import JarvisCore
+
+/// Records what the model asks of the platform side.
+@MainActor
+final class RecordingEffects: SessionEffects {
+    var connected = true
+    var sent: [ClientMessage] = []
+    var calls: [String] = []
+    var gates: [LiveGate] = []
+    var queuedSnapshots: [UInt16] = []
+    var snapshotRequests: [(UInt16, SnapshotTicket)] = []
+    var shareResult: ShareInfo? = ShareInfo(label: "Notes", width: 1512, height: 982)
+    var audioError: Error?
+
+    func send(_ message: ClientMessage) -> Bool {
+        guard connected else { return false }
+        sent.append(message)
+        return true
+    }
+    func resetVoice() { calls.append("resetVoice") }
+    func silenceVoice() { calls.append("silenceVoice") }
+    func gateChanged(_ gate: LiveGate) { gates.append(gate) }
+    func paceChanged(_ pace: CapturePace) { calls.append("pace \(pace.screenFps)") }
+    func dropFrames(_ kind: FrameKind) { calls.append("drop \(kind)") }
+    func dropSnapshot(id: UInt16) -> Bool {
+        let had = queuedSnapshots.contains(id)
+        queuedSnapshots.removeAll { $0 == id }
+        return had
+    }
+    func dropSnapshots() -> [UInt16] {
+        defer { queuedSnapshots = [] }
+        return queuedSnapshots
+    }
+    func enqueueSnapshot(id: UInt16, image: Data) { queuedSnapshots.append(id) }
+    func forceScreenFrame() { calls.append("force") }
+    func takeSnapshot(id: UInt16, ticket: SnapshotTicket) { snapshotRequests.append((id, ticket)) }
+    func startAudio() async throws {
+        if let audioError { throw audioError }
+        calls.append("startAudio")
+    }
+    func stopAudio() async { calls.append("stopAudio") }
+    func openShare() async throws -> ShareInfo? { shareResult }
+    func closeShare() { calls.append("closeShare") }
+    func openCamera() async throws -> String { "FaceTime HD Camera" }
+    func closeCamera() { calls.append("closeCamera") }
+
+    func sentTypes() -> [String] { sent.map(\.type) }
+}
+
+private func decode(_ json: String) -> BrainMessage { try! MessageCoding.decode(json) }
+
+private func welcome(session: String = "s-1", resumed: Bool = false, halted: Bool = false, jobs: String = "[]", confirms: String = "[]", video: String = "images") -> Welcome {
+    let json = """
+    {"type":"welcome","v":1,"session_id":"\(session)","resumed":\(resumed),"provider":"fake","model":"parrot","voice":"none",
+     "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"\(video)","max_fps":1},
+     "sync":{"confirms":\(confirms),"questions":[],"jobs":\(jobs),"halted":\(halted),"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
+    """
+    guard case .welcome(let w) = decode(json) else { fatalError("bad welcome fixture") }
+    return w
+}
+
+@MainActor
+private final class Harness {
+    var clock = 1000.0
+    let effects = RecordingEffects()
+    private(set) var m: SessionModel!
+
+    init() {
+        m = SessionModel(effects: effects, now: { [unowned self] in self.clock })
+    }
+
+    func open(_ w: Welcome = welcome()) { m.linkChanged(.open, welcome: w) }
+    func receive(_ json: String) { m.receive(decode(json)) }
+
+    func live() async {
+        open()
+        receive(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#)
+        await m.start()
+    }
+}
+
+@MainActor
+@Suite struct SessionModelTests {
+    @Test func welcomeTellsTheBrainTheMediaState() {
+        let h = Harness()
+        h.open()
+        #expect(h.m.connected)
+        #expect(h.effects.calls.contains("resetVoice"))
+        #expect(h.effects.sent == [.mediaState(MediaState(mic: "muted", screen: "off", camera: "off"))])
+        #expect(h.m.pace.screenFps == 1)
+        #expect(h.m.stateLabel == "off")
+    }
+
+    @Test func resumedWelcomeKeepsVoiceAndStopsAnEndedLiveRun() {
+        let h = Harness()
+        h.open(welcome(resumed: true))
+        #expect(!h.effects.calls.contains("resetVoice"))
+        #expect(h.effects.sentTypes() == ["live.stop", "media.state"])
+    }
+
+    @Test func startSendsLiveStartAndOpensTheGate() async {
+        let h = Harness()
+        await h.live()
+        #expect(h.m.liveRequested)
+        #expect(h.effects.calls.contains("startAudio"))
+        #expect(h.effects.sentTypes().suffix(2) == ["media.state", "live.start"])
+        #expect(h.effects.gates.last == LiveGate(upload: true, frames: true, halted: false))
+    }
+
+    @Test func audioFailureIsShown() async {
+        let h = Harness()
+        h.effects.audioError = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "no microphone"])
+        h.open()
+        await h.m.start()
+        #expect(!h.m.liveRequested)
+        #expect(h.m.notice == "Could not start audio: no microphone")
+    }
+
+    @Test func reconnectAfterANewBrainSessionStartsLiveAgain() async {
+        let h = Harness()
+        await h.live()
+        h.m.socketLost()
+        h.m.linkChanged(.reconnecting(inSeconds: 0.5))
+        #expect(h.effects.calls.contains("silenceVoice"))
+        h.effects.sent = []
+        h.open(welcome(session: "s-2"))
+        #expect(h.effects.sentTypes() == ["media.state", "live.start"])
+    }
+
+    @Test func uploadOnlyInLiveStates() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"state","live":"capped","worker":"idle","halted":false}"#)
+        #expect(h.effects.gates.last?.upload == false)
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        #expect(h.effects.gates.last?.upload == true, "standby listens for the voice wake")
+        #expect(h.m.showsWake)
+    }
+
+    @Test func transcriptPartialsReplaceAndCutLinesStay() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"transcript","role":"user","text":"What is","final":false,"turn":1}"#)
+        h.receive(#"{"type":"transcript","role":"user","text":"What is two plus two","final":true,"turn":1}"#)
+        h.receive(#"{"type":"transcript","role":"model","text":"Four, and","final":false,"turn":2}"#)
+        #expect(h.m.transcript.count == 2)
+        #expect(h.m.transcript[1].speaking)
+        h.receive(#"{"type":"transcript","role":"model","text":"Four","final":true,"turn":2,"cut":true}"#)
+        h.receive(#"{"type":"transcript","role":"model","text":"Four, and more","final":true,"turn":2}"#)
+        #expect(h.m.transcript[1].text == "Four" && h.m.transcript[1].cut && !h.m.transcript[1].speaking)
+        h.receive(#"{"type":"transcript","role":"user","text":" ","final":true,"turn":3}"#)
+        #expect(h.m.transcript[2].noWords)
+    }
+
+    @Test func turnsOfANewSessionAreNewLines() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"transcript","role":"user","text":"one","final":true,"turn":1}"#)
+        h.open(welcome(session: "s-2"))
+        h.receive(#"{"type":"transcript","role":"user","text":"two","final":true,"turn":1}"#)
+        #expect(h.m.transcript.map(\.text) == ["one", "two"])
+    }
+
+    @Test func transcriptKeepsTheNewestLines() {
+        let h = Harness()
+        h.open()
+        for turn in 0..<310 { h.receive(#"{"type":"transcript","role":"user","text":"t\#(turn)","final":true,"turn":\#(turn)}"#) }
+        #expect(h.m.transcript.count == 300)
+        #expect(h.m.transcript.first?.text == "t10")
+    }
+
+    @Test func toolStatusLineAndNotice() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"tool","call_id":"c1","name":"look_closely","phase":"start","text":"x"}"#)
+        #expect(h.m.toolStatus(now: h.clock)?.text == "Looking closely...")
+        h.receive(#"{"type":"tool","call_id":"c1","name":"look_closely","phase":"error","text":"no snapshot"}"#)
+        #expect(h.m.toolStatus(now: h.clock)! == ("no snapshot", true))
+        #expect(h.m.toolStatus(now: h.clock + 4) == nil)
+        h.receive(#"{"type":"tool","call_id":"c2","name":"run_task","phase":"denied","text":""}"#)
+        #expect(h.m.toolStatus(now: h.clock)?.text == "run_task was refused")
+    }
+
+    @Test func readJobLifecycle() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"find the port","cost_usd":0}"#)
+        #expect(h.m.job?.state == .running && h.m.job?.accessText == "read-only")
+        for i in 0..<7 { h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"n\#(i)","cost_usd":0.01}"#) }
+        #expect(h.m.job?.notes == ["n2", "n3", "n4", "n5", "n6"])
+        h.clock += 12
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"done","text":"It is in config.py","cost_usd":0.05}"#)
+        #expect(h.m.job?.state == .done && h.m.job?.result == "It is in config.py" && h.m.job?.elapsedS == 12)
+        #expect(h.m.job?.undo == false)
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"late","cost_usd":0.05}"#)
+        #expect(h.m.job?.notes.last == "n6", "no notes after the end")
+    }
+
+    @Test func writeJobUndo() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-5","phase":"waiting","text":"fix","cost_usd":0,"access":"write"}"#)
+        h.receive(#"{"type":"task","job_id":"job-5","phase":"started","text":"fix","cost_usd":0,"access":"write"}"#)
+        h.receive(#"{"type":"task","job_id":"job-5","phase":"done","text":"fixed","cost_usd":0.3,"undo":true}"#)
+        #expect(h.m.undoJobId == "job-5")
+        h.m.undoJob()
+        #expect(h.effects.sent.last == .taskUndo(JobRef(jobId: "job-5")))
+        #expect(h.m.job?.undoing == true && h.m.undoJobId == nil)
+        h.receive(#"{"type":"error","code":"undo_failed","message":"restore failed","fatal":false}"#)
+        #expect(h.m.job?.undoing == false && h.m.undoJobId == "job-5")
+        h.m.undoJob()
+        h.receive(#"{"type":"task","job_id":"job-5","phase":"undone","text":"Undone: restored","cost_usd":0.3}"#)
+        #expect(h.m.job?.undoneText == "Undone: restored" && !h.m.job!.showsUndo)
+    }
+
+    @Test func controlJobNeverOffersUndoAndBlocksSources() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"task","job_id":"job-8","phase":"started","text":"open calendar","cost_usd":0,"access":"control","dry_run":true}"#)
+        #expect(h.m.controlRunning && !h.m.canStartSource)
+        #expect(h.m.controlBanner?.contains("Dry run") == true)
+        #expect(h.m.job?.accessText == "dry run: shows what it would do")
+        await h.m.startSharing()
+        #expect(h.m.share == .off)
+        h.receive(#"{"type":"task","job_id":"job-8","phase":"done","text":"done","cost_usd":0,"undo":true}"#)
+        #expect(h.m.job?.undo == false)
+        #expect(h.m.controlBanner == nil)
+    }
+
+    @Test func stopJobWaitsForTheBrain() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"g","cost_usd":0}"#)
+        h.m.stopJob()
+        #expect(h.effects.sent.last == .taskStop(JobRef(jobId: "job-3")))
+        #expect(h.m.job?.stopping == true && h.m.job?.state == .running)
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"stopped","text":"Stopped","cost_usd":0}"#)
+        #expect(h.m.job?.state == .stopped && h.m.job?.stopping == false)
+    }
+
+    @Test func syncRedrawsTheJobAndKeepsKnownFields() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"find it","cost_usd":0}"#)
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"read a.py","cost_usd":0.02}"#)
+        h.open(welcome(resumed: true, jobs: #"[{"job_id":"job-3","state":"running","elapsed_s":40}]"#))
+        #expect(h.m.job?.goal == "find it" && h.m.job?.notes == ["read a.py"] && h.m.job?.costUsd == 0.02)
+        #expect(h.m.job?.elapsed(now: h.clock) == 40)
+        h.open(welcome(resumed: true, jobs: #"[{"job_id":"job-3","state":"done","elapsed_s":61,"summary":"found","undo":true,"access":"control"}]"#))
+        #expect(h.m.job?.result == "found" && h.m.job?.undo == false)
+        h.open(welcome(session: "s-9"))
+        #expect(h.m.job == nil)
+    }
+
+    @Test func confirmCardArmsThenAnswersOnce() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-7","phase":"waiting","text":"g","cost_usd":0,"access":"control","dry_run":true}"#)
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-1","job_id":"job-7","action":"worker.control","detail":"g","question":"Allow?","tier":"click","expires_ms":60000}"#)
+        let card = h.m.confirms[0]
+        #expect(card.title == "Jarvis asks to look at your screen (dry run)" && card.allowLabel == "Allow dry run")
+        h.m.answerConfirm("c-1", yes: true, via: "click")
+        #expect(h.m.confirms[0].answer == nil, "Allow is not armed in the first second")
+        h.clock += 1
+        h.m.answerConfirm("c-1", yes: true, via: "click")
+        h.m.answerConfirm("c-1", yes: false, via: "click")
+        #expect(h.effects.sent.filter { $0.type == "confirm.reply" } == [.confirmReply(ConfirmReply(confirmId: "c-1", yes: true, via: "click"))])
+        #expect(h.m.confirms[0].status(now: h.clock) == "Allowed: starting...")
+        h.receive(#"{"type":"confirm.closed","confirm_id":"c-1","outcome":"yes","by":"click"}"#)
+        #expect(h.m.confirms.isEmpty)
+    }
+
+    @Test func denyIsNotDelayedAndCardsTimeOut() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-2","job_id":"job-5","action":"worker.write","detail":"g","question":"Allow?","tier":"click","expires_ms":3000}"#)
+        #expect(h.m.confirms[0].title == nil && h.m.confirms[0].status(now: h.clock) == "3 s left")
+        h.m.answerConfirm("c-2", yes: false, via: "key")
+        #expect(h.effects.sent.last == .confirmReply(ConfirmReply(confirmId: "c-2", yes: false, via: "key")))
+        h.clock += 3
+        h.m.tick()
+        #expect(h.m.confirms.isEmpty)
+    }
+
+    @Test func haltClosesCardsAndAbandonsSnapshots() async {
+        let h = Harness()
+        await h.live()
+        await h.m.startSharing()
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-3","job_id":"job-5","action":"worker.write","detail":"g","question":"?","tier":"click","expires_ms":30000}"#)
+        h.effects.queuedSnapshots = [9]
+        h.m.halt(reason: "stop button")
+        #expect(h.effects.sent.contains(.halt(Reason(reason: "stop button"))))
+        #expect(h.effects.sent.contains(.snapshotFailed(SnapshotFailed(id: 9, reason: "capture_failed"))))
+        #expect(h.m.confirms.isEmpty && h.m.halted && h.m.showsResume)
+        #expect(h.effects.calls.contains("silenceVoice"))
+        #expect(h.effects.gates.last == LiveGate(upload: false, frames: false, halted: true))
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-4","job_id":"job-5","action":"worker.write","detail":"g","question":"?","tier":"click","expires_ms":30000}"#)
+        #expect(h.m.confirms.isEmpty, "no card while stopped")
+        #expect(!h.m.sendText("hello"))
+        h.m.resume()
+        #expect(h.effects.sent.last == .resume(Reason()))
+        #expect(!h.m.haltRequested)
+    }
+
+    @Test func haltedWelcomeShowsNoCards() {
+        let h = Harness()
+        h.open(welcome(halted: true, confirms: #"[{"confirm_id":"c-12","job_id":"job-3","action":"worker.write","detail":"x","question":"?","tier":"click","expires_ms":21000}]"#))
+        #expect(h.m.halted && h.m.confirms.isEmpty)
+        h.open(welcome(resumed: true, confirms: #"[{"confirm_id":"c-12","job_id":"job-3","action":"worker.write","detail":"x","question":"?","tier":"click","expires_ms":21000}]"#))
+        #expect(h.m.confirms.map(\.id) == ["c-12"])
+    }
+
+    @Test func snapshotRequestWithoutSharingFailsAtOnce() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"snapshot.request","id":9,"source":"screen"}"#)
+        h.receive(#"{"type":"snapshot.request","id":10,"source":"camera"}"#)
+        #expect(h.effects.sent.suffix(2) == [
+            .snapshotFailed(SnapshotFailed(id: 9, reason: "not_sharing")),
+            .snapshotFailed(SnapshotFailed(id: 10, reason: "capture_failed")),
+        ])
+    }
+
+    @Test func snapshotIsQueuedOnlyForTheSameSocketAndShare() async throws {
+        let h = Harness()
+        await h.live()
+        await h.m.startSharing()
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "on", camera: "off", w: 1512, h: 982)))
+        h.receive(#"{"type":"snapshot.request","id":1,"source":"screen"}"#)
+        let (id, ticket) = try #require(h.effects.snapshotRequests.last)
+        h.m.snapshotTaken(id: id, ticket: ticket, result: .success(Data([1])))
+        #expect(h.effects.queuedSnapshots == [1])
+
+        h.receive(#"{"type":"snapshot.request","id":2,"source":"screen"}"#)
+        h.receive(#"{"type":"snapshot.cancel","id":2}"#)
+        let second = try #require(h.effects.snapshotRequests.last)
+        h.m.snapshotTaken(id: second.0, ticket: second.1, result: .success(Data([1])))
+        #expect(h.effects.queuedSnapshots == [1], "cancelled while encoding")
+
+        h.receive(#"{"type":"snapshot.request","id":3,"source":"screen"}"#)
+        let third = try #require(h.effects.snapshotRequests.last)
+        h.open(welcome(resumed: true))
+        h.m.snapshotTaken(id: third.0, ticket: third.1, result: .success(Data([1])))
+        #expect(!h.effects.queuedSnapshots.contains(3), "the socket it was for is gone")
+
+        h.receive(#"{"type":"snapshot.request","id":4,"source":"screen"}"#)
+        let fourth = try #require(h.effects.snapshotRequests.last)
+        h.m.snapshotTaken(id: fourth.0, ticket: fourth.1, result: .failure(Capture.SnapshotError.tooLarge(1)))
+        #expect(h.effects.sent.last == .snapshotFailed(SnapshotFailed(id: 4, reason: "capture_failed")))
+    }
+
+    @Test func stoppingTheShareFailsPendingSnapshots() async throws {
+        let h = Harness()
+        await h.live()
+        await h.m.startSharing()
+        h.receive(#"{"type":"snapshot.request","id":5,"source":"screen"}"#)
+        h.m.stopSharing()
+        #expect(h.effects.calls.contains("closeShare"))
+        #expect(h.effects.sent.contains(.snapshotFailed(SnapshotFailed(id: 5, reason: "not_sharing"))))
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "off", camera: "off")))
+    }
+
+    @Test func cancelledPickerSharesNothing() async {
+        let h = Harness()
+        await h.live()
+        h.effects.shareResult = nil
+        await h.m.startSharing()
+        #expect(h.m.share == .off)
+    }
+
+    @Test func endSessionReleasesEverythingLiveStopFirst() async {
+        let h = Harness()
+        await h.live()
+        await h.m.startSharing()
+        await h.m.startCamera()
+        #expect(h.m.camera == .on(label: "FaceTime HD Camera"))
+        h.effects.sent = []
+        await h.m.stop()
+        #expect(h.effects.sentTypes() == ["live.stop", "media.state"])
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "muted", screen: "off", camera: "off")))
+        #expect(h.effects.calls.suffix(1) == ["stopAudio"])
+        #expect(h.effects.calls.contains("closeShare") && h.effects.calls.contains("closeCamera"))
+    }
+
+    @Test func cameraWithoutVisionWarns() async {
+        let h = Harness()
+        h.open(welcome(video: "none"))
+        await h.m.start()
+        await h.m.startCamera()
+        #expect(h.m.notice?.contains("cannot see images") == true)
+    }
+
+    @Test func zeroPaceDropsQueuedFrames() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"capture.pace","screen_fps":0,"camera_fps":0.5,"heartbeat_s":30}"#)
+        #expect(h.effects.calls.suffix(2) == ["pace 0.0", "drop screen"])
+    }
+
+    @Test func memoryPanel() {
+        let h = Harness()
+        h.open()
+        h.m.toggleMemory()
+        #expect(h.effects.sent.last == .memoryList && h.m.memory.loading)
+        #expect(h.m.memory.status(connected: true) == "Loading...")
+        h.receive(#"{"type":"memory.items","items":[{"memory_id":"m-1","text":"Prefers metric units.","source":"user_speech","created":"2026-12-18T21:04:05Z"}]}"#)
+        #expect(h.m.memory.status(connected: true) == "1 fact")
+        h.m.deleteMemory("m-1")
+        #expect(h.effects.sent.last == .memoryDelete(MemoryRef(memoryId: "m-1")))
+        h.receive(#"{"type":"error","code":"memory_off","message":"memory is off","fatal":false}"#)
+        #expect(h.m.memory.status(connected: true) == "memory is off" && h.m.memory.deleting.isEmpty)
+        h.receive(#"{"type":"memory.added","memory_id":"m-2","text":"Likes tea.","source":"user_speech"}"#)
+        #expect(h.m.transcript.last?.text == "remembered: Likes tea.")
+        #expect(h.effects.sent.last == .memoryList, "the open panel asks again")
+    }
+
+    @Test func notConnectedActionsSayWhy() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"g","cost_usd":0}"#)
+        h.effects.connected = false
+        h.m.stopJob()
+        #expect(h.m.notice == "Not connected to the brain: the job was not stopped.")
+        #expect(h.m.job?.stopping == false)
+    }
+
+    @Test func typedTextIsShownOnceSent() async {
+        let h = Harness()
+        await h.live()
+        #expect(h.m.sendText("  hello  "))
+        #expect(h.effects.sent.last == .text(TextInput(text: "hello")))
+        #expect(h.m.transcript.last?.role == .typed && h.m.transcript.last?.text == "hello")
+        #expect(!h.m.sendText("   "))
+    }
+
+    @Test func wakeOnlyInStandby() {
+        let h = Harness()
+        h.open()
+        h.m.wake(reason: "click")
+        #expect(!h.effects.sentTypes().contains("wake"))
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        h.m.wake(reason: "space")
+        #expect(h.effects.sent.last == .wake(Reason(reason: "space")))
+    }
+
+    @Test func clientCallsAreRefused() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"client.call","call_id":"cc-1","name":"ax_table","args":{},"deadline_s":10}"#)
+        guard case .clientResult(let result) = h.effects.sent.last else {
+            Issue.record("no client.result")
+            return
+        }
+        #expect(result.callId == "cc-1" && !result.ok && result.output == .null)
+    }
+
+    @Test func fatalErrorAndFailedLink() async {
+        let h = Harness()
+        await h.live()
+        await h.m.startSharing()
+        h.receive(#"{"type":"error","code":"protocol_version","message":"v2","fatal":true}"#)
+        #expect(h.m.notice?.contains("fatal error (protocol_version)") == true)
+        h.m.linkChanged(.failed("Lost the connection to the brain for 60 s."))
+        #expect(h.m.share == .off && h.m.stateLabel == "offline")
+        #expect(h.m.notice == "Lost the connection to the brain for 60 s.")
+    }
+
+    @Test func questionsAreAnsweredByTyping() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"question","question_id":"q-4","job_id":"job-3","text":"Which branch?","expires_ms":30000}"#)
+        h.m.answerQuestion("q-4", text: " main ")
+        #expect(h.effects.sent.last == .questionReply(QuestionReply(questionId: "q-4", text: "main", via: "typed")))
+        h.receive(#"{"type":"question.closed","question_id":"q-4","outcome":"answered"}"#)
+        #expect(h.m.questions.isEmpty)
+    }
+}
+
+@Suite struct DisplayTests {
+    @Test func usageText() {
+        let usage = Usage(usdSession: 0.42, usdHour: 2.5, usdToday: 1.37, capHourUsd: 3, capDayUsd: 0, estimated: true)
+        let view = Display.usage(usage)
+        #expect(view.text == "est. session $0.42 · hour $2.50 of $3.00 · today $1.37 (no cap)")
+        #expect(view.level == .warn)
+        #expect(Display.usage(Usage(usdSession: 0, usdHour: 0, usdToday: 10, capHourUsd: 0, capDayUsd: 10, estimated: false)).level == .over)
+    }
+
+    @Test func createdTime() {
+        #expect(Display.created("2026-12-18T21:04:05Z") == "2026-12-18 21:04 UTC")
+        #expect(Display.created("yesterday") == "yesterday")
+    }
+
+    @Test func capQuestion() {
+        let day = Usage(usdSession: 0, usdHour: 1, usdToday: 10, capHourUsd: 3, capDayUsd: 10, estimated: true)
+        #expect(Display.capQuestion(day).contains("daily cost limit of $10.00"))
+        #expect(Display.capQuestion(nil).hasPrefix("Jarvis stopped at a cost limit."))
+    }
+}
