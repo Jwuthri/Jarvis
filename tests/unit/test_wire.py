@@ -286,7 +286,13 @@ class ConstantsTest(unittest.TestCase):
         )
         self.assertEqual(
             {c.name: int(c) for c in CloseCode},
-            {"PROTOCOL_VERSION": 4400, "BAD_TOKEN": 4401, "BAD_ORIGIN": 4403, "TAKEN_OVER": 4409},
+            {
+                "PROTOCOL_VERSION": 4400,
+                "BAD_TOKEN": 4401,
+                "BAD_ORIGIN": 4403,
+                "TAKEN_OVER": 4409,
+                "SERVICE_RESTART": 1012,
+            },
         )
 
 

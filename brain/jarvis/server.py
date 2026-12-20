@@ -3,6 +3,9 @@
 The server binds 127.0.0.1 only. Every request must carry a loopback Host header, and the session
 socket also needs Origin equal to "http://" + Host, so a page from any other origin cannot drive the
 brain through the user's browser. The client proves it holds the printed token in its first message.
+
+When settings are applied the server keeps its socket, port and token: ``hold`` makes new clients wait
+after their hello (token and version checked) until ``swap_session`` hands over the next session.
 """
 
 from __future__ import annotations
@@ -111,6 +114,22 @@ class BrainServer:
         self._host = host
         self._port = port
         self._server: Server | None = None
+        self._open = asyncio.Event()  # cleared while a restart builds the next session
+        self._open.set()
+        self._stopping = False
+
+    @property
+    def session(self) -> Session:
+        return self._session
+
+    def hold(self) -> None:
+        """New clients wait after their hello until ``swap_session`` (or ``stop``)."""
+        self._open.clear()
+
+    def swap_session(self, session: Session) -> None:
+        """Serve ``session`` from now on, and let the waiting clients attach to it."""
+        self._session = session
+        self._open.set()
 
     @property
     def port(self) -> int:
@@ -131,7 +150,10 @@ class BrainServer:
         log.info("listening on %s:%d", self._host, self.port)
 
     async def stop(self) -> None:
-        """Close the listening socket and every connection, then the session."""
+        """Close the listening socket and every connection, then the session. Clients still held are closed
+        with 1001."""
+        self._stopping = True
+        self._open.set()
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
@@ -174,16 +196,20 @@ class BrainServer:
             await connection.close(CloseCode.BAD_ORIGIN, close_reason(f"Origin {shown} must equal http://{host}"))
             return
         link = WebSocketLink(connection)
+        session: Session | None = None
         try:
             # Inside the try, so a client that attach() fails for is detached and its grace period starts.
-            if not await self._accept_hello(connection, link):
+            accepted = await self._accept_hello(connection, link)
+            if accepted is None:
                 return
+            session, hello = accepted
+            await session.attach(link, hello)
             async for message in connection:
                 try:
                     if isinstance(message, str):
-                        await self._session.handle_text(link, message)
+                        await session.handle_text(link, message)
                     else:
-                        await self._session.handle_binary(link, message)
+                        await session.handle_binary(link, message)
                 except Exception as exc:
                     # A bug in handling one message must not tear down the client's connection.
                     log.exception("handling a client message failed")
@@ -191,41 +217,46 @@ class BrainServer:
         except ConnectionClosed:
             pass
         finally:
-            await self._session.detach(link)
+            if session is not None:
+                await session.detach(link)
 
-    async def _accept_hello(self, connection: ServerConnection, link: WebSocketLink) -> bool:
-        """Read and check the hello; attach the client to the session on success."""
+    async def _accept_hello(self, connection: ServerConnection, link: WebSocketLink) -> tuple[Session, dict[str, Any]] | None:
+        """Read and check the hello; on success, the session the client attaches to, and the hello. A hello
+        that comes while a restart builds the next session waits for it."""
         try:
             raw = await asyncio.wait_for(connection.recv(), HELLO_TIMEOUT_S)
         except TimeoutError:
             await connection.close(CloseCode.BAD_TOKEN, f"no hello within {HELLO_TIMEOUT_S:g} s")
-            return False
+            return None
         except ConnectionClosed:
-            return False
+            return None
         try:
             hello = json.loads(raw) if isinstance(raw, str) else None
         except json.JSONDecodeError:
             hello = None
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             await connection.close(CloseCode.BAD_TOKEN, "the first message must be a hello with the token")
-            return False
+            return None
         token = hello.get("token")
         if not isinstance(token, str) or not hmac.compare_digest(token.encode(), self._token):
             await connection.close(CloseCode.BAD_TOKEN, "bad or missing token")
-            return False
+            return None
         version = hello.get("v")
         if isinstance(version, int) and not isinstance(version, bool) and version != PROTOCOL_VERSION:
             await _send_error(link, "protocol_version", f"brain speaks protocol v{PROTOCOL_VERSION}, client sent v{version}", fatal=True)
             await connection.close(CloseCode.PROTOCOL_VERSION, f"protocol v{PROTOCOL_VERSION} required")
-            return False
+            return None
         try:
             schema.validate("client", hello)
         except schema.SchemaError as exc:
             await _send_error(link, "bad_message", f"hello: {exc}", fatal=True)
             await connection.close(1008, "invalid hello")
-            return False
-        await self._session.attach(link, hello)
-        return True
+            return None
+        await self._open.wait()
+        if self._stopping:
+            await connection.close(1001, "brain shutting down")
+            return None
+        return self._session, hello
 
 
 async def _send_error(link: WebSocketLink, code: str, message: str, *, fatal: bool) -> None:

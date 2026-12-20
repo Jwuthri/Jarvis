@@ -4,8 +4,9 @@ import { afterEach, mock, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import {
-  App, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT, COST_WARN_RATIO, DRY_RUN_BANNER_TEXT,
-  SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS, UNDO_FAILED_CODE, formatCreated, usageView,
+  App, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
+  COST_WARN_RATIO, DRY_RUN_BANNER_TEXT, HALT_AFTER_RESTART_REASON, SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS,
+  UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, formatCreated, usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -31,7 +32,12 @@ const UI_KEYS = [
   'confirmList', 'taskAccess', 'taskUndo', 'taskUndone',
   'cameraButton', 'cameraChip', 'cameraPreview', 'costMeter', 'controlBanner', 'wakeButton',
   'memoryButton', 'memoryPanel', 'memoryStatus', 'memoryList',
+  'settingsButton', 'rolesLine', 'settingsPanel', 'settingsTitle', 'settingsFile', 'settingsPresets', 'settingsPresetNote',
+  'settingsKeys', 'settingsRoles', 'settingsMore', 'settingsAccess', 'settingsLimits', 'settingsProblems',
+  'settingsApplyNote', 'settingsCancel', 'settingsApply', 'settingsStatus',
 ];
+// The settings panel builds its fields inside these elements, so they are fake nodes rather than plain objects.
+const SETTINGS_NODE_KEYS = UI_KEYS.filter((key) => key.startsWith('settings'));
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(20000).fill(1)]);
 const pace = (screenFps) => ({ screen_fps: screenFps, camera_fps: 0, heartbeat_s: 30 });
 const openShareFn = ScreenShare.open;
@@ -185,6 +191,7 @@ function makeApp({ live = false, share = null, open = true } = {}) {
   ui.taskNotes = new FakeNode();
   ui.confirmList = new FakeNode();
   ui.memoryList = new FakeNode();
+  for (const key of SETTINGS_NODE_KEYS) ui[key] = new FakeNode();
   ui.transcriptPanel = { scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const app = new App({ ui, url: 'ws://localhost:8791/v1/session', token: 't' });
   app.conn = fakeConnection({ open });
@@ -624,6 +631,25 @@ test('Start lifts a STOP pressed before the live run: resume goes out before liv
   app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
   assert.equal(app.halted, false);
   assert.equal(app.ui.badge.textContent, 'listening');
+});
+
+test('a voice that cannot run ends the live request: the mic is released and the reason is shown', async () => {
+  const app = makeApp();
+  await clickStart(app);
+  assert.equal(app.liveRequested, true);
+  let engineClosed = false;
+  app.engine.close = async () => { engineClosed = true; };
+  const reason = 'Voice is unavailable: the openai package is not installed: pip install openai==3.42.1';
+  app.onJson({ type: 'error', code: VOICE_UNAVAILABLE_CODE, message: reason, fatal: false });
+  assert.equal(app.liveRequested, false);
+  assert.equal(app.stream, null);
+  assert.equal(app.ui.notice.textContent, reason);
+  await Promise.resolve();
+  assert.equal(engineClosed, true);
+  // A later welcome does not ask for the live run again.
+  app.conn.sent = [];
+  app.onWelcome(WELCOME);
+  assert.ok(!app.conn.sent.some((m) => m.type === 'live.start'));
 });
 
 test('Start without a STOP before it sends no resume', async () => {
@@ -1849,4 +1875,122 @@ test('a refused memory request ends the waiting and says why', () => {
   app.onJson({ type: 'error', code: 'control_running', message: 'memory.delete ignored: a control job is using the mouse and keyboard; stop it first', fatal: false });
   assert.deepEqual(memoryView(app).items[0].slice(2), ['Delete', false]);
   assert.match(memoryView(app).status, /control job/);
+});
+
+// ---- settings, the roles line and Apply restarts ----
+
+const SETTINGS_EXAMPLE = PROTOCOL.$defs.settings.examples[0];
+const APPLIED = 'Applied. Jarvis restarted with the new settings.';
+
+test('a new brain session while stopped is told STOP first and gets no live.start', () => {
+  const app = makeApp({ live: true });
+  app.halt('stop button');
+  app.conn.sent = [];
+  app.onWelcome(WELCOME);
+  assert.deepEqual(app.conn.sent.map((m) => m.type), ['halt', 'media.state']);
+  assert.deepEqual(app.conn.sent[0], checkMessage({ type: 'halt', reason: HALT_AFTER_RESTART_REASON }));
+  assert.equal(HALT_AFTER_RESTART_REASON, 'STOP was pressed before the brain restarted');
+  assert.ok(HALT_AFTER_RESTART_REASON.length <= PROTOCOL.$defs.reason.maxLength);
+
+  // A resumed session still holds the halt: nothing is sent again.
+  app.conn.sent = [];
+  app.onWelcome({ ...WELCOME, resumed: true, sync: { ...WELCOME.sync, halted: true } });
+  assert.ok(!app.conn.sent.some((m) => m.type === 'halt' || m.type === 'live.start'));
+
+  // A brain that carried the halt over says so in its welcome: no live.start either.
+  const carried = makeApp({ live: true });
+  carried.onWelcome({ ...WELCOME, sync: { ...WELCOME.sync, halted: true } });
+  assert.deepEqual(carried.conn.sent.map((m) => m.type), ['media.state']);
+});
+
+test('a welcome whose voice cannot see images says so while the camera is on', async () => {
+  const app = makeApp({ live: true });
+  const info = mock.method(console, 'info', () => {});
+  await turnCameraOn(app);
+  info.mock.restore();
+  app.onWelcome(WELCOME);
+  assert.equal(app.ui.notice.hidden, true);
+  app.onWelcome({ ...WELCOME, caps: { video: 'none', max_fps: 0 } });
+  assert.equal(app.ui.notice.hidden, false);
+  assert.equal(app.ui.notice.textContent, BLIND_CAMERA_NOTICE);
+  assert.equal(BLIND_CAMERA_NOTICE, 'This voice model cannot see images: the camera is on, but Jarvis does not see it.');
+
+  const cameraOff = makeApp({ live: true });
+  cameraOff.onWelcome({ ...WELCOME, caps: { video: 'none', max_fps: 0 } });
+  assert.equal(cameraOff.ui.notice.hidden, true);
+});
+
+test('a settings message draws the roles line; an Apply restart ends the live session, and the badge says restarting', () => {
+  const app = makeApp({ live: true });
+  app.onJson(SETTINGS_EXAMPLE);
+  assert.equal(app.ui.rolesLine.textContent, 'Zoom: Claude Haiku 5.5');
+  assert.equal(app.ui.settingsFile.textContent, 'Saved in ~/.jarvis/settings.json · revision 2');
+
+  app.settings.draft.language = 'fr-FR';
+  app.settings.apply();
+  const apply = app.conn.sent.at(-1);
+  assert.deepEqual([apply.type, apply.base_revision, apply.confirmed, apply.values.language], ['settings.apply', 2, false, 'fr-FR']);
+  checkMessage(apply);
+
+  app.onJson({ type: 'settings.result', status: 'restarting', revision: 3 });
+  assert.equal(app.liveRequested, false);
+  assert.ok(app.conn.sent.some((m) => m.type === 'live.stop'));
+  assert.equal(app.ui.startButton.textContent, 'Start');
+
+  app.onSocketLost();
+  app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });
+  assert.equal(app.ui.badge.textContent, 'restarting');
+  assert.equal(app.ui.badge.dataset.state, 'restarting');
+  app.onLinkStatus('reconnecting', { inMs: 1000, code: 1006 });
+  assert.equal(app.ui.badge.textContent, 'reconnecting');
+
+  app.conn.sent = [];
+  app.onLinkStatus('open', WELCOME);
+  assert.ok(!app.conn.sent.some((m) => m.type === 'live.start'));
+  app.onJson({ ...SETTINGS_EXAMPLE, revision: 3, last_apply: { ok: true, revision: 3, message: APPLIED } });
+  assert.match(app.ui.transcript.textContent, /Applied\. Jarvis restarted with the new settings\./);
+  assert.equal(app.ui.settingsPanel.hidden, true);
+});
+
+test('a control_running refusal of settings.apply ends the wait and shows the brain\'s message', () => {
+  const app = makeApp();
+  app.onJson(SETTINGS_EXAMPLE);
+  app.settings.draft.limits.memory = false;
+  app.settings.apply();
+  const refusal = 'settings.apply ignored: a control job is using the mouse and keyboard; stop it first';
+  app.onJson({ type: 'error', code: 'control_running', message: refusal, fatal: false });
+  assert.equal(app.ui.settingsProblems.hidden, false);
+  assert.equal(app.ui.settingsProblems.textContent, refusal);
+  assert.equal(app.ui.settingsApply.disabled, false);
+});
+
+test('Space on a select or a summary of the settings panel does not wake Jarvis', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'standby', worker: 'idle', halted: false });
+  for (const tagName of ['SELECT', 'SUMMARY', 'INPUT', 'BUTTON']) {
+    const event = space({ tagName });
+    app.onKey(event);
+    assert.equal(event.prevented, false, `Space on ${tagName} was taken`);
+  }
+  assert.deepEqual(wakes(app), []);
+});
+
+test('the settings markup: ids for every ui key, no form, plain buttons, a roles line that is no live region, the same policy', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
+  const mainKeys = [...main.matchAll(/^ {2}(\w+): document\./gm)].map((match) => match[1]);
+  for (const key of UI_KEYS) assert.ok(mainKeys.includes(key), `main.js has no ui key ${key}`);
+  for (const id of ['settings-button', 'roles-line', 'settings-panel', 'settings-title', 'settings-more', 'settings-apply', 'settings-status']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html has no element with id "${id}"`);
+  }
+  assert.match(html, /<button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-panel">Settings<\/button>/);
+  const section = html.match(/<section id="settings-panel"[\s\S]*?<\/section>/)[0];
+  assert.ok(!section.includes('<form'));
+  for (const button of section.match(/<button[^>]*>/g)) assert.match(button, /type="button"/);
+  assert.ok(html.indexOf('id="confirm-list"') < html.indexOf('id="settings-panel"'), 'a pending Allow card must stay above the settings');
+  const rolesLineTag = html.match(/<p id="roles-line"[^>]*>/)[0];
+  assert.ok(!/\brole=|aria-live/.test(rolesLineTag), '#roles-line must not be a live region');
+  assert.ok(!/\sstyle=/.test(html), 'no inline style');
+  assert.deepEqual(html.match(/<script[^>]*>/g), ['<script type="module" src="main.js">']);
+  assert.match(html, /content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws:\/\/localhost:\* ws:\/\/127\.0\.0\.1:\*; img-src 'self' data:; base-uri 'none'; form-action 'none'"/);
 });
