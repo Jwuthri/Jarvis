@@ -227,10 +227,9 @@ Until the settings screen exists, the app reads these values (`defaults delete d
 
 A change restarts the brain. Both choices are locked while a job runs or waits for its OK, since a
 restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
-becomes **With my mouse and keyboard** (on) or **Off** once. Every control choice, Off included, is passed to the
-brain as a flag, and a control flag makes the brain take all its access options from the command line:
-folders from its settings file are not used, so give read and write folders with `JarvisBrainArguments`
-(`--read-root`, `--write-root`, `--worker-network`), and do not put a control option there.
+becomes **With my mouse and keyboard** (on) or **Off** once. The app's control choice wins over the
+brain's settings file; read and write folders stay as set there. Do not put a control option in
+`JarvisBrainArguments`.
 
 **Seeing and steering what Jarvis does**
 
