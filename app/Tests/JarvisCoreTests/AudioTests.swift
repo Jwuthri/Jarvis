@@ -294,3 +294,40 @@ private func silent(_ out: [Float]) -> Bool { out.allSatisfy { $0 == 0 } }
         #expect(fresh, "a new brain session starts from 1 again")
     }
 }
+
+@Suite struct EchoGateTests {
+    private func pass(_ gate: inout EchoGate, levelDb: Float, at now: Double) -> Bool {
+        gate.passes(levelDb: levelDb, at: now)
+    }
+
+    @Test func passesEverythingWhenSilent() {
+        var gate = EchoGate(thresholdDb: -30)
+        #expect(pass(&gate, levelDb: -60, at: 1))
+    }
+
+    @Test func mutesQuietSoundWhileVoicePlaysAndShortlyAfter() {
+        var gate = EchoGate(thresholdDb: -30)
+        gate.played(audible: true, at: 1)
+        #expect(!pass(&gate, levelDb: -40, at: 1.1))
+        #expect(!pass(&gate, levelDb: -40, at: 1.25))  // inside the tail
+        #expect(pass(&gate, levelDb: -40, at: 1.35))   // tail over
+        gate.played(audible: false, at: 2)
+        #expect(pass(&gate, levelDb: -40, at: 2))
+    }
+
+    @Test func loudSpeechOpensAndHolds() {
+        var gate = EchoGate(thresholdDb: -30)
+        gate.played(audible: true, at: 1)
+        #expect(pass(&gate, levelDb: -20, at: 1.0))
+        gate.played(audible: true, at: 1.2)
+        #expect(pass(&gate, levelDb: -45, at: 1.4))   // held open between words
+        gate.played(audible: true, at: 1.7)
+        #expect(!pass(&gate, levelDb: -45, at: 1.7))  // hold expired
+    }
+
+    @Test func levelOfFullScaleSquareIsZero() {
+        let samples: [Float] = [1, -1, 1, -1]
+        #expect(abs(EchoGate.levelDb(samples, frames: 4, stride: 1)) < 0.01)
+        #expect(EchoGate.levelDb(samples, frames: 2, stride: 2) == EchoGate.levelDb(samples, frames: 4, stride: 1))
+    }
+}
