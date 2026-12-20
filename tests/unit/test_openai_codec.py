@@ -98,6 +98,13 @@ class EncoderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "transcription_model"):
             codec.session_update(RECORDED_CFG, transcription_model="")
 
+    def test_noise_reduction_is_sent_only_when_set(self) -> None:
+        audio_input = codec.session_update(RECORDED_CFG, noise_reduction="far_field")["session"]["audio"]["input"]
+        self.assertEqual(audio_input["noise_reduction"], {"type": "far_field"})
+        self.assertNotIn("noise_reduction", codec.session_update(RECORDED_CFG)["session"]["audio"]["input"])
+        with self.assertRaises(ValueError):
+            codec.session_update(RECORDED_CFG, noise_reduction="loud")
+
     def test_turn_detection_sends_only_the_options_that_are_set(self) -> None:
         def sent(td: codec.TurnDetection) -> dict[str, Any]:
             return codec.session_update(RECORDED_CFG, turn_detection=td)["session"]["audio"]["input"]["turn_detection"]

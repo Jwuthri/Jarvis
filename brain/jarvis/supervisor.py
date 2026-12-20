@@ -5,7 +5,8 @@ Some parts live as long as the process and are kept across an Apply: the audit l
 (``reconfigure`` keeps its totals, grants and a cap reached), the memory store, and the counter that
 numbers jobs, so a job id and its undo snapshot never repeat. Everything else is built again: the voice
 backend, the model of each role, the worker and its sandbox self-test, the control runner, the
-instructions and the Session.
+instructions, the approval policy (so a permission given for this session ends at an Apply; an access
+level the user took back stays taken back) and the Session.
 
 An Apply (``check``, then ``apply``) closes the old session with 1012 while the server holds new
 clients, builds the new one, saves settings.json, and hands the new session to the server. When the new
@@ -29,14 +30,14 @@ import logging
 import secrets
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis import settings
 from jarvis.claude_prices import Usage
-from jarvis.config import Config, config_from, voice_instructions
+from jarvis.config import Config, ControlChoice, config_from, voice_instructions
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import ControlWorker
@@ -53,6 +54,7 @@ from jarvis.settings import Resolved, StartOptions
 from jarvis.wire import CloseCode
 from jarvis.worker import undo
 from jarvis.worker.agent import AgentWorker, WorkerModel, WriteKit
+from jarvis.worker.approval import DEFAULT_APPROVAL, ApprovalPolicy
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
 from jarvis.worker.sandbox import prepare_write_access
@@ -130,7 +132,10 @@ def backend_factory(config: Config, *, xai_source: SecretSource | None = None) -
 
         turn_detection, transcription_model = config.turn_detection, config.transcription_model
         assert turn_detection is not None and transcription_model is not None  # Config checks this for openai
-        return lambda: OpenAIRealtimeBackend(turn_detection=turn_detection, transcription_model=transcription_model)
+        noise_reduction = config.noise_reduction
+        return lambda: OpenAIRealtimeBackend(
+            turn_detection=turn_detection, transcription_model=transcription_model, noise_reduction=noise_reduction
+        )
     if config.backend == "gemini":
         from jarvis.live.gemini_live import GeminiLiveBackend  # the google package is imported at connect
 
@@ -197,6 +202,14 @@ def _entry(role: str, state: str, provider: str | None = None, model: str | None
     return entry
 
 
+def _control_choice(config: Config, control: ControlWorker | None, locks: Sequence[Mapping[str, Any]]) -> ControlChoice:
+    """Who can let control jobs look inside apps: the settings screen, only other start flags, or nobody here."""
+    if config.allow_control and control is None:
+        return "unavailable"
+    field = "access.control" if control is None else "access.control_mode"
+    return "locked" if any(lock["field"] == field for lock in locks) else "settings"
+
+
 def task_worker(config: Config, audit: AuditLog, missing_read: Sequence[str] = ()) -> tuple[AgentWorker | None, dict[str, Any]]:
     """The worker behind run_task and its settings.running entry; None with one clear log line when it
     cannot work here (the voice model is then not offered the task tools). ``missing_read``: the read
@@ -238,12 +251,13 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
     """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
 
     A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
-    can post an input event.
+    can post an input event. Background mode gets a driver that posts only to the target app's process.
     """
-    # Imported here: the real driver loads macOS frameworks when it is built.
+    # Imported here: the real drivers load macOS frameworks when they are built.
     from jarvis.control.macos import MacDriver, MacScreen
+    from jarvis.control.macos_background import MacBackgroundDriver
 
-    driver = DryRunDriver(MacScreen()) if config.control_mode == "dry-run" else MacDriver()
+    driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacDriver, "background": MacBackgroundDriver}[config.control_mode]()
     return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps))
 
 
@@ -294,6 +308,7 @@ class Supervisor:
         self.fatal_reason: str | None = None
         self._server: BrainServer | None = None
         self._memory: MemoryStore | None = None
+        self._approvals: ApprovalPolicy | None = None  # the policy of the last build: its revokes carry over
         self._running: list[dict[str, Any]] = []
         self._last_apply: dict[str, Any] | None = None
         self._confirms: OrderedDict[str, tuple[str, float]] = OrderedDict()
@@ -351,7 +366,9 @@ class Supervisor:
                 look_closely=vision is not None, tasks=worker is not None,
                 write=worker is not None and worker.write_scope is not None,
                 control=control is not None, control_dry_run=control is not None and control.dry_run,
+                control_background=control is not None and control.mode == "background",
                 memory=memory is not None, camera=sees, sees_screen=sees,
+                control_choice=_control_choice(config, control, resolved.locks),
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -359,6 +376,7 @@ class Supervisor:
             control=control,
             standby_after_s=config.standby_after_s,
             wake_on_voice=config.wake_on_voice,
+            echo_guard=config.echo_guard,
             memory=memory,
             summary_model=summary_model,
             meter=self._meter,
@@ -368,10 +386,22 @@ class Supervisor:
             capped=capped,
             halted=halted,
             voice_unavailable=voice_reason,
+            approvals=self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None),
         )
         built.append(session)
         self._running = running
         return session
+
+    def _approval_policy(self, config: Config, *, write: bool, control: bool) -> ApprovalPolicy:
+        """New with every build, so a permission given for this session ends with it, also at an Apply. The
+        access levels taken back before stay taken back until the brain stops. The setting of a start flag
+        applies only while its jobs can run here: without them nothing starts, so the policy says each."""
+        previous = self._approvals
+        self._approvals = ApprovalPolicy(
+            config.write_approval if write else DEFAULT_APPROVAL, config.control_approval if control else DEFAULT_APPROVAL,
+            control_mode=config.control_mode, revoked=() if previous is None else previous.revoked,
+        )
+        return self._approvals
 
     def _control(self, config: Config, worker: AgentWorker | None) -> tuple[ControlWorker | None, dict[str, Any]]:
         status = control_status(config, worker=worker is not None)
@@ -487,7 +517,13 @@ class Supervisor:
             return SettingsCheck(stale_reason=settings.STALE_FILE)
         if normal == resolved.values:
             return SettingsCheck(unchanged=True)
-        widening = settings.widening_lines(resolved.values, normal, start.live_prices)
+        # An access level the user took back asks for every job after the restart too, whatever its start flag says.
+        revoked = frozenset() if self._approvals is None else self._approvals.revoked
+        widening = settings.widening_lines(
+            resolved.values, normal, start.live_prices,
+            write_approval=DEFAULT_APPROVAL if "write" in revoked else start.write_approval,
+            control_approval=DEFAULT_APPROVAL if "control" in revoked else start.control_approval,
+        )
         lines = (*widening, *extra_lines)
         digest = _digest(base_revision, values)
         if lines and not self._take_confirm(confirmed, confirm_id, digest):
@@ -581,7 +617,7 @@ class Supervisor:
             values=pending.values, file_values=pending.to_save, revision=previous.revision + 1,
             locks=tuple(settings.with_saved(((lock["field"], lock["flag"]) for lock in previous.locks), pending.to_save)),
             missing=pending.missing,
-            access_source="settings.json" if previous.access_source == "defaults" else previous.access_source,
+            access_source=settings.saved_access_source(previous.access_source),
         )
         try:
             session = await self._build_unswapped(new, capped=capped, halted=halted)

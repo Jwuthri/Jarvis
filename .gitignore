@@ -22,3 +22,6 @@ tests/live/results/
 
 # Third-party clone kept for reading only
 reference/
+
+# Swift package build output
+app/.build/

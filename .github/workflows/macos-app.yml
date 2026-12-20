@@ -1,0 +1,41 @@
+# Build and test the native macOS app (app/) on a macOS runner: the unit tests of JarvisCore, then the
+# release build and the app bundle. Nothing here launches the app or touches a microphone or a screen.
+name: macOS app
+
+on:
+  push:
+    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", ".github/workflows/macos-app.yml"]
+  pull_request:
+    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          swift --version
+          xcrun --show-sdk-version
+      - name: Unit tests
+        run: swift test --package-path app
+      - name: Build the app bundle
+        # build-app.sh checks that the repository holds the brain; it does not need the Python environment.
+        run: app/scripts/build-app.sh
+      - name: Size of the app
+        run: |
+          du -sh app/build/Jarvis.app
+          stat -f "%z bytes" app/build/Jarvis.app/Contents/MacOS/Jarvis
+      # ditto keeps the bundle's symlinks, permissions and signature, which a plain artifact upload loses.
+      - name: Zip the app
+        run: ditto -c -k --keepParent app/build/Jarvis.app app/build/Jarvis.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-app
+          path: app/build/Jarvis.zip
+          retention-days: 14

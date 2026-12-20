@@ -191,6 +191,8 @@ class ControlJobTest(LiveCase):
             [f"{m['type']} ignored: a control job is using the mouse and keyboard; stop it first" for m in blocked],
         )
         self.assertEqual(self.backend.texts, [])
+        await self.text(link, {"type": "interrupt"})  # only stops speech, so it is not refused
+        self.assertEqual(link.errors(), ["control_running"] * len(blocked))
         await self.text(link, {"type": "halt", "reason": "stop button"})
         stopped = await self.ended(link, "stopped")
         self.assertEqual(stopped["text"], "Stopped")

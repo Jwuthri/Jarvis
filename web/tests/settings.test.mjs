@@ -4,7 +4,7 @@ import { mock, test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
-  LOST_DURING_RESTART_TEXT, SettingsPanel, applyPreset, chipFor, confirmText, fieldId, matchingPreset, modelOptionText,
+  CONTROL_MODES, LOST_DURING_RESTART_TEXT, SettingsPanel, applyPreset, chipFor, confirmText, fieldId, matchingPreset, modelOptionText,
   normalizeDraft, onProviderChange, problemKey, providerStatus, rolesLine, runningNote,
 } from '../settings.js';
 
@@ -402,6 +402,7 @@ test('the roles line names what each role runs, in catalogue order', () => {
   assert.match(rolesLine(fake), /^Voice: fake parrot \| Zoom:/);
   assert.match(rolesLine(makeSettings({ values: withAccess({ control: true }) })), /\| Control: Claude Sonnet 5\.5 \(dry run\) \|/);
   assert.match(rolesLine(makeSettings({ values: withAccess({ control: true, control_mode: 'drive' }) })), /\| Control: Claude Sonnet 5\.5 \| Memory/);
+  assert.match(rolesLine(makeSettings({ values: withAccess({ control: true, control_mode: 'background' }) })), /\| Control: Claude Sonnet 5\.5 \(background\) \|/);
   const openrouter = makeSettings({ values: withRoles({ worker: role('openrouter', 'anthropic/claude-sonnet-5.5') }) });
   assert.match(rolesLine(openrouter), /\| Jobs: OpenRouter anthropic\/claude-sonnet-5\.5 \|/);
 });
@@ -542,6 +543,13 @@ test('normalizeDraft drops a mode and apps without control, and the network with
   assert.deepEqual(normalizeDraft(kept), kept);
 });
 
+test('normalizeDraft puts background back to dry run when control is off', () => {
+  const draft = withAccess({ control: false, control_mode: 'background' });
+  assert.equal(normalizeDraft(draft).access.control_mode, 'dry-run');
+  const kept = withAccess({ control: true, control_mode: 'background' });
+  assert.deepEqual(normalizeDraft(kept), kept);
+});
+
 test('a provider change selects the model marked default for that role and provider, and the default voice', () => {
   const shuffled = catalog();
   for (const model of shuffled.models) if (model.role === 'worker' && model.provider === 'openai') model.default = model.id === 'gpt-6.3-astra';
@@ -604,6 +612,8 @@ test('each role row has a labelled provider select, the model select with option
     assert.ok(labels.some((label) => label.htmlFor === control.id), `${control.id} has no label`);
   }
   assert.equal(labels.find((label) => label.htmlFor === 'set-roles-vision-provider').textContent, 'Zoom (look closely)');
+  // How often control jobs ask is a start option, so the checkbox does not promise a card per job.
+  assert.equal(labels.find((label) => label.htmlFor === 'set-access-control').textContent, 'Allow control jobs');
   // Each model label names its role, so a screen reader says which model a field is.
   assert.equal(labels.find((label) => label.htmlFor === 'set-roles-vision-model').textContent, 'Zoom model');
   const model = byId(ui, 'set-roles-worker-model');
@@ -677,6 +687,31 @@ test('the app checkboxes are drawn only while the draft has control on; control 
   assert.deepEqual([panel.draft.access.control_mode, panel.draft.access.control_allow_apps], ['dry-run', []]);
 });
 
+test('the control mode radios are dry run, background and drive, in order of reach and as the schema lists them', () => {
+  assert.deepEqual(CONTROL_MODES.map((mode) => mode.value), DEFS.settingsValues.properties.access.properties.control_mode.enum);
+  const { panel, ui, state } = openPanel();
+  const radios = nodes(ui).filter((node) => node.tagName === 'INPUT' && node.type === 'radio');
+  assert.deepEqual(radios.map((radio) => radio.id), ['set-access-control_mode-dry-run', 'set-access-control_mode-background', 'set-access-control_mode-drive']);
+  const labels = radios.map((radio) => nodes(ui).find((node) => node.tagName === 'LABEL' && node.htmlFor === radio.id).textContent);
+  assert.deepEqual(labels, ['Dry run: only show what it would do', "Background: work in one app with Jarvis's own cursor", 'Drive: really click and type']);
+  assert.equal(byId(ui, 'set-access-control_mode-background').disabled, true);
+  change(byId(ui, 'set-access-control'), true);
+  change(byId(ui, 'set-access-control_mode-background'), true);
+  assert.equal(panel.draft.access.control_mode, 'background');
+  assert.equal(byId(ui, 'set-access-control_mode-background').checked, true);
+  panel.apply();
+  const [message] = state.sent;
+  checkMessage('client', message);
+  assert.deepEqual([message.values.access.control, message.values.access.control_mode], [true, 'background']);
+});
+
+test('a lock on background shows its saved value and keeps all three radios disabled', () => {
+  const locked = [{ field: 'access.control_mode', flag: '--allow-control', saved: 'background' }];
+  const { ui } = openPanel(makeSettings({ values: withAccess({ control: true, control_mode: 'drive' }), locked }));
+  for (const mode of CONTROL_MODES) assert.equal(byId(ui, `set-access-control_mode-${mode.value}`).disabled, true, `${mode.value} is not disabled`);
+  assert.ok(texts(ui, 'lock-note').includes('Saved value, used when Jarvis starts without --allow-control: background'));
+});
+
 test('the internet checkbox needs a write folder; folders are added with Enter or Add and removed', () => {
   const { panel, ui } = openPanel();
   const network = () => byId(ui, 'set-access-worker_network');
@@ -707,19 +742,39 @@ test('the internet checkbox needs a write folder; folders are added with Enter o
   assert.equal(byId(ui, 'set-access-read_roots-new').value, '/Users/you/half');
 });
 
-test('a locked field is disabled and shows the flag and the saved value; the access group locks together', () => {
-  const access = ['read_roots', 'write_roots', 'worker_network', 'control', 'control_mode', 'control_allow_apps'];
-  const saved = { read_roots: ['/Users/you', '/Users/you/docs'], write_roots: [], worker_network: false, control: true, control_mode: 'drive', control_allow_apps: [] };
-  const locked = access.map((name) => ({ field: `access.${name}`, flag: '--allow-control', saved: saved[name] }));
-  const { ui } = openPanel(makeSettings({ values: withAccess({ control: true }), locked }));
-  for (const id of ['set-access-control', 'set-access-read_roots-new', 'set-access-read_roots-add', 'set-access-read_roots-0-remove', 'set-access-control_mode-dry-run', 'set-access-control_allow_apps-0']) {
+test('a locked field is disabled and shows the flag that set it and the saved value; the other access group stays free', () => {
+  // Started with --allow-control --control-mode background: the three control fields are locked, the folders are not.
+  const locked = [
+    { field: 'access.control', flag: '--allow-control', saved: false },
+    { field: 'access.control_mode', flag: '--control-mode', saved: 'dry-run' },
+    { field: 'access.control_allow_apps', flag: '--allow-control', saved: [] },
+  ];
+  const { panel, ui } = openPanel(makeSettings({ values: withAccess({ control: true, control_mode: 'background' }), locked }));
+  for (const id of ['set-access-control', 'set-access-control_mode-dry-run', 'set-access-control_mode-drive', 'set-access-control_allow_apps-0']) {
     assert.equal(byId(ui, id).disabled, true, `${id} is not disabled`);
   }
-  const notes = texts(ui, 'lock-note');
-  assert.ok(notes.includes('Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.'));
-  for (const text of ['/Users/you, /Users/you/docs', 'none', 'off', 'on', 'drive']) {
-    assert.ok(notes.includes(`Saved value, used when Jarvis starts without --allow-control: ${text}`), `no saved value ${text}`);
+  for (const id of ['set-access-read_roots-new', 'set-access-read_roots-add', 'set-access-write_roots-new']) {
+    assert.equal(byId(ui, id).disabled, false, `${id} is disabled`);
   }
+  assert.deepEqual(texts(ui, 'lock-note'), [
+    'Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.',
+    'Saved value, used when Jarvis starts without --allow-control: off',
+    'Set at start by --control-mode. Restart Jarvis without --control-mode to change this here.',
+    'Saved value, used when Jarvis starts without --control-mode: dry-run',
+    'Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.',
+    'Saved value, used when Jarvis starts without --allow-control: none',
+  ]);
+  type(byId(ui, 'set-access-write_roots-new'), '/Users/you/site');
+  byId(ui, 'set-access-write_roots-add').click();
+  assert.deepEqual(panel.draft.access.write_roots, ['/Users/you/site']);
+  // Started with --read-root: the folders are locked and name it, control jobs stay free.
+  const folders = ['read_roots', 'write_roots', 'worker_network'].map((name) => ({ field: `access.${name}`, flag: '--read-root' }));
+  const { ui: byFolders } = openPanel(makeSettings({ locked: folders }));
+  for (const id of ['set-access-read_roots-new', 'set-access-write_roots-new', 'set-access-worker_network']) {
+    assert.equal(byId(byFolders, id).disabled, true, `${id} is not disabled`);
+  }
+  assert.equal(byId(byFolders, 'set-access-control').disabled, false);
+  assert.deepEqual(new Set(texts(byFolders, 'lock-note')), new Set(['Set at start by --read-root. Restart Jarvis without --read-root to change this here.']));
   // A lock without a saved value (no settings file) shows only the flag.
   const { ui: plain } = openPanel(makeSettings({ locked: [{ field: 'limits.memory', flag: '--no-memory' }] }));
   assert.deepEqual(texts(plain, 'lock-note'), ['Set at start by --no-memory. Restart Jarvis without --no-memory to change this here.']);
@@ -789,6 +844,22 @@ test('an invalid answer marks each named field, opens "Access and limits" for on
   assert.equal(state.sent.length, 2);
   assert.equal(byId(ui, 'set-roles-worker-model').getAttribute('aria-invalid'), null);
   assert.equal(ui.settingsProblems.hidden, true);
+});
+
+test('two errors on one field are both shown on it', () => {
+  const { panel, ui } = openPanel();
+  change(byId(ui, 'set-roles-worker-provider'), 'openai');
+  panel.apply();
+  panel.onResult(checkMessage('brain', {
+    type: 'settings.result', status: 'invalid', errors: [
+      { field: 'access.write_roots', message: 'needs a folder Jarvis may change' },
+      { field: 'access.write_roots', message: 'commands need a folder Jarvis may change' },
+    ],
+  }));
+  assert.equal(ui.settingsProblems.textContent, '2 problems: fix the fields marked below.');
+  assert.equal(
+    byId(ui, 'err-access-write_roots').textContent, 'needs a folder Jarvis may change; commands need a folder Jarvis may change',
+  );
 });
 
 test('a confirm answer asks with the brain\'s lines; yes resends the same values with the confirm_id, no sends nothing', () => {

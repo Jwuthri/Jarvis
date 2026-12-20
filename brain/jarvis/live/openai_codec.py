@@ -140,6 +140,9 @@ def _language_code(tag: str) -> str:
     return code
 
 
+NOISE_REDUCTION_TYPES = ("near_field", "far_field")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TurnDetection:
     """``session.audio.input.turn_detection``. Options left as None are not sent, so the server's defaults apply.
@@ -203,14 +206,21 @@ def session_update(
     *,
     turn_detection: TurnDetection = TurnDetection(),
     transcription_model: str = DEFAULT_TRANSCRIPTION_MODEL,
+    noise_reduction: str | None = None,
 ) -> dict[str, Any]:
-    """session.update filled from the SessionConfig."""
+    """session.update filled from the SessionConfig. ``noise_reduction``: "near_field" or "far_field"
+    (``session.audio.input.noise_reduction.type``); None leaves it out, so the server's default (off) applies."""
     if not transcription_model:
         raise ValueError("transcription_model must not be empty")
     transcription: dict[str, Any] = {"model": transcription_model, "language": _language_code(cfg.language)}
     if cfg.vocabulary:
         transcription["prompt"] = "Vocabulary: " + ", ".join(cfg.vocabulary) + "."
     pcm = {"type": "audio/pcm", "rate": RATE}
+    audio_input: dict[str, Any] = {"format": pcm, "transcription": transcription, "turn_detection": turn_detection.to_json()}
+    if noise_reduction is not None:
+        if noise_reduction not in NOISE_REDUCTION_TYPES:
+            raise ValueError(f"noise reduction must be one of {NOISE_REDUCTION_TYPES}, got {noise_reduction!r}")
+        audio_input["noise_reduction"] = {"type": noise_reduction}
     return {
         "type": "session.update",
         "session": {
@@ -219,7 +229,7 @@ def session_update(
             "output_modalities": ["audio"],
             "instructions": cfg.instructions,
             "audio": {
-                "input": {"format": pcm, "transcription": transcription, "turn_detection": turn_detection.to_json()},
+                "input": audio_input,
                 "output": {"format": dict(pcm), "voice": cfg.voice},
             },
             "tools": [_openai_tool(t) for t in cfg.tools],

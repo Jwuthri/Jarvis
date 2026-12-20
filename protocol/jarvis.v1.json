@@ -45,8 +45,10 @@
         {"$ref": "#/$defs/task.steer"},
         {"$ref": "#/$defs/task.stop"},
         {"$ref": "#/$defs/task.undo"},
+        {"$ref": "#/$defs/approval.revoke"},
         {"$ref": "#/$defs/memory.list"},
         {"$ref": "#/$defs/memory.delete"},
+        {"$ref": "#/$defs/interrupt"},
         {"$ref": "#/$defs/halt"},
         {"$ref": "#/$defs/resume"},
         {"$ref": "#/$defs/wake"},
@@ -73,6 +75,8 @@
         {"$ref": "#/$defs/task"},
         {"$ref": "#/$defs/confirm.request"},
         {"$ref": "#/$defs/confirm.closed"},
+        {"$ref": "#/$defs/approvals"},
+        {"$ref": "#/$defs/cursor"},
         {"$ref": "#/$defs/question"},
         {"$ref": "#/$defs/question.closed"},
         {"$ref": "#/$defs/memory.added"},
@@ -147,10 +151,34 @@
         "detail": {"type": "string"},
         "question": {"type": "string", "minLength": 1},
         "tier": {"enum": ["voice", "click"]},
-        "expires_ms": {"type": "integer", "minimum": 0}
+        "expires_ms": {"type": "integer", "minimum": 0},
+        "options": {"$ref": "#/$defs/confirmOptions"}
       },
       "required": ["confirm_id", "action", "detail", "question", "tier", "expires_ms"],
       "examples": [{"confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 21000}]
+    },
+    "confirmOptions": {
+      "title": "The answers a confirmation card offers besides Deny",
+      "description": "Absent: one Allow button. ['once', 'session']: two buttons, 'Allow once' (confirm.reply yes) and 'Allow for this session' (confirm.reply yes with remember 'session'), which lets later jobs of the same scope start without a card until the session ends (the brain stops, or restarts with new settings), the user takes it back with approval.revoke, or presses STOP (halt).",
+      "type": "array",
+      "items": {"enum": ["once", "session"]},
+      "examples": [["once", "session"]]
+    },
+    "approval": {
+      "title": "One approval in force, as listed in approvals and welcome.sync",
+      "description": "until 'brain_stop': a permission the user gave with 'Allow for this session'; it lasts until the session ends (the brain stops, or restarts with new settings), approval.revoke or a halt. until 'setting': the brain was started with the approval setting never for this access level; approval.revoke turns it off until the brain stops. text is brain-written and says what it covers (the write folders, the control mode, or the one app of a background control job, also in app).",
+      "type": "object",
+      "properties": {
+        "access": {"enum": ["write", "control"]},
+        "until": {"enum": ["brain_stop", "setting"]},
+        "text": {"type": "string", "minLength": 1},
+        "app": {"type": "string", "minLength": 1}
+      },
+      "required": ["access", "until", "text"],
+      "examples": [
+        {"access": "control", "until": "brain_stop", "text": "work in Notes in the background with its own cursor", "app": "Notes"},
+        {"access": "write", "until": "setting", "text": "every write job starts without asking"}
+      ]
     },
     "pendingQuestion": {
       "title": "A worker question still open, as listed in welcome.sync",
@@ -167,7 +195,7 @@
     },
     "jobSummary": {
       "title": "The current or last job, as listed in welcome.sync",
-      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise.",
+      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise; app names the one app a control job of a brain in background mode works in, and is absent otherwise.",
       "type": "object",
       "properties": {
         "job_id": {"$ref": "#/$defs/id"},
@@ -180,7 +208,8 @@
         "reason": {"type": "string"},
         "cost_usd": {"type": "number", "minimum": 0},
         "undo": {"type": "boolean"},
-        "dry_run": {"type": "boolean"}
+        "dry_run": {"type": "boolean"},
+        "app": {"type": "string", "minLength": 1}
       },
       "required": ["job_id", "state", "elapsed_s"],
       "examples": [
@@ -213,7 +242,8 @@
         "questions": {"type": "array", "items": {"$ref": "#/$defs/pendingQuestion"}},
         "jobs": {"type": "array", "description": "The running job, or else the last one; empty before the first job of this brain process.", "items": {"$ref": "#/$defs/jobSummary"}},
         "halted": {"type": "boolean"},
-        "pace": {"$ref": "#/$defs/capturePace"}
+        "pace": {"$ref": "#/$defs/capturePace"},
+        "approvals": {"type": "array", "description": "The approvals in force: show them while they hold, each with a way to take it back (approval.revoke).", "items": {"$ref": "#/$defs/approval"}}
       },
       "required": ["confirms", "questions", "jobs", "halted", "pace"],
       "examples": [
@@ -316,33 +346,35 @@
     },
     "playback": {
       "title": "playback (client to brain)",
-      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted.",
+      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted. latency_ms (optional) is that output pipeline delay: the brain's echo guard counts Jarvis's voice as sounding this much longer after a report or a flush.",
       "type": "object",
       "properties": {
         "type": {"const": "playback"},
         "response": {"$ref": "#/$defs/responseNumber"},
         "played_ms": {"type": "integer", "minimum": 0},
         "state": {"enum": ["done", "flushed"]},
-        "underruns": {"type": "integer", "minimum": 0}
+        "underruns": {"type": "integer", "minimum": 0},
+        "latency_ms": {"type": "integer", "minimum": 0, "maximum": 1000}
       },
       "required": ["type", "response", "played_ms", "state", "underruns"],
       "examples": [
-        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0},
+        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0, "latency_ms": 40},
         {"type": "playback", "response": 8, "played_ms": 610, "state": "flushed", "underruns": 1}
       ]
     },
     "confirm.reply": {
       "title": "confirm.reply (client to brain)",
-      "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. The brain answers a confirm_id that is not open with error confirm_not_open.",
+      "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. remember 'session' (only with yes, and only on a card whose options hold 'session') is the 'Allow for this session' button: later jobs of the same scope start without a card (see confirmOptions); the brain answers it on any other card with error bad_message and leaves the card open. The brain answers a confirm_id that is not open with error confirm_not_open.",
       "type": "object",
       "properties": {
         "type": {"const": "confirm.reply"},
         "confirm_id": {"$ref": "#/$defs/id"},
         "yes": {"type": "boolean"},
-        "via": {"enum": ["click", "key"]}
+        "via": {"enum": ["click", "key"]},
+        "remember": {"enum": ["session"]}
       },
       "required": ["type", "confirm_id", "yes", "via"],
-      "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}]
+      "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}, {"type": "confirm.reply", "confirm_id": "c-14", "yes": true, "via": "click", "remember": "session"}]
     },
     "question.reply": {
       "title": "question.reply (client to brain)",
@@ -379,6 +411,17 @@
       "required": ["type", "job_id"],
       "examples": [{"type": "task.undo", "job_id": "job-5"}]
     },
+    "approval.revoke": {
+      "title": "approval.revoke (client to brain)",
+      "description": "Take approvals back: those of access 'write' or 'control', or of both when access is absent. Every later job of that access level asks with a card until the brain stops, also where the brain was started with the approval setting never, and also after a restart with new settings. The brain answers with approvals when anything changed. Not refused while a control job runs: it only takes access away.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "approval.revoke"},
+        "access": {"enum": ["write", "control"]}
+      },
+      "required": ["type"],
+      "examples": [{"type": "approval.revoke"}, {"type": "approval.revoke", "access": "control"}]
+    },
     "task.stop": {
       "title": "task.stop (client to brain)",
       "description": "Stop the running job. The brain answers with task phase stopped, or with error job_not_running when that job is not running.",
@@ -408,6 +451,14 @@
       },
       "required": ["type", "memory_id"],
       "examples": [{"type": "memory.delete", "memory_id": "m-1"}]
+    },
+    "interrupt": {
+      "title": "interrupt (client to brain)",
+      "description": "The user stops the reply Jarvis is speaking (the Interrupt button, or Space while it speaks), as when the user talks over it, but no user turn follows and no new reply starts. The brain flushes every response the client is still playing with audio.flush, cuts each where the playback report says it was heard, and goes back to listening. When nothing is playing it does nothing. It does not halt: tools, jobs, confirmations and approvals go on. Not refused while a control job runs: it only stops speech. Dropped while the brain restarts.",
+      "type": "object",
+      "properties": {"type": {"const": "interrupt"}},
+      "required": ["type"],
+      "examples": [{"type": "interrupt"}]
     },
     "halt": {
       "title": "halt (client to brain)",
@@ -669,7 +720,7 @@
     },
     "task": {
       "title": "task (brain to client)",
-      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
+      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. app (set on waiting and started, with access 'control') names the one app a control job of a brain in background mode works in. approval (set on started of a write or control job) says how it was allowed: 'click' on its card, 'session' by a permission for this session, 'setting' by the approval setting never; a job allowed without a click goes from waiting to started without a confirm.request. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
       "type": "object",
       "properties": {
         "type": {"const": "task"},
@@ -679,7 +730,9 @@
         "cost_usd": {"type": "number", "minimum": 0},
         "access": {"enum": ["read", "write", "control"]},
         "undo": {"type": "boolean"},
-        "dry_run": {"type": "boolean"}
+        "dry_run": {"type": "boolean"},
+        "app": {"type": "string", "minLength": 1},
+        "approval": {"enum": ["click", "session", "setting"]}
       },
       "required": ["type", "job_id", "phase", "text", "cost_usd"],
       "examples": [
@@ -696,12 +749,14 @@
         {"type": "task", "job_id": "job-7", "phase": "stopped", "text": "Stopped: you moved the mouse.", "cost_usd": 0.03},
         {"type": "task", "job_id": "job-8", "phase": "started", "text": "open the calendar and add lunch on Friday", "cost_usd": 0, "access": "control", "dry_run": true},
         {"type": "task", "job_id": "job-8", "phase": "note", "text": "would click at 512, 300", "cost_usd": 0.02},
-        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05}
+        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05},
+        {"type": "task", "job_id": "job-9", "phase": "waiting", "text": "add milk to my shopping list", "cost_usd": 0, "access": "control", "app": "Notes"},
+        {"type": "task", "job_id": "job-9", "phase": "started", "text": "add milk to my shopping list", "cost_usd": 0, "access": "control", "app": "Notes", "approval": "session"}
       ]
     },
     "confirm.request": {
       "title": "confirm.request (brain to client)",
-      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
+      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed; in background mode, that it works in one named app with its own cursor and sees only that app's window): job_id the waiting job, detail its goal, tier 'click', options (see confirmOptions) when the card also offers 'Allow for this session', and the job starts only on confirm.reply yes; no card is sent for a job that an approval in force allows (see approvals); a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
       "type": "object",
       "properties": {
         "type": {"const": "confirm.request"},
@@ -711,12 +766,14 @@
         "detail": {"type": "string"},
         "question": {"type": "string", "minLength": 1},
         "tier": {"enum": ["voice", "click"]},
-        "expires_ms": {"type": "integer", "minimum": 0}
+        "expires_ms": {"type": "integer", "minimum": 0},
+        "options": {"$ref": "#/$defs/confirmOptions"}
       },
       "required": ["type", "confirm_id", "action", "detail", "question", "tier", "expires_ms"],
       "examples": [
         {"type": "confirm.request", "confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 30000},
-        {"type": "confirm.request", "confirm_id": "c-13", "job_id": "job-7", "action": "worker.control", "detail": "fill in the expense form in the open browser tab", "question": "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and cannot be undone. Screenshots go to Anthropic while the job runs. Goal: fill in the expense form in the open browser tab", "tier": "click", "expires_ms": 60000}
+        {"type": "confirm.request", "confirm_id": "c-13", "job_id": "job-7", "action": "worker.control", "detail": "fill in the expense form in the open browser tab", "question": "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and cannot be undone. Screenshots go to Anthropic while the job runs. Goal: fill in the expense form in the open browser tab", "tier": "click", "expires_ms": 60000},
+        {"type": "confirm.request", "confirm_id": "c-14", "job_id": "job-9", "action": "worker.control", "detail": "add milk to my shopping list", "question": "Allow Jarvis to work in Notes in the background with its own cursor? It sees only Notes's window and clicks and types only there; your mouse and keyboard stay yours. This is not sandboxed and cannot be undone. Screenshots of that window go to Anthropic while the job runs. Goal: add milk to my shopping list", "tier": "click", "expires_ms": 60000, "options": ["once", "session"]}
       ]
     },
     "confirm.closed": {
@@ -731,6 +788,54 @@
       },
       "required": ["type", "confirm_id", "outcome", "by"],
       "examples": [{"type": "confirm.closed", "confirm_id": "c-12", "outcome": "yes", "by": "click"}]
+    },
+    "approvals": {
+      "title": "approvals (brain to client)",
+      "description": "The approvals in force now, sent whenever they change (a click on 'Allow for this session', approval.revoke, a halt); welcome.sync carries them too. An empty list: every write and control job asks with a card. Show each while it holds, with a way to take it back (approval.revoke).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "approvals"},
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}
+      },
+      "required": ["type", "approvals"],
+      "examples": [
+        {"type": "approvals", "approvals": [{"access": "control", "until": "brain_stop", "text": "work in Notes in the background with its own cursor", "app": "Notes"}]},
+        {"type": "approvals", "approvals": []}
+      ]
+    },
+    "cursor": {
+      "title": "cursor (brain to client)",
+      "description": "Where a control job acts, so a client can draw Jarvis's own cursor (a desktop app: an overlay pointer; the web page: a line of text). phase 'begin' comes right before an input action is posted, phase 'end' once it is done (outcome 'done'), stopped part-way by a guard ('refused') or failed ('failed'); an action that a guard refuses before it starts sends neither. x and y are global screen points (origin at the top-left corner of the main display, y down), where the action happens: the point of a click, the start of a drag on begin and its end on end, Jarvis's last position (or the window's centre) for typing and keys. label is brain-written and never holds typed text ('click at 512, 300', 'type 12 characters', in a dry run 'would click at 512, 300'). mode is the brain's control mode: in 'drive' the real pointer is there too, in 'dry-run' nothing happens there, in 'background' only Jarvis's cursor is there and window is the target app's front window (its window number, app name and bundle id, and bounds in global points). The cursor of a job ends with the job's task end phase.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "cursor"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "phase": {"enum": ["begin", "end"]},
+        "mode": {"enum": ["dry-run", "background", "drive"]},
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 120},
+        "outcome": {"enum": ["done", "refused", "failed"]},
+        "window": {
+          "type": "object",
+          "properties": {
+            "id": {"type": "integer", "minimum": 0},
+            "app": {"type": "string", "minLength": 1},
+            "bundle_id": {"type": "string", "minLength": 1},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "w": {"type": "number", "minimum": 0},
+            "h": {"type": "number", "minimum": 0}
+          },
+          "required": ["id", "app", "bundle_id", "x", "y", "w", "h"]
+        }
+      },
+      "required": ["type", "job_id", "phase", "mode", "x", "y", "label"],
+      "examples": [
+        {"type": "cursor", "job_id": "job-9", "phase": "begin", "mode": "background", "x": 812.0, "y": 344.0, "label": "click at 512, 300", "window": {"id": 4711, "app": "Notes", "bundle_id": "com.apple.Notes", "x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}},
+        {"type": "cursor", "job_id": "job-9", "phase": "end", "mode": "background", "x": 812.0, "y": 344.0, "label": "click at 512, 300", "outcome": "done", "window": {"id": 4711, "app": "Notes", "bundle_id": "com.apple.Notes", "x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}},
+        {"type": "cursor", "job_id": "job-8", "phase": "begin", "mode": "dry-run", "x": 640.0, "y": 415.0, "label": "would click at 640, 415"}
+      ]
     },
     "question": {
       "title": "question (brain to client)",
@@ -982,8 +1087,10 @@
               "type": "boolean"
             },
             "control_mode": {
+              "description": "How control jobs act, in order of reach: 'dry-run' only shows what they would do; 'background' works in one app with Jarvis's own cursor while the user keeps the mouse and keyboard; 'drive' uses the mouse and keyboard of the whole Mac. A change to a mode of more reach is a widening that the user confirms.",
               "enum": [
                 "dry-run",
+                "background",
                 "drive"
               ]
             },
@@ -1986,7 +2093,7 @@
     },
     "settings.result": {
       "title": "settings.result (brain to client)",
-      "description": "Answer to settings.apply. invalid: errors name each bad field by its settingsValues path (list entries as access.write_roots[0]; '' for an error of the whole object); nothing changed. busy: reason says what must end first. stale: the settings changed since base_revision. unchanged: the values equal those in force; nothing restarts. confirm: lines are brain-written sentences the user must accept, and confirm_id must come back with the yes; nothing changed yet. restarting: the values were accepted; the brain closes the socket with 1012 and restarts with them (same port and token); the outcome arrives as settings.last_apply after the next welcome, where revision is the new one on success.",
+      "description": "Answer to settings.apply. invalid: errors name each bad field by its settingsValues path (list entries as access.write_roots[0]; '' for an error of the whole object); nothing changed. Values that do not fit a start flag that the screen does not show (--tool-path, --write-approval, --control-approval) are refused on the field they conflict with, and the message names the flag. busy: reason says what must end first. stale: the settings changed since base_revision. unchanged: the values equal those in force; nothing restarts. confirm: lines are brain-written sentences the user must accept, and confirm_id must come back with the yes; nothing changed yet. restarting: the values were accepted; the brain closes the socket with 1012 and restarts with them (same port and token); the outcome arrives as settings.last_apply after the next welcome, where revision is the new one on success.",
       "type": "object",
       "properties": {
         "type": {
@@ -2058,6 +2165,16 @@
             {
               "field": "access.write_roots[0]",
               "message": "/Users/you/Projects/site does not exist"
+            }
+          ]
+        },
+        {
+          "type": "settings.result",
+          "status": "invalid",
+          "errors": [
+            {
+              "field": "access.control_mode",
+              "message": "control jobs in drive mode ask every time: only the setting each is allowed there; Jarvis was started with --control-approval session"
             }
           ]
         },

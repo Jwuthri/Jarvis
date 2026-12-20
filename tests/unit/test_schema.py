@@ -5,17 +5,18 @@ import unittest
 from pathlib import Path
 
 from jarvis import schema
+from jarvis.control.dry_run import CONTROL_MODES
 from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 
 CLIENT_TYPES = {
     "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
-    "task.steer", "task.stop", "task.undo", "memory.list", "memory.delete", "halt", "resume", "wake", "ping", "client.result",
-    "snapshot.failed", "settings.apply",
+    "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "interrupt", "halt", "resume", "wake", "ping",
+    "client.result", "snapshot.failed", "settings.apply",
 }
 BRAIN_TYPES = {
     "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace", "snapshot.request",
-    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "question", "question.closed", "memory.added",
-    "memory.items", "usage", "error", "pong", "client.call", "settings", "settings.result",
+    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals", "cursor", "question", "question.closed",
+    "memory.added", "memory.items", "usage", "error", "pong", "client.call", "settings", "settings.result",
 }
 
 HELLO = {"type": "hello", "v": 1, "token": "t", "client": {"kind": "web", "version": "0.1.0", "tools": []}, "mic_rates": [24000]}
@@ -69,6 +70,11 @@ class DocumentTest(unittest.TestCase):
             for example in definition["examples"]:
                 with self.subTest(name):
                     loaded.validate_def(name, example)
+
+    def test_every_list_of_control_modes_is_the_brain_s_in_order_of_reach(self) -> None:
+        defs = json.loads(schema.SCHEMA_PATH.read_text())["$defs"]
+        self.assertEqual(defs["settingsValues"]["properties"]["access"]["properties"]["control_mode"]["enum"], list(CONTROL_MODES))
+        self.assertEqual(defs["cursor"]["properties"]["mode"]["enum"], list(CONTROL_MODES))
 
     def test_examples_are_copies(self) -> None:
         schema.examples("client")[0]["type"] = "changed"
@@ -300,6 +306,13 @@ class KeywordSemanticsTest(unittest.TestCase):
 
     def test_one_of_needs_exactly_one_match(self) -> None:
         self.check({"oneOf": [{"type": "integer"}, {"type": "number"}]}, [1.5], [1, "x"])
+
+
+class ClientKindTest(unittest.TestCase):
+    def test_hello_accepts_every_client_kind(self) -> None:
+        for kind in ("web", "mac", "desktop"):
+            with self.subTest(kind):
+                schema.validate("client", {**HELLO, "client": {"kind": kind, "version": "0.1.0", "tools": []}})
 
 
 if __name__ == "__main__":

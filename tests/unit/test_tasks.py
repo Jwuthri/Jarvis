@@ -4,6 +4,7 @@ import asyncio
 import unittest
 
 from jarvis.control.guards import TAKEOVER_REASON
+from jarvis.control.target import ControlTarget
 from jarvis.tools.registry import (
     HALTED_REASON,
     NOT_LIVE_REASON,
@@ -15,6 +16,7 @@ from jarvis.tools.tasks import (
     BUSY_REASON,
     CAPPED_REASON,
     NO_USER_INPUT_REASON,
+    NOTICE_TEXT_MAX_CHARS,
     RUN_TASK_STARTED_SCHEDULING,
     STARTED_NOTE,
     STILL_RUNNING_NOTE,
@@ -26,9 +28,11 @@ from jarvis.tools.tasks import (
     job_notice,
     quotable,
     run_task_description,
+    run_task_parameters,
     task_tools,
 )
 from jarvis.worker.agent import WriteScope
+from jarvis.worker.approval import Approved
 from jarvis.worker.jobs import NOT_ALLOWED, STOPPED_WAITING, JobManager, JobSnapshot
 
 from tests.unit.test_tools import until
@@ -180,8 +184,8 @@ class WriteToolsTest(unittest.IsolatedAsyncioTestCase):
         self.worker.hold = asyncio.Event()
         self.answer: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
-        async def consent(_: JobSnapshot) -> bool:
-            return await self.answer
+        async def consent(_: JobSnapshot) -> Approved | None:
+            return "click" if await self.answer else None
 
         self.jobs = JobManager(self.worker, on_task=self.ignore, on_finished=self.ignore, consent=consent, clock=Clock())
         return {tool.name: tool for tool in task_tools(self.jobs, lambda: 1, lambda: False)}
@@ -201,7 +205,7 @@ class WriteToolsTest(unittest.IsolatedAsyncioTestCase):
         description = declaration["description"]
         self.assertIn("only inside these folders: /Users/me/code/a, /Users/me/code/b", description)
         self.assertIn("its commands run in a sandbox without network", description)
-        self.assertIn("A write job starts only after the user clicks Allow on the screen.", description)
+        self.assertIn("A write job starts only once the user allows it, by a click on Allow on the screen unless they allowed such jobs earlier.", description)
         self.assertNotIn("cannot change files", description)
         networked = self.make(WriteScope(("/w",), True))["run_task"].declaration()["description"]
         self.assertIn("in a sandbox with network access", networked)
@@ -302,6 +306,34 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AppContentDescriptionTest(unittest.TestCase):
+    """What is inside an app (Calendar, Mail, a browser tab) is a control job, never a read job."""
+
+    def test_without_control_no_job_can_look_inside_an_app(self) -> None:
+        for scope in (None, WriteScope(("/w",), False)):
+            with self.subTest(scope=scope):
+                self.assertIn("open an app or see what is inside one, such as Calendar, Mail or Notes", run_task_description(scope))
+
+    def test_with_control_looking_inside_an_app_is_a_control_job(self) -> None:
+        drive = run_task_description(None, control=True)
+        self.assertIn('With access "read" (the default) it reads files and folders and reports back, never what is inside an app.', drive)
+        self.assertIn(
+            "for work in apps that needs clicking and typing, and to see, read or check what is inside an app, such as "
+            "Calendar, Mail, Notes or a browser tab; it is not sandboxed, cannot be undone, and stops when the user moves the mouse.",
+            drive,
+        )
+        background = run_task_description(None, control=True, background=True)
+        self.assertIn(
+            "it is not sandboxed and cannot be undone. Use it also to see, read or check what is inside an app, such as "
+            'Calendar, Mail, Notes or a browser tab, with that app named in "app".', background,
+        )
+        dry_run = run_task_description(None, control=True, dry_run=True)
+        self.assertIn("It cannot open or switch to an app, so do not use it to read what is inside an app, such as Calendar or Mail.", dry_run)
+        self.assertIn("nothing is clicked or typed and nothing on the screen changes", dry_run)
+        access = run_task_parameters(("read", "control"))["properties"]["access"]
+        self.assertTrue(access["description"].startswith('"read" (default) to only read files and folders; "control"'))
+
+
 class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
     """run_task with control jobs offered: the access parameter, the description, the waiting result, the cap."""
 
@@ -309,8 +341,8 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         self.capped = False
         self.answer: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
-        async def consent(_: JobSnapshot) -> bool:
-            return await self.answer
+        async def consent(_: JobSnapshot) -> Approved | None:
+            return "click" if await self.answer else None
 
         self.jobs = JobManager(
             FakeWorker(scope), on_task=self.ignore, on_finished=self.ignore, consent=consent,
@@ -328,14 +360,14 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         declaration = self.make(WriteScope(("/w",), False))["run_task"].declaration()
         access = declaration["parameters"]["properties"]["access"]
         self.assertEqual(access["enum"], ["read", "write", "control"])
-        self.assertIn('"control" to use the screen, mouse and keyboard of this Mac, after the user clicks Allow', access["description"])
+        self.assertIn('"control" to use the screen, mouse and keyboard of this Mac, once the user allows it', access["description"])
         description = declaration["description"]
         self.assertIn("only inside these folders: /w", description)
         self.assertIn("uses the mouse and keyboard of this Mac", description)
-        self.assertIn('A job with access "write" or "control" starts only after the user clicks Allow', description)
+        self.assertIn('A job with access "write" or "control" starts only once the user allows it', description)
         read_and_control = self.make(None)["run_task"].declaration()
         self.assertEqual(read_and_control["parameters"]["properties"]["access"]["enum"], ["read", "control"])
-        self.assertNotIn("folders", read_and_control["description"])
+        self.assertNotIn("these folders", read_and_control["description"])
 
     async def test_a_dry_run_declaration_says_control_jobs_only_show_what_they_would_do(self) -> None:
         declaration = self.make(WriteScope(("/w",), False), dry_run=True)["run_task"].declaration()
@@ -343,7 +375,7 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(access["enum"], ["read", "write", "control"])
         self.assertIn(
             '"control" to see the screen and show what Jarvis would do with the mouse and keyboard, without doing it '
-            "(a dry run), after the user clicks Allow", access["description"],
+            "(a dry run), once the user allows it", access["description"],
         )
         description = declaration["description"]
         self.assertIn(
@@ -352,7 +384,7 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("uses the mouse and keyboard of this Mac", description)
         self.assertIn("only inside these folders: /w", description)
-        with self.assertRaisesRegex(ValueError, "a dry run applies only to control jobs"):
+        with self.assertRaisesRegex(ValueError, "a dry run and background mode apply only to control jobs"):
             run_task_description(None, control=False, dry_run=True)
 
     async def test_a_control_job_waits_for_allow(self) -> None:
@@ -368,6 +400,27 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         outcome = await tools["run_task"].handler({"goal": "g"})
         self.assertEqual((outcome.result, outcome.phase), ({"refused": True, "reason": CAPPED_REASON}, "denied"))
         self.assertIsNone(self.jobs.snapshot())
+
+    async def test_the_name_of_the_target_app_is_made_quotable(self) -> None:
+        class NamedByTheApp(FakeControl):
+            async def resolve_target(self, app: str | None) -> ControlTarget | None:
+                return ControlTarget("com.example.Odd", 'Odd\u202e [task] "x"\n' + "n" * 900, 501)
+
+        jobs = JobManager(
+            FakeWorker(), on_task=self.ignore, on_finished=self.ignore, consent=self.never, control=NamedByTheApp(mode="background"),
+            clock=Clock(),
+        )
+        self.jobs = jobs
+        tools = {tool.name: tool for tool in task_tools(jobs, lambda: 1, lambda: False)}
+        await tools["run_task"].handler({"goal": "g", "access": "control"})
+        name = jobs.snapshot().target.name
+        self.assertTrue(name.startswith("Odd (task) 'x'"), name)  # one line, no bracket, no double quote
+        self.assertLessEqual(len(name), NOTICE_TEXT_MAX_CHARS)
+        self.assertTrue(name.isprintable(), name)
+        self.assertEqual(jobs.snapshot().target.bundle_id, "com.example.Odd")
+
+    async def never(self, _: JobSnapshot) -> Approved | None:
+        await asyncio.get_running_loop().create_future()
 
     async def test_control_is_refused_when_it_is_not_offered(self) -> None:
         jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.ignore, clock=Clock())

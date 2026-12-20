@@ -35,6 +35,7 @@
       <button id="memory-button" type="button">Memory</button>
       <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
       <button id="halt-button" type="button" class="halt" title="Stop everything (Esc twice)">STOP</button>
+      <button id="interrupt-button" type="button" title="Stop this reply and listen (Space)" hidden>Interrupt</button>
       <button id="wake-button" type="button" class="resume" title="Wake Jarvis (Space)" hidden>Wake</button>
       <button id="resume-button" type="button" class="resume" hidden>Resume</button>
     </section>
@@ -87,9 +88,15 @@
         <button id="task-stop" type="button" class="task-stop" hidden>Stop job</button>
         <button id="task-undo" type="button" class="task-undo" hidden>Undo changes</button>
       </div>
+      <p id="task-cursor" class="task-cursor" hidden></p>
       <ol id="task-notes" class="task-notes" hidden></ol>
       <p id="task-result" class="task-result" aria-live="polite" hidden></p>
       <p id="task-undone" class="task-undone" aria-live="polite" hidden></p>
+    </section>
+
+    <section id="approvals" class="approvals" aria-label="Allowed without asking" hidden>
+      <ul id="approval-list" class="approval-list"></ul>
+      <button id="approval-revoke" type="button" class="approval-revoke">Take back</button>
     </section>
 
     <form id="text-form" class="text-form" autocomplete="off">

@@ -134,7 +134,7 @@ class LoopTest(WorkerFixture):
         self.assertEqual(result.usage, Usage(input_tokens=3000, output_tokens=300))
         self.assertAlmostEqual(result.cost_usd, (3000 * 2.0 + 300 * 10.0) / 1_000_000)
         self.assertEqual([(call.tool, call.verdict) for call in result.tool_calls], [("search_text", "allowed"), ("read_file", "allowed")])
-        self.assertEqual([step.note for step in self.steps], ['search "pace" in .', "read brain/frames.py lines 1-400"])
+        self.assertEqual([step.note for step in self.steps], ['search "pace" in . → 1 match', "read brain/frames.py lines 1-400 → 3 lines"])
 
     async def test_the_requests_follow_the_tool_use_loop(self) -> None:
         first_turn = tool_turn(("read_file", {"path": "brain/frames.py"}))
@@ -515,7 +515,9 @@ class WriteJobTest(WorkerFixture):
         (job,) = self.sandbox.jobs
         self.assertEqual(job.commands, [("make test", self.root, 30)])  # in the first write root
         self.assertTrue(job.closed)
-        self.assertEqual([step.note for step in self.steps], ["write brain/new.py", "edit brain/frames.py", "run: make test"])
+        self.assertEqual([step.note for step in self.steps], [
+            "write brain/new.py → 31 bytes written", self.steps[1].note, "run: make test → exit 0"])
+        self.assertRegex(self.steps[1].note, r"^edit brain/frames\.py → \d+ bytes written$")
         results = model.requests[1][1][2]["content"]
         self.assertEqual([r["is_error"] for r in results], [False, False, False])
         self.assertIn("exit code 0", results[2]["content"])

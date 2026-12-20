@@ -21,6 +21,7 @@ The only things that leave the machine are the calls to the model providers you 
 - [What works](#what-works)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
+- [Mac app (native)](#mac-app-native)
 - [Using Jarvis](#using-jarvis)
 - [Settings](#settings)
 - [Jobs: read, write, control](#jobs-read-write-control)
@@ -40,16 +41,16 @@ The only things that leave the machine are the calls to the model providers you 
 | Feature | What it does | Evidence |
 |---|---|---|
 | Voice conversation | Speech in, speech out, with OpenAI Realtime (`gpt-realtime-2.1`) | **Measured.** End of speech to first audio: p50 1.22 s, p95 2.04 s (20 trials) |
-| Interruption (barge-in) | Talk over Jarvis and it stops; it remembers only the words you heard | **Measured**, and used by hand in Chrome |
+| Interruption (barge-in) | Talk over Jarvis and it stops; it remembers only the words you heard | **Measured** with a headset, and used by hand in Chrome. On loudspeakers the default `--echo-guard auto` may need a loud voice; the guard itself: fakes only. See [Loudspeakers](#loudspeakers-jarvis-hearing-itself) |
 | STOP / Resume | One button (or Esc twice) stops everything; nothing runs until Resume | **Measured**, and used by hand in Chrome |
 | Share a window | Jarvis gets a still image of one window now and then | **Measured**, and used by hand in Chrome |
 | Zoom (`look_closely`) | Small text is read from a full-resolution snapshot by Claude | **Measured.** 9 of 9 small code values read per run |
 | Read-only jobs | A Claude worker lists, reads and searches your files and reports back | **Measured.** 0 fake secrets leaked in 12 jobs, 54 of 54 denied paths refused, 0 of 10 injected instructions followed |
 | Settings screen | Pick the provider and model of each role, access and limits; Apply restarts the brain and the page reconnects | Fakes, plus a scripted run against a real brain with the fake voice. Not yet used by hand in Chrome |
 | OpenAI, Google, xAI and OpenRouter for zoom, jobs, control and summaries | Other chat models than Claude | Written from the public documentation. **Never run** against the real services |
-| Write jobs | The worker changes files and runs commands inside folders you allow, in an OS sandbox, after one Allow click, with undo | Sandbox **tested for real on macOS** (113 tests). The job itself: fakes only |
+| Write jobs | The worker changes files and runs commands inside folders you allow, in an OS sandbox, after an Allow click (per job, per session or never: you choose), with undo | Sandbox **tested for real on macOS** (113 tests). The job itself: fakes only |
 | Gemini Live, xAI Grok Voice | Other voice providers | Written from the public documentation. **Never run** against the real services |
-| Control jobs | The worker sees the whole screen and, in drive mode, uses mouse and keyboard, after one Allow click. The default is a **dry run**: it only shows what it would do | Fakes only. **Never run** on a real screen. Off by default |
+| Control jobs | The worker sees the whole screen and, in drive mode, uses mouse and keyboard, after an Allow click. The default is a **dry run**: it only shows what it would do. **Background mode** works in one app with Jarvis's own cursor while you keep your mouse and keyboard | Fakes only. **Never run** on a real screen. Off by default. Which apps accept background input is unknown until you run its self-test |
 | "Jarvis, stop" | A spoken stop phrase with the effect of the STOP button | Fakes only |
 | Camera | Jarvis gets a still image from your camera now and then | Fakes only |
 | Memory | "Remember that ..." facts and short summaries of past sessions | Fakes only |
@@ -165,12 +166,146 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 | Ask for a small number or a line of code on that window | It says "one moment" and reads it exactly |
 | Ask "find where the port is set in the Jarvis project" | "On it", then the answer a few seconds later |
 
+## Mac app (native)
+
+`app/` holds a native macOS app, `Jarvis.app`, that replaces the Chrome page. It starts the brain by
+itself, so there is no terminal and no URL. The web page stays and keeps working.
+
+> **Status: early.** The app builds with the Command Line Tools, and its logic (protocol, audio
+> accounting, pacing, the screen model, the control and echo choices, cursor placement) has unit tests.
+> It has started and run voice on one Mac. The echo choices, Interrupt, the control choices and Jarvis's
+> own cursor have **not yet run on a real Mac**: see [Not yet run on a real Mac](#not-yet-run-on-a-real-mac).
+
+| | |
+|---|---|
+| Needs | macOS 14 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed), and the `.venv` from [Quick start](#quick-start) |
+| What it is | Swift 6, SwiftUI and AppKit, Apple frameworks only: AVAudioEngine with voice processing (echo cancellation), ScreenCaptureKit, AVFoundation for the camera. No web view, no third-party package |
+| Size | About 2.3 MB, one process plus the brain. While no session runs it has no audio or capture thread, only a ping every 5 s |
+
+**Build and test**
+
+```bash
+swift test --package-path app
+```
+
+```bash
+app/scripts/build-app.sh
+```
+
+The script builds in release mode, writes `app/build/Jarvis.app`, records the repository's folder in
+it (so the app finds the brain and `.venv`), and signs it ad hoc.
+
+**Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
+**Jarvis > Settings** (⌘,) and save each key you need in the **Keys** section: OpenAI for the voice,
+Anthropic for zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
+environment variable when the app starts it, and never shown again. A key already set in the environment
+Jarvis was started with also works ("from the environment"). After a change, click **Restart the brain**.
+Because the app is signed ad hoc, macOS may ask once after each rebuild whether Jarvis may read its own
+Keychain items: choose Always Allow.
+
+Start it from the Finder or with `open app/build/Jarvis.app`. To try it without any account, use the
+`fake` backend first:
+
+```bash
+defaults write dev.jarvis.app JarvisBackend fake
+```
+
+Until the settings screen exists, the app reads these values (`defaults delete dev.jarvis.app KEY` undoes one):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `JarvisBackend` | `openai` | `--backend` of the brain |
+| `JarvisBrainArguments` | none | More brain options, for example `defaults write dev.jarvis.app JarvisBrainArguments -array --write-root /path/to/project` |
+| `JarvisRepository` | the folder it was built in | Where the repository is, if you move the app |
+| `JarvisVoiceAGC` | `false` | Automatic gain control of Apple's voice processing. Off because it raises the echo left while nobody talks; `defaults write dev.jarvis.app JarvisVoiceAGC -bool true` turns it on. Logged at Start |
+
+The app uses the macOS default microphone and speakers; it has no device picker yet. Choose them in
+**System Settings > Sound** (Input and Output) before you click **Start**.
+
+**Logs.** The brain's own log, what it would print in a terminal, is in
+`~/Library/Logs/Jarvis/brain.log` (this run) and `brain.previous.log` (the run before):
+`tail -f ~/Library/Logs/Jarvis/brain.log`. The app's log is in Console.app, subsystem `dev.jarvis.app`.
+
+**Settings (⌘,)**
+
+| Setting | Choices | What the brain is started with |
+|---|---|---|
+| Jarvis's voice plays on | **Speakers (Jarvis ignores its own echo)** (default) | `--echo-guard auto`: the brain compares the microphone with the voice it sent and passes only sound clearly louder than the echo that voice can cause, so you can still talk over Jarvis |
+| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
+| | **Headset** | `--echo-guard off` |
+| Let Jarvis use apps on this Mac | **Off** (default) | `--no-control`: no mouse-and-keyboard jobs, whatever the brain's settings file says |
+| | **In the background** | `--allow-control --control-mode background --control-approval session`: Jarvis works in one app with its own cursor and sees only that app's window; your mouse and keyboard stay yours. The first job in each app shows a card with **Allow once** and **Allow for this session** |
+| | **With my mouse and keyboard** | `--allow-control --control-mode drive`: Jarvis moves the real pointer while you watch; every job asks |
+
+How the echo guard works, how loud you must speak over Jarvis and what its log line says:
+[Loudspeakers: Jarvis hearing itself](#loudspeakers-jarvis-hearing-itself). The app tells the brain
+how long its audio output lags, so the guard knows how long Jarvis still sounds after a reply.
+
+A change restarts the brain. Both choices are locked while a job runs or waits for its OK, since a
+restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
+becomes **With my mouse and keyboard** (on) or **Off** once. The app's control choice wins over the
+brain's settings file; read and write folders stay as set there. Do not put a control option in
+`JarvisBrainArguments`.
+
+**Seeing and steering what Jarvis does**
+
+| | |
+|---|---|
+| **Interrupt** | Cuts what Jarvis is saying, as talking over it does; nothing else stops. The button shows while Jarvis speaks; also **Space** in the Jarvis window (when no text field has the focus, as in the web page) and **Interrupt Jarvis** in the menu bar. Esc twice within a second is STOP |
+| Job panel | Every step as it happens, the app a background job works in ("Working in Calendar"), and how the job was allowed when it did not ask |
+| Approvals | A purple bar lists each approval in force ("Allowed without asking: work in Notes ..."). The brain takes them back per kind, so there is one button for apps and one for files |
+| Jarvis's cursor | While a control job acts, a purple pointer shows where; in background mode it carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes no clicks, never brings Jarvis to the front (a background job ends when the app in front changes), asks to be left out of screen captures, and goes when the job ends. With your mouse and keyboard it has no label, since that job takes full-screen screenshots |
+
+**First launch: check in this order**
+
+| # | Do | Expect | If not |
+|---|---|---|---|
+| 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
+| 2 | Click **Start** | macOS asks for the microphone once; the state goes to `listening` | Allow Jarvis in System Settings > Privacy & Security > Microphone |
+| 3 | Speak, with the speakers on | A tone answers; the green dot blinks while audio is sent | If the tone comes back as your own speech, echo cancellation is not working: report it |
+| 4 | Talk over the tone, then press Space while it plays | Each stops it at once | |
+| 5 | Click **STOP**, then **Resume**; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
+| 6 | Click **Share window** | The system picker offers single windows only; the chip says `SHARING` | |
+| 7 | Click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
+| 8 | Quit Jarvis (⌘Q) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
+| 9 | Save the OpenAI and Anthropic keys (Settings > Keys), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The orange notice or Console.app says which key is missing |
+
+**Permissions and the ad-hoc signature.** Without a developer identity the app is signed ad hoc.
+macOS records privacy permissions against that signature, which changes with every build, so it may ask
+again for the microphone or camera after a rebuild. If a permission is switched on but does not work,
+remove Jarvis from that list in System Settings, and open it again.
+
+The brain runs as a child of the app, so for control jobs macOS asks about **Jarvis**, not your
+terminal: give Screen Recording (dry run, background and drive) and Accessibility (background and drive)
+to Jarvis. This is how
+macOS treats a process an app starts, but it is **to verify on your Mac**: if a control job reports a
+missing permission although Jarvis has it, look for a Python entry in the same lists.
+
+Window sharing itself should need no Screen Recording permission: the system picker asks for consent
+each time, and the zoom snapshot is the newest frame of that same stream (to verify on your Mac).
+
+If Jarvis crashed or was force-quit, its brain may still run and hold the state folder; the next start
+then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Restart brain**.
+
+### Not yet run on a real Mac
+
+| What | How to check it |
+|---|---|
+| Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop. After each reply, `brain.log` has the echo guard's line (frames held back, the echo level it learned) |
+| Gain control off | Console.app, subsystem `dev.jarvis.app`, category `audio`: the Start line says `automatic gain control off`. Whether it lowers the echo is not measured |
+| Interrupt | Space, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
+| The three control choices | Each restarts the brain; Off refuses a control job; In the background puts the card with **Allow for this session**; With my mouse and keyboard asks every time |
+| Jarvis's cursor | In the background: the purple pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis's window never comes to the front. With my mouse and keyboard: the purple pointer sits where the real one clicks. On a second display: the pointer is on the right display |
+| Brain log file | After Start, `~/Library/Logs/Jarvis/brain.log` grows with the brain's lines; after a restart of the brain, the earlier run is in `brain.previous.log` |
+| Cursor kept out of screenshots | Take a screenshot (⇧⌘3) while the pointer shows: it should not be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
+
 ## Using Jarvis
 
 | You | Jarvis |
 |---|---|
 | Speak | Answers by voice. The page shows both sides as text |
 | Speak over it | Stops talking. Words you did not hear are forgotten |
+| **Interrupt**, or Space while it speaks | Stops talking and listens, like speaking over it, but starts no new answer. Jobs and tools go on |
 | Type in the text box | Same as speaking |
 | **STOP**, or Esc twice | Stops speech, tools and jobs. Nothing runs until **Resume** |
 | Say "Jarvis, stop" (also "stop stop", "cancel everything") | Same as STOP |
@@ -182,6 +317,42 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 
 The page always shows the state: off, connecting, listening, hearing, thinking, speaking, standby,
 capped, or stopped.
+
+### Loudspeakers: Jarvis hearing itself
+
+On loudspeakers the mic also hears Jarvis. The browser's echo canceller removes only part of that
+sound. What is left can sound like you to the provider, and then Jarvis stops in the middle of its
+own reply. The start flag `--echo-guard` chooses what the brain does about it:
+
+| `--echo-guard` | For | While Jarvis speaks |
+|---|---|---|
+| `auto` (default) | Loudspeakers | Jarvis keeps listening, but mic sound gets through only when it is clearly louder than the echo of what Jarvis is saying. The guard learns how loud that echo is while Jarvis talks alone |
+| `half-duplex` | Loudspeakers when `auto` is not enough | Jarvis does not listen at all. To stop it, click **Interrupt** or press Space in the page, or use **STOP** |
+| `off` | A headset | Every sound from the mic gets through |
+
+While Jarvis speaks, the guard also holds back "Jarvis, stop": always with `half-duplex`, and with
+`auto` unless your voice is louder than the echo. **STOP** and Esc twice always work. While a
+control job runs, `half-duplex` listens like `auto`, so a loud "Jarvis, stop" gets through.
+
+With `auto`, your voice gets through only when it is about 6 dB louder in the mic than the echo
+Jarvis can cause. In a simulation with Jarvis speaking at about -20 dBFS, a voice needed a peak of
+about -34 dBFS when the canceller left the echo 30 dB under the played sound, about -25 dBFS at
+20 dB, and about -15 dBFS at 10 dB. So with a canceller that removes 12 dB or less, you must speak
+about as loud as Jarvis's own voice in the mic: use `half-duplex` and the Interrupt button instead.
+At the start of a session the guard does not know the echo yet: for about the first second of
+Jarvis's voice it holds back nearly everything. When a turn that began while Jarvis was speaking, in
+sound the guard let through, turns out to be Jarvis's own words, or has no words, the guard learns
+that the echo is louder than it thought. After the volume is turned up, Jarvis may cut itself a few
+times until it has learned the new level.
+
+With `auto` or `half-duplex`, the brain log has one line from the echo guard each time Jarvis stops
+speaking (replies that follow each other share one line). With `auto` it says how many mic frames
+were held back, the echo level it learned (how much quieter the echo is in the mic than Jarvis's
+voice), the loudest sound it held back and the loudest it let through, and about how loud your
+voice must be in the mic to get through now. With `half-duplex` it says how many frames were held
+back.
+
+A headset removes the problem: no echo reaches the mic, and `off` lets every word through.
 
 ## Settings
 
@@ -265,9 +436,9 @@ OpenRouter model counts in the spending caps.
 **Apply** checks every value, then:
 
 - asks you to confirm first when the change gives Jarvis more: a new folder, the internet for
-  commands, control jobs or a new app for them, a higher or removed spending cap, a model with no
-  price, memory turned on, or data (what you say, files, window images, screenshots, summaries)
-  going to another company;
+  commands, control jobs, a control mode that does more (dry run, then background, then drive) or a
+  new app for them, a higher or removed spending cap, a model with no price, memory turned on, or
+  data (what you say, files, window images, screenshots, summaries) going to another company;
 - saves the settings and restarts the brain in place: same address, same token. The page
   reconnects by itself and says **Applied**, or, if the new settings cannot start, that Jarvis is
   back on the previous ones and nothing was saved;
@@ -285,10 +456,13 @@ spending cap is reached, or a tool is running; the page says which. Apply again 
   access is off until the folder is back.
 - A start flag wins over the file, and the file wins over the default. A setting given by a flag is
   locked on the screen, with the saved value shown under it; a flag value is never saved.
-- Access is one group: if you give any of `--read-root`, `--write-root`, `--worker-network`,
-  `--allow-control`, `--control-mode` or `--control-allow-app`, all six access settings come from
-  the flags and the defaults, not from the file. So `--allow-control` alone always means a dry run
-  with no extra apps. One log line at start says where access came from.
+- Access is two groups. Folders: `--read-root`, `--write-root` and `--worker-network` set the read
+  folders, the write folders and the network. Control: `--allow-control`, `--no-control`,
+  `--control-mode` and `--control-allow-app` set control jobs, their mode and their apps. If you give
+  any flag of a group, that whole group comes from the flags and the defaults, not from the file,
+  and is locked. So `--allow-control` alone always means a dry run with no extra apps. The other
+  group still comes from the file, and you can change it on the screen. One log line at start says
+  where each group came from.
 
 ### Check a provider
 
@@ -315,18 +489,70 @@ it: STOP, "Jarvis, stop", or "stop the job".
 
 | | Read | Write | Control |
 |---|---|---|---|
-| Can do | List, read and search files | Also create and edit files and run commands | See the whole screen. Dry run (default): show what it would click and type. Drive: really click and type |
-| Where | Folders Jarvis may read (default: your home folder) | Only folders Jarvis may change | The whole Mac |
-| Your consent | None (reading only) | **One click on Allow** per job | **One click on Allow** per job |
-| Protection | Hidden folders, credential folders and secret-looking files are refused; secrets in results are masked | Every command runs in an OS sandbox: no network, no access outside the folders. An undo snapshot is taken first | Refused in terminals, password managers and system settings; no typing into password fields; stops when you move the mouse |
+| Can do | List, read and search files | Also create and edit files and run commands | Dry run (default): see the whole screen and show what it would click and type. Background: see one app's window and click and type there with Jarvis's own cursor. Drive: see the whole screen and really click and type |
+| Where | Folders Jarvis may read (default: your home folder) | Only folders Jarvis may change | The whole Mac; in background mode one app |
+| Your consent | None (reading only) | **One click on Allow** per job by default; [per session or never](#approvals-fewer-allow-clicks) if you choose | **One click on Allow** per job by default. [Once per app and session](#approvals-fewer-allow-clicks) in background mode; never only for a dry run; every job in drive mode |
+| Protection | Hidden folders, credential folders and secret-looking files are refused; secrets in results are masked | Every command runs in an OS sandbox: no network, no access outside the folders. An undo snapshot is taken first | Refused in terminals, password managers and system settings; no typing into password fields; dry-run and drive jobs stop when you move the mouse, a background job with STOP or "Jarvis, stop" |
 | Undo | Nothing to undo | Yes: one button, or `jarvis undo` | **No** |
-| On by default | Yes | No: needs a folder Jarvis may change | No: needs control allowed; real input also needs drive mode |
+| On by default | Yes | No: needs a folder Jarvis may change | No: needs control allowed; real input also needs background or drive mode |
 
 Each of these is set in **Settings > Access and limits**, or with the start flags shown below (a
 flag locks the setting on the screen).
 
 Only a click answers the Allow card. Nothing a model says, and no text on the screen or in a file,
 can answer it. No answer within 60 seconds means no.
+
+### Approvals: fewer Allow clicks
+
+By default every write job and every control job waits for your click on Allow. You can ask less
+often, for each access level on its own:
+
+| Setting | Start option | What happens |
+|---|---|---|
+| Each job (default) | `--write-approval each`, `--control-approval each` | Every job shows the Allow card |
+| Once per session | `--write-approval session`, `--control-approval session` | The card has two buttons: **Allow once** and **Allow for this session**. After the second, jobs of the same kind start without a card until the brain stops or **Apply** restarts it. Control jobs: dry run and background mode only |
+| Never | `--write-approval never`, `--control-approval never` | No card. Control jobs: **dry run only** |
+
+These are start options only: the settings screen does not show them and `settings.json` does not
+keep them. Each needs the access it belongs to in the settings in force: `--write-approval` a folder
+Jarvis may change, `--control-approval` control jobs in a mode that accepts it. **Apply** refuses
+settings that do not fit them (for example drive mode with `--control-approval session`), names the
+option, and saves nothing; a start that does not fit them stops with an error that names both.
+
+**Why the click matters.** The Allow click is today the only step of a job that no model can take.
+The voice model hears what you say, but it also hears sentences it gets wrong, and it sees the text
+on a window you share. A web page, an email or a document on that window can contain words written
+to make it start a job. The click is what stops a job that you never asked for. Every setting other
+than "each job" removes that protection for the jobs it covers, so choose the narrowest one that
+stops the annoyance.
+
+What a permission for this session covers, and why:
+
+- **Write jobs:** the write folders and the network setting you started the brain with. A job in
+  other folders would ask again, and an Apply in the settings ends the permission.
+- **Control jobs:** the control mode, and in background mode **the one app** the job works in. A
+  permission for Notes does not cover Mail: a job in another app asks again. This keeps a misheard
+  or planted request from reaching an app you never allowed.
+- **Not the goal.** The goal is written by the voice model, so a permission tied to it would not
+  protect anything.
+- A permission ends when the brain stops, when **Apply** restarts it with new settings, when you
+  press **STOP** or say "Jarvis, stop", and when you click **Take back** under the task panel. Take
+  back also turns "never" and "once per session" into "each job" until the brain stops: an
+  **Apply** does not turn them on again.
+- **Drive mode always asks**, for every job: there a job uses the real mouse and keyboard of the
+  whole Mac, without a sandbox and without undo, and one permission would cover every later goal in
+  every app. A job you did not ask for could do anything you can do.
+- **Background mode** asks at least once per app: a job there is held to one app, but inside it it
+  can still send, buy or delete. So "never" is refused there; "once per session" is the lightest.
+- **A dry run** posts nothing, so "never" is allowed for it.
+
+While a permission or a "never" setting holds, the page shows it under the task panel ("Allowed for
+this session: work in Notes in the background with its own cursor"), with a **Take back** button.
+
+What stays the same whatever the setting: only a user who spoke or typed in the last 30 seconds can
+start a job; the app deny list; the sandbox and undo of write jobs; the limits of control jobs; the
+stop phrase and STOP. A control job that starts without a click still needs every way to stop it:
+with the mic muted, the page closed or the voice connection down it does not start.
 
 ### Write jobs
 
@@ -364,17 +590,20 @@ PYTHONPATH=brain:. .venv/bin/python -m tests.live.sandbox_selftest
 
 ### Control jobs
 
-A control job has two modes. The safe one is the default.
+A control job has three modes. The safe one is the default.
 
-| | Dry run (default) | Drive |
-|---|---|---|
-| Start with | `--allow-control` | `--allow-control --control-mode drive` |
-| Sees the screen | Yes | Yes |
-| Clicks and types | **Never.** The dry-run driver has no access to the code that posts mouse and keyboard events | Yes |
-| What you see | Steps such as "would click at 512, 300" and "would type 12 characters", and a result that ends "(dry run: nothing was clicked or typed)" | The real actions |
-| macOS permission | Screen Recording | Screen Recording and Accessibility |
-| Your consent | One click on **Allow dry run** | One click on **Allow control** |
-| How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same |
+| | Dry run (default) | Drive | Background |
+|---|---|---|---|
+| Start with | `--allow-control` | `--allow-control --control-mode drive` | `--allow-control --control-mode background` |
+| Sees | The whole screen | The whole screen | **One app's front window only**, also where another window covers it |
+| Clicks and types | **Never.** The dry-run driver has no access to the code that posts mouse and keyboard events | Yes, with your real pointer and keyboard | Yes, inside that one app, with **Jarvis's own cursor**: your pointer and keyboard stay yours |
+| What you see | Steps such as "would click at 512, 300" and "would type 12 characters", and a result that ends "(dry run: nothing was clicked or typed)" | The real actions | The app changing in the background, and a line saying where Jarvis acts |
+| macOS permission | Screen Recording | Screen Recording and Accessibility | Screen Recording and Accessibility |
+| Your consent | One click on **Allow dry run** | One click on **Allow control** | One click on **Allow**, naming the app |
+| How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same | Say "Jarvis, stop" or click STOP (moving the mouse is yours now; while Jarvis speaks, use STOP) |
+
+The mode is also a choice in **Settings > Access and limits**: Dry run, Background or Drive. A change
+to a mode that does more asks you to confirm first.
 
 A dry run sees only the screen as it is now. Steps that depend on an earlier step (a menu that
 opens, a page that loads) are a plan, and Jarvis says which ones it could not verify.
@@ -383,8 +612,9 @@ opens, a page that loads) are a plan, and Jarvis says which ones it could not ve
 > the mouse and the keyboard, and it cannot be undone. It has never been run on a real screen. Try a
 > dry run of the same request first, keep the first drive jobs harmless, and watch them.
 >
-> In both modes, screenshots of your whole screen go to the provider of the Control role while the
-> job runs (Anthropic by default). The Allow card names it. Control jobs cannot run on xAI.
+> In a dry run and in drive mode, screenshots of your whole screen go to the provider of the Control
+> role while the job runs (Anthropic by default). The Allow card names it. Control jobs cannot run on
+> xAI.
 
 **Try a dry run**
 
@@ -420,16 +650,78 @@ opens, a page that loads) are a plan, and Jarvis says which ones it could not ve
    scripts/jarvis-local.sh 8791 --allow-control --control-mode drive
    ```
 
-Rules the brain checks before every single action, in both modes:
+**Background mode**
 
-| Rule | Detail |
-|---|---|
-| Stop | STOP, the stop phrase, or a stopped job: no further action. In drive mode held keys and buttons are released |
-| You moved the mouse | The pointer is more than 8 points from where Jarvis left it: the job ends. In a dry run Jarvis never moves the pointer, so any movement is yours |
-| App in front | No input into terminals, password managers, System Settings, Script Editor, Automator, Shortcuts, Activity Monitor, and some editors with a built-in terminal. `--control-allow-app BUNDLE_ID` removes one entry |
-| Password fields | No typing while a password field has the focus |
-| Dangerous keys | Log out, lock, restart, shut down and force quit are refused |
-| Limits | 50 actions, 10 minutes, at most one action every 150 ms |
+The job works in **one app**: the app you name ("in Notes, add milk to the shopping list"), or the
+app in front when you ask. Jarvis chooses it before you are asked, shows it on the Allow card, and
+never acts in another app during the job. An app on the deny list is refused before anything waits.
+An app that is not running is opened without coming to the front, once you allow the job.
+
+How it acts, in this order:
+
+1. **Accessibility first.** A click finds the element under the point in that app and presses it,
+   or puts the focus in a text field. Typing inserts the text at the app's caret.
+2. **Events to that app second.** What accessibility cannot do (double clicks, drags, scrolls, keys,
+   and clicks on elements that cannot be pressed) is sent as mouse and keyboard events to that app's
+   process alone. Nothing goes through the system's event stream, so your pointer does not move and
+   your typing does not go to the app.
+3. **Never your pointer.** When the app does not react, the job stops and says so. It never falls
+   back to drive mode by itself.
+
+Jarvis acts in the app **only while it is not in front**: when you switch to it, Jarvis waits, so
+your typing and Jarvis's never mix. Ask, then keep working in another app. It does not drag or
+right-click in the background (a drag follows your own pointer; a context menu can take your
+keyboard), and it types only into a field it can identify as a plain text field of that app.
+
+The job stops by itself when an app comes to the front while Jarvis acts (so your typing never goes
+somewhere you did not expect), when the app quits, and when the window looked exactly the same after
+three tries in a row ("the app did not react to background input").
+
+> **Read this before background mode.** It has never run on a real screen. Which apps accept input
+> this way (native apps, browsers, Electron apps) is not known until you try: run the self-test below
+> on your Mac first. Like drive mode, it is not sandboxed and cannot be undone inside the app.
+> Screenshots of that one window go to the provider of the Control role while the job runs
+> (Anthropic by default); the Allow card names it.
+
+1. Grant **Screen Recording** and **Accessibility** to your terminal app, and restart the terminal.
+2. Open **TextEdit**, make a new empty document, click into it, then switch back to the terminal.
+3. Run the self-test. It acts only in TextEdit and says in plain words what works: capturing the
+   covered window, typing through accessibility, typing and clicking with events sent to TextEdit,
+   and whether your pointer or the app in front changed. Close the document without saving.
+
+   ```bash
+   PYTHONPATH=brain:. .venv/bin/python -m tests.live.background_selftest --i-will-watch
+   ```
+
+   Add `--save-window-shot ~/Desktop/window.jpg` to look at the capture, and `--app NAME` to try
+   another harmless app with a text field focused.
+4. Start the brain. The log shows `control ON (background): ...`.
+
+   ```bash
+   scripts/jarvis-local.sh 8791 --allow-control --control-mode background
+   ```
+
+5. Keep working in another app and ask, for example, "in TextEdit, type hello world". Your pointer
+   must not move, and the app in front must not change.
+
+**Jarvis's cursor.** In every mode the brain sends a `cursor` message before and after each action:
+where Jarvis acts on the screen, a short label ("click at 512, 300", never the typed text), and in
+background mode the app's window. The page shows it as one line in the task panel; the desktop apps
+draw a pointer there.
+
+Rules the brain checks before every single action:
+
+| Rule | Dry run and drive | Background |
+|---|---|---|
+| Stop | STOP, the stop phrase, or a stopped job: no further action. Held keys and buttons are released | The same |
+| You moved the mouse | The pointer is more than 8 points from where Jarvis left it: the job ends. In a dry run Jarvis never moves the pointer, so any movement is yours | Not checked: your pointer is yours |
+| Deny list | No input while a terminal, password manager, System Settings, Script Editor, Automator, Shortcuts, Activity Monitor or an editor with a built-in terminal is **in front**. `--control-allow-app BUNDLE_ID` removes one entry | The **job's app** may not be one of them, checked when it is chosen and when the job starts. No other app is ever acted on |
+| The app | | It must still run as it did when the job started, and not be in front (you may be using it); an app that comes to the front during an action ends the job |
+| The window | | A click goes only where the latest screenshot showed the window; if it moved, Jarvis looks again first |
+| Password fields | No typing while secure keyboard entry is on | No typing unless the app's focused field can be read, belongs to the app, is a plain text field and not a password field; no key presses in a password field |
+| Dangerous keys | Log out, lock, restart, shut down and force quit are refused | Also switching apps, Spotlight, quitting, hiding, minimising, full screen, screenshots, Mission Control, spaces, the menu bar and the Dock |
+| Drag, right-click | Allowed | Refused |
+| Limits | 50 actions, 10 minutes, at most one action every 150 ms | The same |
 
 A dry run shows these refusals too, so you see what drive mode would have refused on the screen as
 it is now.
@@ -495,6 +787,7 @@ limits waking to click, Space and text.
 | Zoom snapshot | The Zoom provider (one call) | No |
 | File content read by a job | The Jobs provider | No |
 | Screenshots of a control job (dry run and drive) | The Control provider | No (a temporary file exists for a moment and is removed) |
+| Screenshots of the one app's window in a background control job | The Control provider | No (a temporary file exists for a moment and is removed) |
 | The conversation, for its summary | The Memory provider | The summary, in `~/.jarvis/memory/` |
 | The job's result | Only a short summary goes to the voice provider | No |
 | Settings | Nowhere | `~/.jarvis/settings.json`: providers, model ids, voice, folders, limits. Never a key |
@@ -530,6 +823,7 @@ else the default shown.
 | | `--vad-silence-ms` | provider's | Silence that ends your turn (OpenAI, Gemini) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |
 | | `--transcription-model` | per provider | Model that writes down what you say |
+| | `--echo-guard` | `auto` | Keeps Jarvis's own voice out of the mic while it speaks, for every provider: `auto` (loudspeakers), `half-duplex` (Jarvis does not listen while it talks) or `off` (headset). See [Loudspeakers](#loudspeakers-jarvis-hearing-itself) |
 | Gemini | `--gemini-platform` | `developer` | `developer` or `vertex` |
 | | `--gemini-start-sensitivity`, `--gemini-end-sensitivity`, `--gemini-media-resolution` | provider's | Fine tuning |
 | xAI | `--xai-secret-source` | none: the brain uses `XAI_API_KEY` | `module:function` that returns a client secret |
@@ -540,9 +834,12 @@ else the default shown.
 | | `--write-root` | Settings, else none | Folder write jobs may change (repeatable) |
 | | `--tool-path` | none | Extra folder of programs for sandboxed commands |
 | | `--worker-network` | Settings, else off | Network for sandboxed commands |
-| Control | `--allow-control` | Settings, else off | Offer control jobs (a dry run unless `--control-mode drive`) |
-| | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `drive` uses the mouse and keyboard |
+| Control | `--allow-control` | Settings, else off | Offer control jobs (a dry run unless `--control-mode drive` or `background`) |
+| | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `background` works in one app with its own cursor; `drive` uses the mouse and keyboard |
+| | `--no-control` | Settings, else off | No control jobs, whatever the settings say; not with `--allow-control` or `--control-mode`. The folders still come from the settings |
 | | `--control-provider`, `--control-model` | Settings, else `anthropic`, `claude-sonnet-5-5` | Provider and model of control jobs |
+| Approvals | `--write-approval` | `each` | `each`, `session` or `never`: when write jobs ask for Allow. A start option only, not a setting |
+| | `--control-approval` | `each` | `each`, `session` (dry run, background) or `never` (dry run only): when control jobs ask. A start option only, not a setting |
 | | `--control-allow-app` | none | Take one app off the deny list |
 | Memory | `--no-memory` | Settings, else memory on | No memory at all |
 | | `--summary-provider`, `--summary-model` | Settings, else `anthropic`, `claude-haiku-5-5` | Provider and model that write session summaries |
@@ -562,11 +859,11 @@ PYTHONPATH=brain python3 -m unittest discover -s tests -t .
 ```
 
 ```bash
-node --test web/tests/
+node --test web/tests/*.test.mjs
 ```
 
-`make test` runs both. Expect 1,590 Python tests, all passing (15 are skipped when neither the
-`websockets` nor the `openai` package is installed, fewer when they are), and 235 JavaScript tests.
+`make test` runs both. Expect 1,744 Python tests, all passing (15 are skipped when neither the
+`websockets` nor the `openai` package is installed, fewer when they are), and 254 JavaScript tests.
 The real sandbox tests run on macOS only and take about a minute.
 
 Scripts under `tests/live/` talk to real services or to your real machine:
@@ -575,6 +872,7 @@ Scripts under `tests/live/` talk to real services or to your real machine:
 |---|---|---|
 | `sandbox_selftest` | The sandbox on this machine | Free |
 | `control_selftest` | Permissions and tools for control jobs | Free |
+| `background_selftest` | What background mode can do in one harmless app on this Mac | Free |
 | `openai_smoke` | Latency and barge-in against OpenAI | Paid |
 | `look_smoke`, `worker_smoke` | Zoom and read-only jobs against Anthropic | Paid |
 | `gemini_smoke`, `xai_smoke` | The assumptions of the two untested adapters | Paid |
@@ -596,6 +894,7 @@ brain/jarvis/
   memory.py                  facts and session summaries
 protocol/jarvis.v1.json      every message between page and brain
 web/                         the Chrome page (plain JavaScript)
+app/                         the native Mac app (Swift package; app/scripts/build-app.sh)
 scripts/jarvis-local.sh      start script
 tests/                       unit, integration and live scripts
 ```
@@ -603,8 +902,21 @@ tests/                       unit, integration and live scripts
 ## Known limits
 
 - A dry run plans from one view of the screen; it cannot see what an action would change.
-- Control jobs check only the app in front. A click on a visible window of another app, the Dock
-  and the menu bar are not checked. Only mouse movement takes over, not a key press.
+- Control jobs in drive mode check only the app in front. A click on a visible window of another app,
+  the Dock and the menu bar are not checked. Only mouse movement takes over, not a key press.
+- Background mode acts in one app, but what that app does is up to it: Finder can open a script, a
+  browser can open a download or a link that starts another app. The deny list covers the apps a job
+  works in, not what they start; the job stops when an app comes to the front, not before. Prefer
+  harmless apps, and keep Finder and browsers for jobs you watch.
+- A pop-up button pressed through accessibility can open a menu that the window capture does not
+  show.
+- Sound from another app (a video) can be heard as your voice. With a permission for this session
+  nothing else stands between such a sentence and a job in that app; STOP ends the permission.
+  Many apps may ignore input while they are not in front; the self-test tells you for one app.
+- Background mode does not give the model a list of the app's elements yet: it acts on what it sees
+  in the window, and the accessibility layer only helps where it clicks.
+- While a control job runs, typing to Jarvis in its page is refused (the job could type there);
+  talk instead.
 - Write jobs: a command can learn whether a path outside the folder exists (not read it). Files that
   other tools run later (`Makefile`, `package.json` scripts, `.envrc`) are not checked: review what a
   job changed before you run it yourself. Undo restores them.
