@@ -24,9 +24,11 @@ from jarvis.live import gemini_codec, xai_codec
 from jarvis.live.openai_codec import (
     DEFAULT_TRANSCRIPTION_MODEL,
     EAGERNESS_LEVELS,
+    NOISE_REDUCTION_TYPES,
     TURN_DETECTION_TYPES,
     TurnDetection,
 )
+from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS, SILENT_DBFS
 from jarvis.memory import DEFAULT_SUMMARY_MODEL
 from jarvis.session import STANDBY_AFTER_S
 from jarvis.tools.look import DEFAULT_LOOK_MODEL
@@ -42,6 +44,8 @@ from jarvis.worker.undo import DEFAULT_STATE_DIR
 
 Backend = Literal["fake", "openai", "gemini", "xai"]
 BACKENDS = ("fake", "openai", "gemini", "xai")
+NO_NOISE_REDUCTION = "off"
+DEFAULT_NOISE_REDUCTION = "far_field"  # laptop speakers and a webcam or laptop mic
 NO_TRANSCRIPTION = "none"  # --transcription-model none: xAI then sends no transcripts of the user's speech
 # The serve flags that depend on the backend, each with the backends it applies to.
 BACKEND_FLAGS = {
@@ -50,6 +54,8 @@ BACKEND_FLAGS = {
     "--turn-detection": ("openai",),
     "--vad-silence-ms": ("openai", "gemini"),
     "--vad-eagerness": ("openai",),
+    "--vad-threshold": ("openai",),
+    "--noise-reduction": ("openai",),
     "--transcription-model": ("openai", "xai"),
     "--gemini-platform": ("gemini",),
     "--gemini-start-sensitivity": ("gemini",),
@@ -174,6 +180,7 @@ class Config:
     # OpenAI only; None for the other backends (xAI also takes a transcription model, or None for no transcripts).
     turn_detection: TurnDetection | None = None
     transcription_model: str | None = None
+    noise_reduction: str | None = None  # None: off
     # Gemini only.
     gemini_platform: gemini_codec.Platform | None = None
     gemini_vad: gemini_codec.Vad | None = None
@@ -212,6 +219,8 @@ class Config:
     # Standby after this many quiet seconds (0: never), and whether speech wakes it.
     standby_after_s: float = STANDBY_AFTER_S
     wake_on_voice: bool = True
+    # Mic frames below this level are silenced while Jarvis speaks (lifecycle/echo_gate.py).
+    echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS
 
     @property
     def host(self) -> str:
@@ -255,6 +264,10 @@ class Config:
         for name in ("model", "voice", "language", "look_model", "worker_model", "control_model", "summary_model"):
             if not getattr(self, name):
                 raise ValueError(f"{name} must not be empty")
+        if not SILENT_DBFS <= self.echo_gate_dbfs <= 0:
+            raise ValueError(f"echo_gate_dbfs must be in {SILENT_DBFS:g}..0, got {self.echo_gate_dbfs}")
+        if self.noise_reduction is not None and self.noise_reduction not in NOISE_REDUCTION_TYPES:
+            raise ValueError(f"noise_reduction must be one of {NOISE_REDUCTION_TYPES} or None, got {self.noise_reduction!r}")
         for name in ("cap_hour_usd", "cap_day_usd", "standby_after_s"):
             value = getattr(self, name)
             if not math.isfinite(value) or value < 0:
@@ -302,6 +315,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--vad-eagerness", choices=EAGERNESS_LEVELS,
         help="semantic_vad eagerness (openai only, needs --turn-detection semantic_vad; default: the provider's, auto)",
+    )
+    serve.add_argument(
+        "--vad-threshold", type=float,
+        help="how loud speech must be to start a turn, 0..1; higher interrupts Jarvis less easily "
+        "(openai with server_vad; default: the provider's, 0.5)",
+    )
+    serve.add_argument(
+        "--noise-reduction", choices=(*NOISE_REDUCTION_TYPES, NO_NOISE_REDUCTION),
+        help=f"the provider's input noise reduction (openai only; default {DEFAULT_NOISE_REDUCTION}, "
+        "for laptop speakers and a webcam mic; near_field for a headset)",
     )
     serve.add_argument(
         "--transcription-model",
@@ -420,6 +443,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"quiet seconds before standby closes the live connection; 0 means never (default {STANDBY_AFTER_S:g})",
     )
     serve.add_argument(
+        "--echo-gate-dbfs", type=float, default=DEFAULT_THRESHOLD_DBFS,
+        help=f"while Jarvis speaks, mic audio quieter than this (dBFS RMS) is silenced so its own echo does not "
+        f"interrupt it; raise it if Jarvis still interrupts itself, lower it if barge-in needs a shout, "
+        f"{SILENT_DBFS:g} turns it off (default {DEFAULT_THRESHOLD_DBFS:g})",
+    )
+    serve.add_argument(
         "--no-wake-on-voice", action="store_false", dest="wake_on_voice",
         help="in standby only a click, Space or typed text wakes Jarvis, not the user's voice",
     )
@@ -433,15 +462,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def turn_detection_from_flags(kind: str | None, silence_ms: int | None, eagerness: str | None) -> TurnDetection:
-    """TurnDetection from --turn-detection, --vad-silence-ms and --vad-eagerness. Raises ValueError, naming the flags."""
+def turn_detection_from_flags(
+    kind: str | None, silence_ms: int | None, eagerness: str | None, threshold: float | None = None
+) -> TurnDetection:
+    """TurnDetection from --turn-detection, --vad-silence-ms, --vad-eagerness and --vad-threshold.
+    Raises ValueError, naming the flags."""
     if silence_ms is not None and kind == "semantic_vad":
         raise ValueError("--vad-silence-ms applies only to --turn-detection server_vad")
+    if threshold is not None and kind == "semantic_vad":
+        raise ValueError("--vad-threshold applies only to --turn-detection server_vad")
+    if threshold is not None and not 0.0 <= threshold <= 1.0:
+        raise ValueError(f"--vad-threshold must be in 0..1, got {threshold}")
     if eagerness is not None and kind != "semantic_vad":
         raise ValueError("--vad-eagerness needs --turn-detection semantic_vad")
     if silence_ms is not None and silence_ms <= 0:
         raise ValueError(f"--vad-silence-ms must be positive, got {silence_ms}")
-    return TurnDetection(type=kind or "server_vad", silence_duration_ms=silence_ms, eagerness=eagerness)
+    return TurnDetection(type=kind or "server_vad", silence_duration_ms=silence_ms, eagerness=eagerness, threshold=threshold)
 
 
 def config_from_args(argv: Sequence[str] | None = None) -> Config:
@@ -450,6 +486,7 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
     args = parser.parse_args(argv)
     turn_detection: TurnDetection | None = None
     transcription_model: str | None = None
+    noise_reduction: str | None = None
     gemini_platform: gemini_codec.Platform | None = None
     gemini_vad: gemini_codec.Vad | None = None
     xai_effort: str | None = None
@@ -464,7 +501,11 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
             model = args.model or DEFAULT_OPENAI_MODEL
             voice = args.voice or DEFAULT_OPENAI_VOICE
             transcription_model = args.transcription_model or DEFAULT_TRANSCRIPTION_MODEL
-            turn_detection = turn_detection_from_flags(args.turn_detection, args.vad_silence_ms, args.vad_eagerness)
+            turn_detection = turn_detection_from_flags(
+                args.turn_detection, args.vad_silence_ms, args.vad_eagerness, args.vad_threshold
+            )
+            noise_choice = args.noise_reduction or DEFAULT_NOISE_REDUCTION
+            noise_reduction = None if noise_choice == NO_NOISE_REDUCTION else noise_choice
         elif args.backend == "gemini":
             gemini_platform = args.gemini_platform or "developer"
             vertex = gemini_platform == "vertex"
@@ -537,6 +578,7 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
             fake_script=args.fake_script,
             turn_detection=turn_detection,
             transcription_model=transcription_model,
+            noise_reduction=noise_reduction,
             gemini_platform=gemini_platform,
             gemini_vad=gemini_vad,
             gemini_media_resolution=args.gemini_media_resolution,
@@ -562,6 +604,7 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
             cap_day_usd=args.cap_day_usd,
             standby_after_s=args.standby_after_s,
             wake_on_voice=args.wake_on_voice,
+            echo_gate_dbfs=args.echo_gate_dbfs,
         )
     except ValueError as exc:
         parser.error(str(exc))

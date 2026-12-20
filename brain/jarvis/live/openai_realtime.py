@@ -193,6 +193,7 @@ class OpenAIRealtimeBackend:
         *,
         turn_detection: codec.TurnDetection = codec.TurnDetection(),
         transcription_model: str = codec.DEFAULT_TRANSCRIPTION_MODEL,
+        noise_reduction: str | None = None,
         retry_delays_s: Sequence[float] = RETRY_DELAYS_S,
         notify_silence_s: float = NOTIFY_SILENCE_S,
         vad_response_wait_s: float = VAD_RESPONSE_WAIT_S,
@@ -200,6 +201,7 @@ class OpenAIRealtimeBackend:
         self._factory: TransportFactory = transport_factory or DefaultRealtimeTransport.connect
         self._turn_detection = turn_detection
         self._transcription_model = transcription_model
+        self._noise_reduction = noise_reduction
         self._retry_delays = tuple(retry_delays_s)
         self._notify_silence_us = int(notify_silence_s * 1_000_000)
         self._vad_wait_us = int(vad_response_wait_s * 1_000_000)
@@ -234,7 +236,12 @@ class OpenAIRealtimeBackend:
         if self._state != "new":
             raise RuntimeError(f"connect() called in state {self._state}")
         # Validate the config before opening anything.
-        codec.session_update(cfg, turn_detection=self._turn_detection, transcription_model=self._transcription_model)
+        codec.session_update(
+            cfg,
+            turn_detection=self._turn_detection,
+            transcription_model=self._transcription_model,
+            noise_reduction=self._noise_reduction,
+        )
         self._cfg = cfg
         await self._open()
         self._state = "connected"
@@ -435,7 +442,10 @@ class OpenAIRealtimeBackend:
             if raw.get("type") == "session.created" and not update_sent:
                 await transport.send(
                     codec.session_update(
-                        self._cfg, turn_detection=self._turn_detection, transcription_model=self._transcription_model
+                        self._cfg,
+                        turn_detection=self._turn_detection,
+                        transcription_model=self._transcription_model,
+                        noise_reduction=self._noise_reduction,
                     )
                 )
                 update_sent = True
