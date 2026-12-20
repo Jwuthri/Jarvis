@@ -225,4 +225,3 @@ fn custom_box(
     view.setCornerRadius(radius);
     view
 }
-

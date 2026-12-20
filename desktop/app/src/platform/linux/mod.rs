@@ -43,7 +43,8 @@ pub mod overlay {
     impl Overlay {
         pub fn new() -> Result<Overlay, PlatformError> {
             Err(PlatformError(
-                "Jarvis's own cursor is not drawn on Linux yet; the job panel lists each step.".into(),
+                "Jarvis's own cursor is not drawn on Linux yet; the job panel lists each step."
+                    .into(),
             ))
         }
 

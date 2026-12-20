@@ -253,7 +253,9 @@ fn read_setting(config_dir: &Path, file: &str) -> Result<Option<String>, String>
 fn write_setting(config_dir: &Path, file: &str, text: Option<&str>) -> Result<(), String> {
     let path = config_dir.join(file);
     let result = match text {
-        Some(text) => std::fs::create_dir_all(config_dir).and_then(|()| std::fs::write(&path, text)),
+        Some(text) => {
+            std::fs::create_dir_all(config_dir).and_then(|()| std::fs::write(&path, text))
+        }
         None => match std::fs::remove_file(&path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -368,7 +370,11 @@ mod tests {
             assert_eq!(load_echo(&dir), Ok(choice));
         }
         std::fs::write(dir.join(ECHO_FILE), "loud").unwrap();
-        assert!(load_echo(&dir).unwrap_err().contains("auto, half-duplex or off"));
+        assert!(
+            load_echo(&dir)
+                .unwrap_err()
+                .contains("auto, half-duplex or off")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -383,7 +389,10 @@ mod tests {
         std::fs::remove_file(dir.join(CONTROL_FILE)).unwrap();
         std::fs::write(dir.join(LEGACY_DRIVE_FILE), "on").unwrap();
         assert_eq!(load_control(&dir), Ok(ControlChoice::Drive), "on was drive");
-        assert!(!dir.join(LEGACY_DRIVE_FILE).exists(), "the old file is gone");
+        assert!(
+            !dir.join(LEGACY_DRIVE_FILE).exists(),
+            "the old file is gone"
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join(CONTROL_FILE)).unwrap(),
             "drive"
@@ -417,7 +426,11 @@ mod tests {
             args(&["--no-memory", "--echo-guard", "auto", "--no-control"])
         );
         assert_eq!(
-            brain_args(base.clone(), EchoChoice::HalfDuplex, ControlChoice::Background),
+            brain_args(
+                base.clone(),
+                EchoChoice::HalfDuplex,
+                ControlChoice::Background
+            ),
             args(&[
                 "--no-memory",
                 "--echo-guard",
@@ -444,7 +457,11 @@ mod tests {
 
     #[test]
     fn options_in_brain_json_win_over_the_choices() {
-        let own = args(&["--echo-guard=off", "--control-mode=dry-run", "--allow-control"]);
+        let own = args(&[
+            "--echo-guard=off",
+            "--control-mode=dry-run",
+            "--allow-control",
+        ]);
         assert_eq!(
             brain_args(own.clone(), EchoChoice::Auto, ControlChoice::Drive),
             own

@@ -269,7 +269,9 @@ fn echo_probe_request(args: &[String]) -> Option<Option<String>> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(mic) = echo_probe_request(&args) {
-        println!("Measuring the echo: a noise plays four times, about 25 s in all. Please stay quiet.");
+        println!(
+            "Measuring the echo: a noise plays four times, about 25 s in all. Please stay quiet."
+        );
         match platform::audio::echo_probe(mic.as_deref()) {
             Ok(table) => print!("{table}"),
             Err(err) => {

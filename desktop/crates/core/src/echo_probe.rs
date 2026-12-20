@@ -215,7 +215,11 @@ mod tests {
         let recorded = echo_of(&clip, 300, 0.0, 0.01, 1_000);
         let lag = echo_delay(&clip, &recorded, 1_000).unwrap();
         assert!(lag.score < MATCH_MIN, "{lag:?}");
-        assert_eq!(echo_delay(&clip, &recorded[..100], 1_000), None, "too short");
+        assert_eq!(
+            echo_delay(&clip, &recorded[..100], 1_000),
+            None,
+            "too short"
+        );
         assert_eq!(echo_delay(&clip, &vec![0.0; 6_000], 1_000), None, "silent");
     }
 
@@ -237,7 +241,10 @@ mod tests {
         let recorded = echo_of(&clip, 800, 0.1, 0.0, 800);
         let level = echo_level(&recorded, clip.len(), Some(800));
         assert!((level - (CLIP_DBFS - 20.0)).abs() < 0.3, "{level}");
-        assert!(echo_level(&recorded, clip.len(), None) < level, "silence before the echo counts");
+        assert!(
+            echo_level(&recorded, clip.len(), None) < level,
+            "silence before the echo counts"
+        );
         assert!(echo_level(&recorded, clip.len(), Some(1_000_000)) < -179.0);
     }
 
@@ -272,13 +279,14 @@ mod tests {
         assert_eq!(
             lines[3].split_whitespace().collect::<Vec<_>>(),
             [
-                "bypassed", "off", "-62.0", "dB", "-30.0", "dB", "32.0", "dB", "143", "ms",
-                "0.91"
+                "bypassed", "off", "-62.0", "dB", "-30.0", "dB", "32.0", "dB", "143", "ms", "0.91"
             ]
         );
         assert_eq!(
             lines[4].split_whitespace().collect::<Vec<_>>(),
-            ["on", "on", "-70.0", "dB", "-66.5", "dB", "3.5", "dB", "-", "0.04"]
+            [
+                "on", "on", "-70.0", "dB", "-66.5", "dB", "3.5", "dB", "-", "0.04"
+            ]
         );
     }
 }

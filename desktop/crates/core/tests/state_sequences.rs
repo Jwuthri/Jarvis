@@ -781,9 +781,19 @@ fn a_background_job_offers_allow_for_this_session_names_its_app_and_draws_its_cu
     );
     model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","approval":"session"}"#), 2_100);
     let job = model.view(4_100).job.unwrap();
-    assert_eq!(job.app_text.as_deref(), Some("in Notes"), "kept from waiting");
-    assert_eq!(job.access_text, "works in the background with its own cursor");
-    assert_eq!(job.meta, "job-9 · 0:02 · est. $0.00 · allowed for this session");
+    assert_eq!(
+        job.app_text.as_deref(),
+        Some("in Notes"),
+        "kept from waiting"
+    );
+    assert_eq!(
+        job.access_text,
+        "works in the background with its own cursor"
+    );
+    assert_eq!(
+        job.meta,
+        "job-9 · 0:02 · est. $0.00 · allowed for this session"
+    );
 
     model.on_brain(brain(NOTES_CURSOR), 4_200);
     assert_eq!(
@@ -806,7 +816,10 @@ fn a_background_job_offers_allow_for_this_session_names_its_app_and_draws_its_cu
         cursor_effects(&model.take_effects()).is_empty(),
         "another job's cursor is not drawn"
     );
-    model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"done","text":"Added.","cost_usd":0.1}"#), 5_000);
+    model.on_brain(
+        brain(r#"{"type":"task","job_id":"job-9","phase":"done","text":"Added.","cost_usd":0.1}"#),
+        5_000,
+    );
     assert_eq!(
         cursor_effects(&model.take_effects()),
         vec![Effect::HideCursor]
@@ -908,10 +921,7 @@ fn interrupt_is_offered_and_sent_only_while_jarvis_speaks() {
     );
     assert!(model.view(0).interrupt_visible);
     model.on_user(UserAction::Interrupt, 0);
-    assert_eq!(
-        sent(&model.take_effects()),
-        vec![ClientMessage::Interrupt]
-    );
+    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::Interrupt]);
     model.on_user(
         UserAction::Halt {
             reason: "test".into(),

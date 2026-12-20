@@ -410,7 +410,7 @@ impl<W: Window> Core<W> {
                 self.socket += 1;
                 self.media(MediaEvent::LinkOpen(welcome));
             }
-            LinkEvent::Message(message) => self.on_brain_message(message),
+            LinkEvent::Message(message) => self.on_brain_message(*message),
             LinkEvent::Voice { response, payload } => {
                 let halted = self.model.halted();
                 let note = self
@@ -484,7 +484,10 @@ impl<W: Window> Core<W> {
     }
 
     fn config_dir(&self) -> Result<PathBuf, String> {
-        self.dirs.as_ref().map(|(dir, _)| dir.clone()).map_err(Clone::clone)
+        self.dirs
+            .as_ref()
+            .map(|(dir, _)| dir.clone())
+            .map_err(Clone::clone)
     }
 
     fn send(&self, message: &ClientMessage) -> bool {
@@ -858,8 +861,8 @@ impl<W: Window> Core<W> {
                 render_missed,
                 output_latency_us: latency_us.clone(),
             };
-            let result =
-                platform::audio::VoiceDevice::open(ports, mic_uid.as_deref(), options).map(|device| Audio {
+            let result = platform::audio::VoiceDevice::open(ports, mic_uid.as_deref(), options)
+                .map(|device| Audio {
                     device,
                     mic: consumer,
                     latency_us,

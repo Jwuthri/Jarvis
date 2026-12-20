@@ -152,5 +152,4 @@ mod tests {
         );
         assert_eq!(choose(&[], Some("emeet")), None);
     }
-
 }

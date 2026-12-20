@@ -219,7 +219,9 @@ impl VoiceDevice {
                 Element::Input,
                 Some(&u32::from(value)),
             )
-            .map_err(|err| unit_error(&format!("The voice unit refused the {what} setting"), err))?;
+            .map_err(|err| {
+                unit_error(&format!("The voice unit refused the {what} setting"), err)
+            })?;
         }
 
         let raw_unit: RawAudioUnit = *AsRef::<RawAudioUnit>::as_ref(&unit);
@@ -312,10 +314,9 @@ impl VoiceDevice {
                     on_off(value != 0),
                     on_off(wanted)
                 )),
-                Err(err) => device.warnings.push(format!(
-                    "{what} could not be read back ({}).",
-                    os_code(err)
-                )),
+                Err(err) => device
+                    .warnings
+                    .push(format!("{what} could not be read back ({}).", os_code(err))),
             }
         }
 
@@ -752,10 +753,10 @@ pub fn echo_probe(mic: Option<&str>) -> Result<String, PlatformError> {
     };
     let mic_name = match picked {
         Some(device) => device.name.clone(),
-        None => devices
-            .iter()
-            .find(|device| device.is_default)
-            .map_or_else(|| "the system default".to_string(), |d| format!("{} (system default)", d.name)),
+        None => devices.iter().find(|device| device.is_default).map_or_else(
+            || "the system default".to_string(),
+            |d| format!("{} (system default)", d.name),
+        ),
     };
     let clip = echo_probe::test_clip(DEVICE_RATE, PROBE_CLIP_S);
     // The bypassed runs first: their clear echo gives the delay where the echo level is measured.
@@ -831,7 +832,9 @@ fn probe_once(
     take(PROBE_SETTLE);
     let room = take(PROBE_ROOM);
     {
-        let mut player = player.lock().map_err(|_| PlatformError("the player lock broke".into()))?;
+        let mut player = player
+            .lock()
+            .map_err(|_| PlatformError("the player lock broke".into()))?;
         let fail = |err: jarvis_core::player::PlayerError| PlatformError(err.0);
         player.begin(1).map_err(fail)?;
         player.write(1, clip).map_err(fail)?;
