@@ -11,17 +11,17 @@ use jarvis_core::vision::PixelFrame;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{audio, camera, capture, keys};
+pub use macos::{audio, camera, capture, keys, overlay};
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{audio, camera, capture, keys};
+pub use windows::{audio, camera, capture, keys, overlay};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{audio, camera, capture, keys};
+pub use linux::{audio, camera, capture, keys, overlay};
 
 /// Why an operating-system part failed or is missing, written for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,39 +69,16 @@ pub fn choose<'a>(devices: &'a [InputDevice], uid: Option<&str>) -> Option<&'a I
     devices.iter().find(|device| device.uid == uid)
 }
 
-/// Residual-echo guard. Apple's canceller leaves Jarvis's own voice in the microphone at about the
-/// level of the voice itself with a USB webcam mic and the laptop speakers (measured with the
-/// `echo_probe` test), and the provider's turn detection takes it for the user. While Jarvis plays,
-/// the microphone passes only when it is louder than what is played; then it stays open for
-/// ECHO_HOLD_FRAMES so a barge-in phrase is not chopped.
-/// ponytail: fixed margin; tune ECHO_MARGIN with `echo_probe` if barge-in needs a shout or echo still leaks.
-pub const ECHO_MARGIN: f32 = 1.0; // 0 dB: the mic must exceed the far-end envelope
-pub const ECHO_HOLD_FRAMES: u32 = DEVICE_RATE / 4;
-/// The far-end envelope falls 20 dB per this many frames: the echo arrives ~200 ms late and rings.
-const ECHO_TAIL_FRAMES: f32 = DEVICE_RATE as f32;
-
-/// The far-end envelope after a speaker buffer of `frames` samples with level `rms`.
-pub fn far_envelope(prev: f32, rms: f32, frames: usize) -> f32 {
-    let decayed = prev * 0.1f32.powf(frames as f32 / ECHO_TAIL_FRAMES);
-    let env = rms.max(decayed);
-    if env < 1e-6 { 0.0 } else { env }
-}
-
-#[derive(Default)]
-pub struct EchoGuard {
-    open_frames: u32,
-}
-
-impl EchoGuard {
-    /// Whether a microphone buffer of `frames` samples with level `mic_rms` goes to the brain.
-    pub fn pass(&mut self, mic_rms: f32, far_env: f32, frames: u32) -> bool {
-        if mic_rms > far_env * ECHO_MARGIN {
-            self.open_frames = ECHO_HOLD_FRAMES;
-        } else {
-            self.open_frames = self.open_frames.saturating_sub(frames);
-        }
-        self.open_frames > 0
-    }
+/// How the voice unit is set up. Both are set before the unit is prepared: Apple does not promise that
+/// a change on a running unit takes effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceOptions {
+    /// Automatic gain control. Off by default: it raises what is left of the echo along with a quiet
+    /// voice, and its level wanders, which makes the echo harder for the brain to tell from the user.
+    pub agc: bool,
+    /// Turn echo cancellation and noise suppression off. Only the echo probe does, to measure the raw
+    /// echo.
+    pub bypass: bool,
 }
 
 /// The newest frame of a source: the capture callback replaces it, the app reads it.
@@ -176,30 +153,4 @@ mod tests {
         assert_eq!(choose(&[], Some("emeet")), None);
     }
 
-    #[test]
-    fn the_echo_guard_blocks_echo_but_lets_a_louder_voice_through_whole() {
-        let mut guard = EchoGuard::default();
-        // Jarvis silent: everything passes, even a quiet room.
-        assert!(guard.pass(0.001, 0.0, 480));
-        let mut guard = EchoGuard::default();
-        // Jarvis playing at 0.1: an echo below that is muted.
-        assert!(!guard.pass(0.05, 0.1, 480));
-        // The user speaks over it, louder: passes, and stays open through a quieter syllable...
-        assert!(guard.pass(0.2, 0.1, 480));
-        assert!(guard.pass(0.05, 0.1, 480));
-        // ...until the hold runs out.
-        for _ in 0..(ECHO_HOLD_FRAMES / 480) {
-            guard.pass(0.05, 0.1, 480);
-        }
-        assert!(!guard.pass(0.05, 0.1, 480));
-    }
-
-    #[test]
-    fn the_far_end_envelope_follows_peaks_and_decays_20_db_per_tail() {
-        assert_eq!(far_envelope(0.0, 0.1, 480), 0.1);
-        assert_eq!(far_envelope(0.1, 0.3, 480), 0.3, "rises at once");
-        let after_tail = far_envelope(0.1, 0.0, DEVICE_RATE as usize);
-        assert!((after_tail - 0.01).abs() < 1e-4, "{after_tail}");
-        assert_eq!(far_envelope(1e-7, 0.0, 480), 0.0, "settles to silence");
-    }
 }

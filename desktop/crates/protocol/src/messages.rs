@@ -86,6 +86,21 @@ pub enum Tier {
     Click,
 }
 
+/// An answer a confirmation card offers besides Deny (confirmOptions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfirmOption {
+    Once,
+    Session,
+}
+
+/// confirm.reply remember: "Allow for this session".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Remember {
+    Session,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingConfirm {
     pub confirm_id: String,
@@ -96,6 +111,104 @@ pub struct PendingConfirm {
     pub question: String,
     pub tier: Tier,
     pub expires_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<ConfirmOption>>,
+}
+
+impl PendingConfirm {
+    /// Whether the card offers "Allow for this session".
+    pub fn offers_session(&self) -> bool {
+        self.options
+            .as_ref()
+            .is_some_and(|options| options.contains(&ConfirmOption::Session))
+    }
+}
+
+/// The access level an approval covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConsentAccess {
+    Write,
+    Control,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalUntil {
+    /// Given with "Allow for this session".
+    BrainStop,
+    /// The brain was started with the approval setting never.
+    Setting,
+}
+
+/// One approval in force (approvals, welcome.sync).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    pub access: ConsentAccess,
+    pub until: ApprovalUntil,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+}
+
+/// How a write or control job was allowed (task.approval).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Approved {
+    Click,
+    Session,
+    Setting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ControlMode {
+    DryRun,
+    Background,
+    Drive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorPhase {
+    Begin,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorOutcome {
+    Done,
+    Refused,
+    Failed,
+}
+
+/// The target app's front window of a background control job, in global points.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CursorWindow {
+    pub id: u64,
+    pub app: String,
+    pub bundle_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Where a control job acts. x and y are global points: origin at the top-left corner of the main
+/// display, y down.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub job_id: String,
+    pub phase: CursorPhase,
+    pub mode: ControlMode,
+    pub x: f64,
+    pub y: f64,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<CursorOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<CursorWindow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -146,6 +259,8 @@ pub struct JobSummary {
     pub undo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +286,9 @@ pub struct Sync {
     pub jobs: Vec<JobSummary>,
     pub halted: bool,
     pub pace: Pace,
+    /// Absent from brains that have no approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approvals: Option<Vec<Approval>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +450,8 @@ pub enum ClientMessage {
         confirm_id: String,
         yes: bool,
         via: ReplyVia,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remember: Option<Remember>,
     },
     #[serde(rename = "question.reply")]
     QuestionReply {
@@ -345,6 +465,15 @@ pub enum ClientMessage {
     TaskStop { job_id: String },
     #[serde(rename = "task.undo")]
     TaskUndo { job_id: String },
+    /// Take approvals back: of one access level, or of both when None.
+    #[serde(rename = "approval.revoke")]
+    ApprovalRevoke {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access: Option<ConsentAccess>,
+    },
+    /// Stop the reply being spoken now, like a spoken barge-in; not a halt.
+    #[serde(rename = "interrupt")]
+    Interrupt,
     #[serde(rename = "memory.list")]
     MemoryList,
     #[serde(rename = "memory.delete")]
@@ -439,6 +568,10 @@ pub enum BrainMessage {
         undo: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dry_run: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<Approved>,
     },
     #[serde(rename = "confirm.request")]
     ConfirmRequest(PendingConfirm),
@@ -448,6 +581,10 @@ pub enum BrainMessage {
         outcome: ConfirmOutcome,
         by: String,
     },
+    #[serde(rename = "approvals")]
+    Approvals { approvals: Vec<Approval> },
+    #[serde(rename = "cursor")]
+    Cursor(Cursor),
     #[serde(rename = "question")]
     Question(PendingQuestion),
     #[serde(rename = "question.closed")]
@@ -514,7 +651,9 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-const BRAIN_TYPES: [&str; 21] = [
+/// The brain message types this client reads. The settings family is not among them yet: this app
+/// has no settings screen, so those messages are logged and dropped as unknown.
+const BRAIN_TYPES: [&str; 23] = [
     "welcome",
     "state",
     "transcript",
@@ -528,6 +667,8 @@ const BRAIN_TYPES: [&str; 21] = [
     "task",
     "confirm.request",
     "confirm.closed",
+    "approvals",
+    "cursor",
     "question",
     "question.closed",
     "memory.added",

@@ -9,13 +9,15 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use jarvis_protocol::{
-    Access, BrainMessage, ClientMessage, JobState, JobSummary, LiveState, MemoryItem, MicState,
-    OnOff, Pace, PendingConfirm, ReplyVia, Role, SnapshotFailReason, SnapshotSource, TaskPhase,
+    Access, Approval, ApprovalUntil, Approved, BrainMessage, ClientMessage, ConsentAccess,
+    ControlMode, Cursor, JobState, JobSummary, LiveState, MemoryItem, MicState, OnOff, Pace,
+    PendingConfirm, Remember, ReplyVia, Role, SnapshotFailReason, SnapshotSource, TaskPhase,
     ToolPhase, VideoCaps, Welcome, frame::Kind,
 };
 use serde::Serialize;
 
 use crate::keys::KeyStatus;
+use crate::screen::ScreenRect;
 
 pub const TRANSCRIPT_MAX_LINES: usize = 300;
 /// How long a tool error or refusal stays in the status line.
@@ -66,6 +68,21 @@ pub enum Effect {
     CancelSnapshot(u16),
     Reconnect,
     RestartBrain,
+    /// Draw Jarvis's own cursor where a control job acts.
+    ShowCursor(CursorDraw),
+    /// The control job ended, was stopped or the link is gone: remove the cursor and the outline.
+    HideCursor,
+}
+
+/// Jarvis's own cursor as the overlay draws it: the point where the job acts (global points), the
+/// brain's label, and in background mode the target window's outline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CursorDraw {
+    pub x: f64,
+    pub y: f64,
+    pub label: String,
+    pub mode: ControlMode,
+    pub window: Option<ScreenRect>,
 }
 
 /// The user's actions, from the window, the tray or the STOP hotkey.
@@ -92,6 +109,15 @@ pub enum UserAction {
         confirm_id: String,
         yes: bool,
         via: ReplyVia,
+        /// "Allow for this session", only on a card that offers it.
+        #[serde(default)]
+        remember: Option<Remember>,
+    },
+    /// Stop the reply Jarvis is speaking (the Interrupt button or Escape).
+    Interrupt,
+    /// Take back the approvals of one access level.
+    ApprovalRevoke {
+        access: ConsentAccess,
     },
     TaskStop,
     TaskUndo,
@@ -180,6 +206,9 @@ struct Job {
     state: JobState,
     access: Access,
     dry_run: bool,
+    /// The one app a background control job works in.
+    app: Option<String>,
+    approval: Option<Approved>,
     goal: String,
     notes: Vec<String>,
     result: Option<String>,
@@ -212,6 +241,10 @@ struct Card {
     question: String,
     control: bool,
     dry_run: bool,
+    /// The target app of a background control job.
+    app: Option<String>,
+    /// The card offers "Allow for this session".
+    session_option: bool,
     deadline: u64,
     armed_at: u64,
     answer: Option<bool>,
@@ -286,6 +319,10 @@ pub struct Model {
     /// The ended job the user closed, so a reconnect does not bring its panel back.
     dismissed_job: Option<String>,
     cards: Vec<Card>,
+    /// The approvals in force, as the brain last listed them.
+    approvals: Vec<Approval>,
+    /// The job whose cursor the overlay shows.
+    cursor_job: Option<String>,
     memory: Memory,
     notice: Option<String>,
     rtt_ms: Option<f64>,
@@ -327,6 +364,8 @@ impl Default for Model {
             job: None,
             dismissed_job: None,
             cards: Vec::new(),
+            approvals: Vec::new(),
+            cursor_job: None,
             memory: Memory::default(),
             notice: None,
             rtt_ms: None,
@@ -412,6 +451,18 @@ impl Model {
         self.job
             .as_ref()
             .is_some_and(|job| job.access == Access::Control && job.state == JobState::Running)
+    }
+
+    /// A control job waits for its Allow click or runs: restarting the brain now would end it.
+    pub fn control_busy(&self) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.access == Access::Control && job.live())
+    }
+
+    /// Jarvis is speaking a reply that the user may interrupt.
+    fn speaking(&self) -> bool {
+        self.connected() && !self.halted() && self.live == LiveState::Speaking
     }
 
     fn send(&mut self, message: ClientMessage) -> bool {
@@ -500,6 +551,8 @@ impl Model {
                 self.on_socket_lost();
                 self.link = LinkPhase::BrainDown { message };
                 self.welcome = None;
+                // The approvals lived in the brain that stopped.
+                self.approvals.clear();
             }
             MediaEvent::LinkOpen(welcome) => self.on_welcome(*welcome, now),
             MediaEvent::LinkReconnecting { in_ms } => self.link = LinkPhase::Reconnecting { in_ms },
@@ -560,6 +613,8 @@ impl Model {
                 access,
                 undo,
                 dry_run,
+                app,
+                approval,
             } => self.on_task(
                 job_id,
                 phase,
@@ -568,8 +623,12 @@ impl Model {
                 access.unwrap_or_default(),
                 undo == Some(true),
                 dry_run == Some(true),
+                app,
+                approval,
                 now,
             ),
+            BrainMessage::Approvals { approvals } => self.approvals = approvals,
+            BrainMessage::Cursor(cursor) => self.on_cursor(cursor),
             BrainMessage::ConfirmRequest(confirm) => {
                 // A window stopped with STOP shows no card: the brain closes it as not allowed.
                 if !self.halted() {
@@ -698,7 +757,23 @@ impl Model {
                 confirm_id,
                 yes,
                 via,
-            } => self.answer_card(confirm_id, yes, via, now),
+                remember,
+            } => self.answer_card(confirm_id, yes, via, remember, now),
+            UserAction::Interrupt => {
+                if !self.speaking() {
+                    return;
+                }
+                if !self.send(ClientMessage::Interrupt) {
+                    self.show_notice("Not connected to the brain: Jarvis was not interrupted.");
+                }
+            }
+            UserAction::ApprovalRevoke { access } => {
+                if !self.send(ClientMessage::ApprovalRevoke {
+                    access: Some(access),
+                }) {
+                    self.show_notice("Not connected to the brain: nothing was taken back.");
+                }
+            }
             UserAction::TaskStop => {
                 let Some(job) = self
                     .job
@@ -806,6 +881,7 @@ impl Model {
             out_rate: welcome.audio.out_rate,
         });
         self.set_pace(welcome.sync.pace);
+        self.approvals = welcome.sync.approvals.clone().unwrap_or_default();
         // A job outlives the voice session and the socket, so the panel is redrawn from the brain's state.
         self.sync_jobs(&welcome.sync.jobs, now);
         // The confirmations still open replace every card; a window stopped with STOP shows none.
@@ -839,6 +915,8 @@ impl Model {
     fn on_socket_lost(&mut self) {
         // The rest of a response cannot arrive on a dead socket, so stop playing it.
         self.effect(Effect::FlushVoiceLocally);
+        // Where a job acts is not known any more; a resumed job draws its cursor again at its next step.
+        self.hide_cursor();
         // Pieces queued for the dead socket would arrive stale or split across two sockets.
         self.effect(Effect::DropFrames(Kind::Screen));
         self.effect(Effect::DropFrames(Kind::Camera));
@@ -941,6 +1019,7 @@ impl Model {
         self.effect(Effect::AbandonSnapshots(SnapshotFailReason::CaptureFailed));
         // The brain closes every open confirmation on halt as not allowed.
         self.cards.clear();
+        self.hide_cursor();
         if !sent {
             self.show_notice(
                 "Not connected to the brain: STOP silenced this app but could not reach the brain.",
@@ -1111,13 +1190,17 @@ impl Model {
         access: Access,
         undo: bool,
         dry_run: bool,
+        app: Option<String>,
+        approval: Option<Approved>,
         now: u64,
     ) {
         if matches!(phase, TaskPhase::Started | TaskPhase::Waiting) {
-            if phase == TaskPhase::Waiting && self.job.as_ref().is_some_and(|job| job.id == job_id)
-            {
+            let same = self.job.as_ref().filter(|job| job.id == job_id);
+            if phase == TaskPhase::Waiting && same.is_some() {
                 return;
             }
+            // started after waiting keeps the app the waiting phase named.
+            let app = app.or_else(|| same.and_then(|job| job.app.clone()));
             self.job = Some(Job {
                 id: job_id,
                 state: if phase == TaskPhase::Waiting {
@@ -1127,6 +1210,8 @@ impl Model {
                 },
                 access,
                 dry_run,
+                app,
+                approval,
                 goal: text,
                 notes: Vec::new(),
                 result: None,
@@ -1178,13 +1263,51 @@ impl Model {
         job.stopping = false;
         // A control job cannot be undone, whatever the message says.
         job.undo = undo && job.access != Access::Control;
+        if self.cursor_job.as_ref() == Some(&job_id) {
+            self.hide_cursor();
+        }
+    }
+
+    // ---- Jarvis's own cursor ----
+
+    fn on_cursor(&mut self, cursor: Cursor) {
+        // Only the running job of this window draws, and nothing while Jarvis is stopped.
+        let current = self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.id == cursor.job_id && job.state == JobState::Running);
+        if !current || self.halted() {
+            return;
+        }
+        self.cursor_job = Some(cursor.job_id);
+        let window = cursor.window.map(|w| ScreenRect {
+            x: w.x,
+            y: w.y,
+            w: w.w,
+            h: w.h,
+        });
+        self.effect(Effect::ShowCursor(CursorDraw {
+            x: cursor.x,
+            y: cursor.y,
+            label: cursor.label,
+            mode: cursor.mode,
+            window,
+        }));
+    }
+
+    fn hide_cursor(&mut self) {
+        if self.cursor_job.take().is_some() {
+            self.effect(Effect::HideCursor);
+        }
     }
 
     fn sync_jobs(&mut self, jobs: &[JobSummary], now: u64) {
-        let Some(entry) = jobs
+        let entry = jobs
             .last()
-            .filter(|entry| self.dismissed_job.as_ref() != Some(&entry.job_id))
-        else {
+            .filter(|entry| self.dismissed_job.as_ref() != Some(&entry.job_id));
+        // A cursor drawn before the reconnect belongs to a job that ended or will draw again.
+        self.hide_cursor();
+        let Some(entry) = entry else {
             self.job = None;
             return;
         };
@@ -1208,6 +1331,11 @@ impl Model {
             state: entry.state,
             access,
             dry_run: entry.dry_run == Some(true),
+            app: entry
+                .app
+                .clone()
+                .or_else(|| known.as_ref().and_then(|j| j.app.clone())),
+            approval: known.as_ref().and_then(|j| j.approval),
             goal: entry
                 .goal
                 .clone()
@@ -1235,35 +1363,49 @@ impl Model {
             return;
         }
         let control = confirm.action == CONTROL_ACTION;
-        let dry_run = control
-            && self.job.as_ref().is_some_and(|job| {
-                Some(&job.id) == confirm.job_id.as_ref()
-                    && job.access == Access::Control
-                    && job.dry_run
-            });
+        let job = self.job.as_ref().filter(|job| {
+            control && Some(&job.id) == confirm.job_id.as_ref() && job.access == Access::Control
+        });
+        let dry_run = job.is_some_and(|job| job.dry_run);
+        let app = job.and_then(|job| job.app.clone());
+        let session_option = confirm.offers_session();
         self.cards.push(Card {
             id: confirm.confirm_id,
             action: confirm.action,
             question: confirm.question,
             control,
             dry_run,
+            app,
+            session_option,
             deadline: now + confirm.expires_ms,
             armed_at: now + CONFIRM_ARM_MS,
             answer: None,
         });
     }
 
-    fn answer_card(&mut self, confirm_id: String, yes: bool, via: ReplyVia, now: u64) {
+    fn answer_card(
+        &mut self,
+        confirm_id: String,
+        yes: bool,
+        via: ReplyVia,
+        remember: Option<Remember>,
+        now: u64,
+    ) {
         let Some(card) = self.cards.iter().find(|card| card.id == confirm_id) else {
             return;
         };
         if card.answer.is_some() || (yes && now < card.armed_at) {
             return;
         }
+        // "Allow for this session" exists only as a yes, and only on a card that offers it.
+        if remember.is_some() && !(yes && card.session_option) {
+            return;
+        }
         if !self.send(ClientMessage::ConfirmReply {
             confirm_id: confirm_id.clone(),
             yes,
             via,
+            remember,
         }) {
             self.show_notice("Not connected to the brain: your answer was not sent.");
             return;
@@ -1351,6 +1493,12 @@ pub struct View {
     pub transcript: Vec<Line>,
     pub job: Option<JobView>,
     pub cards: Vec<CardView>,
+    /// The approvals in force, each with a Take back button.
+    pub approvals: Vec<ApprovalView>,
+    /// The Interrupt button: shown while Jarvis speaks.
+    pub interrupt_visible: bool,
+    /// A control job waits or runs: the control choice is locked, since changing it restarts the brain.
+    pub control_busy: bool,
     pub memory: MemoryView,
     pub stats: String,
     pub keys: Vec<KeyStatus>,
@@ -1396,6 +1544,8 @@ pub struct JobView {
     pub state_text: &'static str,
     pub access: Access,
     pub access_text: &'static str,
+    /// "in Calendar" for a background control job.
+    pub app_text: Option<String>,
     pub goal: String,
     pub meta: String,
     pub notes: Vec<String>,
@@ -1412,12 +1562,22 @@ pub struct CardView {
     pub id: String,
     pub action: String,
     pub control: bool,
-    pub title: Option<&'static str>,
+    pub title: Option<String>,
     pub question: String,
     pub status: String,
     pub allow_label: &'static str,
+    /// "Allow for this session", on a card that offers it; enabled with Allow.
+    pub allow_session_label: Option<&'static str>,
     pub allow_enabled: bool,
     pub deny_enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ApprovalView {
+    pub access: ConsentAccess,
+    /// What it covers and how long, as one line.
+    pub text: String,
+    pub revoke: Button,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1635,6 +1795,13 @@ impl Model {
                 .iter()
                 .map(|card| card_view(card, now, connected))
                 .collect(),
+            approvals: self
+                .approvals
+                .iter()
+                .map(|approval| approval_view(approval, connected))
+                .collect(),
+            interrupt_visible: self.speaking(),
+            control_busy: self.control_busy(),
             memory: self.memory_view(),
             stats: self.stats(),
             keys: self.keys.clone(),
@@ -1682,6 +1849,11 @@ impl Model {
         if let Some(cost) = job.cost_usd {
             meta.push(format!("est. ${cost:.2}"));
         }
+        match job.approval {
+            Some(Approved::Session) => meta.push("allowed for this session".into()),
+            Some(Approved::Setting) => meta.push("allowed by your settings".into()),
+            Some(Approved::Click) | None => {}
+        }
         let connected = self.connected();
         JobView {
             id: job.id.clone(),
@@ -1696,10 +1868,14 @@ impl Model {
             access: job.access,
             access_text: match (job.access, job.dry_run) {
                 (Access::Control, true) => "dry run: shows what it would do",
+                (Access::Control, false) if job.app.is_some() => {
+                    "works in the background with its own cursor"
+                }
                 (Access::Control, false) => "controls this Mac",
                 (Access::Write, _) => "can change files",
                 (Access::Read, _) => "read-only",
             },
+            app_text: job.app.as_ref().map(|app| format!("in {app}")),
             goal: job.goal.clone(),
             meta: meta.join(" · "),
             notes: job.notes.clone(),
@@ -1814,10 +1990,10 @@ fn card_view(card: &Card, now: u64, connected: bool) -> CardView {
         id: card.id.clone(),
         action: card.action.clone(),
         control: card.control,
-        title: card.control.then_some(if card.dry_run {
-            "Jarvis asks to look at your screen (dry run)"
-        } else {
-            "Jarvis asks to control this Mac"
+        title: card.control.then(|| match (&card.app, card.dry_run) {
+            (_, true) => "Jarvis asks to look at your screen (dry run)".to_string(),
+            (Some(app), false) => format!("Jarvis asks to work in {app} with its own cursor"),
+            (None, false) => "Jarvis asks to control this Mac".to_string(),
         }),
         question: card.question.clone(),
         status: match card.answer {
@@ -1825,12 +2001,33 @@ fn card_view(card: &Card, now: u64, connected: bool) -> CardView {
             Some(false) => "Denied".into(),
             None => format!("{left} s left"),
         },
-        allow_label: match (card.control, card.dry_run) {
-            (true, true) => "Allow dry run",
-            (true, false) => "Allow control",
-            _ => "Allow",
+        allow_label: match (card.session_option, card.control, card.dry_run) {
+            (true, _, _) => "Allow once",
+            (false, true, true) => "Allow dry run",
+            (false, true, false) => "Allow control",
+            (false, false, _) => "Allow",
         },
+        allow_session_label: card.session_option.then_some("Allow for this session"),
         allow_enabled: card.answer.is_none() && connected && now >= card.armed_at,
         deny_enabled: card.answer.is_none() && connected,
+    }
+}
+
+fn approval_view(approval: &Approval, connected: bool) -> ApprovalView {
+    let what = match approval.access {
+        ConsentAccess::Write => "Changing files",
+        ConsentAccess::Control => "Using the mouse and keyboard",
+    };
+    let until = match approval.until {
+        ApprovalUntil::BrainStop => "allowed until the brain stops",
+        ApprovalUntil::Setting => "allowed by your settings",
+    };
+    ApprovalView {
+        access: approval.access,
+        text: format!("{what}: {} ({until})", approval.text),
+        revoke: Button {
+            label: "Take back".into(),
+            enabled: connected,
+        },
     }
 }

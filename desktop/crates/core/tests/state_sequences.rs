@@ -1,10 +1,13 @@
 //! The state model driven by recorded message sequences, as the brain sends them.
 
+use jarvis_core::screen::ScreenRect;
 use jarvis_core::state::{
-    Effect, LinkPhase, MediaEvent, Model, Usage, UserAction, cost_view, format_created,
+    CursorDraw, Effect, LinkPhase, MediaEvent, Model, Usage, UserAction, cost_view, format_created,
 };
 use jarvis_protocol::frame::Kind;
-use jarvis_protocol::{BrainMessage, ClientMessage, ReplyVia, SnapshotFailReason};
+use jarvis_protocol::{
+    BrainMessage, ClientMessage, ConsentAccess, ControlMode, Remember, ReplyVia, SnapshotFailReason,
+};
 
 const WELCOME: &str = r#"{"type":"welcome","v":1,"session_id":"s-1","resumed":false,"provider":"openai","model":"gpt-realtime-2.1","voice":"marin",
   "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":0.5},
@@ -216,6 +219,7 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
             confirm_id: "c-1".into(),
             yes: true,
             via: ReplyVia::Click,
+            remember: None,
         },
         500,
     );
@@ -228,6 +232,7 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
             confirm_id: "c-1".into(),
             yes: true,
             via: ReplyVia::Click,
+            remember: None,
         },
         1_200,
     );
@@ -236,7 +241,8 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
         vec![ClientMessage::ConfirmReply {
             confirm_id: "c-1".into(),
             yes: true,
-            via: ReplyVia::Click
+            via: ReplyVia::Click,
+            remember: None,
         }]
     );
     assert_eq!(model.view(1_200).cards[0].status, "Allowed: starting...");
@@ -324,7 +330,7 @@ fn a_control_job_never_offers_undo_and_shows_the_banner_and_dry_run_card() {
     model.on_brain(brain(r#"{"type":"confirm.request","confirm_id":"c-2","job_id":"job-8","action":"worker.control","detail":"d","question":"Allow?","tier":"click","expires_ms":60000}"#), 0);
     let card = &model.view(0).cards[0];
     assert_eq!(
-        (card.title, card.allow_label),
+        (card.title.as_deref(), card.allow_label),
         (
             Some("Jarvis asks to look at your screen (dry run)"),
             "Allow dry run"
@@ -709,4 +715,211 @@ fn cost_view_and_created_formatting() {
         "2026-12-18 21:04 UTC"
     );
     assert_eq!(format_created("yesterday"), "yesterday");
+}
+
+fn cursor_effects(effects: &[Effect]) -> Vec<Effect> {
+    effects
+        .iter()
+        .filter(|e| matches!(e, Effect::ShowCursor(_) | Effect::HideCursor))
+        .cloned()
+        .collect()
+}
+
+const NOTES_CURSOR: &str = r#"{"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":812.0,"y":344.0,"label":"click at 512, 300",
+  "window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}"#;
+
+#[test]
+fn a_background_job_offers_allow_for_this_session_names_its_app_and_draws_its_cursor() {
+    let mut model = live();
+    model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"waiting","text":"add milk","cost_usd":0,"access":"control","app":"Notes"}"#), 0);
+    model.on_brain(brain(r#"{"type":"confirm.request","confirm_id":"c-14","job_id":"job-9","action":"worker.control","detail":"add milk","question":"Allow?","tier":"click","expires_ms":60000,"options":["once","session"]}"#), 0);
+    let view = model.view(0);
+    assert!(view.control_busy, "a waiting control job locks the choice");
+    let card = &view.cards[0];
+    assert_eq!(
+        (
+            card.title.as_deref(),
+            card.allow_label,
+            card.allow_session_label
+        ),
+        (
+            Some("Jarvis asks to work in Notes with its own cursor"),
+            "Allow once",
+            Some("Allow for this session")
+        )
+    );
+    model.on_user(
+        UserAction::ConfirmReply {
+            confirm_id: "c-14".into(),
+            yes: false,
+            via: ReplyVia::Click,
+            remember: Some(Remember::Session),
+        },
+        2_000,
+    );
+    assert!(
+        sent(&model.take_effects()).is_empty(),
+        "remember goes only with a yes"
+    );
+    model.on_user(
+        UserAction::ConfirmReply {
+            confirm_id: "c-14".into(),
+            yes: true,
+            via: ReplyVia::Click,
+            remember: Some(Remember::Session),
+        },
+        2_000,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::ConfirmReply {
+            confirm_id: "c-14".into(),
+            yes: true,
+            via: ReplyVia::Click,
+            remember: Some(Remember::Session),
+        }]
+    );
+    model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","approval":"session"}"#), 2_100);
+    let job = model.view(4_100).job.unwrap();
+    assert_eq!(job.app_text.as_deref(), Some("in Notes"), "kept from waiting");
+    assert_eq!(job.access_text, "works in the background with its own cursor");
+    assert_eq!(job.meta, "job-9 · 0:02 · est. $0.00 · allowed for this session");
+
+    model.on_brain(brain(NOTES_CURSOR), 4_200);
+    assert_eq!(
+        cursor_effects(&model.take_effects()),
+        vec![Effect::ShowCursor(CursorDraw {
+            x: 812.0,
+            y: 344.0,
+            label: "click at 512, 300".into(),
+            mode: ControlMode::Background,
+            window: Some(ScreenRect {
+                x: 300.0,
+                y: 80.0,
+                w: 900.0,
+                h: 640.0
+            }),
+        })]
+    );
+    model.on_brain(brain(r#"{"type":"cursor","job_id":"job-1","phase":"begin","mode":"drive","x":1.0,"y":2.0,"label":"click at 1, 2"}"#), 4_300);
+    assert!(
+        cursor_effects(&model.take_effects()).is_empty(),
+        "another job's cursor is not drawn"
+    );
+    model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"done","text":"Added.","cost_usd":0.1}"#), 5_000);
+    assert_eq!(
+        cursor_effects(&model.take_effects()),
+        vec![Effect::HideCursor]
+    );
+    assert!(!model.view(5_000).control_busy);
+    model.on_brain(brain(NOTES_CURSOR), 5_100);
+    assert!(
+        cursor_effects(&model.take_effects()).is_empty(),
+        "an ended job draws nothing"
+    );
+}
+
+#[test]
+fn stop_and_a_lost_socket_hide_the_cursor() {
+    let mut model = live();
+    model.on_brain(brain(r#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes"}"#), 0);
+    model.on_brain(brain(NOTES_CURSOR), 0);
+    model.take_effects();
+    model.on_user(
+        UserAction::Halt {
+            reason: "test".into(),
+        },
+        0,
+    );
+    assert_eq!(
+        cursor_effects(&model.take_effects()),
+        vec![Effect::HideCursor]
+    );
+    model.on_brain(brain(NOTES_CURSOR), 0);
+    assert!(
+        cursor_effects(&model.take_effects()).is_empty(),
+        "nothing is drawn while stopped"
+    );
+    model.on_user(UserAction::Resume, 0);
+    model.on_brain(brain(NOTES_CURSOR), 0);
+    model.take_effects();
+    model.on_media(MediaEvent::LinkLost, 0);
+    assert_eq!(
+        cursor_effects(&model.take_effects()),
+        vec![Effect::HideCursor]
+    );
+}
+
+#[test]
+fn approvals_are_listed_and_taken_back() {
+    let mut model = connected();
+    model.on_brain(brain(r#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes in the background with its own cursor","app":"Notes"},
+      {"access":"write","until":"setting","text":"every write job starts without asking"}]}"#), 0);
+    let approvals = model.view(0).approvals;
+    assert_eq!(
+        approvals
+            .iter()
+            .map(|a| a.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "Using the mouse and keyboard: work in Notes in the background with its own cursor (allowed until the brain stops)",
+            "Changing files: every write job starts without asking (allowed by your settings)",
+        ]
+    );
+    assert!(approvals[0].revoke.enabled);
+    model.on_user(
+        UserAction::ApprovalRevoke {
+            access: ConsentAccess::Control,
+        },
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::ApprovalRevoke {
+            access: Some(ConsentAccess::Control)
+        }]
+    );
+    model.on_brain(brain(r#"{"type":"approvals","approvals":[]}"#), 0);
+    assert!(model.view(0).approvals.is_empty());
+
+    // A welcome brings the list back; a brain that stopped takes it away.
+    let with_sync = WELCOME.replace(
+        r#""halted":false,"pace""#,
+        r#""halted":false,"approvals":[{"access":"write","until":"brain_stop","text":"change files in ~/code"}],"pace""#,
+    );
+    model.on_media(welcome(&with_sync), 0);
+    assert_eq!(model.view(0).approvals.len(), 1);
+    model.on_media(MediaEvent::BrainFailed("gone".into()), 0);
+    assert!(model.view(0).approvals.is_empty());
+}
+
+#[test]
+fn interrupt_is_offered_and_sent_only_while_jarvis_speaks() {
+    let mut model = live();
+    assert!(!model.view(0).interrupt_visible);
+    model.on_user(UserAction::Interrupt, 0);
+    assert!(
+        sent(&model.take_effects()).is_empty(),
+        "nothing to interrupt while listening"
+    );
+    model.on_brain(
+        brain(r#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#),
+        0,
+    );
+    assert!(model.view(0).interrupt_visible);
+    model.on_user(UserAction::Interrupt, 0);
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::Interrupt]
+    );
+    model.on_user(
+        UserAction::Halt {
+            reason: "test".into(),
+        },
+        0,
+    );
+    model.take_effects();
+    assert!(!model.view(0).interrupt_visible, "STOP already silenced it");
+    model.on_user(UserAction::Interrupt, 0);
+    assert!(sent(&model.take_effects()).is_empty());
 }

@@ -17,6 +17,9 @@
 //!   module asks for the lightest ducking; earlier versions keep the stronger default, reported through
 //!   [`VoiceDevice::warnings`].
 //! - The canceller's reference is what this unit plays. Sound from other apps is not part of it.
+//! - Automatic gain control is off unless [`VoiceOptions::agc`] turns it on: it raises what is left of
+//!   the echo with a quiet voice and makes its level wander. Both it and the bypass are set before the
+//!   unit is prepared and read back afterwards.
 //! - Without microphone access the unit delivers silence instead of failing, so [`VoiceDevice::open`]
 //!   checks the permission first and fails with a clear message.
 //! - Recording from a Bluetooth headset switches it to its lower-quality call profile, as it does for
@@ -35,14 +38,15 @@ use coreaudio::audio_unit::audio_format::LinearPcmFlags;
 use coreaudio::audio_unit::render_callback::Args;
 use coreaudio::audio_unit::render_callback::data::NonInterleaved;
 use coreaudio::audio_unit::{AudioUnit, Element, IOType, SampleFormat, Scope, StreamFormat};
-use jarvis_core::dsp::rms;
+use jarvis_core::echo_probe::{self, ProbeRow};
 use jarvis_core::player::ResponsePlayer;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_audio_toolbox::{
     AURenderCallbackStruct, AUVoiceIOOtherAudioDuckingConfiguration,
     AUVoiceIOOtherAudioDuckingLevel, AudioUnit as RawAudioUnit, AudioUnitRender,
-    AudioUnitRenderActionFlags, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+    AudioUnitRenderActionFlags, kAUVoiceIOProperty_BypassVoiceProcessing,
+    kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAUVoiceIOProperty_VoiceProcessingEnableAGC,
     kAudioOutputUnitProperty_CurrentDevice, kAudioOutputUnitProperty_EnableIO,
     kAudioOutputUnitProperty_SetInputCallback,
 };
@@ -61,9 +65,7 @@ use objc2_core_audio::{
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 use objc2_foundation::NSString;
 
-use super::super::{
-    AudioPorts, DEVICE_RATE, EchoGuard, InputDevice, PlatformError, choose, far_envelope,
-};
+use super::super::{AudioPorts, DEVICE_RATE, InputDevice, PlatformError, VoiceOptions, choose};
 
 /// Largest microphone buffer the capture callback takes in one call. Larger buffers are dropped and
 /// counted in `mic_dropped`. Device buffers on macOS are a few hundred to a few thousand frames, so
@@ -96,17 +98,18 @@ struct CaptureState {
     samples: Vec<f32>,
     mic: rtrb::Producer<f32>,
     mic_dropped: Arc<AtomicU64>,
-    /// The level of what the speaker plays (f32 bits), kept by the speaker callback.
-    far_env: Arc<AtomicU32>,
-    guard: EchoGuard,
 }
 
 impl VoiceDevice {
     /// Opens the picked microphone (`mic_uid`; the default input when None or gone) and the default
-    /// output through the voice-processing unit and starts it.
+    /// output through the voice-processing unit, set up with `options`, and starts it.
     /// Blocks while macOS asks the user for microphone access the first time (the caller runs it on a
     /// blocking thread).
-    pub fn open(ports: AudioPorts, mic_uid: Option<&str>) -> Result<VoiceDevice, PlatformError> {
+    pub fn open(
+        ports: AudioPorts,
+        mic_uid: Option<&str>,
+        options: VoiceOptions,
+    ) -> Result<VoiceDevice, PlatformError> {
         ensure_microphone_access()?;
         let AudioPorts {
             mic,
@@ -197,15 +200,34 @@ impl VoiceDevice {
             ));
         }
 
+        // Gain control and bypass, before the unit is prepared.
+        for (property, value, what) in [
+            (
+                kAUVoiceIOProperty_VoiceProcessingEnableAGC,
+                options.agc,
+                "automatic gain control",
+            ),
+            (
+                kAUVoiceIOProperty_BypassVoiceProcessing,
+                options.bypass,
+                "voice processing bypass",
+            ),
+        ] {
+            unit.set_property(
+                property,
+                Scope::Global,
+                Element::Input,
+                Some(&u32::from(value)),
+            )
+            .map_err(|err| unit_error(&format!("The voice unit refused the {what} setting"), err))?;
+        }
+
         let raw_unit: RawAudioUnit = *AsRef::<RawAudioUnit>::as_ref(&unit);
-        let far_env = Arc::new(AtomicU32::new(0));
         let capture = Box::new(CaptureState {
             unit: raw_unit,
             samples: vec![0.0; CAPTURE_FRAMES_MAX],
             mic,
             mic_dropped,
-            far_env: Arc::clone(&far_env),
-            guard: EchoGuard::default(),
         });
         // From here on `device` owns the unit and the capture state, so every early return cleans up.
         let mut device = VoiceDevice {
@@ -239,7 +261,6 @@ impl VoiceDevice {
             render_missed,
             Arc::clone(&output_latency_us),
             Arc::clone(&path_delay_us),
-            far_env,
         );
         device.unit.set_render_callback(render).map_err(|err| {
             unit_error("The voice unit could not attach the speaker callback", err)
@@ -266,6 +287,35 @@ impl VoiceDevice {
                     "The voice unit runs the {side} at {} Hz with {} channels instead of {DEVICE_RATE} Hz mono, so voice would sound wrong. Please report it with your audio devices.",
                     format.sample_rate, format.channels
                 )));
+            }
+        }
+        // Preparing the unit may reset a setting; then the user is told what it runs with.
+        for (property, wanted, what) in [
+            (
+                kAUVoiceIOProperty_VoiceProcessingEnableAGC,
+                options.agc,
+                "Automatic gain control",
+            ),
+            (
+                kAUVoiceIOProperty_BypassVoiceProcessing,
+                options.bypass,
+                "Voice processing bypass",
+            ),
+        ] {
+            match device
+                .unit
+                .get_property::<u32>(property, Scope::Global, Element::Input)
+            {
+                Ok(value) if (value != 0) == wanted => {}
+                Ok(value) => device.warnings.push(format!(
+                    "{what} is {} although Jarvis set it {}: macOS changed it.",
+                    on_off(value != 0),
+                    on_off(wanted)
+                )),
+                Err(err) => device.warnings.push(format!(
+                    "{what} could not be read back ({}).",
+                    os_code(err)
+                )),
             }
         }
 
@@ -311,7 +361,6 @@ fn speaker_callback(
     render_missed: Arc<AtomicU64>,
     output_latency_us: Arc<AtomicU32>,
     path_delay_us: Arc<AtomicU32>,
-    far_env: Arc<AtomicU32>,
 ) -> impl FnMut(Args<NonInterleaved<f32>>) -> Result<(), ()> + 'static {
     move |args: Args<NonInterleaved<f32>>| {
         let Args {
@@ -327,9 +376,6 @@ fn speaker_callback(
                     render_missed.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            let prev = f32::from_bits(far_env.load(Ordering::Relaxed));
-            let env = far_envelope(prev, rms(out), out.len());
-            far_env.store(env.to_bits(), Ordering::Relaxed);
         }
         if (time_stamp.mFlags.0 & AudioTimeStampFlags::HostTimeValid.0) != 0 {
             // The timestamp says when this buffer reaches the hardware; the device and its stream add
@@ -398,13 +444,7 @@ unsafe extern "C-unwind" fn capture_callback(
             .fetch_add(u64::from(frames), Ordering::Relaxed);
         return 0;
     }
-    let samples = &mut state.samples[..count];
-    let far_env = f32::from_bits(state.far_env.load(Ordering::Relaxed));
-    if !state.guard.pass(rms(samples), far_env, frames) {
-        // Residual echo of Jarvis's own voice: send silence so the stream stays continuous.
-        samples.fill(0.0);
-    }
-    let (_, rest) = state.mic.push_partial_slice(samples);
+    let (_, rest) = state.mic.push_partial_slice(&state.samples[..count]);
     if !rest.is_empty() {
         state
             .mic_dropped
@@ -652,6 +692,10 @@ fn property_address(
     }
 }
 
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 /// "What failed (code N)." for a Core Audio failure.
 fn unit_error(what: &str, err: coreaudio::Error) -> PlatformError {
     PlatformError(format!("{what} ({}).", os_code(err)))
@@ -671,86 +715,132 @@ fn os_code(err: coreaudio::Error) -> String {
     }
 }
 
-#[cfg(test)]
-mod probe {
-    use super::*;
+// ---- the echo probe (`jarvis --echo-probe`) ----
 
-    /// Plays noise through the voice unit and measures what the echo-cancelled microphone hears, with
-    /// voice processing on and bypassed. Audible; needs microphone access. Run by hand:
-    /// `JARVIS_MIC_UID=... cargo test -p jarvis-desktop --release echo_probe -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn echo_probe() {
-        let uid = std::env::var("JARVIS_MIC_UID").ok();
-        let agc: u32 = std::env::var("JARVIS_PROBE_AGC").map_or(1, |v| v.parse().unwrap());
-        for bypass in [0u32, 1] {
-            let (mic, mut rx) = rtrb::RingBuffer::new(DEVICE_RATE as usize * 10);
-            let player = Arc::new(Mutex::new(ResponsePlayer::new(DEVICE_RATE, 100)));
-            let ports = AudioPorts {
-                mic,
-                mic_dropped: Arc::default(),
-                player: player.clone(),
-                render_missed: Arc::default(),
-                output_latency_us: Arc::default(),
-            };
-            let mut device = VoiceDevice::open(ports, uid.as_deref()).expect("open");
-            println!("warnings: {:?}", device.warnings());
-            device
-                .unit
-                .set_property(
-                    objc2_audio_toolbox::kAUVoiceIOProperty_BypassVoiceProcessing,
-                    Scope::Global,
-                    Element::Input,
-                    Some(&bypass),
-                )
-                .expect("bypass");
-            device
-                .unit
-                .set_property(
-                    objc2_audio_toolbox::kAUVoiceIOProperty_VoiceProcessingEnableAGC,
-                    Scope::Global,
-                    Element::Input,
-                    Some(&agc),
-                )
-                .expect("agc");
-            let take = |rx: &mut rtrb::Consumer<f32>, secs: f32| {
-                std::thread::sleep(Duration::from_secs_f32(secs));
-                let n = rx.slots();
-                let chunk = rx.read_chunk(n).unwrap();
-                let (a, b) = chunk.as_slices();
-                let v: Vec<f32> = a.iter().chain(b).copied().collect();
-                chunk.commit_all();
-                v
-            };
-            take(&mut rx, 1.5); // let the canceller settle
-            let quiet = take(&mut rx, 1.0);
-            let noise: Vec<f32> = std::fs::read(std::env::var("JARVIS_PROBE_F32").unwrap())
-                .unwrap()
-                .as_chunks::<4>()
-                .0
+/// Length of the test sound.
+const PROBE_CLIP_S: f32 = 3.0;
+/// The voice unit settles this long after it starts before anything is measured.
+const PROBE_SETTLE: Duration = Duration::from_millis(1_500);
+const PROBE_ROOM: Duration = Duration::from_millis(1_000);
+/// Recording goes on this long after the test sound, so a late echo is inside the recording.
+const PROBE_TAIL_MS: u32 = 600;
+/// The echo delay is searched up to this lag.
+const PROBE_MAX_LAG_MS: u32 = 500;
+
+/// Plays a test sound through the voice unit and measures what the microphone hears while nobody talks,
+/// with voice processing bypassed and on, each with automatic gain control off and on. Audible; needs
+/// microphone access. `mic` picks a microphone by a part of its name; None is the system default.
+/// Returns the table to print.
+pub fn echo_probe(mic: Option<&str>) -> Result<String, PlatformError> {
+    let devices = input_devices()?;
+    let picked = match mic {
+        None => None,
+        Some(part) => {
+            let part_lower = part.to_lowercase();
+            let device = devices
                 .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect();
-            {
-                let mut p = player.lock().unwrap();
-                p.begin(1).unwrap();
-                p.write(1, &noise).unwrap();
-                p.end(1).unwrap();
-            }
-            let playing = take(&mut rx, noise.len() as f32 / DEVICE_RATE as f32 + 0.5);
-            if let Ok(dir) = std::env::var("JARVIS_PROBE_OUT") {
-                let bytes: Vec<u8> = playing.iter().flat_map(|x| x.to_le_bytes()).collect();
-                std::fs::write(format!("{dir}/mic-bypass{bypass}.f32"), bytes).unwrap();
-            }
-            let db = |x: f32| 20.0 * x.max(1e-9).log10();
-            println!(
-                "bypass={bypass}: far end {:.1} dBFS, mic quiet {:.1} dBFS, mic while playing {:.1} dBFS",
-                db(rms(&noise)),
-                db(rms(&quiet)),
-                db(rms(&playing[DEVICE_RATE as usize / 2..]))
-            );
-            drop(device);
-            std::thread::sleep(Duration::from_millis(500));
+                .find(|device| device.name.to_lowercase().contains(&part_lower))
+                .ok_or_else(|| {
+                    let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+                    PlatformError(format!(
+                        "No microphone's name contains \"{part}\". Connected: {}.",
+                        names.join(", ")
+                    ))
+                })?;
+            Some(device)
         }
+    };
+    let mic_name = match picked {
+        Some(device) => device.name.clone(),
+        None => devices
+            .iter()
+            .find(|device| device.is_default)
+            .map_or_else(|| "the system default".to_string(), |d| format!("{} (system default)", d.name)),
+    };
+    let clip = echo_probe::test_clip(DEVICE_RATE, PROBE_CLIP_S);
+    // The bypassed runs first: their clear echo gives the delay where the echo level is measured.
+    let mut path_lag: Option<usize> = None;
+    let mut rows = Vec::new();
+    let mut notes = Vec::new();
+    for (processing, agc) in [(false, false), (false, true), (true, false), (true, true)] {
+        let options = VoiceOptions {
+            agc,
+            bypass: !processing,
+        };
+        let (room, recorded, warnings) =
+            probe_once(&clip, picked.map(|d| d.uid.as_str()), options)?;
+        notes.extend(warnings);
+        let lag = echo_probe::echo_delay_at(&clip, &recorded, DEVICE_RATE, PROBE_MAX_LAG_MS)
+            .map_err(|err| PlatformError(err.to_string()))?;
+        if !processing
+            && let Some(lag) = lag.filter(|lag| lag.score >= echo_probe::MATCH_MIN)
+            && path_lag.is_none()
+        {
+            path_lag = Some(lag.samples);
+        }
+        rows.push(ProbeRow {
+            processing,
+            agc,
+            room_dbfs: echo_probe::dbfs(&room),
+            echo_dbfs: echo_probe::echo_level(&recorded, clip.len(), path_lag),
+            lag,
+        });
     }
+    let heading = format!(
+        "Echo probe. Microphone: {mic_name}. Speaker: the system default output. Test sound: noise at {:.0} dBFS for {PROBE_CLIP_S:.0} s.",
+        echo_probe::CLIP_DBFS
+    );
+    let mut text = echo_probe::table(&heading, &rows, DEVICE_RATE);
+    notes.sort();
+    notes.dedup();
+    for note in notes {
+        text.push_str(&format!("note: {note}\n"));
+    }
+    Ok(text)
+}
+
+/// One run: open the unit with `options`, let it settle, record the room, then play `clip` and record
+/// until PROBE_TAIL_MS after it. Returns the room, the recording from the moment the clip was handed to
+/// the player, and the device's warnings.
+fn probe_once(
+    clip: &[f32],
+    mic_uid: Option<&str>,
+    options: VoiceOptions,
+) -> Result<(Vec<f32>, Vec<f32>, Vec<String>), PlatformError> {
+    let (producer, mut consumer) = rtrb::RingBuffer::new(DEVICE_RATE as usize * 10);
+    let player = Arc::new(Mutex::new(ResponsePlayer::new(DEVICE_RATE, 0)));
+    let ports = AudioPorts {
+        mic: producer,
+        mic_dropped: Arc::default(),
+        player: Arc::clone(&player),
+        render_missed: Arc::default(),
+        output_latency_us: Arc::default(),
+    };
+    let device = VoiceDevice::open(ports, mic_uid, options)?;
+    let mut take = |wait: Duration| -> Vec<f32> {
+        std::thread::sleep(wait);
+        let mut samples = Vec::new();
+        if let Ok(chunk) = consumer.read_chunk(consumer.slots()) {
+            let (first, second) = chunk.as_slices();
+            samples.extend_from_slice(first);
+            samples.extend_from_slice(second);
+            chunk.commit_all();
+        }
+        samples
+    };
+    take(PROBE_SETTLE);
+    let room = take(PROBE_ROOM);
+    {
+        let mut player = player.lock().map_err(|_| PlatformError("the player lock broke".into()))?;
+        let fail = |err: jarvis_core::player::PlayerError| PlatformError(err.0);
+        player.begin(1).map_err(fail)?;
+        player.write(1, clip).map_err(fail)?;
+        player.end(1).map_err(fail)?;
+    }
+    let clip_ms = (clip.len() as u64 * 1000 / u64::from(DEVICE_RATE)) as u32;
+    let recorded = take(Duration::from_millis(u64::from(clip_ms + PROBE_TAIL_MS)));
+    let warnings = device.warnings().to_vec();
+    drop(device);
+    std::thread::sleep(Duration::from_millis(500));
+    Ok((room, recorded, warnings))
 }

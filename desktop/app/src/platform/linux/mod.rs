@@ -2,7 +2,7 @@
 //! weaker version (voice without echo cancellation would make Jarvis hear itself).
 
 pub mod audio {
-    use crate::platform::{AudioPorts, InputDevice, PlatformError};
+    use crate::platform::{AudioPorts, InputDevice, PlatformError, VoiceOptions};
 
     pub fn input_devices() -> Result<Vec<InputDevice>, PlatformError> {
         Ok(Vec::new())
@@ -15,6 +15,7 @@ pub mod audio {
         pub fn open(
             _ports: AudioPorts,
             _mic_uid: Option<&str>,
+            _options: VoiceOptions,
         ) -> Result<VoiceDevice, PlatformError> {
             Err(PlatformError(
                 "Voice is not built for Linux yet: it needs the system's echo cancellation (PipeWire echo-cancel or a WebRTC audio processor).".into(),
@@ -22,6 +23,35 @@ pub mod audio {
         }
 
         pub fn warnings(&self) -> &[String] {
+            match *self {}
+        }
+    }
+    pub fn echo_probe(_mic: Option<&str>) -> Result<String, PlatformError> {
+        Err(PlatformError(
+            "The echo probe measures the voice device, which is not built for Linux yet.".into(),
+        ))
+    }
+}
+
+pub mod overlay {
+    use crate::platform::PlatformError;
+    use jarvis_core::state::CursorDraw;
+
+    /// Jarvis's own cursor is not drawn on Linux yet, so no value of this type can be made.
+    pub enum Overlay {}
+
+    impl Overlay {
+        pub fn new() -> Result<Overlay, PlatformError> {
+            Err(PlatformError(
+                "Jarvis's own cursor is not drawn on Linux yet; the job panel lists each step.".into(),
+            ))
+        }
+
+        pub fn show(&self, _draw: &CursorDraw) {
+            match *self {}
+        }
+
+        pub fn hide(&self) {
             match *self {}
         }
     }
