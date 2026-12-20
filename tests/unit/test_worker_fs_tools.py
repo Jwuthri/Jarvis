@@ -474,3 +474,25 @@ class DeclarationsAndNotesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FoundNotesTest(ToolFixture):
+    """The job note says what a call found, as counts, never file content."""
+
+    def found(self, name: str, args: dict) -> str:
+        return fs_tools.describe_found(name, execute(self.policy, name, args, cancel=self.cancel))
+
+    def test_counts_per_tool(self) -> None:
+        self.assertEqual(self.found("read_file", {"path": "brain/jarvis/frames.py"}), "3 lines")
+        self.assertEqual(self.found("find_files", {"name_pattern": "*.ics", "path": "."}), "0 files")
+        self.assertEqual(self.found("find_files", {"name_pattern": "frames.py", "path": "brain"}), "1 file")
+        self.assertEqual(self.found("search_text", {"text": "pace", "path": "brain"}), "2 matches")
+        self.assertEqual(self.found("list_dir", {"path": "brain/jarvis"}), "2 entries")
+        self.assertEqual(self.found("read_file", {"path": ".ssh/frames.py"}), "refused")
+        self.assertEqual(self.found("read_file", {"path": "missing.py"}), "failed")
+
+    def test_no_content_and_the_count_survives_the_cap(self) -> None:
+        note = fs_tools.with_found(fs_tools.describe_call("search_text", {"text": "x" * 40, "path": "p" * 80}), "12 matches")
+        self.assertLessEqual(len(note), fs_tools.NOTE_MAX_CHARS)
+        self.assertTrue(note.endswith(" → 12 matches"))
+        self.assertNotIn("pace", self.found("search_text", {"text": "pace", "path": "brain"}))
