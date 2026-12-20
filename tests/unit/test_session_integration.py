@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.claude_prices import Usage as ClaudeUsage
+from jarvis.control.dry_run import DRY_RUN_MARK, DryRunDriver
 from jarvis.control.geometry import Point
 from jarvis.control.guards import TAKEOVER_REASON
 from jarvis.control.loop import ControlWorker
 from jarvis.lifecycle.cost import CostMeter
 from jarvis.live.base import Idle, SpeechStopped, ToolCall, Transcript
 from jarvis.memory import FENCE_CLOSE, FENCE_OPEN, MemoryStore
-from jarvis.session import CONTROL_BLOCKED, CONTROL_QUESTION, now_us
+from jarvis.session import CONTROL_BLOCKED, CONTROL_BUSY, CONTROL_BUSY_DRY_RUN, CONTROL_DRY_RUN_QUESTION, CONTROL_QUESTION, now_us
 from jarvis.tools.memory import SECRET_REASON
 from jarvis.tools.tasks import TASK_RESULT_SCHEDULING, WAITING_NOTE
 from jarvis.worker.audit import AuditLog
@@ -172,6 +173,10 @@ class ControlJobTest(LiveCase):
         for message in blocked:
             await self.text(link, message)
         self.assertEqual(link.errors(), ["control_running"] * len(blocked))
+        self.assertEqual(
+            [m["message"] for m in link.messages("error")],
+            [f"{m['type']} ignored: a control job is using the mouse and keyboard; stop it first" for m in blocked],
+        )
         self.assertEqual(self.backend.texts, [])
         await self.text(link, {"type": "halt", "reason": "stop button"})
         stopped = await self.ended(link, "stopped")
@@ -267,6 +272,94 @@ class ControlStopChannelTest(ControlJobTest):
         self.assertEqual((feeds["camera"].on, feeds["screen"].on), (False, False))
         self.assertEqual([m["camera_fps"] for m in link.messages("capture.pace")], [])  # no frame is asked for
         self.assertEqual(self.session._jobs.snapshot().state, "running")  # noqa: SLF001
+
+
+class DryRunControlJobTest(LiveCase):
+    """A dry-run control job through the session: its card, its messages, its notice and its sync, nothing posted."""
+
+    allow = ControlJobTest.allow
+    ended = ControlJobTest.ended
+    audit_actions = ControlJobTest.audit_actions
+
+    async def live(self, script: list[Any]) -> MemoryLink:
+        folder = temporary_folder(self)
+        self.audit_dir = folder / "audit"
+        self.driver = FakeDriver()
+        self.model = ScriptedModel(script)
+        clock = FakeClock()
+        audit = AuditLog(self.audit_dir, clock=lambda: datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc))
+        control = ControlWorker(self.model, DryRunDriver(self.driver), audit, clock=clock, sleep=clock.sleep)
+        self.worker = FakeWorker()
+        self.make_session(script=[READY], worker=self.worker, clock=Clock(), options={"control": control})
+        link = await self.attach()
+        await self.start_live(link)
+        return link
+
+    async def test_a_dry_run_asks_shows_and_reports_what_it_would_do(self) -> None:
+        link = await self.live([
+            tool_turn(shot()),
+            tool_turn(("left_click", {"coordinate": [640, 415]}), ("type", {"text": SECRET_TEXT}), ("key", {"text": "cmd+c"})),
+            text_turn("SUMMARY: I would fill in the expense form. I could not verify the total."),
+        ])
+        assert self.backend.config is not None
+        run_task = next(t for t in self.backend.config.tools if t["name"] == "run_task")
+        self.assertIn("control jobs are a dry run, so nothing is clicked or typed", run_task["description"])
+        request = await self.allow(link)
+        self.assertEqual(request["action"], "worker.control")
+        self.assertEqual(request["question"], f"{CONTROL_DRY_RUN_QUESTION} Goal: {GOAL}")
+        self.assertEqual(
+            request["question"],
+            "Allow Jarvis to see your whole screen and show what it would do with the mouse and keyboard? This is a dry "
+            f"run: nothing is clicked or typed. Screenshots go to Anthropic while the job runs. Goal: {GOAL}",
+        )
+        done = await self.ended(link, "done")
+        tasks = link.messages("task")
+        self.assertEqual([(m["phase"], m.get("dry_run")) for m in tasks[:2]], [("waiting", True), ("started", True)])
+        notes = [m["text"] for m in tasks if m["phase"] == "note"]
+        self.assertEqual(notes, ["look at the screen", "would click at 640, 415", f"would type {len(SECRET_TEXT)} characters", "would press cmd+c"])
+        self.assertEqual(done["text"], f"I would fill in the expense form. I could not verify the total. {DRY_RUN_MARK}")
+        self.assertEqual([e for e in self.driver.posted if e[0] != "screenshot"], [])
+        self.assertEqual([a["verdict"] for a in self.audit_actions()], ["allowed", "dry_run", "dry_run", "dry_run"])
+        (notice,) = self.notices()
+        self.assertTrue(notice.startswith(f"[task job-1 done, 0 s] {DRY_RUN_MARK} What the worker would do"), notice)
+        self.assertNotIn(SECRET_TEXT, json.dumps(link.messages()) + json.dumps(self.backend.texts))
+        await self.session.detach(link)
+        again = await self.attach(session_id=self.session.session_id)
+        (job,) = again.messages("welcome")[0]["sync"]["jobs"]
+        self.assertEqual((job["access"], job["dry_run"], job["summary"]), ("control", True, done["text"]))
+
+    async def test_refusals_while_a_dry_run_runs_never_say_the_mouse_and_keyboard_are_in_use(self) -> None:
+        link = await self.live([tool_turn(shot()), BLOCK])
+        await self.allow(link)
+        await until(lambda: len(self.model.requests) == 2)
+        await self.text(link, {"type": "text", "text": "hello"})
+        await self.text(link, {"type": "memory.delete", "memory_id": "m-1"})
+        await self.text(link, {"type": "media.state", "mic": "on", "screen": "off", "camera": "on"})
+        self.assertEqual(link.errors(), ["control_running"] * 3)
+        self.assertEqual(
+            [m["message"] for m in link.messages("error")],
+            [f"text ignored: {CONTROL_BUSY_DRY_RUN}", f"memory.delete ignored: {CONTROL_BUSY_DRY_RUN}", f"camera kept off: {CONTROL_BUSY_DRY_RUN}"],
+        )
+        self.assertEqual(
+            CONTROL_BUSY_DRY_RUN, "a control job is looking at the screen (a dry run: nothing is clicked or typed); stop it first"
+        )
+        self.assertNotIn("mouse", CONTROL_BUSY_DRY_RUN)
+        self.assertIn("mouse and keyboard", CONTROL_BUSY)
+        self.assertEqual(self.backend.texts, [])
+
+    async def test_a_drive_brain_sends_no_dry_run_field(self) -> None:
+        folder = temporary_folder(self)
+        clock = FakeClock()
+        control = ControlWorker(ScriptedModel([text_turn(SUMMARY)]), FakeDriver(), AuditLog(folder / "audit"), clock=clock, sleep=clock.sleep)
+        self.make_session(script=[READY], worker=FakeWorker(), clock=Clock(), options={"control": control})
+        link = await self.attach()
+        await self.start_live(link)
+        await self.allow(link)
+        await self.ended(link, "done")
+        self.assertTrue(all("dry_run" not in m for m in link.messages("task")))
+        await self.session.detach(link)
+        again = await self.attach(session_id=self.session.session_id)
+        self.assertNotIn("dry_run", again.messages("welcome")[0]["sync"]["jobs"][0])
 
 
 class MemoryTest(LiveCase):

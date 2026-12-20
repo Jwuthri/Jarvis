@@ -1,6 +1,7 @@
 """The Driver protocol: the one seam between a control job and the screen, mouse and keyboard.
 
-The real driver is ``macos.MacDriver``; tests use a fake. A driver only does what it is told: every
+The real driver is ``macos.MacDriver``; tests use a fake. A dry run uses ``dry_run.DryRunDriver``, built
+on a ScreenReader alone (``macos.MacScreen``), so it holds nothing that can post an event. A driver only does what it is told: every
 guard (the stop flag, the deny list, secure input, the user taking over, the limits) is checked by the
 job loop before it calls an input method. Methods are synchronous. The loop runs the slow ones (a
 screenshot, a drag, typing) in a thread and passes them the job's stop flag, which they check between
@@ -40,7 +41,10 @@ class Screenshot:
     media_type: str = "image/jpeg"
 
 
-class Driver(Protocol):
+class ScreenReader(Protocol):
+    """The read side of a driver: the screen, the pointer and the frontmost application. Nothing here
+    posts an input event, so a dry run is built on this alone (``dry_run.DryRunDriver``)."""
+
     def screen_size(self) -> ScreenSize:
         """The main display's size in points."""
         ...
@@ -60,6 +64,10 @@ class Driver(Protocol):
     def secure_input(self) -> bool:
         """Whether secure keyboard entry is on (a password field has the focus)."""
         ...
+
+
+class Driver(ScreenReader, Protocol):
+    """A ScreenReader that also posts mouse and keyboard events."""
 
     def move(self, to: Point) -> None:
         ...

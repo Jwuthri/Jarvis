@@ -164,7 +164,7 @@
     },
     "jobSummary": {
       "title": "The current or last job, as listed in welcome.sync",
-      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise.",
+      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise.",
       "type": "object",
       "properties": {
         "job_id": {"$ref": "#/$defs/id"},
@@ -176,7 +176,8 @@
         "summary": {"type": "string", "maxLength": 600},
         "reason": {"type": "string"},
         "cost_usd": {"type": "number", "minimum": 0},
-        "undo": {"type": "boolean"}
+        "undo": {"type": "boolean"},
+        "dry_run": {"type": "boolean"}
       },
       "required": ["job_id", "state", "elapsed_s"],
       "examples": [
@@ -184,7 +185,8 @@
         {"job_id": "job-3", "state": "done", "elapsed_s": 61.0, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["read brain/jarvis/lifecycle/frames.py lines 1-400"], "summary": "Frame pacing is decided by the Pacer class in brain/jarvis/lifecycle/frames.py.", "cost_usd": 0.06},
         {"job_id": "job-4", "state": "failed", "elapsed_s": 3.2, "goal": "summarise the notes folder", "notes": [], "reason": "the worker model could not be reached", "cost_usd": 0},
         {"job_id": "job-5", "state": "done", "access": "write", "elapsed_s": 95.0, "goal": "fix the failing test in the parser project", "notes": ["run: make test"], "summary": "I fixed the off-by-one in parser.py and make test now passes.", "cost_usd": 0.31, "undo": true},
-        {"job_id": "job-6", "state": "stopped", "access": "write", "elapsed_s": 60.0, "goal": "delete the build folder", "notes": [], "reason": "not allowed", "cost_usd": 0}
+        {"job_id": "job-6", "state": "stopped", "access": "write", "elapsed_s": 60.0, "goal": "delete the build folder", "notes": [], "reason": "not allowed", "cost_usd": 0},
+        {"job_id": "job-8", "state": "running", "access": "control", "dry_run": true, "elapsed_s": 14.0, "goal": "open the calendar and add lunch on Friday", "notes": ["would click at 512, 300"], "cost_usd": 0.02}
       ]
     },
     "memoryItem": {
@@ -664,7 +666,7 @@
     },
     "task": {
       "title": "task (brain to client, milestones M3a, M3b and M4)",
-      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
+      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
       "type": "object",
       "properties": {
         "type": {"const": "task"},
@@ -673,7 +675,8 @@
         "text": {"type": "string"},
         "cost_usd": {"type": "number", "minimum": 0},
         "access": {"enum": ["read", "write", "control"]},
-        "undo": {"type": "boolean"}
+        "undo": {"type": "boolean"},
+        "dry_run": {"type": "boolean"}
       },
       "required": ["type", "job_id", "phase", "text", "cost_usd"],
       "examples": [
@@ -687,12 +690,15 @@
         {"type": "task", "job_id": "job-6", "phase": "stopped", "text": "Not allowed: the user did not click Allow.", "cost_usd": 0},
         {"type": "task", "job_id": "job-7", "phase": "waiting", "text": "fill in the expense form in the open browser tab", "cost_usd": 0, "access": "control"},
         {"type": "task", "job_id": "job-7", "phase": "note", "text": "click at 640, 415", "cost_usd": 0.02},
-        {"type": "task", "job_id": "job-7", "phase": "stopped", "text": "Stopped: you moved the mouse.", "cost_usd": 0.03}
+        {"type": "task", "job_id": "job-7", "phase": "stopped", "text": "Stopped: you moved the mouse.", "cost_usd": 0.03},
+        {"type": "task", "job_id": "job-8", "phase": "started", "text": "open the calendar and add lunch on Friday", "cost_usd": 0, "access": "control", "dry_run": true},
+        {"type": "task", "job_id": "job-8", "phase": "note", "text": "would click at 512, 300", "cost_usd": 0.02},
+        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05}
       ]
     },
     "confirm.request": {
       "title": "confirm.request (brain to client, milestone M3)",
-      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
+      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
       "type": "object",
       "properties": {
         "type": {"const": "confirm.request"},

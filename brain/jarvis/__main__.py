@@ -15,6 +15,7 @@ from pathlib import Path
 
 from jarvis.claude_prices import Usage
 from jarvis.config import Config, config_from_args, voice_instructions
+from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import ControlWorker, claude_control_model
 from jarvis.control.preflight import ControlStatus, preflight
@@ -137,16 +138,21 @@ def task_worker(config: Config) -> tuple[AgentWorker, AuditLog] | None:
 def control_status(config: Config, *, worker: bool) -> ControlStatus:
     """Whether control jobs are offered: the preflight (fail closed), which also needs the worker's package."""
     if config.allow_control and not worker:
-        return ControlStatus(False, "the anthropic package is not installed")
-    return preflight(enabled=config.allow_control)
+        return ControlStatus(False, "the anthropic package is not installed", config.control_mode)
+    return preflight(enabled=config.allow_control, mode=config.control_mode)
 
 
 def control_worker(config: Config, audit: AuditLog) -> ControlWorker:
-    """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework)."""
-    # Imported here: the real driver loads macOS frameworks when it is built.
-    from jarvis.control.macos import MacDriver
+    """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
 
-    return ControlWorker(claude_control_model(config.control_model), MacDriver(), audit, denied=deny_list(config.control_allow_apps))
+    A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
+    can post an input event.
+    """
+    # Imported here: the real driver loads macOS frameworks when it is built.
+    from jarvis.control.macos import MacDriver, MacScreen
+
+    driver = DryRunDriver(MacScreen()) if config.control_mode == "dry-run" else MacDriver()
+    return ControlWorker(claude_control_model(config.control_model), driver, audit, denied=deny_list(config.control_allow_apps))
 
 
 def memory_parts(config: Config) -> tuple[MemoryStore | None, ClaudeSummaryModel | None]:
@@ -213,7 +219,8 @@ async def _serve(config: Config) -> None:
         language=config.language,
         instructions=voice_instructions(
             look_closely=vision is not None, tasks=worker is not None, write=worker is not None and worker.write_scope is not None,
-            control=control is not None, memory=memory is not None, camera=sees,
+            control=control is not None, control_dry_run=control is not None and control.dry_run,
+            memory=memory is not None, camera=sees,
         ),
         client_grace_s=config.client_grace_s,
         vision=vision,

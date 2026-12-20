@@ -539,7 +539,8 @@ if __name__ == "__main__":
 class FakeControl:
     """ControlRunner for tests: reports its steps, then waits until released, ends as scripted, or watches the stop flag."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, dry_run: bool = False) -> None:
+        self.dry_run = dry_run
         self.steps: list[Step] = []
         self.hold: asyncio.Event | None = None
         self.error: Exception | None = None
@@ -627,6 +628,34 @@ class ControlJobsTest(unittest.IsolatedAsyncioTestCase):
         await self.allowed()
         await until(lambda: len(self.finished) == 2)
         self.assertEqual((self.finished[1].state, self.finished[1].reason), ("stopped", STOPPED_TEXT))
+
+    async def test_a_dry_run_marks_the_opening_messages_the_snapshot_and_the_status(self) -> None:
+        self.assertFalse(self.jobs.control_dry_run)
+        self.control.dry_run = True
+        self.assertTrue(self.jobs.control_dry_run)
+        await self.allowed()
+        await until(lambda: self.finished)
+        messages = [event.message() for event in self.events]
+        self.assertEqual(
+            [(m["phase"], m.get("access"), m.get("dry_run")) for m in messages],
+            [("waiting", "control", True), ("started", "control", True), ("done", None, None)],
+        )
+        (done,) = self.finished
+        self.assertTrue(done.dry_run)
+        self.assertTrue(done.status()["dry_run"])
+        # A read job of the same brain is no dry run.
+        self.jobs.start("read the notes")
+        await until(lambda: len(self.finished) == 2)
+        self.assertFalse(self.finished[1].dry_run)
+        self.assertNotIn("dry_run", self.finished[1].status())
+        self.assertTrue(all("dry_run" not in event.message() for event in self.events if event.job_id == "job-2"))
+
+    async def test_a_drive_job_carries_no_dry_run_field(self) -> None:
+        await self.allowed()
+        await until(lambda: self.finished)
+        self.assertTrue(all("dry_run" not in event.message() for event in self.events))
+        self.assertFalse(self.finished[0].dry_run)
+        self.assertNotIn("dry_run", self.finished[0].status())
 
     async def test_without_a_runner_control_is_refused(self) -> None:
         jobs = JobManager(FakeWorker(), on_task=self.on_task, on_finished=self.on_finished)

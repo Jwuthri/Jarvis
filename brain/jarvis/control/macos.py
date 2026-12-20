@@ -1,7 +1,7 @@
 """The real driver of control jobs on macOS: Quartz through ctypes, and three system tools.
 
-``Quartz`` is the only code that calls the operating system's input and screen APIs. Its names and
-constants come from the macOS SDK headers:
+``QuartzReader`` and ``Quartz`` are the only code that calls the operating system's input and screen
+APIs. Their names and constants come from the macOS SDK headers:
 
 - CoreGraphics: CGMainDisplayID and CGDisplayBounds (CGDirectDisplay.h) for the main display's size in
   points; CGPreflightScreenCaptureAccess (CGWindow.h), which checks Screen Recording without prompting;
@@ -23,9 +23,11 @@ AXIsProcessTrustedWithOptions with the prompt option) are never called. Every in
 checks that Accessibility is still granted, and every screenshot that Screen Recording is, because
 without them macOS drops posted events and captures only the desktop picture, without an error.
 
-``MacDriver`` runs ``/usr/sbin/screencapture`` (main display only, no sound) into a private 0700
-folder, shrinks the picture to a JPEG with ``/usr/bin/sips``, reads it and removes both files at once,
-also on every error path; and asks ``/usr/bin/lsappinfo`` for the frontmost application.
+``MacScreen`` holds the reads alone, on a ``QuartzReader`` that binds no input function: a dry run is
+built on it. ``MacDriver`` adds the mouse and keyboard on a ``Quartz``. ``MacScreen`` runs
+``/usr/sbin/screencapture`` (main display only, no sound) into a private 0700 folder, shrinks the
+picture to a JPEG with ``/usr/bin/sips``, reads it and removes both files at once, also on every error
+path; and asks ``/usr/bin/lsappinfo`` for the frontmost application.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -116,32 +119,40 @@ class _CGRect(ctypes.Structure):
     _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
 
 
-class Quartz:
-    """The ctypes bindings. Loading the frameworks has no side effect; only the post_* methods change anything."""
+@dataclass(frozen=True, slots=True)
+class Frameworks:
+    """The loaded frameworks the bindings take their functions from; a seam for tests."""
 
-    def __init__(self) -> None:
-        cg = ctypes.CDLL(_CORE_GRAPHICS)
-        cf = ctypes.CDLL(_CORE_FOUNDATION)
-        services = ctypes.CDLL(_APPLICATION_SERVICES)
-        carbon = ctypes.CDLL(_CARBON)
+    core_graphics: Any
+    core_foundation: Any
+    application_services: Any
+    carbon: Any
+
+
+def load_frameworks() -> Frameworks:
+    """Load the four frameworks. Loading has no side effect."""
+    return Frameworks(
+        ctypes.CDLL(_CORE_GRAPHICS), ctypes.CDLL(_CORE_FOUNDATION), ctypes.CDLL(_APPLICATION_SERVICES), ctypes.CDLL(_CARBON)
+    )
+
+
+class QuartzReader:
+    """The ctypes bindings of the reads, none with a side effect. No function that creates or posts an
+    input event is bound here, so a dry run built on this cannot post one."""
+
+    def __init__(self, frameworks: Frameworks | None = None) -> None:
+        # Only the bound functions are kept, not the frameworks they come from.
+        frameworks = load_frameworks() if frameworks is None else frameworks
+        cg, cf = frameworks.core_graphics, frameworks.core_foundation
         void_p, u32 = ctypes.c_void_p, ctypes.c_uint32
         self._main_display = _fn(cg.CGMainDisplayID, u32, [])
         self._display_bounds = _fn(cg.CGDisplayBounds, _CGRect, [u32])
         self._preflight_capture = _fn(cg.CGPreflightScreenCaptureAccess, ctypes.c_bool, [])
-        self._ax_trusted = _fn(services.AXIsProcessTrusted, ctypes.c_ubyte, [])
-        self._secure_input = _fn(carbon.IsSecureEventInputEnabled, ctypes.c_ubyte, [])
+        self._ax_trusted = _fn(frameworks.application_services.AXIsProcessTrusted, ctypes.c_ubyte, [])
+        self._secure_input = _fn(frameworks.carbon.IsSecureEventInputEnabled, ctypes.c_ubyte, [])
         self._release = _fn(cf.CFRelease, None, [void_p])
         self._create = _fn(cg.CGEventCreate, void_p, [void_p])
         self._location = _fn(cg.CGEventGetLocation, _CGPoint, [void_p])
-        self._mouse_event = _fn(cg.CGEventCreateMouseEvent, void_p, [void_p, u32, _CGPoint, u32])
-        self._key_event = _fn(cg.CGEventCreateKeyboardEvent, void_p, [void_p, ctypes.c_uint16, ctypes.c_bool])
-        self._scroll_event = _fn(
-            cg.CGEventCreateScrollWheelEvent2, void_p, [void_p, u32, u32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32]
-        )
-        self._set_flags = _fn(cg.CGEventSetFlags, None, [void_p, ctypes.c_uint64])
-        self._set_field = _fn(cg.CGEventSetIntegerValueField, None, [void_p, u32, ctypes.c_int64])
-        self._set_text = _fn(cg.CGEventKeyboardSetUnicodeString, None, [void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_uint16)])
-        self._post = _fn(cg.CGEventPost, None, [u32, void_p])
 
     # Reads without side effects.
 
@@ -168,7 +179,24 @@ class Quartz:
             self._release(event)
         return Point(location.x, location.y)
 
-    # Posting.
+
+class Quartz(QuartzReader):
+    """The reads, and the bindings that create and post input events; only the post_* methods change anything."""
+
+    def __init__(self, frameworks: Frameworks | None = None) -> None:
+        frameworks = load_frameworks() if frameworks is None else frameworks
+        super().__init__(frameworks)
+        cg = frameworks.core_graphics
+        void_p, u32 = ctypes.c_void_p, ctypes.c_uint32
+        self._mouse_event = _fn(cg.CGEventCreateMouseEvent, void_p, [void_p, u32, _CGPoint, u32])
+        self._key_event = _fn(cg.CGEventCreateKeyboardEvent, void_p, [void_p, ctypes.c_uint16, ctypes.c_bool])
+        self._scroll_event = _fn(
+            cg.CGEventCreateScrollWheelEvent2, void_p, [void_p, u32, u32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32]
+        )
+        self._set_flags = _fn(cg.CGEventSetFlags, None, [void_p, ctypes.c_uint64])
+        self._set_field = _fn(cg.CGEventSetIntegerValueField, None, [void_p, u32, ctypes.c_int64])
+        self._set_text = _fn(cg.CGEventKeyboardSetUnicodeString, None, [void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_uint16)])
+        self._post = _fn(cg.CGEventPost, None, [u32, void_p])
 
     def post_mouse(self, kind: int, at: Point, button: int, flags: int, click_state: int = 0) -> None:
         event = self._mouse_event(None, kind, _CGPoint(at.x, at.y), button)
@@ -219,26 +247,14 @@ def _fn(function: Any, restype: Any, argtypes: list[Any]) -> Any:
 Runner = Callable[..., subprocess.CompletedProcess[Any]]
 
 
-class MacDriver:
-    """The Driver of the main display of this Mac. ``quartz``, ``run``, ``sleep`` and ``temp_root`` are seams for tests."""
+class MacScreen:
+    """The ScreenReader of the main display of this Mac: it reads and never posts an event. ``quartz``
+    (a QuartzReader by default), ``run`` and ``temp_root`` are seams for tests."""
 
-    def __init__(
-        self,
-        quartz: Any = None,
-        *,
-        run: Runner = subprocess.run,
-        sleep: Callable[[float], None] = time.sleep,
-        temp_root: Path | None = None,
-    ) -> None:
-        self._quartz = Quartz() if quartz is None else quartz
+    def __init__(self, quartz: Any = None, *, run: Runner = subprocess.run, temp_root: Path | None = None) -> None:
+        self._quartz = QuartzReader() if quartz is None else quartz
         self._run = run
-        self._sleep = sleep
         self._temp_root = temp_root
-        self._lock = threading.Lock()  # guards the held sets: release_all may run in another thread
-        self._held_buttons: dict[Button, Point] = {}
-        self._held_keys: set[int] = set()
-
-    # Reads.
 
     def screen_size(self) -> ScreenSize:
         return self._quartz.main_display_size()
@@ -302,6 +318,25 @@ class MacDriver:
             raise DriverError(f"{name} could not run ({type(exc).__name__})") from None
         if done.returncode != 0:
             raise DriverError(f"{name} failed with exit code {done.returncode}")
+
+
+class MacDriver(MacScreen):
+    """The Driver of the main display of this Mac: the reads of MacScreen, and the mouse and keyboard.
+    ``quartz`` (a Quartz by default), ``run``, ``sleep`` and ``temp_root`` are seams for tests."""
+
+    def __init__(
+        self,
+        quartz: Any = None,
+        *,
+        run: Runner = subprocess.run,
+        sleep: Callable[[float], None] = time.sleep,
+        temp_root: Path | None = None,
+    ) -> None:
+        super().__init__(Quartz() if quartz is None else quartz, run=run, temp_root=temp_root)
+        self._sleep = sleep
+        self._lock = threading.Lock()  # guards the held sets: release_all may run in another thread
+        self._held_buttons: dict[Button, Point] = {}
+        self._held_keys: set[int] = set()
 
     # Input.
 

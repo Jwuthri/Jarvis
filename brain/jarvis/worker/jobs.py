@@ -15,7 +15,8 @@ reason STOPPED_WAITING. Either way its worker never runs.
 Every job has a stop flag. ``stop()`` sets it before it cancels the job's task: a control job checks it
 before every action and between the events of one action, so it ends within one action and releases
 anything it holds. A control job the user took over (they moved the mouse) ends "stopped" with the
-reason TAKEOVER_REASON.
+reason TAKEOVER_REASON. A control job of a dry-run ``control`` runner (``dry_run``) is marked so in its
+task messages and snapshots: it shows what it would do and posts no input event.
 
 Two callbacks report to the session. ``on_task`` gets every TaskEvent, in order: "started" for a
 read job, or "waiting" and then "started" once allowed for a write job; one "note" per tool call;
@@ -96,14 +97,18 @@ class TaskEvent:
     cost_usd: float  # the estimate so far
     access: Access
     undo: bool = False  # on an end phase: the job's write roots can be restored with task.undo
+    dry_run: bool = False  # a control job that only shows what it would do
 
     def message(self) -> dict[str, Any]:
-        """The protocol's "task" message. ``access`` goes on the phases that open a job, ``undo`` on an end phase that offers it."""
+        """The protocol's "task" message. ``access`` (and ``dry_run`` for a dry run) goes on the phases that
+        open a job, ``undo`` on an end phase that offers it."""
         message: dict[str, Any] = {
             "type": "task", "job_id": self.job_id, "phase": self.phase, "text": self.text, "cost_usd": round(self.cost_usd, 6),
         }
         if self.phase in ("waiting", "started"):
             message["access"] = self.access
+            if self.dry_run:
+                message["dry_run"] = True
         if self.undo:
             message["undo"] = True
         return message
@@ -122,6 +127,7 @@ class JobSnapshot:
     reason: str | None = None  # when failed or stopped
     access: Access = "read"
     undo: bool = False  # the job's write roots can still be restored with task.undo
+    dry_run: bool = False  # a control job that only shows what it would do
 
     def status(self) -> dict[str, Any]:
         """The task_status result for the voice model."""
@@ -129,6 +135,8 @@ class JobSnapshot:
             "job_id": self.job_id, "state": self.state, "access": self.access, "elapsed_s": self.elapsed_s,
             "steps": self.steps, "notes": list(self.notes),
         }
+        if self.dry_run:
+            status["dry_run"] = True
         if self.summary is not None:
             status["summary"] = self.summary
         if self.reason is not None:
@@ -137,6 +145,11 @@ class JobSnapshot:
 
 
 class ControlRunner(Protocol):
+    @property
+    def dry_run(self) -> bool:
+        """Whether its jobs only show what they would do and post no input event."""
+        ...
+
     async def run(self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event) -> WorkerResult:
         """Do one control job. Raises ControlStopped, UserTookOver or WorkerFailed; a cancel ends it within one action."""
         ...
@@ -153,6 +166,7 @@ class _Job:
     goal: str
     access: Access
     started: float  # when it was created, then when it was allowed (write jobs)
+    dry_run: bool = False
     state: JobState = "running"
     ended: float | None = None
     steps: int = 0
@@ -203,6 +217,11 @@ class JobManager:
         return self._control is not None
 
     @property
+    def control_dry_run(self) -> bool:
+        """Whether control jobs run in this brain as a dry run (False when they are off)."""
+        return self._control is not None and self._control.dry_run
+
+    @property
     def control_running(self) -> bool:
         """Whether a control job is running now (not waiting for Allow): it may be using the mouse and keyboard."""
         job = self._job
@@ -244,7 +263,10 @@ class JobManager:
             assert job is not None
             raise UndoRunning(job.id)
         self._count += 1
-        job = _Job(f"job-{self._count}", goal.strip(), access, self._clock(), state="waiting" if access in CONSENT_ACCESS else "running")
+        job = _Job(
+            f"job-{self._count}", goal.strip(), access, self._clock(), dry_run=access == "control" and self.control_dry_run,
+            state="waiting" if access in CONSENT_ACCESS else "running",
+        )
         self._job = job
         job.task = asyncio.get_running_loop().create_task(self._run(job), name=job.id)
         log.info("job %s %s: %s access, goal of %d characters", job.id, job.state, access, len(job.goal))
@@ -317,7 +339,7 @@ class JobManager:
         return JobSnapshot(
             job_id=job.id, goal=job.goal, state=job.state, elapsed_s=round(max(0.0, end - job.started), 1),
             steps=job.steps, notes=tuple(job.notes), cost_usd=job.cost_usd, summary=job.summary, reason=job.reason,
-            access=job.access, undo=job.undo_id is not None,
+            access=job.access, undo=job.undo_id is not None, dry_run=job.dry_run,
         )
 
     async def _run(self, job: _Job) -> None:
@@ -410,6 +432,6 @@ class JobManager:
     async def _emit(self, job: _Job, phase: TaskPhase, text: str) -> None:
         undo = phase in END_PHASES and job.undo_id is not None
         try:
-            await self._on_task(TaskEvent(job.id, phase, text, job.cost_usd, job.access, undo))
+            await self._on_task(TaskEvent(job.id, phase, text, job.cost_usd, job.access, undo, job.dry_run))
         except Exception:
             log.exception("job %s: the task message callback failed", job.id)

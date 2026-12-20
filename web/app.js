@@ -33,8 +33,17 @@ const TASK_END_PHASES = new Set(['done', 'failed', 'stopped']);
 // A control job sees the whole screen and uses the mouse and keyboard; it has no undo.
 export const CONTROL_ACCESS = 'control';
 const ACCESS_TEXT = Object.freeze({ read: 'read-only', write: 'can change files', [CONTROL_ACCESS]: 'controls this Mac' });
+// A control job with dry_run true (from task or jobSummary) sees the screen and only shows what it would do.
+const DRY_RUN_ACCESS_TEXT = 'dry run: shows what it would do';
+// The banner while a control job runs; index.html holds the drive text until the first job.
+export const CONTROL_BANNER_TEXT = 'Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.';
+export const DRY_RUN_BANNER_TEXT =
+  'Jarvis is looking at your screen. Dry run: nothing is clicked or typed. Move the mouse or say: Jarvis, stop.';
 // The confirm.request action of a control job, whose card looks stronger than a write job's.
 export const CONTROL_ACTION = 'worker.control';
+// The heading and Allow button of a control job's card; a dry run's must not say it controls the Mac.
+const CONTROL_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to control this Mac', allow: 'Allow control' });
+const DRY_RUN_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run' });
 // The error codes with which the brain refuses memory.list or memory.delete without a memory.items answer.
 const MEMORY_REFUSED_CODES = new Set(['memory_off', 'control_running']);
 // The error code with which the brain refuses or fails a task.undo.
@@ -156,7 +165,7 @@ export class TaskPanel {
   constructor(ui, { isConnected }) {
     this.ui = ui;
     this.isConnected = isConnected;
-    // {id, state, access, goal, notes, result, costUsd, startedAt, elapsedS, stopping, undo, undoing, undoneText},
+    // {id, state, access, dryRun, goal, notes, result, costUsd, startedAt, elapsedS, stopping, undo, undoing, undoneText},
     // or null before the first job.
     this.job = null;
     this.timer = null;
@@ -169,6 +178,12 @@ export class TaskPanel {
     return this.job !== null && this.job.state === 'running' ? this.job.id : null;
   }
 
+  /** Whether job jobId is the panel's job and a dry-run control job. */
+  isDryRun(jobId) {
+    const job = this.job;
+    return job !== null && job.id === jobId && job.access === CONTROL_ACCESS && job.dryRun;
+  }
+
   /** The id of the ended job whose changes an Undo changes click would undo, or null. */
   get undoJobId() {
     const job = this.job;
@@ -176,18 +191,19 @@ export class TaskPanel {
   }
 
   /**
-   * A task message {job_id, phase, text, cost_usd, access?, undo?}. waiting and started open a job (text is
-   * its goal); an end phase may carry undo true when the brain can restore the job's write folders; undone
-   * answers a task.undo.
+   * A task message {job_id, phase, text, cost_usd, access?, dry_run?, undo?}. waiting and started open a job
+   * (text is its goal; dry_run true marks a control job that only shows what it would do); an end phase may
+   * carry undo true when the brain can restore the job's write folders; undone answers a task.undo.
    */
-  onTask({ job_id: jobId, phase, text, cost_usd: costUsd, access = 'read', undo = false }) {
+  onTask({ job_id: jobId, phase, text, cost_usd: costUsd, access = 'read', dry_run: dryRun = false, undo = false }) {
     if (phase === 'started' || phase === 'waiting') {
       if (phase === 'waiting' && this.job !== null && this.job.id === jobId) {
         console.error(`task waiting for ${jobId}, which is already ${this.job.state}`);
         return;
       }
       this.job = {
-        id: jobId, state: phase === 'waiting' ? 'waiting' : 'running', access, goal: text, notes: [], result: null, costUsd,
+        id: jobId, state: phase === 'waiting' ? 'waiting' : 'running', access, dryRun: dryRun === true, goal: text, notes: [],
+        result: null, costUsd,
         startedAt: Date.now(), elapsedS: 0, stopping: false, undo: false, undoing: false, undoneText: null,
       };
       this.startTimer();
@@ -262,6 +278,7 @@ export class TaskPanel {
       id: entry.job_id,
       state: entry.state,
       access,
+      dryRun: entry.dry_run === true,
       goal: entry.goal ?? known?.goal ?? '',
       notes: (entry.notes ?? known?.notes ?? []).slice(-TASK_NOTES_MAX),
       result: resultField === undefined ? null : entry[resultField] ?? null,
@@ -323,8 +340,10 @@ export class TaskPanel {
   render() {
     const ui = this.ui;
     const job = this.job;
-    // The banner says, for as long as a control job runs, how the user takes the Mac back.
-    ui.controlBanner.hidden = !this.controlRunning();
+    // The banner says, for as long as a control job runs, what it does and how the user takes the Mac back.
+    const controlling = this.controlRunning();
+    ui.controlBanner.hidden = !controlling;
+    if (controlling) setText(ui.controlBanner, job.dryRun ? DRY_RUN_BANNER_TEXT : CONTROL_BANNER_TEXT);
     ui.taskPanel.hidden = job === null;
     if (job === null) return;
     const running = job.state === 'running';
@@ -333,7 +352,8 @@ export class TaskPanel {
     setText(ui.taskState, JOB_STATE_TEXT[job.state]);
     ui.taskState.dataset.state = job.state;
     setText(ui.taskGoal, job.goal);
-    setText(ui.taskAccess, ACCESS_TEXT[job.access] ?? `access ${job.access}`);
+    const accessText = job.access === CONTROL_ACCESS && job.dryRun ? DRY_RUN_ACCESS_TEXT : ACCESS_TEXT[job.access];
+    setText(ui.taskAccess, accessText ?? `access ${job.access}`);
     ui.taskAccess.dataset.access = job.access;
     const elapsedS = LIVE_JOB_STATES.has(job.state) ? (Date.now() - job.startedAt) / 1000 : job.elapsedS;
     const meta = [job.id, `${Math.max(0, Math.floor(elapsedS))} s`];
@@ -373,11 +393,16 @@ export class TaskPanel {
  * worker sends can. Questions are brain-written but may quote a goal, so they go in with textContent.
  */
 export class ConfirmCards {
-  /** list is the cards' container; reply(confirmId, yes, via) sends confirm.reply and says whether it went out. */
-  constructor(list, { isConnected, reply }) {
+  /**
+   * list is the cards' container; reply(confirmId, yes, via) sends confirm.reply and says whether it went out;
+   * isDryRun(jobId) says whether that job is a dry-run control job (its task waiting message, or its
+   * jobSummary in welcome.sync, always comes before its card).
+   */
+  constructor(list, { isConnected, reply, isDryRun }) {
     this.list = list;
     this.isConnected = isConnected;
     this.reply = reply;
+    this.isDryRun = isDryRun;
     // confirm_id -> {id, element, status, allow, deny, deadline, armedAt, armTimer, answer: null | 'yes' | 'no'}
     this.cards = new Map();
     this.timer = null;
@@ -385,10 +410,11 @@ export class ConfirmCards {
 
   /**
    * confirm.request, or one pendingConfirm of welcome.sync: {confirm_id, action, question, expires_ms, ...}.
-   * A control job's card (action CONTROL_ACTION) has a heading and a stronger look. No card button is
-   * ever focused by the page, so a key press meant for something else cannot answer it.
+   * A control job's card (action CONTROL_ACTION) has a heading and a stronger look; a dry run's heading and
+   * button say so. No card button is ever focused by the page, so a key press meant for something else
+   * cannot answer it.
    */
-  open({ confirm_id: id, action, question, expires_ms: expiresMs }) {
+  open({ confirm_id: id, job_id: jobId, action, question, expires_ms: expiresMs }) {
     this.remove(id);
     if (!(expiresMs > 0)) {
       console.info(`confirmation ${id} has no time left; it is not shown`);
@@ -397,6 +423,7 @@ export class ConfirmCards {
     }
     const now = Date.now();
     const control = action === CONTROL_ACTION;
+    const controlText = control && this.isDryRun(jobId) ? DRY_RUN_CARD_TEXT : CONTROL_CARD_TEXT;
     const element = document.createElement('div');
     element.className = control ? 'confirm-card control' : 'confirm-card';
     element.dataset.confirmId = id;
@@ -410,14 +437,14 @@ export class ConfirmCards {
     // would interrupt a screen reader each time, so it is not announced.
     status.setAttribute('aria-live', 'off');
     const deny = cardButton('confirm-deny', 'Deny');
-    const allow = cardButton('confirm-allow', control ? 'Allow control' : 'Allow');
+    const allow = cardButton('confirm-allow', control ? controlText.allow : 'Allow');
     const foot = document.createElement('div');
     foot.className = 'confirm-foot';
     foot.append(status, deny, allow);
     if (control) {
       const title = document.createElement('p');
       title.className = 'confirm-title';
-      title.textContent = 'Jarvis asks to control this Mac';
+      title.textContent = controlText.title;
       element.append(title);
     }
     element.append(text, foot);
@@ -709,6 +736,7 @@ export class App {
     this.confirms = new ConfirmCards(ui.confirmList, {
       isConnected: () => this.link === 'open',
       reply: (confirmId, yes, via) => this.answerConfirm(confirmId, yes, via),
+      isDryRun: (jobId) => this.tasks.isDryRun(jobId),
     });
     this.memory = new MemoryPanel(ui, {
       isConnected: () => this.link === 'open',

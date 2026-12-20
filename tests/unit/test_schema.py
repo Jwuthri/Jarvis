@@ -165,6 +165,14 @@ class BrokenMessageTest(unittest.TestCase):
         with self.assertRaises(SchemaError):
             schema.validate("client", {"type": "task.stop"})
 
+    def test_a_dry_run_is_a_boolean_on_the_task_and_the_job_summary(self) -> None:
+        started = {"type": "task", "job_id": "job-8", "phase": "started", "text": "g", "cost_usd": 0, "access": "control", "dry_run": True}
+        schema.validate("brain", started)
+        job = {"job_id": "job-8", "state": "running", "access": "control", "dry_run": True, "elapsed_s": 1.0}
+        schema.validate("brain", {**WELCOME, "sync": {**SYNC, "jobs": [job]}})
+        self.assert_invalid("brain", {**started, "dry_run": "yes"}, "$.dry_run")
+        self.assert_invalid("brain", {**WELCOME, "sync": {**SYNC, "jobs": [{**job, "dry_run": 1}]}}, "$.sync.jobs[0].dry_run")
+
     def test_unknown_fields_are_allowed(self) -> None:
         schema.validate("client", {"type": "ping", "t_us": 1, "future_field": {"x": 1}})
         schema.validate("brain", {**WELCOME, "audio": {"in_rate": 24000, "out_rate": 24000, "codec": "pcm16"}})

@@ -28,7 +28,7 @@ from jarvis.claude_prices import Usage, estimate_cost
 from jarvis.tools.look import cap_answer
 from jarvis.tools.registry import DeadlineExceeded, Sleep, within
 from jarvis.worker import fs_tools, git_guard, write_tools
-from jarvis.worker.audit import AuditLog
+from jarvis.worker.audit import AuditLog, ControlVerdict
 from jarvis.worker.policy import ReadPolicy, WritePolicy
 from jarvis.worker.redact import redact
 from jarvis.worker.sandbox import Sandbox, SandboxJob
@@ -309,7 +309,7 @@ class Step:
 class ToolCallRecord:
     tool: str
     note: str
-    verdict: fs_tools.Verdict
+    verdict: ControlVerdict  # a file tool's Verdict, or a control action's
     bytes_returned: int
 
 

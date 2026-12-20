@@ -46,7 +46,7 @@ The only things that leave the machine are the calls to the model providers you 
 | Read-only jobs | A Claude worker lists, reads and searches your files and reports back | **Measured.** 0 fake secrets leaked in 12 jobs, 54 of 54 denied paths refused, 0 of 10 injected instructions followed |
 | Write jobs | The worker changes files and runs commands inside folders you allow, in an OS sandbox, after one Allow click, with undo | Sandbox **tested for real on macOS** (113 tests). The job itself: fakes only |
 | Gemini Live, xAI Grok Voice | Other voice providers | Written from the public documentation. **Never run** against the real services |
-| Control jobs | The worker sees the whole screen and uses mouse and keyboard, after one Allow click | Fakes only. **Never run** on a real screen. Off by default |
+| Control jobs | The worker sees the whole screen and, in drive mode, uses mouse and keyboard, after one Allow click. The default is a **dry run**: it only shows what it would do | Fakes only. **Never run** on a real screen. Off by default |
 | "Jarvis, stop" | A spoken stop phrase with the effect of the STOP button | Fakes only |
 | Camera | Jarvis gets a still image from your camera now and then | Fakes only |
 | Memory | "Remember that ..." facts and short summaries of past sessions | Fakes only |
@@ -185,12 +185,12 @@ the work. One job runs at a time. You can always stop it: STOP, "Jarvis, stop", 
 
 | | Read | Write | Control |
 |---|---|---|---|
-| Can do | List, read and search files | Also create and edit files and run commands | See the whole screen, move the mouse, type |
+| Can do | List, read and search files | Also create and edit files and run commands | See the whole screen. Dry run (default): show what it would click and type. Drive: really click and type |
 | Where | Folders from `--read-root` (default: your home folder) | Only folders from `--write-root` | The whole Mac |
 | Your consent | None (reading only) | **One click on Allow** per job | **One click on Allow** per job |
 | Protection | Hidden folders, credential folders and secret-looking files are refused; secrets in results are masked | Every command runs in an OS sandbox: no network, no access outside the folders. An undo snapshot is taken first | Refused in terminals, password managers and system settings; no typing into password fields; stops when you move the mouse |
 | Undo | Nothing to undo | Yes: one button, or `jarvis undo` | **No** |
-| On by default | Yes | No: needs `--write-root` | No: needs `--allow-control` |
+| On by default | Yes | No: needs `--write-root` | No: needs `--allow-control`; real input also needs `--control-mode drive` |
 
 Only a click answers the Allow card. Nothing a model says, and no text on the screen or in a file,
 can answer it. No answer within 60 seconds means no.
@@ -229,42 +229,74 @@ PYTHONPATH=brain:. .venv/bin/python -m tests.live.sandbox_selftest
 
 ### Control jobs
 
-> **Read this first.** A control job is **not sandboxed**. It can do what you can do with the mouse
-> and the keyboard, and it cannot be undone. Screenshots of your whole screen go to Anthropic while
-> the job runs. It has never been run on a real screen. Keep the first jobs harmless and watch them.
+A control job has two modes. The safe one is the default.
 
-1. Grant **Screen Recording** and **Accessibility** to your terminal app
-   (System Settings > Privacy & Security), then restart the terminal.
-2. Check the set-up. This only reads; it moves nothing.
+| | Dry run (default) | Drive |
+|---|---|---|
+| Start with | `--allow-control` | `--allow-control --control-mode drive` |
+| Sees the screen | Yes | Yes |
+| Clicks and types | **Never.** The dry-run driver has no access to the code that posts mouse and keyboard events | Yes |
+| What you see | Steps such as "would click at 512, 300" and "would type 12 characters", and a result that ends "(dry run: nothing was clicked or typed)" | The real actions |
+| macOS permission | Screen Recording | Screen Recording and Accessibility |
+| Your consent | One click on **Allow dry run** | One click on **Allow control** |
+| How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same |
+
+A dry run sees only the screen as it is now. Steps that depend on an earlier step (a menu that
+opens, a page that loads) are a plan, and Jarvis says which ones it could not verify.
+
+> **Read this before drive mode.** A drive job is **not sandboxed**. It can do what you can do with
+> the mouse and the keyboard, and it cannot be undone. It has never been run on a real screen. Try a
+> dry run of the same request first, keep the first drive jobs harmless, and watch them.
+>
+> In both modes, screenshots of your whole screen go to Anthropic while the job runs.
+
+**Try a dry run**
+
+1. Grant **Screen Recording** to your terminal app (System Settings > Privacy & Security), then
+   restart the terminal. Leave Accessibility off: a dry run does not need it.
+2. Check the set-up. This only reads; it moves nothing. It prints which mode would be on.
 
    ```bash
    PYTHONPATH=brain:. .venv/bin/python -m tests.live.control_selftest
    ```
 
-3. Optional: watch it move the pointer around a small square (it types nothing).
-
-   ```bash
-   PYTHONPATH=brain:. .venv/bin/python -m tests.live.control_selftest --i-will-watch
-   ```
-
-4. Start with control jobs offered.
+3. Start the brain. The log shows one line `control ON (dry run): ...`.
 
    ```bash
    scripts/jarvis-local.sh 8791 --allow-control
    ```
 
-How to stop a control job: **move the mouse**, say **"Jarvis, stop"**, or click STOP.
+4. Ask for something harmless, for example "open the Calendar app and show tomorrow". Click
+   **Allow dry run** and keep your hands off the mouse. The pointer must not move.
 
-Rules the brain checks before every single action:
+**Drive mode**
+
+1. Also grant **Accessibility** to your terminal app, and restart the terminal.
+2. Optional: watch the self-test move the pointer around a small square (it types nothing).
+
+   ```bash
+   PYTHONPATH=brain:. .venv/bin/python -m tests.live.control_selftest --i-will-watch
+   ```
+
+3. Start the brain. The log shows `control ON (drive): ...`.
+
+   ```bash
+   scripts/jarvis-local.sh 8791 --allow-control --control-mode drive
+   ```
+
+Rules the brain checks before every single action, in both modes:
 
 | Rule | Detail |
 |---|---|
-| Stop | STOP, the stop phrase, or a stopped job: no further action, and held keys and buttons are released |
-| You moved the mouse | The pointer is more than 8 points from where Jarvis left it: the job ends |
+| Stop | STOP, the stop phrase, or a stopped job: no further action. In drive mode held keys and buttons are released |
+| You moved the mouse | The pointer is more than 8 points from where Jarvis left it: the job ends. In a dry run Jarvis never moves the pointer, so any movement is yours |
 | App in front | No input into terminals, password managers, System Settings, Script Editor, Automator, Shortcuts, Activity Monitor, and some editors with a built-in terminal. `--control-allow-app BUNDLE_ID` removes one entry |
 | Password fields | No typing while a password field has the focus |
 | Dangerous keys | Log out, lock, restart, shut down and force quit are refused |
 | Limits | 50 actions, 10 minutes, at most one action every 150 ms |
+
+A dry run shows these refusals too, so you see what drive mode would have refused on the screen as
+it is now.
 
 ## Voice providers
 
@@ -342,7 +374,7 @@ limits waking to click, Space and text.
 | Images of the shared window, camera images | The live voice provider | No |
 | Zoom snapshot | Anthropic (one call) | No |
 | File content read by a job | Anthropic | No |
-| Screenshots of a control job | Anthropic | No (a temporary file exists for a moment and is removed) |
+| Screenshots of a control job (dry run and drive) | Anthropic | No (a temporary file exists for a moment and is removed) |
 | The job's result | Only a short summary goes to the voice provider | No |
 | Audit log of jobs | Nowhere | `~/.jarvis/audit/`: paths, commands, exit codes. Never file content, command output, typed text or images |
 | Undo snapshots | Nowhere | `~/.jarvis/undo/` (the 10 newest) |
@@ -379,7 +411,8 @@ another backend call `python -m jarvis serve` yourself, as shown above. `--help`
 | | `--write-root` | none | Folder write jobs may change (repeatable) |
 | | `--tool-path` | none | Extra folder of programs for sandboxed commands |
 | | `--worker-network` | off | Network for sandboxed commands |
-| Control | `--allow-control` | off | Offer control jobs |
+| Control | `--allow-control` | off | Offer control jobs (a dry run unless `--control-mode drive`) |
+| | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `drive` uses the mouse and keyboard |
 | | `--control-model` | `claude-sonnet-5-5` | Model of control jobs |
 | | `--control-allow-app` | none | Take one app off the deny list |
 | Memory | `--no-memory` | memory on | No memory at all |
@@ -403,9 +436,9 @@ PYTHONPATH=brain python3 -m unittest discover -s tests -t .
 node --test web/tests/
 ```
 
-`make test` runs both. Expect 1,370 Python tests, all passing, with about 34 skipped (they need the
-`websockets` package or log files of live runs that are not in the repository), and 185 JavaScript
-tests. The real sandbox tests run on macOS only and take about a minute.
+`make test` runs both. Expect about 1,400 Python tests, all passing, with about 34 skipped (they need
+the `websockets` package or log files of live runs that are not in the repository), and 189
+JavaScript tests. The real sandbox tests run on macOS only and take about a minute.
 
 Scripts under `tests/live/` talk to real services or to your real machine:
 
@@ -427,7 +460,7 @@ brain/jarvis/
   live/                      voice providers: openai, gemini, xai, fake
   tools/                     tools the voice model may call
   worker/                    jobs: file tools, sandbox, undo, audit, secret masking
-  control/                   control jobs: screen, mouse, keyboard, guards
+  control/                   control jobs: screen, mouse, keyboard, guards, the dry-run driver
   lifecycle/                 image pacing, cost meter, voice wake
   memory.py                  facts and session summaries
 protocol/jarvis.v1.json      every message between page and brain
@@ -438,6 +471,7 @@ tests/                       unit, integration and live scripts
 
 ## Known limits
 
+- A dry run plans from one view of the screen; it cannot see what an action would change.
 - Control jobs check only the app in front. A click on a visible window of another app, the Dock
   and the menu bar are not checked. Only mouse movement takes over, not a key press.
 - Write jobs: a command can learn whether a path outside the folder exists (not read it). Files that

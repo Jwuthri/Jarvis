@@ -12,7 +12,9 @@ from unittest import mock
 from jarvis import __main__ as cli
 from jarvis.__main__ import backend_factory, look_closely_vision, task_worker
 from jarvis.claude_prices import Usage
-from jarvis.config import DEFAULT_PORT, config_from_args, voice_instructions
+from jarvis.config import DEFAULT_PORT, Config, config_from_args, voice_instructions
+from jarvis.control import macos
+from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.preflight import ControlStatus
 from jarvis.lifecycle.cost import LIVE_PRICES
 from jarvis.live import gemini_codec
@@ -24,6 +26,7 @@ from jarvis.live.openai_realtime import OpenAIRealtimeBackend
 from jarvis.live.xai_realtime import XaiRealtimeBackend
 from jarvis.tools import look
 from jarvis.worker import agent
+from jarvis.worker.audit import AuditLog
 from jarvis.worker.sandbox import WriteAccess
 
 
@@ -467,6 +470,8 @@ class IntegrationFlagsTest(ConfigTestCase):
             (config.allow_control, config.control_model, config.control_allow_apps, config.memory, config.summary_model),
             (False, "claude-sonnet-5-5", (), True, "claude-haiku-5-5"),
         )
+        self.assertEqual(config.control_mode, "dry-run")
+        self.assertEqual(config_from_args(["serve", "--backend", "fake", "--allow-control"]).control_mode, "dry-run")
         self.assertEqual((config.cap_hour_usd, config.cap_day_usd, config.standby_after_s, config.wake_on_voice), (3.0, 10.0, 90.0, True))
         self.assertIs(config.live_prices, LIVE_PRICES)
 
@@ -481,6 +486,28 @@ class IntegrationFlagsTest(ConfigTestCase):
             (True, "claude-opus-5-5", ("com.apple.ActivityMonitor",), False, "claude-sonnet-5-5"),
         )
         self.assertEqual((config.cap_hour_usd, config.cap_day_usd, config.standby_after_s, config.wake_on_voice), (0.0, 25.5, 0.0, False))
+
+    def test_the_control_mode(self) -> None:
+        for mode in ("dry-run", "drive"):
+            with self.subTest(mode=mode):
+                config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", mode])
+                self.assertEqual(config.control_mode, mode)
+        for mode in ("dry-run", "drive"):
+            with self.subTest(mode=mode):
+                self.assertIn("--control-mode applies only with --allow-control", self.usage_error(
+                    ["serve", "--backend", "fake", "--control-mode", mode]
+                ))
+        self.assertIn("invalid choice: 'wet-run'", self.usage_error(
+            ["serve", "--backend", "fake", "--allow-control", "--control-mode", "wet-run"]
+        ))
+
+    def test_the_config_checks_the_control_mode(self) -> None:
+        base = config_from_args(["serve", "--backend", "fake"])
+        fields = {name: getattr(base, name) for name in Config.__dataclass_fields__}
+        with self.assertRaisesRegex(ValueError, "control_mode drive applies only with allow_control"):
+            Config(**{**fields, "control_mode": "drive"})
+        with self.assertRaisesRegex(ValueError, "control_mode must be one of"):
+            Config(**{**fields, "allow_control": True, "control_mode": "wet-run"})
 
     def test_bad_values_are_usage_errors(self) -> None:
         self.assertIn("not on the control deny list: com.example.app", self.usage_error(
@@ -517,6 +544,20 @@ class IntegrationInstructionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "need the task tools"):
             voice_instructions(look_closely=True, control=True)
 
+    def test_a_dry_run_is_told_to_the_voice_model(self) -> None:
+        drive = voice_instructions(look_closely=True, tasks=True, control=True)
+        dry_run = voice_instructions(look_closely=True, tasks=True, control=True, control_dry_run=True)
+        self.assertNotIn("dry run", drive)
+        self.assertIn(
+            "Control jobs are a dry run here: they only show what Jarvis would do with the mouse and keyboard, and never "
+            "click or type anything.", dry_run,
+        )
+        self.assertIn("never say that such a job clicked, typed or changed anything", dry_run)
+        self.assertIn('"Jarvis, stop"', dry_run)
+        self.assertTrue(dry_run.startswith(voice_instructions(look_closely=True, tasks=True)))
+        with self.assertRaisesRegex(ValueError, "a dry run applies only to control jobs"):
+            voice_instructions(look_closely=True, tasks=True, control_dry_run=True)
+
 
 class IntegrationStartupTest(unittest.TestCase):
     """The start-up helpers of __main__: the control line, memory, the meter and look_closely's cost."""
@@ -532,12 +573,37 @@ class IntegrationStartupTest(unittest.TestCase):
         allowed = config_from_args(["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control"])
         self.assertEqual(cli.control_status(allowed, worker=False).log_line(), "control OFF: the anthropic package is not installed")
 
-    def test_control_follows_the_preflight(self) -> None:
-        allowed = config_from_args(["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control"])
-        status = ControlStatus(False, "Screen Recording is not granted to this process")
-        with mock.patch.object(cli, "preflight", return_value=status) as checked:
-            self.assertIs(cli.control_status(allowed, worker=True), status)
-        checked.assert_called_once_with(enabled=True)
+    def test_control_follows_the_preflight_of_its_mode(self) -> None:
+        for mode in ("dry-run", "drive"):
+            with self.subTest(mode=mode):
+                allowed = config_from_args(
+                    ["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control", "--control-mode", mode]
+                )
+                status = ControlStatus(False, "Screen Recording is not granted to this process", mode)
+                with mock.patch.object(cli, "preflight", return_value=status) as checked:
+                    self.assertIs(cli.control_status(allowed, worker=True), status)
+                checked.assert_called_once_with(enabled=True, mode=mode)
+
+    def test_a_dry_run_worker_holds_only_the_read_side_of_the_real_driver(self) -> None:
+        config = config_from_args(["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control"])
+        audit = AuditLog(self.state / "audit")
+        # Stand-ins for the real bindings, so no framework is loaded here.
+        with mock.patch.object(macos, "QuartzReader") as reader, mock.patch.object(macos, "Quartz") as quartz:
+            worker = cli.control_worker(config, audit)
+        self.assertTrue(worker.dry_run)
+        driver = worker._driver
+        self.assertIsInstance(driver, DryRunDriver)
+        self.assertIs(type(driver._screen), macos.MacScreen)
+        reader.assert_called_once_with()
+        quartz.assert_not_called()
+        drive = config_from_args(
+            ["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control", "--control-mode", "drive"]
+        )
+        with mock.patch.object(macos, "QuartzReader") as reader, mock.patch.object(macos, "Quartz") as quartz:
+            worker = cli.control_worker(drive, audit)
+        self.assertFalse(worker.dry_run)
+        self.assertIs(type(worker._driver), macos.MacDriver)
+        quartz.assert_called_once_with()
 
     def test_memory_parts(self) -> None:
         off = config_from_args(["serve", "--backend", "fake", "--state-dir", str(self.state), "--no-memory"])

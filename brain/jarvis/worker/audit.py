@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from jarvis.worker.write_tools import WriteAudit
 
 Verdict = Literal["allowed", "denied", "error"]
+# A control job's action: also "dry_run", an action a dry run passed every guard for and did not perform.
+ControlVerdict = Literal["allowed", "denied", "error", "dry_run"]
 
 
 def utc_now() -> datetime:
@@ -98,7 +100,7 @@ class AuditLog:
         job_id: str,
         *,
         kind: str,
-        verdict: Verdict,
+        verdict: ControlVerdict,
         frontmost: str | None,
         coordinates: list[list[int]] | None = None,
         points: list[list[float]] | None = None,

@@ -4,8 +4,8 @@ import { afterEach, mock, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import {
-  App, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, COST_WARN_RATIO, SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS,
-  UNDO_FAILED_CODE, formatCreated, usageView,
+  App, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT, COST_WARN_RATIO, DRY_RUN_BANNER_TEXT,
+  SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS, UNDO_FAILED_CODE, formatCreated, usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -665,7 +665,7 @@ const TASK_PHASES = PROTOCOL.$defs.task.properties.phase.enum;
 const PROPOSED_TASK_PHASES = ['undone'];
 const task = (phase, text, { jobId = 'job-1', cost = 0, ...proposed } = {}) => {
   assert.ok(TASK_PHASES.includes(phase) || PROPOSED_TASK_PHASES.includes(phase), `"${phase}" is not a task phase`);
-  for (const field of Object.keys(proposed)) assert.ok(['access', 'undo'].includes(field), `"${field}" is not a task field`);
+  for (const field of Object.keys(proposed)) assert.ok(['access', 'undo', 'dry_run'].includes(field), `"${field}" is not a task field`);
   return { type: 'task', job_id: jobId, phase, text, cost_usd: cost, ...proposed };
 };
 
@@ -1744,6 +1744,99 @@ test('the control banner in index.html says how to take the Mac back', () => {
   const banner = html.match(/<div id="control-banner"[^>]*>([^<]*)<\/div>/);
   assert.ok(banner !== null, 'index.html has no control banner');
   assert.equal(banner[1].trim(), 'Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.');
+  assert.equal(banner[1].trim(), CONTROL_BANNER_TEXT);
+});
+
+test('a dry-run control job says it only shows what it would do, in the panel and in the banner', () => {
+  assert.ok(PROTOCOL.$defs.task.properties.dry_run !== undefined, 'the protocol has no task dry_run');
+  const app = taskApp({ live: true });
+  app.onJson(task('waiting', 'open the calendar', { access: CONTROL_ACCESS, dry_run: true }));
+  assert.equal(writeView(app).access, 'dry run: shows what it would do');
+  assert.equal(app.ui.controlBanner.hidden, true); // not running before the click on Allow
+
+  app.onJson(task('started', 'open the calendar', { access: CONTROL_ACCESS, dry_run: true }));
+  assert.equal(writeView(app).access, 'dry run: shows what it would do');
+  assert.equal(app.ui.taskAccess.dataset.access, CONTROL_ACCESS);
+  assert.equal(app.ui.controlBanner.hidden, false);
+  assert.equal(app.ui.controlBanner.textContent, DRY_RUN_BANNER_TEXT);
+  assert.equal(
+    DRY_RUN_BANNER_TEXT,
+    'Jarvis is looking at your screen. Dry run: nothing is clicked or typed. Move the mouse or say: Jarvis, stop.',
+  );
+  app.onJson(task('note', 'would click at 640, 415'));
+  assert.deepEqual(panel(app).notes, ['would click at 640, 415']);
+
+  app.onJson(task('done', 'I would open it. (dry run: nothing was clicked or typed)'));
+  assert.equal(app.ui.controlBanner.hidden, true);
+  assert.equal(writeView(app).access, 'dry run: shows what it would do');
+
+  // The next job of a drive brain gets the drive label and banner back.
+  app.onJson(task('started', 'open the calendar', { jobId: 'job-2', access: CONTROL_ACCESS }));
+  assert.equal(writeView(app).access, 'controls this Mac');
+  assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
+});
+
+test('after a reload welcome.sync brings back the dry-run label and banner, and drive ones without dry_run', () => {
+  assert.ok(PROTOCOL.$defs.jobSummary.properties.dry_run !== undefined, 'the protocol has no jobSummary dry_run');
+  const app = taskApp({ live: true });
+  const sync = (jobs) => app.onWelcome({ ...WELCOME, resumed: false, sync: { ...WELCOME.sync, jobs } });
+  sync([{ job_id: 'job-9', state: 'running', elapsed_s: 12, goal: 'open the calendar', access: CONTROL_ACCESS, dry_run: true }]);
+  assert.equal(writeView(app).access, 'dry run: shows what it would do');
+  assert.equal(app.ui.controlBanner.hidden, false);
+  assert.equal(app.ui.controlBanner.textContent, DRY_RUN_BANNER_TEXT);
+
+  sync([{ job_id: 'job-9', state: 'running', elapsed_s: 13, goal: 'open the calendar', access: CONTROL_ACCESS }]);
+  assert.equal(writeView(app).access, 'controls this Mac');
+  assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
+
+  sync([{ job_id: 'job-10', state: 'done', elapsed_s: 30, goal: 'open the calendar', summary: 'I would open it.', access: CONTROL_ACCESS, dry_run: true }]);
+  assert.equal(writeView(app).access, 'dry run: shows what it would do');
+  assert.equal(app.ui.controlBanner.hidden, true);
+});
+
+const DRY_RUN_QUESTION = 'Allow Jarvis to see your whole screen and show what it would do with the mouse and keyboard? This is a dry '
+  + 'run: nothing is clicked or typed. Screenshots go to Anthropic while the job runs. Goal: open the calendar';
+
+/** The heading, the Allow button and the class of card number index. */
+function controlCard(app, index = 0) {
+  const card = app.ui.confirmList.children[index];
+  return { title: card.querySelector('.confirm-title').textContent, allow: button(app, 'allow', index).textContent, className: card.className };
+}
+
+test('the card of a dry-run control job never says it controls the Mac; a drive job card still does', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(task('waiting', 'open the calendar', { jobId: 'job-4', access: CONTROL_ACCESS, dry_run: true }));
+  app.onJson({ ...confirmRequest('c-30', { question: DRY_RUN_QUESTION }), action: CONTROL_ACTION, detail: 'open the calendar' });
+  assert.deepEqual(controlCard(app), {
+    title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run', className: 'confirm-card control',
+  });
+  app.onJson({ type: 'confirm.closed', confirm_id: 'c-30', outcome: 'no' });
+  app.onJson(task('stopped', 'Not allowed', { jobId: 'job-4' }));
+
+  // The next job of a drive brain: no dry_run on its task message.
+  app.onJson(task('waiting', 'open the calendar', { jobId: 'job-5', access: CONTROL_ACCESS }));
+  app.onJson({ ...confirmRequest('c-31', { question: CONTROL_QUESTION }), job_id: 'job-5', action: CONTROL_ACTION, detail: 'open the calendar' });
+  assert.equal(app.ui.confirmList.children.length, 1);
+  assert.deepEqual(controlCard(app), { title: 'Jarvis asks to control this Mac', allow: 'Allow control', className: 'confirm-card control' });
+});
+
+test('after a reload the card of a waiting dry-run control job keeps its dry-run heading and button', () => {
+  const app = confirmApp({ live: true });
+  const { type: _type, ...pending } = { ...confirmRequest('c-32', { question: DRY_RUN_QUESTION }), action: CONTROL_ACTION, detail: 'open the calendar' };
+  const welcome = (dryRun) => app.onWelcome({
+    ...WELCOME, resumed: false,
+    sync: {
+      ...WELCOME.sync,
+      jobs: [{ job_id: 'job-4', state: 'waiting', elapsed_s: 2, goal: 'open the calendar', access: CONTROL_ACCESS, ...(dryRun ? { dry_run: true } : {}) }],
+      confirms: [pending],
+    },
+  });
+  welcome(true);
+  assert.deepEqual(controlCard(app), {
+    title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run', className: 'confirm-card control',
+  });
+  welcome(false);
+  assert.deepEqual(controlCard(app), { title: 'Jarvis asks to control this Mac', allow: 'Allow control', className: 'confirm-card control' });
 });
 
 test('a refused memory request ends the waiting and says why', () => {

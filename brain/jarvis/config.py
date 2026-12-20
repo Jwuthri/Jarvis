@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, ControlMode
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import DEFAULT_CONTROL_MODEL
 from jarvis.lifecycle.cost import (
@@ -115,6 +116,13 @@ _WITH_CONTROL = (
     'click on Allow: say so when you start one, tell the user they can stop it by moving the mouse or saying '
     '"Jarvis, stop", and never claim it did something unless a "[task" line or task_status says so.'
 )
+# The same sentence when control jobs run as a dry run.
+_WITH_CONTROL_DRY_RUN = (
+    ' Jobs that must use apps on the screen need access "control" and the user\'s click on Allow. Control jobs are '
+    "a dry run here: they only show what Jarvis would do with the mouse and keyboard, and never click or type "
+    'anything. Say so when you start one, tell the user they can stop it by moving the mouse or saying "Jarvis, '
+    'stop", and never say that such a job clicked, typed or changed anything: tell the user what it would do.'
+)
 # One sentence when the remember tool is offered; the memory block explains itself (jarvis.memory.MEMORY_PROMPT).
 _WITH_MEMORY = (
     " When the user asks you to remember something for later sessions, call remember with one short fact in "
@@ -127,19 +135,22 @@ _WITH_CAMERA = (
 
 
 def voice_instructions(
-    *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, memory: bool = False,
-    camera: bool = False,
+    *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
+    memory: bool = False, camera: bool = False,
 ) -> str:
-    """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is offered it."""
+    """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
+    offered it. ``control_dry_run``: control jobs only show what they would do."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
+    if control_dry_run and not control:
+        raise ValueError("a dry run applies only to control jobs")
     return (
         _PERSONA
         + (_WITH_LOOK_CLOSELY if look_closely else _WITHOUT_TOOLS)
         + (_WITH_CAMERA if camera else "")
         + (_WITH_TASKS if tasks else "")
         + (_WITH_WRITE if write else "")
-        + (_WITH_CONTROL if control else "")
+        + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL) if control else "")
         + (_WITH_MEMORY if memory else "")
     )
 
@@ -180,9 +191,11 @@ class Config:
     write_roots: tuple[Path, ...] = ()
     tool_paths: tuple[Path, ...] = ()
     worker_network: bool = False
-    # Control jobs: offered only when allowed here and the start-up preflight passes. The allowed apps
-    # are bundle ids taken off the deny list (checked by deny_list in config_from_args).
+    # Control jobs: offered only when allowed here and the start-up preflight passes; a dry run (the
+    # default mode) posts no input event. The allowed apps are bundle ids taken off the deny list
+    # (checked by deny_list in config_from_args).
     allow_control: bool = False
+    control_mode: ControlMode = DEFAULT_CONTROL_MODE
     control_model: str = DEFAULT_CONTROL_MODEL
     control_allow_apps: tuple[str, ...] = ()
     # Memory: facts and session summaries in the state folder (False: --no-memory).
@@ -244,6 +257,10 @@ class Config:
                 raise ValueError(f"{name} must be a number of at least 0, got {value}")
         if self.control_allow_apps and not self.allow_control:
             raise ValueError("allowed control apps apply only with allow_control")
+        if self.control_mode not in CONTROL_MODES:
+            raise ValueError(f"control_mode must be one of {CONTROL_MODES}, got {self.control_mode!r}")
+        if self.control_mode != DEFAULT_CONTROL_MODE and not self.allow_control:
+            raise ValueError(f"control_mode {self.control_mode} applies only with allow_control")
         deny_list(self.control_allow_apps)  # ValueError: an id that is not on the deny list
 
 
@@ -355,7 +372,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-control", action="store_true",
         help=(
             "offer control jobs, which see the whole screen and use the mouse and keyboard of this Mac after the user "
-            "clicks Allow; on only when Screen Recording and Accessibility are already granted (default off)"
+            "clicks Allow (only as a dry run unless --control-mode drive); on only when Screen Recording, and for drive "
+            "Accessibility, are already granted (default off)"
+        ),
+    )
+    serve.add_argument(
+        "--control-mode", choices=CONTROL_MODES,
+        help=(
+            f"how control jobs act (needs --allow-control; default {DEFAULT_CONTROL_MODE}): dry-run sees the screen and "
+            "shows what Jarvis would do with the mouse and keyboard without posting any input; drive uses them"
         ),
     )
     serve.add_argument(
@@ -485,6 +510,8 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
     control_allow_apps = tuple(args.control_allow_apps or ())
     if control_allow_apps and not args.allow_control:
         parser.error("--control-allow-app applies only with --allow-control")
+    if args.control_mode is not None and not args.allow_control:
+        parser.error("--control-mode applies only with --allow-control")
     try:
         deny_list(control_allow_apps)
     except ValueError as exc:
@@ -521,6 +548,7 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
             tool_paths=tool_paths,
             worker_network=args.worker_network,
             allow_control=args.allow_control,
+            control_mode=args.control_mode or DEFAULT_CONTROL_MODE,
             control_model=args.control_model,
             control_allow_apps=control_allow_apps,
             memory=args.memory,

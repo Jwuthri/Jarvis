@@ -7,16 +7,18 @@ Usage, from the repository root:
 Without a flag it only reads, and changes nothing: it prints the platform, whether screencapture, sips
 and lsappinfo exist, whether Screen Recording and Accessibility are granted to this process (read
 without prompting, so no macOS dialog opens), the main display's size in points, the bundle id of
-every installed application of the control deny list (and whether the list has that id), and whether
-the brain would turn control jobs ON with --allow-control. Run it from the terminal that will start the
-brain: macOS grants these permissions to that terminal application.
+every installed application of the control deny list (and whether the list has that id), and for each
+control mode whether the brain would turn control jobs ON with --allow-control: a dry run (the default)
+needs Screen Recording only, drive needs Screen Recording and Accessibility. Run it from the terminal
+that will start the brain: macOS grants these permissions to that terminal application.
 
-With --i-will-watch, and only when the checks pass, it moves the pointer around a small square and
+With --i-will-watch, and only when drive mode would be ON, it moves the pointer around a small square and
 back where it was (moving the mouse yourself stops it), types nothing, then takes one screenshot of the
 main display and prints its pixel size and byte count. The screenshot is never saved: the driver
 removes its temporary files at once.
 
-Exit code 0 when control would be ON (and the watched run finished), 1 otherwise.
+Exit code 0 when control would be ON in the default mode, a dry run (and, with --i-will-watch, in drive
+mode, and the watched run finished), 1 otherwise.
 """
 
 from __future__ import annotations
@@ -29,10 +31,11 @@ import time
 from pathlib import Path
 
 from jarvis.control.driver import DriverError
+from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, ControlMode
 from jarvis.control.geometry import SCREENSHOT_LONG_EDGE, Point
 from jarvis.control.guards import DENIED_APPS, TAKEOVER_DISTANCE_PT, TAKEOVER_REASON
-from jarvis.control.macos import SYSTEM_TOOLS, MacDriver, Quartz
-from jarvis.control.preflight import MacProbe, preflight
+from jarvis.control.macos import SYSTEM_TOOLS, MacDriver, QuartzReader
+from jarvis.control.preflight import ControlStatus, MacProbe, Probe, preflight
 
 APP_FOLDERS = (
     Path("/Applications"),
@@ -71,13 +74,18 @@ def installed_bundle_ids(folders: tuple[Path, ...] = APP_FOLDERS) -> dict[str, s
     return found
 
 
-def report() -> bool:
+def mode_statuses(probe: Probe) -> dict[ControlMode, ControlStatus]:
+    """The preflight of each control mode on ``probe``: a dry run needs Screen Recording only, drive also Accessibility."""
+    return {mode: preflight(enabled=True, mode=mode, probe=probe) for mode in CONTROL_MODES}
+
+
+def report() -> dict[ControlMode, ControlStatus]:
     print(f"platform: {platform.system()} {platform.release()} {platform.machine()}, Python {platform.python_version()}")
     probe = MacProbe()
     for path in SYSTEM_TOOLS:
         print(f"{path}: {'found' if probe.tool_exists(path) else 'MISSING'}")
     if platform.system() == "Darwin":
-        quartz = Quartz()
+        quartz = QuartzReader()
         print(f"Screen Recording: {'granted' if quartz.screen_capture_granted() else 'not granted'}")
         print(f"Accessibility: {'granted' if quartz.accessibility_granted() else 'not granted'}")
         size = quartz.main_display_size()
@@ -85,9 +93,11 @@ def report() -> bool:
         for name, bundle_id in sorted(installed_bundle_ids().items()):
             verdict = "on the deny list" if bundle_id in DENIED_APPS else "NOT on the deny list (report this id)"
             print(f"installed {name}: {bundle_id}, {verdict}")
-    status = preflight(enabled=True, probe=probe)
-    print(f"with --allow-control: {status.log_line()}")
-    return status.on
+    print("a dry run needs Screen Recording; drive needs Screen Recording and Accessibility")
+    statuses = mode_statuses(probe)
+    for mode, status in statuses.items():
+        print(f"with --allow-control --control-mode {mode}: {status.log_line()}")
+    return statuses
 
 
 def watched_run() -> bool:
@@ -122,9 +132,13 @@ def main(argv: list[str]) -> int:
         help="also move the pointer around a small square and take one screenshot (never saved)",
     )
     args = parser.parse_args(argv)
-    if not report():
+    statuses = report()
+    if not statuses[DEFAULT_CONTROL_MODE].on:
         return 1
     if args.i_will_watch:
+        if not statuses["drive"].on:
+            print("not moving the pointer: drive mode would be OFF")
+            return 1
         try:
             if not watched_run():
                 return 1

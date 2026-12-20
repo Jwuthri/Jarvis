@@ -154,6 +154,9 @@ NOT_IMPLEMENTED = frozenset({"question.reply", "task.steer", "client.result"})
 # Refused while a control job runs: the job sees the screen and uses the mouse and keyboard, so it could
 # click Allow, Resume, Undo or a memory Delete in Jarvis's own page, or type to the voice model as the user.
 CONTROL_BLOCKED = frozenset({"confirm.reply", "resume", "memory.delete", "task.undo", "text"})
+CONTROL_BUSY = "a control job is using the mouse and keyboard; stop it first"
+# A dry run posts nothing, so the refusal must not say the mouse and keyboard are in use.
+CONTROL_BUSY_DRY_RUN = "a control job is looking at the screen (a dry run: nothing is clicked or typed); stop it first"
 # A write or control job waits this long for the user's click on Allow; then it is not allowed.
 CONFIRM_TIMEOUT_S = 60.0
 CONFIRM_ACTION = "worker.write"
@@ -161,6 +164,11 @@ CONTROL_CONFIRM_ACTION = "worker.control"
 CONTROL_QUESTION = (
     "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and "
     "cannot be undone. Screenshots go to Anthropic while the job runs."
+)
+# A dry run still asks: the screenshots leave the machine.
+CONTROL_DRY_RUN_QUESTION = (
+    "Allow Jarvis to see your whole screen and show what it would do with the mouse and keyboard? This is a dry "
+    "run: nothing is clicked or typed. Screenshots go to Anthropic while the job runs."
 )
 # Connected time of a live model billed per minute is charged this often while connected, so its caps act in time.
 BILLING_TICK_S = 10.0
@@ -630,12 +638,15 @@ class Session:
             return
         if kind in CONTROL_BLOCKED and self._jobs is not None and self._jobs.control_running:
             log.warning("%s ignored: a control job is running and could have sent it", kind)
-            await self._send_error(
-                "control_running", f"{kind} ignored: a control job is using the mouse and keyboard; stop it first"
-            )
+            await self._send_error("control_running", f"{kind} ignored: {self._control_busy()}")
             return
         handler = getattr(self, "_on_" + kind.replace(".", "_"))
         await handler(message)
+
+    def _control_busy(self) -> str:
+        """Why a message is refused while a control job runs, true to the job's mode."""
+        assert self._jobs is not None  # only asked while a control job runs
+        return CONTROL_BUSY_DRY_RUN if self._jobs.control_dry_run else CONTROL_BUSY
 
     async def handle_binary(self, link: ClientLink, data: bytes) -> None:
         received_us = now_us()
@@ -738,9 +749,7 @@ class Session:
                 # The job could have clicked the page's Share or Camera button; the user allowed the
                 # screen, the mouse and the keyboard, not this source. Its frames are dropped as off.
                 log.warning("%s turned on while a control job runs: kept off", feed.source)
-                await self._send_error(
-                    "control_running", f"{feed.source} kept off: a control job is using the mouse and keyboard; stop it first"
-                )
+                await self._send_error("control_running", f"{feed.source} kept off: {self._control_busy()}")
                 continue
             feed.on = on
             if feed.source == "screen":
@@ -2137,6 +2146,8 @@ class Session:
             entry["reason"] = snapshot.reason
         if snapshot.undo:
             entry["undo"] = True
+        if snapshot.dry_run:
+            entry["dry_run"] = True
         return [entry]
 
     async def _on_task_event(self, event: TaskEvent) -> None:
@@ -2221,7 +2232,8 @@ class Session:
         # brain's words out of view nor make them read differently.
         goal = quotable(snapshot.goal)
         if snapshot.access == "control":
-            action, question = CONTROL_CONFIRM_ACTION, f"{CONTROL_QUESTION} Goal: {goal}"
+            asked = CONTROL_DRY_RUN_QUESTION if snapshot.dry_run else CONTROL_QUESTION
+            action, question = CONTROL_CONFIRM_ACTION, f"{asked} Goal: {goal}"
         else:
             scope = self._jobs.write_scope
             if scope is None:
