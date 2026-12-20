@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window: it listens for the view and sends the user's actions. Nothing else.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-act",
+    "allow-ready",
+    "allow-save-key",
+    "allow-remove-key"
+  ]
+}
