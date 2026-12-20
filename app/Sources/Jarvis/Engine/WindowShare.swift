@@ -113,7 +113,12 @@ final class WindowShare: NSObject {
         // Before the capture starts: a still window sends one frame and then nothing until it changes.
         hub.setSharing(true)
         do {
-            try await stream.startCapture()
+            // The completion-handler form: the async one sends the non-Sendable stream off the main actor.
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                stream.startCapture { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
         } catch {
             hub.setSharing(false)
             throw error

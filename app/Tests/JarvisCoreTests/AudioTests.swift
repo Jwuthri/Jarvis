@@ -28,7 +28,7 @@ private func silent(_ out: [Float]) -> Bool { out.allSatisfy { $0 == 0 } }
     @Test func pcmRoundTripAndClipping() throws {
         let data = PCM.pcm16LE([0, 0.5, -1, 1.5, -1.5])
         #expect([UInt8](data) == [0x00, 0x00, 0x00, 0x40, 0x00, 0x80, 0xFF, 0x7F, 0x00, 0x80])
-        #expect(try PCM.floats(fromPCM16LE: data) == [0, 0.5, -1, 32767.0 / 32768, -1])
+        #expect(try PCM.floats(fromPCM16LE: data) == [0, 0.5, -1, Float(32767) / 32768, -1] as [Float])
         #expect(throws: PCM.Error.oddLength(3)) { try PCM.floats(fromPCM16LE: Data([1, 2, 3])) }
     }
 
