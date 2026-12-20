@@ -28,20 +28,19 @@ from jarvis.live.base import (
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 RECORDINGS = FIXTURES / "openai_events"
 SYNTHETIC = FIXTURES / "openai_synthetic"
-RAW_RESULTS = Path(__file__).resolve().parents[1] / "live" / "results"  # raw logs of live runs, read only; not in the repository
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 60
 
-PROBE_TOOL = {
+RECORDED_TOOL = {
     "name": "get_weather",
     "description": "Get the current weather for a city.",
     "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
 }
-PROBE_CFG = SessionConfig(
+RECORDED_CFG = SessionConfig(
     model="gpt-realtime-2.1",
     instructions="You are a terse voice assistant. Answer in one short sentence.",
     voice="marin",
     language="en-US",
-    tools=[PROBE_TOOL],
+    tools=[RECORDED_TOOL],
 )
 
 
@@ -60,23 +59,6 @@ def load_recording(name: str, direction: str = "out") -> list[dict[str, Any]]:
     with (RECORDINGS / f"{name}.jsonl").open() as f:
         lines = [json.loads(line) for line in f]
     return [_restore_audio(d["event"]) for d in lines if d["dir"] == direction]
-
-
-def load_raw(name: str) -> list[dict[str, Any]]:
-    """Both directions of a raw provider log (``dir`` "out": server events, "in": client events)."""
-    path = RAW_RESULTS / f"m1-live-{name}-raw.jsonl"
-    if not path.exists():
-        raise unittest.SkipTest(f"needs the raw log {path.name} of a live run, which is not in the repository")
-    with path.open() as f:
-        return [{"dir": d["dir"], "event": _restore_audio(d["event"])} for d in map(json.loads, f)]
-
-
-def server_events_around(raw: list[dict[str, Any]], client_type: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Server events before and after the first client event of ``client_type`` in a raw log."""
-    split = next(i for i, d in enumerate(raw) if d["dir"] == "in" and d["event"]["type"] == client_type)
-    before = [d["event"] for d in raw[:split] if d["dir"] == "out"]
-    after = [d["event"] for d in raw[split:] if d["dir"] == "out"]
-    return before, after
 
 
 def load_synthetic(name: str) -> list[dict[str, Any]]:
@@ -102,23 +84,23 @@ def audio_samples(events: list[dict[str, Any]], response_id: str | None = None) 
 
 
 class EncoderTest(unittest.TestCase):
-    def test_session_update_is_the_probe_shape_plus_config(self) -> None:
+    def test_session_update_is_the_recorded_shape_plus_config(self) -> None:
         recorded = next(e for e in load_recording("tool_call", "in") if e["type"] == "session.update")
         expected = copy.deepcopy(recorded)
         expected["session"]["audio"]["input"]["transcription"]["language"] = "en"
         expected["session"]["audio"]["input"]["transcription"]["model"] = "gpt-live-transcribe"
         self.assertEqual(recorded["session"]["audio"]["input"]["turn_detection"], {"type": "server_vad"})
-        self.assertEqual(codec.session_update(PROBE_CFG), expected)
+        self.assertEqual(codec.session_update(RECORDED_CFG), expected)
 
     def test_default_transcription_model_is_gpt_live_transcribe(self) -> None:
-        session = codec.session_update(PROBE_CFG)["session"]
+        session = codec.session_update(RECORDED_CFG)["session"]
         self.assertEqual(session["audio"]["input"]["transcription"]["model"], "gpt-live-transcribe")
         with self.assertRaisesRegex(ValueError, "transcription_model"):
-            codec.session_update(PROBE_CFG, transcription_model="")
+            codec.session_update(RECORDED_CFG, transcription_model="")
 
     def test_turn_detection_sends_only_the_options_that_are_set(self) -> None:
         def sent(td: codec.TurnDetection) -> dict[str, Any]:
-            return codec.session_update(PROBE_CFG, turn_detection=td)["session"]["audio"]["input"]["turn_detection"]
+            return codec.session_update(RECORDED_CFG, turn_detection=td)["session"]["audio"]["input"]["turn_detection"]
 
         self.assertEqual(sent(codec.TurnDetection()), {"type": "server_vad"})
         self.assertEqual(
@@ -200,7 +182,7 @@ class EncoderTest(unittest.TestCase):
         self.assertEqual(notify["item"]["content"], [{"type": "input_text", "text": "[task 1 done]"}])
 
     def test_assistant_text_has_the_measured_shape(self) -> None:
-        # The candidate fix, accepted 3 of 3 times by the server.
+        # Measured: the server accepted this shape 3 of 3 times.
         self.assertEqual(
             codec.assistant_text("The", "item_u1"),
             {
@@ -534,7 +516,7 @@ SPEECH_STOPPED = {"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 9
 
 
 class UnheardDeleteTest(unittest.TestCase):
-    """played_ms 0: the response's assistant items are deleted, since truncate at 0 ms leaves the text (F2)."""
+    """played_ms 0: the response's assistant items are deleted, since truncate at 0 ms leaves the text."""
 
     def test_ended_response_heard_for_0_ms_is_deleted_at_once(self) -> None:
         events = load_recording("plain_turn")
@@ -553,7 +535,7 @@ class UnheardDeleteTest(unittest.TestCase):
             response_done("resp_syn_t", "cancelled", [message("item_syn_t1"), message("item_syn_t2")]), 9
         )
         self.assertEqual([type(e) for e in out], [Interrupted, Idle, Transcript])
-        # Nothing was heard, so the client is told the response's line holds no words (finding F-T1).
+        # Nothing was heard, so the client is told the response's line holds no words.
         self.assertEqual(out[-1], Transcript("model", "", True, 1, cut=True, recv_t_us=9))
         self.assertEqual(
             decoder.take_outgoing(), [codec.item_delete("item_syn_t1"), codec.item_delete("item_syn_t2")]
@@ -573,7 +555,7 @@ class UnheardDeleteTest(unittest.TestCase):
 
 
 class DiscardTest(unittest.TestCase):
-    """interrupt(0, None): discard output nobody heard, including a response that starts later (F1)."""
+    """interrupt(0, None): discard output nobody heard, including a response that starts later."""
 
     def test_running_response_without_audio_is_discarded(self) -> None:
         decoder = codec.Decoder()
@@ -704,27 +686,6 @@ class DiscardTest(unittest.TestCase):
 class UnheardCancelTest(unittest.TestCase):
     """A response that server VAD cancels before its first audio leaves nothing behind."""
 
-    def test_measured_order_from_the_barge_in_on_a_queued_answer(self) -> None:
-        # t9_c4_barge_queued_0: the answer to a look had transcript deltas but no audio when the user
-        # spoke; the brain cut only the preamble (response 1), and the server cancelled the answer
-        # with turn_detected. Its item "The TIMEOUT" stayed in the conversation.
-        events = [d["event"] for d in load_raw("t9_c4_barge_queued_0") if d["dir"] == "out"]
-        answer_response, answer_item = "resp_EwoOyFJuK31ubTe3QdFr3", "item_EwoOylpcWdLawGamcJc6e"
-        started = next(i for i, e in enumerate(events) if e["type"] == "input_audio_buffer.speech_started")
-        answer_done = next(
-            i for i, e in enumerate(events) if e["type"] == "response.done" and e["response"]["id"] == answer_response
-        )
-        decoder = codec.Decoder()
-        before = decode_all(decoder, events[: started + 1])
-        self.assertIsInstance(before[-1], SpeechStarted)
-        self.assertFalse([e for e in before if isinstance(e, Transcript) and e.response is None])
-        decoder.interrupt_events(1200, 1)  # the session's cut of the preamble it flushed, as the adapter applies it
-        self.assertEqual([t.response for t in decoder.take_cut_transcripts(0)], [1])
-        decoder.take_outgoing()
-        after = decode_all(decoder, events[started + 1 : answer_done + 1])
-        self.assertEqual([type(e) for e in after], [Usage, Idle])  # no transcript, Interrupted or ResponseDone of it
-        self.assertEqual(decoder.take_outgoing(), [codec.item_delete(answer_item)])
-
     def test_function_calls_of_such_a_response_are_kept(self) -> None:
         decoder = codec.Decoder()
         message = {"id": "m1", "type": "message", "role": "assistant"}
@@ -763,244 +724,12 @@ class UnheardCancelTest(unittest.TestCase):
         self.assertEqual(decoder.take_outgoing(), [])
 
 
-def replay(decoder: codec.Decoder, entries: list[dict[str, Any]], offset: int = 0) -> list[Any]:
-    """Feed part of a raw log to the decoder the way the adapter does: server events are decoded, and
-    for each function_call_output the brain sent the call is taken and the event noted as sent (a
-    closing result, ``{"cancelled": true, ...}``, went out "silent"); a response.create marks the
-    request. Other client events are what the adapter of that day sent, and are skipped."""
-    out: list[Any] = []
-    for i, entry in enumerate(entries, start=offset):
-        event = entry["event"]
-        if entry["dir"] == "out":
-            out.extend(decoder.decode(event, i))
-        elif event["type"] == "conversation.item.create" and event["item"]["type"] == "function_call_output":
-            silent = "cancelled" in json.loads(event["item"]["output"])
-            assert decoder.take_call(event["item"]["call_id"], starts_reply=not silent)
-            decoder.note_sent(event)
-        elif event["type"] == "response.create":
-            decoder.response_requested()
-    return out
-
-
-def index_of(raw: list[dict[str, Any]], direction: str, kind: str, start: int = 0, **match: Any) -> int:
-    """Index of the first entry at or after ``start`` with this direction and type whose event has these values;
-    ``item_type`` and ``response_id`` look inside the event's item and response."""
-    for i in range(start, len(raw)):
-        entry = raw[i]
-        event = entry["event"]
-        if entry["dir"] != direction or event["type"] != kind:
-            continue
-        values = {
-            "item_type": (event.get("item") or {}).get("type"),
-            "call_id": (event.get("item") or {}).get("call_id", event.get("call_id")),
-            "response_id": (event.get("response") or {}).get("id", event.get("response_id")),
-        }
-        if all(values[k] == v for k, v in match.items()):
-            return i
-    raise AssertionError(f"no {direction} {kind} {match} after entry {start}")
-
-
-class LookItems:
-    """The items of one look in a raw log: its function_call item and its function_call_output item."""
-
-    def __init__(self, raw: list[dict[str, Any]], call_id: str) -> None:
-        self.call_id = call_id
-        self.call_item = raw[index_of(raw, "out", "response.function_call_arguments.done", call_id=call_id)]["event"]["item_id"]
-        echo = index_of(raw, "out", "conversation.item.added", item_type="function_call_output", call_id=call_id)
-        self.echo = echo
-        self.output_item = raw[echo]["event"]["item"]["id"]
-
-    def deletes(self) -> list[dict[str, Any]]:
-        return [codec.item_delete(self.call_item), codec.item_delete(self.output_item)]
-
-
-def first_call(raw: list[dict[str, Any]]) -> str:
-    return raw[index_of(raw, "out", "response.function_call_arguments.done")]["event"]["call_id"]
-
-
-def reply_to(raw: list[dict[str, Any]], look: LookItems) -> tuple[str, int, str]:
-    """The response that answered a look: its id, the index of its response.done and its assistant message item."""
-    created_at = index_of(raw, "out", "response.created", look.echo)
-    response_id = raw[created_at]["event"]["response"]["id"]
-    done_at = index_of(raw, "out", "response.done", created_at, response_id=response_id)
-    (message_item,) = [o["id"] for o in raw[done_at]["event"]["response"]["output"] if o["type"] == "message"]
-    return response_id, done_at, message_item
-
-
 def removed(out: list[Any]) -> list[tuple[str, str]]:
     return [(e.call_id, e.reason) for e in out if isinstance(e, ToolResultRemoved)]
 
 
 class UnheardToolResultTest(unittest.TestCase):
-    """A tool result the user heard nothing of is removed with its call (report 2026-12-19-m2b-stale-reading)."""
-
-    def test_halt_at_the_answers_first_audio_removes_the_look_after_the_answers_done(self) -> None:
-        # Case 5 (the measured fix, on the case 9 setup): halt at the answer's audio.begin, the client
-        # flushed at 1 ms played. The tester then deleted the look's two items by hand; the decoder
-        # must send exactly those deletes, after the answer's response.done, and the next look runs.
-        for run in ("t11_s5_delete_fix_0", "t11_s5_delete_fix_1", "t11_s5_delete_fix_2"):
-            for flush in ("before the answer's done", "after the answer's done"):
-                with self.subTest(run=run, flush=flush):
-                    raw = load_raw(run)
-                    look = LookItems(raw, first_call(raw))
-                    answer_id, answer_done, answer_item = reply_to(raw, look)
-                    halt = index_of(raw, "in", "response.cancel")
-                    decoder = codec.Decoder()
-                    out = replay(decoder, raw[:halt])
-                    self.assertEqual([e.response for e in out if isinstance(e, AudioOut)][-1], 2)  # the answer has audio
-                    self.assertEqual(decoder.interrupt_events(0, None), [codec.response_cancel()])
-                    if flush == "before the answer's done":
-                        self.assertEqual(decoder.interrupt_events(1, 2), [])  # deleting a running response's items is not measured
-                        out = replay(decoder, raw[halt : answer_done + 1], halt)
-                        sent = decoder.take_outgoing()
-                    else:
-                        out = replay(decoder, raw[halt : answer_done + 1], halt)
-                        self.assertEqual(decoder.take_outgoing(), [])
-                        sent = decoder.interrupt_events(1, 2)
-                        out += decoder.take_removed_results(answer_done)
-                    self.assertEqual(sent, [codec.item_delete(answer_item), *look.deletes()])
-                    by_hand = [
-                        e["event"] for e in raw[answer_done:] if e["dir"] == "in" and e["event"]["type"] == "conversation.item.delete"
-                    ][1:]
-                    self.assertEqual(look.deletes(), by_hand)
-                    self.assertEqual(removed(out), [(look.call_id, codec.REMOVED_REPLY_CUT)])
-                    # The rest of the run: the server echoes the deletes, the user asks again, a new
-                    # look gets a new call_id, its result is sent and its answer is heard. Nothing more is deleted.
-                    rest = replay(decoder, raw[answer_done + 1 :], answer_done + 1)
-                    self.assertEqual(decoder.take_outgoing(), [])
-                    self.assertEqual(removed(rest), [])
-                    new_calls = [e.call_id for e in rest if isinstance(e, ToolCall)]
-                    self.assertEqual(len(new_calls), 1)
-                    self.assertNotEqual(new_calls[0], look.call_id)
-                    self.assertFalse(decoder.take_call(look.call_id, starts_reply=True))
-
-    def test_halt_after_the_output_and_before_its_reply_started(self) -> None:
-        # t9_c13_halt_batch_0_d: the halt came while the result was being sent, so no response.create
-        # followed it; after resume the model answered the re-ask from it.
-        raw = load_raw("t9_c13_halt_batch_0_d")
-        look = LookItems(raw, first_call(raw))
-        sent_at = index_of(raw, "in", "conversation.item.create", item_type="function_call_output")
-        for halt in ("after the echo", "before the echo"):
-            with self.subTest(halt=halt):
-                decoder = codec.Decoder()
-                if halt == "after the echo":
-                    replay(decoder, raw[: look.echo + 1])
-                    self.assertEqual(decoder.interrupt_events(0, None), look.deletes())
-                    out = decoder.take_removed_results(look.echo)
-                else:
-                    replay(decoder, raw[: sent_at + 1])
-                    self.assertEqual(decoder.interrupt_events(0, None), [])
-                    out = replay(decoder, raw[sent_at + 1 : look.echo + 1], sent_at + 1)
-                    self.assertEqual(decoder.take_outgoing(), look.deletes())
-                self.assertEqual(removed(out), [(look.call_id, codec.REMOVED_NO_REPLY)])
-                rest = replay(decoder, raw[look.echo + 1 :], look.echo + 1)
-                self.assertEqual((decoder.take_outgoing(), removed(rest)), ([], []))
-
-    def test_a_halt_during_a_batch_removes_the_answer_and_keeps_the_closing_result(self) -> None:
-        # t9_c13_halt_batch_0_f: the answer of the first call reached the provider, the other call got
-        # the silent closing result, and no response was asked for. A silent result starts no reply.
-        raw = load_raw("t9_c13_halt_batch_0_f")
-        answer_sent = index_of(raw, "in", "conversation.item.create", item_type="function_call_output")
-        answer = LookItems(raw, raw[answer_sent]["event"]["item"]["call_id"])
-        closing_sent = index_of(raw, "in", "conversation.item.create", answer_sent + 1, item_type="function_call_output")
-        closing = LookItems(raw, raw[closing_sent]["event"]["item"]["call_id"])
-        decoder = codec.Decoder()
-        replay(decoder, raw[: answer_sent + 1])
-        self.assertEqual(decoder.interrupt_events(0, None), [])  # the halt; the answer's echo has not arrived
-        self.assertNotIn("conversation.item.delete", [e["type"] for e in decoder.interrupt_events(1500, 1)[1:]])
-        out = replay(decoder, raw[answer_sent + 1 : closing.echo + 1], answer_sent + 1)
-        self.assertEqual(decoder.take_outgoing(), answer.deletes())
-        self.assertEqual(removed(out), [(answer.call_id, codec.REMOVED_NO_REPLY)])
-
-    def second_look_answered(self) -> tuple[codec.Decoder, list[Any], list[LookItems], str, int]:
-        """t9_c13_halt_batch_0_f after resume: one response makes two calls, and their two results start one answer."""
-        raw = load_raw("t9_c13_halt_batch_0_f")
-        halted_batch = index_of(raw, "in", "conversation.item.create", item_type="function_call_output")
-        resume = index_of(raw, "in", "response.create", halted_batch)
-        calls = [raw[i]["event"]["call_id"] for i in range(resume, len(raw)) if raw[i]["event"]["type"] == "response.function_call_arguments.done"]
-        looks = [LookItems(raw, call_id) for call_id in calls]
-        _, answer_done, answer_item = reply_to(raw, looks[-1])
-        decoder = codec.Decoder()
-        out = replay(decoder, raw[: answer_done + 1])
-        self.assertEqual((decoder.take_outgoing(), removed(out)), ([], []))
-        return decoder, out, looks, answer_item, [e.response for e in out if isinstance(e, AudioOut)][-1]
-
-    def test_two_results_answered_by_one_reply_go_together(self) -> None:
-        decoder, _, looks, answer_item, answer = self.second_look_answered()
-        self.assertEqual(len(looks), 2)
-        # Barge-in at 0 ms on the answer, which the server had finished generating while the client
-        # still played the preamble.
-        self.assertEqual(decoder.interrupt_events(0, answer), [codec.item_delete(answer_item), *looks[0].deletes(), *looks[1].deletes()])
-        self.assertEqual(removed(decoder.take_removed_results(9)), [(look.call_id, codec.REMOVED_REPLY_CUT) for look in looks])
-
-    def test_a_reply_heard_in_part_keeps_its_results(self) -> None:
-        decoder, _, _, answer_item, answer = self.second_look_answered()
-        sent = decoder.interrupt_events(2500, answer)
-        self.assertEqual(sent[0], codec.item_delete(answer_item))
-        self.assertEqual([e["item"]["role"] for e in sent[1:]], ["assistant"])  # the heard words, and nothing else
-        self.assertEqual(decoder.take_removed_results(9), [])
-
-    def test_a_reply_heard_in_full_keeps_its_results_through_a_later_cut(self) -> None:
-        decoder, _, _, _, _ = self.second_look_answered()
-        out = decode_all(decoder, [created("r_next"), item_added("r_next", message("m_next")), audio("r_next", "m_next")])
-        decoder.decode(response_done("r_next", "completed", [message("m_next")]), 9)
-        (number,) = {e.response for e in out if isinstance(e, AudioOut)}
-        self.assertEqual(decoder.interrupt_events(0, number), [codec.item_delete("m_next")])
-        self.assertEqual(decoder.take_removed_results(9), [])
-
-    def test_barge_in_on_the_answer_at_0_ms(self) -> None:
-        # The case 9 events up to the answer's first audio, then the server's own cancel on barge-in.
-        raw = load_raw("t11_s9_halt_changed_no_frame_0")
-        look = LookItems(raw, first_call(raw))
-        answer_id, _, answer_item = reply_to(raw, look)
-        first_audio = index_of(raw, "out", "response.output_audio.delta", response_id=answer_id)
-        decoder = codec.Decoder()
-        replay(decoder, raw[: first_audio + 1])
-        out = decode_all(decoder, [SPEECH_STARTED, response_done(answer_id, "cancelled", [message(answer_item)])])
-        self.assertEqual([e.response for e in out if isinstance(e, Interrupted)], [2])
-        self.assertEqual(decoder.take_outgoing(), [])  # not cut yet: the session waits for the client's played position
-        self.assertEqual(decoder.interrupt_events(0, 2), [codec.item_delete(answer_item), *look.deletes()])
-        self.assertEqual(removed(decoder.take_removed_results(9)), [(look.call_id, codec.REMOVED_REPLY_CUT)])
-
-    def test_an_answer_cancelled_before_its_first_audio_removes_the_look(self) -> None:
-        # t9_c4_barge_queued_0: the user spoke before the answer's first audio.
-        raw = load_raw("t9_c4_barge_queued_0")
-        look = LookItems(raw, first_call(raw))
-        _, answer_done, answer_item = reply_to(raw, look)
-        started = index_of(raw, "out", "input_audio_buffer.speech_started")
-        decoder = codec.Decoder()
-        replay(decoder, raw[: started + 1])
-        decoder.interrupt_events(1200, 1)  # the session's cut of the preamble, as in UnheardCancelTest
-        decoder.take_outgoing()
-        out = replay(decoder, raw[started + 1 : answer_done + 1], started + 1)
-        self.assertEqual(decoder.take_outgoing(), [codec.item_delete(answer_item), *look.deletes()])
-        self.assertEqual(removed(out), [(look.call_id, codec.REMOVED_REPLY_CANCELLED)])
-
-    def test_an_answer_that_ends_unfinished_before_its_first_audio_removes_the_look(self) -> None:
-        # No recorded response ended so (0 of 848 on 2026-12-19): case 9's events up to the answer's
-        # response.created, then a done that ends it with no output.
-        raw = load_raw("t11_s9_halt_changed_no_frame_0")
-        look = LookItems(raw, first_call(raw))
-        answer_id, _, _ = reply_to(raw, look)
-        answer_created = index_of(raw, "out", "response.created", look.echo)
-        for status in ("failed", "incomplete"):
-            with self.subTest(status=status):
-                decoder = codec.Decoder()
-                replay(decoder, raw[: answer_created + 1])
-                out = decoder.decode(response_done(answer_id, status, []), 9)
-                self.assertEqual(decoder.take_outgoing(), look.deletes())
-                self.assertEqual(removed(out), [(look.call_id, codec.REMOVED_REPLY_FAILED)])
-
-    def test_a_reconnect_in_between_removes_nothing_in_the_new_conversation(self) -> None:
-        raw = load_raw("t11_s9_halt_changed_no_frame_0")
-        look = LookItems(raw, first_call(raw))
-        answer_id, _, _ = reply_to(raw, look)
-        decoder = codec.Decoder()
-        replay(decoder, raw[: index_of(raw, "out", "response.output_audio.delta", response_id=answer_id) + 1])
-        decoder.connection_lost(1)
-        self.assertEqual((decoder.interrupt_events(0, None), decoder.interrupt_events(0, 2)), ([], []))
-        out = decode_all(decoder, [{"type": "session.created", "session": {"id": "s2"}}, {"type": "session.updated", "session": {"id": "s2"}}])
-        self.assertEqual((decoder.take_outgoing(), removed(out), decoder.take_removed_results(9)), ([], [], []))
+    """A tool result the user heard nothing of is removed with its call."""
 
     def test_the_deletes_wait_for_the_response_that_made_the_call(self) -> None:
         # An "interrupt" result: sent while the call's own response still runs, its reply held for that
@@ -1077,7 +806,7 @@ class HeardWordsTest(unittest.TestCase):
         self.assertEqual(codec.heard_words(text, int(1.5 * self.SECOND), int(2.3 * self.SECOND), whole=True), "Say")
 
     def test_an_item_cut_while_generated_keeps_to_the_slowest_measured_pace(self) -> None:
-        # f2_partial_0: 11 words generated with 2.8 s of audio when the response ended; at most 1.8
+        # Measured: 11 words generated with 2.8 s of audio when the response ended; at most 1.8
         # units per second after the first 0.3 s.
         text = "The secret word is pineapple, the color is teal, the animal"
         audio = int(2.8 * self.SECOND)
@@ -1094,88 +823,8 @@ class HeardWordsTest(unittest.TestCase):
         self.assertEqual(codec.heard_words("words", 0, self.SECOND, whole=True), "")
 
 
-def completed_items(raw: list[dict[str, Any]]) -> list[tuple[str, int]]:
-    """(transcript, audio samples) of every audio item of a completed response in a raw log."""
-    samples: dict[str, int] = {}
-    text: dict[str, str] = {}
-    of_response: dict[str, str] = {}
-    out = []
-    for event in (d["event"] for d in raw if d["dir"] == "out"):
-        if event["type"] == "response.output_audio.delta":
-            samples[event["item_id"]] = samples.get(event["item_id"], 0) + len(base64.b64decode(event["delta"])) // 2
-            of_response[event["item_id"]] = event["response_id"]
-        elif event["type"] == "response.output_audio_transcript.done":
-            text[event["item_id"]] = event["transcript"]
-        elif event["type"] == "response.done" and event["response"]["status"] == "completed":
-            out.extend((text[i], n) for i, n in samples.items() if of_response[i] == event["response"]["id"])
-    return out
-
-
-class ReadCodeTest(unittest.TestCase):
-    """The slowest speech measured: the model reading codes and values off the screen (m2a read_code)."""
-
-    def test_every_read_code_item_keeps_to_the_slowest_pace_bound(self) -> None:
-        lead = codec.HEARD_LEAD_MS * codec.RATE // 1000
-        for name in ("m2a_read_code_0", "m2a_read_code_1", "m2a_read_code_2"):
-            for text, samples in completed_items(load_raw(name)):
-                with self.subTest(name=name, text=text[:30]):
-                    units = sum(codec.spoken_units(w) for w in text.split())
-                    self.assertGreaterEqual(units * codec.RATE / (samples - lead), codec.HEARD_UNITS_PER_S)
-
-    def test_a_code_list_cut_while_generated_is_never_overstated(self) -> None:
-        # read_code_2: an intro item (3.6 s), then 11 codes and values over 17.05 s (0.65 words per
-        # second). The list is cut once 8 s of it was generated; the user heard 2, 4 or 6 s of it.
-        raw = load_raw("m2a_read_code_2")
-        events = [d["event"] for d in raw if d["dir"] == "out"]
-        codes = "item_EwlI4jvy0jQtvQBOi6NOn"
-        response = next(e["response_id"] for e in events if e.get("item_id") == codes)
-        decoder = codec.Decoder()
-        intro = generated = 0
-        for event in events:
-            if event["type"] == "response.output_audio.delta" and event["response_id"] == response:
-                n = len(base64.b64decode(event["delta"])) // 2
-                if event["item_id"] != codes:
-                    intro += n
-                elif generated >= 8 * codec.RATE:
-                    break
-                else:
-                    generated += n
-            decoder.decode(event, 0)
-        decoder.take_outgoing()
-        number = max(decoder._audio)
-        for heard_s, expected in ((2, ""), (4, "4807"), (6, "4807\nfetch_invoice\n#")):
-            with self.subTest(heard_s=heard_s):
-                cut = copy.deepcopy(decoder)
-                cut.interrupt_events((intro + heard_s * codec.RATE) * 1000 // codec.RATE, number)
-                cut.decode(response_done(response, "cancelled", []), 1)
-                created = [e for e in cut.take_outgoing() if e["type"] == "conversation.item.create"]
-                text = created[0]["item"]["content"][0]["text"]
-                self.assertTrue(text.startswith("Okay, let me read those values carefully from your screen."))
-                heard_codes = text.removeprefix("Okay, let me read those values carefully from your screen.").strip()
-                self.assertEqual(heard_codes, expected)
-                # Never more than the list's own average pace: 11 values in 17.05 s.
-                self.assertLessEqual(len(heard_codes.split()), 11 * heard_s / 17.05)
-
-
 class PartialCutTest(unittest.TestCase):
-    """played_ms > 0: delete the response's assistant items, then re-create only the heard words (F2b)."""
-
-    def test_running_response_in_the_measured_f2_partial_order(self) -> None:
-        # The live run: interrupt(400, response=1) 400 ms after the first audio; one more audio delta
-        # arrived after the cancel, then response.done (cancelled).
-        before, after = server_events_around(load_raw("f2_partial_0"), "response.cancel")
-        user, assistant = "item_Ewl4yM0w6daIWJqhzmZ1j", "item_Ewl4yZBfIXWEvx06yNaye"
-        for played_ms, heard in ((400, None), (2000, "The secret")):
-            with self.subTest(played_ms=played_ms):
-                decoder = codec.Decoder()
-                decode_all(decoder, before)
-                self.assertEqual(decoder.interrupt_events(played_ms, 1), [codec.response_cancel()])
-                done_at = next(i for i, e in enumerate(after) if e["type"] == "response.done")
-                decode_all(decoder, after[:done_at])
-                self.assertEqual(decoder.take_outgoing(), [])
-                decode_all(decoder, after[done_at : done_at + 1])
-                expected = [codec.item_delete(assistant)] + ([codec.assistant_text(heard, user)] if heard else [])
-                self.assertEqual(decoder.take_outgoing(), expected)
+    """played_ms > 0: delete the response's assistant items, then re-create only the heard words."""
 
     def test_heard_words_go_before_a_turn_that_came_later(self) -> None:
         # The interrupting user turn is already in the conversation when the cut arrives, as with typed
@@ -1291,57 +940,6 @@ class AbandonedTurnTest(unittest.TestCase):
         self.assertTrue(decoder.discard_pending)
         self.assertEqual(decoder.interrupt_events(0, None), [])  # the turn is already being ended
 
-    def test_measured_order_after_a_clear(self) -> None:
-        # clear_on_halt_0: speech_started (item X), clear, then speech_stopped and commit under a new id,
-        # a response for the emptied turn, and an empty transcript.
-        before, after = server_events_around(load_raw("clear_on_halt_0"), "input_audio_buffer.clear")
-        decoder = codec.Decoder()
-        out = decode_all(decoder, before)
-        self.assertIsInstance(out[-1], SpeechStarted)
-        self.assertEqual(decoder.interrupt_events(0, None), [codec.audio_clear(), *abandoned_silence()])
-        out = decode_all(decoder, after)
-        self.assertEqual([type(e) for e in out], [SpeechStopped, Usage, Idle])  # no transcript, audio or ResponseDone
-        stale_user, answer = "item_EwlEZiA66PZ1clppDQfuW", "item_EwlEa9q3ZvKwICzIK5k6q"
-        self.assertEqual(
-            decoder.take_outgoing(), [codec.response_cancel(), codec.item_delete(answer), codec.item_delete(stale_user)]
-        )
-        self.assertFalse(decoder.discard_pending)
-        # The next turn is answered as usual.
-        out = decode_all(
-            decoder,
-            [
-                {**SPEECH_STARTED, "item_id": "u2"},
-                {**SPEECH_STOPPED, "item_id": "u2"},
-                {"type": "conversation.item.input_audio_transcription.completed", "item_id": "u2", "transcript": "Hi."},
-                created("r2"),
-                audio("r2", "m2"),
-            ],
-        )
-        self.assertEqual([type(e) for e in out], [SpeechStarted, SpeechStopped, Transcript, AudioOut])
-        self.assertEqual(out[-1].response, 1)
-        self.assertEqual(decoder.take_outgoing(), [])
-
-    def test_the_mark_survives_a_turn_ended_without_a_clear(self) -> None:
-        # halt_mid_speech_0: no clear was sent, so the turn kept its id; it ended about 0.7 s after
-        # resume and was answered. With the mark, nothing of that answer reaches the session.
-        raw = load_raw("halt_mid_speech_0")
-        events = [d["event"] for d in raw if d["dir"] == "out"]
-        started = next(i for i, e in enumerate(events) if e["type"] == "input_audio_buffer.speech_started")
-        first_done = next(i for i, e in enumerate(events) if e["type"] == "response.done")
-        decoder = codec.Decoder()
-        decode_all(decoder, events[: started + 1])
-        decoder.interrupt_events(0, None)
-        out = decode_all(decoder, events[started + 1 : first_done + 1])
-        self.assertEqual([type(e) for e in out], [SpeechStopped, Usage, Idle])
-        self.assertEqual(
-            decoder.take_outgoing(),
-            [
-                codec.response_cancel(),
-                codec.item_delete("item_Ewl6O9Cy6oBR2jIK4M3kX"),
-                codec.item_delete("item_Ewl6LvEAOz3nqyLL5kQuM"),
-            ],
-        )
-
     def test_new_speech_or_a_brain_request_clears_the_mark(self) -> None:
         for clear in ("speech", "request"):
             with self.subTest(clear):
@@ -1439,20 +1037,6 @@ class DecoderStateTest(unittest.TestCase):
         out = decode_all(decoder, events)  # numbering continues on the next connection
         self.assertEqual({a.response for a in out if isinstance(a, AudioOut)}, {2})
         self.assertEqual(codec.Decoder().connection_lost(1), [])
-
-    def test_a_repeated_done_for_an_ended_response_is_ignored(self) -> None:
-        # halt_mid_speech_1: the completed response got a second response.done (cancelled,
-        # turn_detected) with the same usage once the user spoke.
-        raw = load_raw("halt_mid_speech_1")
-        events = [d["event"] for d in raw if d["dir"] == "out"]
-        decoder = codec.Decoder()
-        out = decode_all(decoder, events)
-        created_count = sum(1 for e in events if e["type"] == "response.created")
-        self.assertEqual(created_count, 2)
-        self.assertEqual(sum(1 for e in events if e["type"] == "response.done"), 3)
-        self.assertEqual(sum(1 for e in out if isinstance(e, Usage)), created_count)
-        self.assertEqual(sum(1 for e in out if isinstance(e, ResponseDone)), created_count)
-        self.assertEqual(decoder.repeated_done, 1)
 
     def test_unknown_types_are_counted(self) -> None:
         decoder = codec.Decoder()

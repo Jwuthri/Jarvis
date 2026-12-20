@@ -21,8 +21,8 @@ from dataclasses import dataclass
 # images. Every screenshot stays in the conversation, so a small one also keeps a job's tokens down.
 SCREENSHOT_LONG_EDGE = 1280
 
-# The image limits of the models that take the computer_toolset_20260801 tool (claude-api skill,
-# shared/vision-coordinates.md, cached 2026-11-03): the toolset rejects a larger image instead of
+# The image limits of the models that take the computer_toolset_20260801 tool (Claude vision and
+# computer use documentation): the toolset rejects a larger image instead of
 # shrinking it, so a screenshot that breaks them is an error before it is sent.
 MODEL_MAX_LONG_EDGE = 2576
 MODEL_MAX_VISUAL_TOKENS = 4784

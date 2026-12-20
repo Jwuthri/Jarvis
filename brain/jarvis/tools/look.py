@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 NAME = "look_closely"
 DEFAULT_LOOK_MODEL = "claude-haiku-5-5"
-LOOK_DEADLINE_S = 20.0  # the snapshot and the vision call together
+LOOK_DEADLINE_S = 20.0  # from the call: any wait for a free place, the snapshot and the vision call together
 VISION_TIMEOUT_S = 15.0
 # Thinking is on by default on the current models and counts towards max_tokens, so the cap leaves
 # room for some thinking on top of an answer of at most ANSWER_MAX_CHARS (about 300 tokens).
@@ -34,9 +34,14 @@ VISION_MAX_TOKENS = 1024
 VISION_EFFORT = "low"  # latency matters more than depth for reading text off an image
 VISION_MAX_RETRIES = 1  # the 20 s deadline bounds the total in any case
 ANSWER_MAX_CHARS = 1200
-# The voice model may ask for one look per value in a single response; these calls run
-# together and share one snapshot (see SnapshotBroker). A further call is answered "busy".
+# The voice model may ask for one look per value in a single response; up to LOOK_MAX_CONCURRENT
+# of these calls run together and share one snapshot (see SnapshotBroker), so the vision model never
+# gets more than that many requests at once. Further calls wait for a free place, in call order, and
+# may read a newer snapshot. Measured: asked to read a list of 9 values, the model made 9 calls in
+# one response, and the 6 answered "busy" left the spoken list incomplete. 3 running and 9 waiting
+# serve a burst of 12; a call beyond them is answered "busy".
 LOOK_MAX_CONCURRENT = 3
+LOOK_MAX_WAITING = 9
 NOT_INSTALLED = "the zoom tool is not installed on this machine"
 
 # The description and the result note avoid the word "snapshot": the voice model copied it into its
@@ -238,4 +243,5 @@ def look_closely_tool(snapshots: SnapshotBroker, vision: VisionClient) -> Tool:
         deadline_s=LOOK_DEADLINE_S,
         precondition=_needs_screen,
         max_concurrent=LOOK_MAX_CONCURRENT,
+        max_waiting=LOOK_MAX_WAITING,
     )

@@ -211,7 +211,7 @@ export class TaskPanel {
       return;
     }
     if (phase !== 'note' && phase !== 'undone' && !TASK_END_PHASES.has(phase)) {
-      console.info(`ignoring task phase "${phase}" for ${jobId}: this client milestone does not handle it`);
+      console.info(`ignoring task phase "${phase}" for ${jobId}: this client does not handle it`);
       return;
     }
     const job = this.job;
@@ -267,7 +267,7 @@ export class TaskPanel {
     }
     const entry = jobs.at(-1);
     if (!(entry.state in JOB_STATE_TEXT)) {
-      console.warn(`cannot draw synced job ${entry.job_id} in state "${entry.state}": this client milestone does not handle it`);
+      console.warn(`cannot draw synced job ${entry.job_id} in state "${entry.state}": this client does not handle it`);
       this.clear();
       return;
     }
@@ -915,7 +915,7 @@ export class App {
         if (message.fatal) this.showNotice(`The brain reported a fatal error (${message.code}): ${message.message}`);
         break;
       default:
-        console.info(`ignoring brain message "${message.type}": this client milestone does not handle it`);
+        console.info(`ignoring brain message "${message.type}": this client does not handle it`);
     }
   }
 

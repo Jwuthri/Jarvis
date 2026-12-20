@@ -1,4 +1,4 @@
-"""The worker's voice tools: run_task, task_status and stop_task (milestones M3a, M3b and M4).
+"""The worker's voice tools: run_task, task_status and stop_task.
 
 They are thin: the JobManager runs the job in the background, and the session tells the client and,
 when a job ends, the voice model. run_task returns as soon as the job has started, or, for a job with

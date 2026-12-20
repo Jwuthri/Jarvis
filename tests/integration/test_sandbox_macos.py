@@ -306,7 +306,7 @@ class DeniedTest(MacOSSandboxFixture):
 
 
 class EscapeTest(MacOSSandboxFixture):
-    """The escapes a review found, closed in the sandbox itself."""
+    """Escapes that the sandbox itself must close."""
 
     def outside_git(self, *args: str, cwd: Path, home: Path) -> subprocess.CompletedProcess:
         """git as the user would run it later, outside the sandbox, with a scratch HOME and no system config."""

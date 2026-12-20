@@ -89,7 +89,7 @@ class RedactTest(unittest.TestCase):
         self.assertEqual(redact(f'api_key = "{FAKE_SK}"'), 'api_key = "[redacted]"')
 
     def test_forms_found_in_project_files(self) -> None:
-        # Report sec-3: each of these came back unredacted from read_file.
+        # Each of these came back unredacted from read_file.
         cases = {
             "DATABASE_URL=postgres://admin:Hunter2Pass@db.prod:5432/app": "Hunter2Pass",
             "see https://user:Sup3rS3cret@example.com/x": "Sup3rS3cret",

@@ -477,7 +477,7 @@ def handle(value: str) -> dict[str, Any]:
 
 
 class ToolCallTurnTest(unittest.TestCase):
-    """A toolCall joins or opens a model turn (review finding gem-01)."""
+    """A toolCall joins or opens a model turn."""
 
     def setUp(self) -> None:
         self.decoder = codec.Decoder(reply_wait_us=3 * S)
@@ -543,7 +543,7 @@ class ToolCallTurnTest(unittest.TestCase):
 
 
 class ResumptionStateTest(unittest.TestCase):
-    """Handles the conversation moved past, and responses kept across a resumed reconnect (gem-03, gem-04)."""
+    """Handles the conversation moved past, and responses kept across a resumed reconnect."""
 
     def setUp(self) -> None:
         self.decoder = codec.Decoder(reply_wait_us=3 * S)

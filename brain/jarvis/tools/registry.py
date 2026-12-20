@@ -1,4 +1,4 @@
-"""Voice tools: the registry, the policy every call passes, and the runner that executes calls (design section 6).
+"""Voice tools: the registry, the policy every call passes, and the runner that executes calls.
 
 The session hands the backend's ``ToolCall`` and ``ToolCancel`` events to a ``ToolRunner``. The runner
 looks the tool up in a ``ToolRegistry``, asks ``policy`` whether it may run, runs its handler under the
@@ -97,11 +97,14 @@ class Tool:
     start_text: str  # the client's line while the tool runs
     deadline_s: float  # the handler is cancelled after this long and the call fails
     precondition: Precondition | None = None
-    max_concurrent: int = 1  # calls that may run at once; a further call is answered "busy"
+    max_concurrent: int = 1  # calls that may run at once
+    max_waiting: int = 0  # further calls that wait for a free place; a call beyond them is answered "busy"
 
     def __post_init__(self) -> None:
         if self.max_concurrent < 1:
             raise ValueError(f"tool {self.name!r}: max_concurrent must be at least 1, got {self.max_concurrent}")
+        if self.max_waiting < 0:
+            raise ValueError(f"tool {self.name!r}: max_waiting must not be negative, got {self.max_waiting}")
 
     def declaration(self) -> dict[str, Any]:
         """The provider-neutral declaration for SessionConfig.tools."""
@@ -129,8 +132,7 @@ class ToolRegistry:
 def policy(tool: Tool, view: SessionView) -> str | None:
     """Whether ``tool`` may run now: None, or the sentence the model says to explain the refusal.
 
-    This is the first, minimal form of the safety gate (design section 8). Every tool call passes
-    through here, so later gate steps are added to this one function.
+    Every tool call passes through this one function: it is the only gate before a tool runs.
     """
     if view.halted:
         return HALTED_REASON
@@ -172,9 +174,9 @@ Notify = Callable[[str, str, ToolPhase, str], Awaitable[None]]
 @dataclass(slots=True)
 class _Call:
     name: str
-    # "running": the handler may still run, and a cancel stops it; "delivering": the result is on its
-    # way to the model and is no longer stopped; "done": delivered, or failed to be; "cancelled":
-    # stopped, its closing result (``answer``) still to be sent.
+    # "running": the call waits for a place or its handler may still run, and a cancel stops it;
+    # "delivering": the result is on its way to the model and is no longer stopped; "done": delivered,
+    # or failed to be; "cancelled": stopped, its closing result (``answer``) still to be sent.
     state: Literal["running", "delivering", "done", "cancelled"] = "running"
     result: dict[str, Any] | None = None  # what the model received for the call; None when nothing reached it
     scheduling: ToolScheduling | None = None
@@ -208,9 +210,15 @@ class ToolRunner:
     - A call the backend removed from the provider conversation with its result (``forget``: the
       user heard nothing generated from the result) is over. Its stored result is cleared and never
       sent again; a repeat of its call_id is ignored. The client is told nothing new.
-    - A tool runs at most ``max_concurrent`` calls at once; a further call meanwhile gets ``{"error":
-      "busy"}``, delivered "silent" (see BUSY_SCHEDULING). A call holds its place from the call until
-      its run ends, or until its task ends if it was cancelled before the run began.
+    - A tool runs at most ``max_concurrent`` calls at once. Up to ``max_waiting`` further calls wait
+      for a free place and get one in call order; a call beyond them gets ``{"error": "busy"}``,
+      delivered "silent" (see BUSY_SCHEDULING). A call holds its place from the moment it gets it
+      until its run ends, or until its task ends if it was cancelled before the run began; a freed
+      place goes straight to the first waiting call. The deadline counts from the call's arrival, so
+      a call can fail on its deadline while it waits. When a waiting call gets its place, ``policy``
+      is asked again (the user may have stopped sharing meanwhile); a refusal then is the normal
+      refusal result. A waiting call is cancelled like a running one and then never runs, and the
+      client is told "start" only once the call has its place.
     - A result the user stopped before it started a reply is replaced by the halted closing result
       ``{"cancelled": true, "reason": HALTED_CALL_REASON}``, delivered "silent", and the client is
       told the call was cancelled: when ``send_result`` raises DeliveryHalted (the session was halted
@@ -245,6 +253,8 @@ class ToolRunner:
         self._on_idle = on_idle
         self._calls: OrderedDict[str, _Call] = OrderedDict()
         self._holders: dict[str, set[str]] = {}  # tool name -> the call_ids whose runs hold it
+        # tool name -> the calls waiting for a place, in call order, each with the future its place is given by
+        self._waiting: dict[str, OrderedDict[str, asyncio.Future[None]]] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}  # call_id -> its task, while it runs
         self._closing: set[asyncio.Task[None]] = set()  # tasks that close cancelled calls
 
@@ -285,13 +295,23 @@ class ToolRunner:
             self._start(call_id, entry, lambda: self._answer(call_id, entry, result, IMMEDIATE_SCHEDULING, "denied", reason))
             return
         holders = self._holders.setdefault(name, set())
+        place: asyncio.Future[None] | None = None
         if len(holders) >= tool.max_concurrent:
-            log.info("tool call %s (%s) refused: %d calls of the tool are already running", call_id, name, len(holders))
-            text = f"{name} is already running"
-            self._start(call_id, entry, lambda: self._answer(call_id, entry, {"error": BUSY_ERROR}, BUSY_SCHEDULING, "error", text))
-            return
-        holders.add(call_id)
-        self._start(call_id, entry, lambda: self._run(call_id, entry, tool, args))
+            waiting = self._waiting.get(name, {})
+            if len(waiting) >= tool.max_waiting:
+                log.info(
+                    "tool call %s (%s) refused: %d calls of the tool are running and %d waiting",
+                    call_id, name, len(holders), len(waiting),
+                )
+                text = f"{name} is already running"
+                self._start(call_id, entry, lambda: self._answer(call_id, entry, {"error": BUSY_ERROR}, BUSY_SCHEDULING, "error", text))
+                return
+            log.info("tool call %s (%s) waits for a free place behind %d waiting calls", call_id, name, len(waiting))
+            place = asyncio.get_running_loop().create_future()
+            self._waiting.setdefault(name, OrderedDict())[call_id] = place
+        else:
+            holders.add(call_id)
+        self._start(call_id, entry, lambda: self._run(call_id, entry, tool, args, place))
 
     def cancel(self, ids: Iterable[str], text: str, *, answer: str | None = None) -> None:
         """Cancel these calls; ``text`` is the client's line for each call that had started.
@@ -401,19 +421,36 @@ class ToolRunner:
             self._on_idle()
 
     def _release(self, name: str, call_id: str) -> None:
+        """Take the call out of the waiting calls, or give back its place to the first waiting call. Idempotent."""
+        waiting = self._waiting.get(name)
+        if waiting is not None and waiting.pop(call_id, None) is not None:
+            if not waiting:
+                del self._waiting[name]
+            return
         holders = self._holders.get(name)
-        if holders is not None:
-            holders.discard(call_id)
-            if not holders:
-                del self._holders[name]
+        if holders is None or call_id not in holders:
+            return
+        holders.remove(call_id)
+        while waiting:
+            next_id, place = waiting.popitem(last=False)
+            # A wait cancelled a moment ago (its call's cancel or deadline) is skipped: its run is ending
+            # and its own release then finds nothing to do.
+            if not place.done():
+                holders.add(next_id)
+                place.set_result(None)
+                break
+        if waiting is not None and not waiting:
+            del self._waiting[name]
+        if not holders:
+            del self._holders[name]
 
-    async def _run(self, call_id: str, entry: _Call, tool: Tool, args: dict[str, Any]) -> None:
+    async def _run(self, call_id: str, entry: _Call, tool: Tool, args: dict[str, Any], place: asyncio.Future[None] | None) -> None:
+        """Run the call, after waiting for ``place`` if it has no place yet, and answer it."""
         scheduling = tool.scheduling
         try:
-            entry.started = True
-            await self._notify(call_id, tool.name, "start", tool.start_text)
             try:
-                outcome = await within(tool.handler(args), tool.deadline_s, self._sleep)
+                # One deadline from the call's arrival: the user waits for a waiting call too.
+                outcome = await within(self._hold_and_handle(call_id, entry, tool, args, place), tool.deadline_s, self._sleep)
             except ToolFailure as exc:
                 result, phase, text = {"error": str(exc)}, "error", str(exc)
             except DeadlineExceeded:
@@ -429,6 +466,24 @@ class ToolRunner:
         finally:
             self._release(tool.name, call_id)
         await self._answer(call_id, entry, result, scheduling, phase, text)
+
+    async def _hold_and_handle(
+        self, call_id: str, entry: _Call, tool: Tool, args: dict[str, Any], place: asyncio.Future[None] | None
+    ) -> ToolOutcome:
+        if place is not None:
+            await place
+            if entry.state != "running":
+                # Cancelled in the loop turn its place was given: the task's own cancel is on its way,
+                # and _run's release passes the place on.
+                raise asyncio.CancelledError
+            reason = policy(tool, self._view())
+            if reason is not None:
+                log.info("tool call %s (%s) refused after waiting for a place: %s", call_id, tool.name, reason)
+                return ToolOutcome({"refused": True, "reason": reason}, reason, "denied", IMMEDIATE_SCHEDULING)
+            log.info("tool call %s (%s) got a free place", call_id, tool.name)
+        entry.started = True
+        await self._notify(call_id, tool.name, "start", tool.start_text)
+        return await tool.handler(args)
 
     async def _answer(
         self, call_id: str, entry: _Call, result: dict[str, Any], scheduling: ToolScheduling, phase: ToolPhase, text: str

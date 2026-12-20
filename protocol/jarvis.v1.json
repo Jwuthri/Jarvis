@@ -181,7 +181,7 @@
       },
       "required": ["job_id", "state", "elapsed_s"],
       "examples": [
-        {"job_id": "job-3", "state": "running", "elapsed_s": 42.5, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["search \"pacing\" in Documents/Github/Jarvis"], "cost_usd": 0.04},
+        {"job_id": "job-3", "state": "running", "elapsed_s": 42.5, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["search \"pacing\" in code/jarvis"], "cost_usd": 0.04},
         {"job_id": "job-3", "state": "done", "elapsed_s": 61.0, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["read brain/jarvis/lifecycle/frames.py lines 1-400"], "summary": "Frame pacing is decided by the Pacer class in brain/jarvis/lifecycle/frames.py.", "cost_usd": 0.06},
         {"job_id": "job-4", "state": "failed", "elapsed_s": 3.2, "goal": "summarise the notes folder", "notes": [], "reason": "the worker model could not be reached", "cost_usd": 0},
         {"job_id": "job-5", "state": "done", "access": "write", "elapsed_s": 95.0, "goal": "fix the failing test in the parser project", "notes": ["run: make test"], "summary": "I fixed the off-by-one in parser.py and make test now passes.", "cost_usd": 0.31, "undo": true},
@@ -227,7 +227,7 @@
 
     "hello": {
       "title": "hello (client to brain)",
-      "description": "First message on the socket, within 2 s of opening it. v is the client's protocol major version: the brain answers a v other than 1 with error{code:'protocol_version'} and close 4400, so the schema accepts any positive v. A bad or missing token closes with 4401. session_id is set when the client reconnects to an existing session. client.tools lists client-executed tools (macOS phase; empty for the web client). mic_rates lists the mic rates the client can send; the brain picks welcome.audio.in_rate from them.",
+      "description": "First message on the socket, within 2 s of opening it. v is the client's protocol major version: the brain answers a v other than 1 with error{code:'protocol_version'} and close 4400, so the schema accepts any positive v. A bad or missing token closes with 4401. session_id is set when the client reconnects to an existing session. client.tools lists client-executed tools (empty for the web client). mic_rates lists the mic rates the client can send; the brain picks welcome.audio.in_rate from them.",
       "type": "object",
       "properties": {
         "type": {"const": "hello"},
@@ -329,7 +329,7 @@
       ]
     },
     "confirm.reply": {
-      "title": "confirm.reply (client to brain, milestone M3)",
+      "title": "confirm.reply (client to brain)",
       "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. The brain answers a confirm_id that is not open with error confirm_not_open.",
       "type": "object",
       "properties": {
@@ -342,7 +342,7 @@
       "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}]
     },
     "question.reply": {
-      "title": "question.reply (client to brain, milestone M3)",
+      "title": "question.reply (client to brain)",
       "type": "object",
       "properties": {
         "type": {"const": "question.reply"},
@@ -354,7 +354,7 @@
       "examples": [{"type": "question.reply", "question_id": "q-4", "text": "main", "via": "typed"}]
     },
     "task.steer": {
-      "title": "task.steer (client to brain, milestone M2)",
+      "title": "task.steer (client to brain)",
       "description": "Typed steer text for a running job.",
       "type": "object",
       "properties": {
@@ -366,7 +366,7 @@
       "examples": [{"type": "task.steer", "job_id": "job-3", "text": "Only look under src/."}]
     },
     "task.undo": {
-      "title": "task.undo (client to brain, milestone M3b)",
+      "title": "task.undo (client to brain)",
       "description": "Undo the changes of an ended write job whose task end message or jobSummary carried undo true: the brain restores its write folders from the snapshot taken before the job, keeping the content that was there next to each folder. It answers with task phase undone, or with error undo_failed (the reason in message) when the job is not the last one, is still active, has nothing to undo, was undone already, or the restore failed.",
       "type": "object",
       "properties": {
@@ -377,7 +377,7 @@
       "examples": [{"type": "task.undo", "job_id": "job-5"}]
     },
     "task.stop": {
-      "title": "task.stop (client to brain, milestone M3a)",
+      "title": "task.stop (client to brain)",
       "description": "Stop the running job. The brain answers with task phase stopped, or with error job_not_running when that job is not running.",
       "type": "object",
       "properties": {
@@ -388,7 +388,7 @@
       "examples": [{"type": "task.stop", "job_id": "job-3"}]
     },
     "memory.list": {
-      "title": "memory.list (client to brain, milestone M4)",
+      "title": "memory.list (client to brain)",
       "description": "Ask for memory.items. Refused with error 'memory_off' when the brain was started with --no-memory.",
       "type": "object",
       "properties": {"type": {"const": "memory.list"}},
@@ -396,7 +396,7 @@
       "examples": [{"type": "memory.list"}]
     },
     "memory.delete": {
-      "title": "memory.delete (client to brain, milestone M4)",
+      "title": "memory.delete (client to brain)",
       "description": "The user's Delete click in the memory panel: the fact is marked deleted and the brain answers with memory.items (also when no such fact is stored).",
       "type": "object",
       "properties": {
@@ -451,7 +451,7 @@
       "examples": [{"type": "ping", "t_us": 1500000}]
     },
     "snapshot.failed": {
-      "title": "snapshot.failed (client to brain, milestone M2b)",
+      "title": "snapshot.failed (client to brain)",
       "description": "The client cannot answer snapshot.request{id} with an image, or stops sending one it started, so the brain need not wait for its timeout. reason is a code: 'not_sharing' (nothing is shared, or sharing stopped before the snapshot was sent) or 'capture_failed' (any other reason: grabbing or encoding failed, no frame yet, the image is too large to send in time, or the client is halted); the client logs the details and the brain tells the voice model a short sentence for the code.",
       "type": "object",
       "properties": {
@@ -466,7 +466,7 @@
       ]
     },
     "client.result": {
-      "title": "client.result (client to brain, macOS phase)",
+      "title": "client.result (client to brain)",
       "description": "Result of a client-executed tool call. output is any JSON value; error is set when ok is false.",
       "type": "object",
       "properties": {
@@ -539,7 +539,7 @@
     },
     "state": {
       "title": "state (brain to client)",
-      "description": "Current session state. Transitions used from M0: live.start -> connecting; provider ready -> listening; user speech starts -> hearing; user speech stops -> thinking; first audio of a response -> speaking; client playback done -> listening; halt -> halted; resume -> listening, or off if the provider is not connected. standby: the provider connection is closed after a quiet spell (no speech either way, nothing playing, no tool call, confirmation or job); no frames, and mic audio reaches nobody; wake, typed text or the user's voice -> connecting -> listening; a wake that cannot connect -> standby with error 'wake_failed'. capped: a spending cap closed the provider connection; live input, wake and live.start are refused with error 'capped' until resume, which grants one more allowance and connects again.",
+      "description": "Current session state. Transitions: live.start -> connecting; provider ready -> listening; user speech starts -> hearing; user speech stops -> thinking; first audio of a response -> speaking; client playback done -> listening; halt -> halted; resume -> listening, or off if the provider is not connected. standby: the provider connection is closed after a quiet spell (no speech either way, nothing playing, no tool call, confirmation or job); no frames, and mic audio reaches nobody; wake, typed text or the user's voice -> connecting -> listening; a wake that cannot connect -> standby with error 'wake_failed'. capped: a spending cap closed the provider connection; live input, wake and live.start are refused with error 'capped' until resume, which grants one more allowance and connects again.",
       "type": "object",
       "properties": {
         "type": {"const": "state"},
@@ -608,7 +608,7 @@
       "examples": [{"type": "audio.end", "response": 7, "total_samples": 56160}]
     },
     "capture.pace": {
-      "title": "capture.pace (brain to client, milestone M2)",
+      "title": "capture.pace (brain to client)",
       "description": "Frame pacing for the client's send scheduler.",
       "type": "object",
       "properties": {
@@ -621,8 +621,8 @@
       "examples": [{"type": "capture.pace", "screen_fps": 1.0, "camera_fps": 0, "heartbeat_s": 30}]
     },
     "snapshot.request": {
-      "title": "snapshot.request (brain to client, milestone M2)",
-      "description": "Ask for a native-resolution snapshot of a live source (only 'screen' is requested in this milestone). id is a u16 that wraps. The client answers with the image as kind-5 pieces with stream = id (see x-binary kind 5), or with snapshot.failed{id, reason} when it cannot take one, for example when it is not sharing. The brain waits 4 s for the first piece and 8 s more for the last one (x-binary kind 5 limits); pieces of any other id are dropped.",
+      "title": "snapshot.request (brain to client)",
+      "description": "Ask for a native-resolution snapshot of a live source (the brain requests only 'screen'). id is a u16 that wraps. The client answers with the image as kind-5 pieces with stream = id (see x-binary kind 5), or with snapshot.failed{id, reason} when it cannot take one, for example when it is not sharing. The brain waits 4 s for the first piece and 8 s more for the last one (x-binary kind 5 limits); pieces of any other id are dropped.",
       "type": "object",
       "properties": {
         "type": {"const": "snapshot.request"},
@@ -633,7 +633,7 @@
       "examples": [{"type": "snapshot.request", "id": 9, "source": "screen"}]
     },
     "snapshot.cancel": {
-      "title": "snapshot.cancel (brain to client, milestone M2b)",
+      "title": "snapshot.cancel (brain to client)",
       "description": "The brain stopped waiting for snapshot id (timeout, the tool call was cancelled or ran out of time, a broken or oversized image). The client drops what it has not sent yet of that snapshot, including an image still being encoded, and sends nothing more for it. An id the client does not know is ignored.",
       "type": "object",
       "properties": {
@@ -644,7 +644,7 @@
       "examples": [{"type": "snapshot.cancel", "id": 9}]
     },
     "tool": {
-      "title": "tool (brain to client, milestone M2)",
+      "title": "tool (brain to client)",
       "description": "Progress of one voice-model tool call, for the UI. phase 'start' while the tool runs (look_closely: show a status line such as 'Looking closely...'); then exactly one of 'ok', 'error' (the tool failed, was busy or is unknown), 'denied' (refused by policy: halted, not live, or the tool's precondition, for look_closely that the screen is shared) or 'cancelled' (by the voice model, a halt or the end of the live session). A refusal or busy answer comes without 'start'. text is a short human line for the UI, never snapshot content; for 'error' and 'denied' it is the reason.",
       "type": "object",
       "properties": {
@@ -665,7 +665,7 @@
       ]
     },
     "task": {
-      "title": "task (brain to client, milestones M3a, M3b and M4)",
+      "title": "task (brain to client)",
       "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
       "type": "object",
       "properties": {
@@ -697,7 +697,7 @@
       ]
     },
     "confirm.request": {
-      "title": "confirm.request (brain to client, milestone M3)",
+      "title": "confirm.request (brain to client)",
       "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
       "type": "object",
       "properties": {
@@ -717,7 +717,7 @@
       ]
     },
     "confirm.closed": {
-      "title": "confirm.closed (brain to client, milestone M3)",
+      "title": "confirm.closed (brain to client)",
       "description": "A confirmation card is closed. by names who or what closed it (for example 'click', 'key', 'voice', 'timeout', 'halt', 'stop' when its job was stopped, 'session_end').",
       "type": "object",
       "properties": {
@@ -730,7 +730,7 @@
       "examples": [{"type": "confirm.closed", "confirm_id": "c-12", "outcome": "yes", "by": "click"}]
     },
     "question": {
-      "title": "question (brain to client, milestone M3)",
+      "title": "question (brain to client)",
       "description": "Show a worker question card with a text field.",
       "type": "object",
       "properties": {
@@ -744,7 +744,7 @@
       "examples": [{"type": "question", "question_id": "q-4", "job_id": "job-3", "text": "Which branch should I compare against?", "expires_ms": 30000}]
     },
     "question.closed": {
-      "title": "question.closed (brain to client, milestone M3)",
+      "title": "question.closed (brain to client)",
       "type": "object",
       "properties": {
         "type": {"const": "question.closed"},
@@ -755,7 +755,7 @@
       "examples": [{"type": "question.closed", "question_id": "q-4", "outcome": "answered"}]
     },
     "memory.added": {
-      "title": "memory.added (brain to client, milestone M4)",
+      "title": "memory.added (brain to client)",
       "type": "object",
       "properties": {
         "type": {"const": "memory.added"},
@@ -767,7 +767,7 @@
       "examples": [{"type": "memory.added", "memory_id": "m-1", "text": "Prefers metric units.", "source": "user_speech"}]
     },
     "memory.items": {
-      "title": "memory.items (brain to client, milestone M4)",
+      "title": "memory.items (brain to client)",
       "description": "Answer to memory.list.",
       "type": "object",
       "properties": {
@@ -778,7 +778,7 @@
       "examples": [{"type": "memory.items", "items": [{"memory_id": "m-1", "text": "Prefers metric units.", "source": "user_speech", "created": "2026-12-18T21:04:05Z"}]}]
     },
     "usage": {
-      "title": "usage (brain to client, milestone M4)",
+      "title": "usage (brain to client)",
       "description": "Cost meter, sent after a priced event at most once per 2 s. usd_session: this brain process; usd_hour: the live provider over the rolling last hour; usd_today: live and Claude since local midnight (kept across restarts). cap_hour_usd and cap_day_usd are the allowances in force (a cap plus the allowances Resume granted); 0 means no cap. estimated is true when the figures come from the brain's estimate rather than provider usage reports.",
       "type": "object",
       "properties": {
@@ -795,7 +795,7 @@
     },
     "error": {
       "title": "error (brain to client)",
-      "description": "Codes in use: 'bad_message' (the message failed validation; message names the path), 'not_implemented' (a valid message of a later milestone), 'protocol_version' (followed by close 4400), 'not_live' and 'halted' (typed text ignored), 'already_live', 'backend_failed' (the live provider rejected an input), 'backend_closed', 'internal_error' (the brain failed to handle one message; the connection stays open), 'context_lost' (the provider connection was reopened and the model no longer remembers the conversation before it), 'job_not_running' (task.stop for a job that is not running), 'undo_failed' (task.undo refused or failed; message says why), 'confirm_not_open' (confirm.reply for a confirmation that is not open), 'not_standby' (wake outside standby), 'wake_failed' (the wake could not connect; still in standby), 'capped' (refused while a spending cap holds), 'control_running' (confirm.reply, resume, memory.delete, task.undo or text refused, or a media.state that turns the screen or the camera on kept off, while a control job uses the mouse and keyboard, since the job could have sent it; a lost client, a muted mic, live.stop or a closed provider connection stops a control job instead), 'memory_off' (memory.list or memory.delete to a brain started with --no-memory), 'memory_failed' (memory.delete could not write the memory file; memory.items follows), and provider error codes passed through. fatal true means the brain closes the socket next.",
+      "description": "Codes in use: 'bad_message' (the message failed validation; message names the path), 'not_implemented' (a valid message this brain does not handle), 'protocol_version' (followed by close 4400), 'not_live' and 'halted' (typed text ignored), 'already_live', 'backend_failed' (the live provider rejected an input), 'backend_closed', 'internal_error' (the brain failed to handle one message; the connection stays open), 'context_lost' (the provider connection was reopened and the model no longer remembers the conversation before it), 'job_not_running' (task.stop for a job that is not running), 'undo_failed' (task.undo refused or failed; message says why), 'confirm_not_open' (confirm.reply for a confirmation that is not open), 'not_standby' (wake outside standby), 'wake_failed' (the wake could not connect; still in standby), 'capped' (refused while a spending cap holds), 'control_running' (confirm.reply, resume, memory.delete, task.undo or text refused, or a media.state that turns the screen or the camera on kept off, while a control job uses the mouse and keyboard, since the job could have sent it; a lost client, a muted mic, live.stop or a closed provider connection stops a control job instead), 'memory_off' (memory.list or memory.delete to a brain started with --no-memory), 'memory_failed' (memory.delete could not write the memory file; memory.items follows), and provider error codes passed through. fatal true means the brain closes the socket next.",
       "type": "object",
       "properties": {
         "type": {"const": "error"},
@@ -821,7 +821,7 @@
       "examples": [{"type": "pong", "t_us": 1500000}]
     },
     "client.call": {
-      "title": "client.call (brain to client, macOS phase)",
+      "title": "client.call (brain to client)",
       "description": "Run a client-executed tool after the brain's gate allowed it. The client answers client.result within deadline_s.",
       "type": "object",
       "properties": {

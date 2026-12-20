@@ -436,9 +436,8 @@ PYTHONPATH=brain python3 -m unittest discover -s tests -t .
 node --test web/tests/
 ```
 
-`make test` runs both. Expect about 1,400 Python tests, all passing, with about 34 skipped (they need
-the `websockets` package or log files of live runs that are not in the repository), and 189
-JavaScript tests. The real sandbox tests run on macOS only and take about a minute.
+`make test` runs both. Expect about 1,400 Python tests, all passing (about 12 are skipped
+when the `websockets` package is not installed), and 189 JavaScript tests. The real sandbox tests run on macOS only and take about a minute.
 
 Scripts under `tests/live/` talk to real services or to your real machine:
 
@@ -482,8 +481,6 @@ tests/                       unit, integration and live scripts
   Apple silicon only.
 - The cost meter is an estimate. Transcription models are not priced.
 - One job at a time. One brain per state folder.
-- Some comments in the code refer to "design section 0": that design document is not part of this
-  repository yet.
 
 ## Credits and license
 

@@ -28,8 +28,7 @@ Confirmed in that documentation:
   ``gemini-live-duplex-1`` (2026-12-16, v1beta) is full duplex on the Live Interactions API only and
   sends no interruption event, so it does not fit this turn-based adapter. The Vertex AI Live API
   page lists ``gemini-3.8-live`` as its newest conversational model and lists neither
-  ``gemini-live-1`` nor ``gemini-4-live`` (and ``gemini-4-live`` returned 404 on Vertex for the
-  user's project on 2026-12-18, report 2026-12-18-live-api-access-probe).
+  ``gemini-live-1`` nor ``gemini-4-live``.
 - Audio: input raw 16-bit little-endian PCM at 16 kHz (``audio/pcm;rate=16000``), output 24 kHz.
   Video: individual JPEG or PNG frames at most 1 per second, sent as ``realtimeInput.video``.
 - ``clientContent`` is appended to the history in order and "interrupts any active generation";
@@ -81,11 +80,6 @@ Assumptions (not confirmed by the documentation; the smoke test tests/live/gemin
   handle", which a reconnect can meet while the old connection is still closing.
 - A14 A resumed session holds exactly the state of its handle: every turn that had ended when the
   handle arrived, and nothing after it. The session-management page does not describe that state.
-
-Changes after review (2026-12-19): tool calls join or open a turn (A12); setup failures are told
-apart by close code (``setup_refused``, A13); audio responses saved in a handle stay cuttable after a
-resumed reconnect (A14); ``handle_stale`` marks a handle the conversation has moved past;
-``DEFAULT_VOICE``.
 """
 
 from __future__ import annotations

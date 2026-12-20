@@ -42,7 +42,7 @@ def minimal_document(**extra: object) -> dict:
 
 
 class DocumentTest(unittest.TestCase):
-    def test_every_section_4_message_is_defined(self) -> None:
+    def test_every_protocol_message_is_defined(self) -> None:
         self.assertEqual({e["type"] for e in schema.examples("client")}, CLIENT_TYPES)
         self.assertEqual({e["type"] for e in schema.examples("brain")}, BRAIN_TYPES)
 
@@ -151,13 +151,13 @@ class BrokenMessageTest(unittest.TestCase):
                 self.assert_invalid("brain", message, path)
 
     def test_sync_carries_a_finished_last_job_for_the_job_panel(self) -> None:
-        # M3a: after a reconnect the client redraws the panel of the running or last job from sync.jobs.
+        # After a reconnect the client redraws the panel of the running or last job from sync.jobs.
         for state, extra in (("done", {"summary": "Found it."}), ("failed", {"reason": "the worker model could not be reached"}), ("stopped", {})):
             with self.subTest(state):
                 sync = {**SYNC, "jobs": [{"job_id": "job-2", "state": state, "elapsed_s": 4.2, "goal": "g", "notes": ["read a.py lines 1-400"], "cost_usd": 0.01, **extra}]}
                 schema.validate("brain", {**WELCOME, "sync": sync})
 
-    def test_task_stop_and_every_task_phase_of_m3a(self) -> None:
+    def test_task_stop_and_every_task_phase(self) -> None:
         schema.validate("client", {"type": "task.stop", "job_id": "job-1"})
         for phase in ("started", "note", "done", "failed", "stopped"):
             with self.subTest(phase):

@@ -12,7 +12,7 @@ only inside ``GenaiLiveTransport.connect``, so this module imports anywhere; tes
 in-memory transport through ``transport_factory`` or a fake ``google.genai`` module.
 
 Documentation read on 2026-12-19: the pages listed in ``gemini_codec``'s docstring. Assumptions
-beyond that documentation are listed there (A1-A10), plus one here:
+beyond that documentation are listed there (A1-A10 and A12-A14), plus one here:
 
 - A11 ``client.aio.live.connect`` sends the setup and returns only after the server's
   ``setupComplete``, which it consumes; the transport therefore reports ``{"setupComplete": {}}`` as
@@ -119,7 +119,7 @@ class GenaiLiveTransport:
 
     @classmethod
     async def connect(cls, model: str, config: dict[str, Any], *, platform: codec.Platform) -> GenaiLiveTransport:
-        from google import genai  # the user's machine only; never imported where model APIs are not allowed
+        from google import genai  # imported only when this backend connects
         from google.genai import types
 
         if platform == "developer":

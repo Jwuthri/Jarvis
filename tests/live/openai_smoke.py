@@ -8,12 +8,12 @@ credentials; this script never reads or prints a key):
         [--turn-detection server_vad|semantic_vad] [--vad-silence-ms N] [--vad-eagerness low|medium|high|auto] \
         [--transcription-model gpt-live-transcribe]
 
-Latency trials (D2): a fresh connect per trial; tests/live/fixtures/math_24k.wav (trailing silence
+Latency trials: a fresh connect per trial; tests/live/fixtures/math_24k.wav (trailing silence
 trimmed by tests/live/audio.read_pcm) streamed in real time as 20 ms chunks like the web client,
 then silence, so server VAD decides when the turn ended. Measured: end of speech (last speech chunk
 sent) -> first AudioOut at the brain.
 
-Barge-in trials (D3): the model is told to answer in at least six sentences; once its audio starts,
+Barge-in trials: the model is told to answer in at least six sentences; once its audio starts,
 the brain waits a seeded random 0.3-1.0 s and streams the question again over it. Measured: speech
 onset -> SpeechStarted, and speech onset -> Interrupted (the server's own cancel). Then
 backend.interrupt(played_ms, response=<that response>) runs as the session's flush path would, with played_ms = wall time
@@ -79,9 +79,9 @@ LATENCY_INSTRUCTIONS = "You are a terse voice assistant. Answer in one short sen
 BARGE_INSTRUCTIONS = "You are a voice assistant. Answer in at least six full sentences."
 VOICE = "marin"
 DEFAULT_MODEL = "gpt-realtime-2.1"
-# Exit criteria from docs/design.md section 0 item 7 and section 10 (D2, D3), in ms.
-D2_P50, D2_P95 = 1300, 2000
-D3_P50, D3_P95 = 600, 900
+# Targets, in ms: end of speech -> first audio, and speech onset -> interrupted.
+LATENCY_P50, LATENCY_P95 = 1300, 2000
+BARGE_IN_P50, BARGE_IN_P95 = 600, 900
 DEFAULT_TRIALS = 20
 
 
@@ -493,8 +493,8 @@ async def main() -> None:
     print("latency trials by first audio (trial: first audio / vad stop ms):")
     for row in ranked:
         print(f"  {row['trial']}: {row['first_audio_ms']} / {row['vad_stop_ms']}")
-    print(verdict("D2 end of speech -> first audio", result["latency"]["first_audio_ms"], D2_P50, D2_P95))
-    print(verdict("D3 speech onset -> Interrupted", result["barge_in"]["interrupted_ms"], D3_P50, D3_P95))
+    print(verdict("end of speech -> first audio", result["latency"]["first_audio_ms"], LATENCY_P50, LATENCY_P95))
+    print(verdict("speech onset -> Interrupted", result["barge_in"]["interrupted_ms"], BARGE_IN_P50, BARGE_IN_P95))
     print(f"speech onset -> SpeechStarted: {result['barge_in']['speech_started_ms']}")
     print(f"usage: latency {latency_usage}; barge-in {barge_usage}")
     print(f"unknown event types: {totals['unknown_types']}; ignored errors: {totals['ignored_errors']}")

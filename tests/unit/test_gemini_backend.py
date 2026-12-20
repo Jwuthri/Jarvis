@@ -323,8 +323,8 @@ def setup_error(code: int) -> gl.ProviderConnectError:
     return gl.ProviderConnectError(f"setup closed with {code}", refused=codec.setup_refused(code), code=code)
 
 
-class ReviewFixTest(BackendCase):
-    """Review findings gem-02 to gem-05 over the in-memory transport."""
+class ReconnectEdgeCaseTest(BackendCase):
+    """Setup failures, lost typed text and resumed reconnects over the in-memory transport."""
 
     async def test_a_transient_setup_failure_keeps_the_handle(self) -> None:
         await self.push(handle("h1"))

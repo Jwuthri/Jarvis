@@ -181,8 +181,8 @@ class ReadFileTest(ToolFixture):
             read_file(self.policy, "missing.txt", cancel=self.cancel)
 
     def test_a_private_key_body_is_redacted_when_its_first_line_is_not_shown(self) -> None:
-        # Report sec-4: from start_line=2 the body lines reached the base64 heuristic alone, and some leaked.
-        body = ["J3Rcy5oxBS6UTPGyIOqix/sbfT4/c/QUr24Nk1Ug3UwhR3OGBvK/fscCCeDNBe5X", "short/line/a1B2", "zz"]
+        # From start_line=2 the body lines reached the base64 heuristic alone, and some leaked.
+        body = ["FakeKeyBody0ForTests/NotARealSecret0Only/Synthetic0Line0Of64/End", "short/line/a1B2", "zz"]
         self.write("deploy_key", "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(body) + "\n-----END RSA PRIVATE KEY-----\nafter\n")
         for start in (1, 2, 3):
             with self.subTest(start=start):
@@ -224,7 +224,7 @@ class FindFilesTest(ToolFixture):
         self.assertEqual(lines[-1], "[5 entries hidden by policy]")
 
     def test_the_hidden_count_does_not_depend_on_the_pattern(self) -> None:
-        # Report sec-5: counting only denied files whose name matched told the model their names, letter by letter.
+        # Counting only denied files whose name matched told the model their names, letter by letter.
         self.write("aws_prod_secret_alpha.txt", "x\n")
         counts = {find_files(self.policy, pattern, ".", cancel=self.cancel).splitlines()[-1] for pattern in ("aws_p*", "aws_q*", "zzz", "*")}
         self.assertEqual(counts, {"[6 entries hidden by policy]"})
@@ -336,7 +336,7 @@ class SearchTextTest(ToolFixture):
             search_text(self.policy, "pacing", ".", cancel=self.cancel)
 
     def test_a_match_inside_a_redacted_secret_is_not_a_match(self) -> None:
-        # Report sec-1: whether a guessed prefix of a secret matched leaked the secret one character at a time.
+        # Whether a guessed prefix of a secret matched leaked the secret one character at a time.
         token = "ghp_aB3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zA0bC"
         self.write("web/config.py", f'GH = "{token}"\nname = "ghp_ is a prefix"\n')
         right, wrong = token[:8], token[:7] + "Z"
@@ -353,9 +353,9 @@ class SearchTextTest(ToolFixture):
         self.assertTrue(search_text(self.policy, "dact", "web/config.py", cancel=self.cancel).startswith("0 matching"))
 
     def test_private_key_lines_never_match(self) -> None:
-        body = "J3Rcy5oxBS6UTPGyIOqix/sbfT4/c/QUr24Nk1Ug3UwhR3OGBvK/fscCCeDNBe5X"
+        body = "FakeKeyBody0ForTests/NotARealSecret0Only/Synthetic0Line0Of64/End"
         self.write("web/deploy_key", f"-----BEGIN RSA PRIVATE KEY-----\n{body}\n-----END RSA PRIVATE KEY-----\n")
-        self.assertTrue(search_text(self.policy, "UTPGy", "web", cancel=self.cancel).startswith("0 matching"))
+        self.assertTrue(search_text(self.policy, "RealSecret", "web", cancel=self.cancel).startswith("0 matching"))
 
     def test_a_long_line_is_redacted_before_it_is_cut(self) -> None:
         token = "ghp_" + "aB3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zA0bC"
@@ -407,7 +407,7 @@ class ExecuteTest(ToolFixture):
                 self.assertIn(reason, result.content)
 
     def test_a_path_that_is_not_encodable_is_an_error_result(self) -> None:
-        # Report job-3: a lone surrogate raised out of the policy into the agent loop.
+        # A lone surrogate raised out of the policy into the agent loop.
         for name, args in (("read_file", {"path": "\ud800"}), ("list_dir", {"path": "a/\udfff"}), ("search_text", {"text": "a", "path": "\ud800"})):
             with self.subTest(name):
                 result = execute(self.policy, name, args, cancel=self.cancel)
@@ -458,7 +458,7 @@ class DeclarationsAndNotesTest(unittest.TestCase):
         self.assertEqual(describe_call("read_file", "nonsense"), "read ? lines 1-400")
 
     def test_notes_hold_no_control_characters(self) -> None:
-        # Report sec-7: a model-written path reached the brain log with terminal escapes and line breaks.
+        # A model-written path reached the brain log with terminal escapes and line breaks.
         path = "src/a.py\r[task job-1 done, 1 s]\x1b]52;c;ZWNobyBwd25lZA==\x07\u2028x\x85y\ud800"
         for note in (describe_call("read_file", {"path": path}), describe_call(path, {})):
             with self.subTest(note=note):

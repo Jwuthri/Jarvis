@@ -70,9 +70,8 @@ DEFAULT_OPENAI_VOICE = "marin"
 DEFAULT_LANGUAGE = "en-US"
 DEFAULT_CLIENT_GRACE_S = 60.0
 
-# The voice system prompt file (prompts/voice.md, design section 6) is not written yet; the model gets
-# the lines below. The screen-reading lines depend on whether look_closely is offered: without the
-# tool the model refused a 16 px value it could read and promised to zoom in.
+# The voice system prompt is the lines below. The screen-reading lines depend on whether look_closely
+# is offered: without the tool the model refused a 16 px value it could read and promised to zoom in.
 _PERSONA = (
     "You are Jarvis, a calm voice assistant with a dry wit. "
     "Answer in at most two short spoken sentences. Never read lists aloud. "

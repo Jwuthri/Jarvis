@@ -1,6 +1,6 @@
 """The worker's loop in read mode with a scripted model, and ClaudeWorkerModel against a stand-in anthropic module.
 
-The real anthropic package is never imported on this machine: ClaudeWorkerModel is tested with a
+The real anthropic package is never imported by these tests: ClaudeWorkerModel is tested with a
 stand-in module in sys.modules, and its import guard with a patched importer.
 """
 
@@ -243,7 +243,7 @@ class LoopTest(WorkerFixture):
         with self.assertLogs("jarvis.worker.agent", "WARNING"):
             task, pause = await self.retry_pause(model)
             result = await task
-        self.assertEqual(pause, agent.RETRY_DELAY_S)  # report job-4: not at once
+        self.assertEqual(pause, agent.RETRY_DELAY_S)  # not at once
         self.assertEqual((result.summary, len(model.requests)), ("ok", 2))
 
     async def test_the_retry_waits_for_retry_after_capped_by_the_limits(self) -> None:
@@ -360,7 +360,7 @@ class CancelTest(WorkerFixture):
 
 
     async def test_a_second_cancel_still_waits_for_the_tool_thread(self) -> None:
-        # Report job-1: a cancel that arrived while the job waited for its tool thread ended the job early.
+        # A cancel that arrived while the job waited for its tool thread ended the job early.
         for index in range(50):
             (self.root / "brain" / f"m{index}.py").write_text("")
         entered = threading.Event()

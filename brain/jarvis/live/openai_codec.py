@@ -71,7 +71,7 @@ AUDIO_RESPONSES_KEPT = 8
 # generated: HEARD_UNITS_PER_S spoken units (see spoken_units) per second of audio after its first
 # HEARD_LEAD_MS. The transcript runs ahead of the audio then (measured on 2026-12-19: up to 11 words
 # ahead of the audio generated so far), so the words generated say little about the words voiced.
-# Measured over every completed audio item in tests/live/results/*-raw.jsonl and
+# Measured over every completed audio item of recorded live sessions, including
 # tests/fixtures/openai_events (216 items of 0.5-27 s): pace ranged 0.37-4.15 words per second
 # (median 2.26), and lists of numbers and codes were the slowest. In spoken units every item said at
 # least 1.8 units per second after its first 0.3 s (slowest: a list of figures, 1.87; median 4.32).
@@ -204,7 +204,7 @@ def session_update(
     turn_detection: TurnDetection = TurnDetection(),
     transcription_model: str = DEFAULT_TRANSCRIPTION_MODEL,
 ) -> dict[str, Any]:
-    """session.update in the shape the first probe used, filled from the SessionConfig."""
+    """session.update filled from the SessionConfig."""
     if not transcription_model:
         raise ValueError("transcription_model must not be empty")
     transcription: dict[str, Any] = {"model": transcription_model, "language": _language_code(cfg.language)}
@@ -306,7 +306,7 @@ def response_cancel() -> dict[str, Any]:
 
 
 def truncate(item_id: str, audio_end_ms: int, *, content_index: int = 0) -> dict[str, Any]:
-    """Cut an assistant item's audio at ``audio_end_ms``. The adapter does not send it; test probes do.
+    """Cut an assistant item's audio at ``audio_end_ms``. The adapter does not send it (see below).
 
     Measured against the real API: it leaves the text the model had generated in its context, at 0 ms (2 of
     2 runs, 2026-12-18) and at 400 ms (5 of 5, 2026-12-19). The adapter deletes the item
@@ -361,7 +361,7 @@ def heard_words(text: str, heard_samples: int, item_samples: int, *, whole: bool
       of the response followed it), so both cover the same speech. A fully played item was heard in
       full; otherwise the word in progress at the even spread is left out.
     - otherwise the item was cut while being generated, and its transcript runs ahead of its audio
-      (measured on 2026-12-19 in the f2_partial runs: 9-11 words generated with 2.4-2.8 s of audio,
+      (measured on 2026-12-19 in recorded live sessions: 9-11 words generated with 2.4-2.8 s of audio,
       for speech that took about 2 words per second), so the even spread overstates. The estimate is
       the smaller of the even spread and the slowest measured pace, HEARD_UNITS_PER_S, so it errs
       towards fewer words.
@@ -509,8 +509,8 @@ class Decoder:
     the server accepts one is not known. When a result becomes unheard, conversation.item.delete goes
     out for its function_call item and its function_call_output item, once each and never for an
     item already deleted, after the response that made the call has ended: the measured order
-    (report 2026-12-19-m2b-stale-reading, case 5: both deletes accepted 3 of 3, after which the model
-    called the tool again and gave the new value 3 of 3). This is the one case in which a forwarded
+    (both deletes accepted 3 of 3, after which the model called the tool again and gave the new
+    value 3 of 3). This is the one case in which a forwarded
     function_call item is deleted.
     """
 
@@ -590,7 +590,7 @@ class Decoder:
         response.done can bring the deletes and the re-created heard words of a cut (see
         ``interrupt_events``); response.create follows them, so the new response is never generated
         while the model still holds words the user did not hear. Sent at once, the server started the
-        new response about 25 ms after the cancelled one's done (typed_replace_0, 2026-12-19), before
+        new response about 25 ms after the cancelled one's done (a recorded session, 2026-12-19), before
         events sent on receiving that done could arrive.
         """
         self.response_requested()
@@ -733,7 +733,7 @@ class Decoder:
             out.append(assistant_text(text, previous))
         else:
             # Not only at 0 ms: the client reported 1 ms played for the measured halt at the answer's
-            # first audio (report 2026-12-19-m2b-stale-reading, case 9), and no word was heard.
+            # first audio, and no word was heard.
             out.extend(self._unheard(resp.answers, REMOVED_REPLY_CUT))
         assert resp.number is not None  # only audio responses are cut
         self._cuts.append((resp.number, text))
@@ -1025,7 +1025,7 @@ class Decoder:
     def _response_done(self, ev: dict[str, Any], t: int) -> list[LiveEvent]:
         body = ev["response"]
         if body["id"] in self._ended:
-            # Recorded once (halt_mid_speech_1, 2026-12-19): a completed response got a second done,
+            # Recorded once (2026-12-19): a completed response got a second done,
             # status cancelled (turn_detected), with the same usage. Decoding it would count that
             # usage twice and emit a stray Idle.
             self.repeated_done += 1

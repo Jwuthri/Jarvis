@@ -1,7 +1,7 @@
 """The memory store, the instructions block, session summaries, and ClaudeSummaryModel.
 
 ClaudeSummaryModel is tested against a stand-in ``anthropic`` module placed in sys.modules, and its
-import guard with a patched importer: the real package is never imported on this machine.
+import guard with a patched importer: the real package is never imported by these tests.
 """
 
 import builtins

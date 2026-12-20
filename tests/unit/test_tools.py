@@ -27,6 +27,7 @@ from jarvis.tools.registry import (
     within,
 )
 from jarvis import schema
+from jarvis.tools.look import LOOK_MAX_CONCURRENT, LOOK_MAX_WAITING
 from jarvis.tools.snapshot import (
     FIRST_PIECE_TIMEOUT_S,
     JPEG_MAGIC,
@@ -159,6 +160,15 @@ class RegistryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_tool("t", lambda args: asyncio.sleep(0), max_concurrent=0)
 
+    def test_no_call_waits_unless_the_tool_says_so(self) -> None:
+        tool = Tool(
+            name="t", description="d", parameters={"type": "object"}, handler=lambda args: asyncio.sleep(0),
+            scheduling="interrupt", start_text="running t", deadline_s=1.0,
+        )
+        self.assertEqual(tool.max_waiting, 0)
+        with self.assertRaises(ValueError):
+            make_tool("t", lambda args: asyncio.sleep(0), max_waiting=-1)
+
     def test_duplicate_names_are_rejected(self) -> None:
         tool = make_tool("t", lambda args: asyncio.sleep(0))
         with self.assertRaises(ValueError):
@@ -172,10 +182,13 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(policy(tool, SessionView(live=True, halted=False, screen_on=False)), "share first")
 
 
-def make_tool(name: str, handler: Any, *, precondition: Any = None, deadline_s: float = 20.0, max_concurrent: int = 1) -> Tool:
+def make_tool(
+    name: str, handler: Any, *, precondition: Any = None, deadline_s: float = 20.0, max_concurrent: int = 1, max_waiting: int = 0
+) -> Tool:
     return Tool(
         name=name, description="d", parameters={"type": "object"}, handler=handler, scheduling="interrupt",
         start_text=f"running {name}", deadline_s=deadline_s, precondition=precondition, max_concurrent=max_concurrent,
+        max_waiting=max_waiting,
     )
 
 
@@ -576,7 +589,7 @@ class RunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rec.phases("c1"), ["start", "ok"])
 
     async def test_a_removed_call_is_over_its_result_is_never_sent_again(self) -> None:
-        # Report 2026-12-19-m2b-stale-reading, case 9: the backend deletes an unheard result with its call.
+        # The backend deletes an unheard result with its call.
         async def handler(args: dict[str, Any]) -> ToolOutcome:
             return ToolOutcome({"answer": "TIMEOUT_MS is 4817"}, "ok")
 
@@ -650,6 +663,249 @@ class RunnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stopped.is_set())
         self.assertEqual(rec.results[0][2], {"error": "look took longer than 20 seconds"})
         self.assertEqual(rec.phases("c1"), ["start", "error"])
+
+
+class WaitingCallsTest(unittest.IsolatedAsyncioTestCase):
+    """A call beyond max_concurrent waits for a free place, up to max_waiting calls (see ToolRunner)."""
+
+    async def asyncSetUp(self) -> None:
+        self.gates: dict[str, asyncio.Event] = {}
+        self.started: list[str] = []
+        self.running = 0
+        self.most_running = 0
+
+    async def handler(self, args: dict[str, Any]) -> ToolOutcome:
+        call_id = args["id"]
+        self.started.append(call_id)
+        self.running += 1
+        self.most_running = max(self.most_running, self.running)
+        try:
+            await self.gates.setdefault(call_id, asyncio.Event()).wait()
+        finally:
+            self.running -= 1
+        if args.get("fail"):
+            raise ToolFailure("the zoom model is busy right now")
+        return ToolOutcome({"answer": call_id}, "ok")
+
+    def release(self, *ids: str) -> None:
+        for call_id in ids:
+            self.gates.setdefault(call_id, asyncio.Event()).set()
+
+    def make_runner(self, tool: Tool, *, sleep: Any = asyncio.sleep, recorder: Recorder | None = None) -> Recorder:
+        self.recorder = recorder or Recorder()
+        self.idle_reports = 0
+        self.runner = ToolRunner(
+            ToolRegistry([tool]), view=lambda: self.recorder.view, send_result=self.recorder.send_result,
+            notify=self.recorder.notify, sleep=sleep, on_idle=self.report_idle,
+        )
+        return self.recorder
+
+    def report_idle(self) -> None:
+        self.assertFalse(self.runner.busy)
+        self.idle_reports += 1
+
+    async def asyncTearDown(self) -> None:
+        await self.runner.close()
+
+    def look_tool(self, **kwargs: Any) -> Tool:
+        kwargs.setdefault("max_concurrent", LOOK_MAX_CONCURRENT)
+        kwargs.setdefault("max_waiting", LOOK_MAX_WAITING)
+        return make_tool("look", self.handler, **kwargs)
+
+    def call(self, *ids: str, **args: Any) -> None:
+        for call_id in ids:
+            self.runner.call(call_id, "look", {"id": call_id, **args})
+
+    async def test_a_burst_of_nine_looks_is_served_three_at_a_time_in_call_order(self) -> None:
+        # Measured: asked to read a list of 9 values, the model made 9 look calls in one response.
+        rec = self.make_runner(self.look_tool())
+        ids = [f"c{i}" for i in range(1, 10)]
+        with self.assertLogs("jarvis.tools.registry", logging.INFO):
+            self.call(*ids)
+            self.call("c5")  # a repeat of a waiting call is ignored and takes no second place
+            await until(lambda: len(self.started) == 3)
+            await asyncio.sleep(0.01)
+            self.assertEqual(self.started, ["c1", "c2", "c3"])
+            self.assertEqual([cid for cid, *_ in rec.messages], ["c1", "c2", "c3"])  # waiting calls are not shown as running
+            self.assertTrue(self.runner.busy)
+            self.release("c2")  # a freed place goes to the first waiting call
+            await until(lambda: len(self.started) == 4)
+            self.assertEqual(self.started[-1], "c4")
+            self.release(*ids)
+            await until(lambda: len(rec.results) == 9)
+        self.assertEqual(self.started, ids)
+        self.assertEqual(self.most_running, LOOK_MAX_CONCURRENT)
+        self.assertEqual(sorted(r[2]["answer"] for r in rec.results), sorted(ids))
+        for call_id in ids:
+            self.assertEqual(rec.phases(call_id), ["start", "ok"])
+        await until(lambda: self.idle_reports == 1)
+
+    async def test_a_call_beyond_the_running_and_waiting_places_is_busy(self) -> None:
+        rec = self.make_runner(self.look_tool())
+        places = LOOK_MAX_CONCURRENT + LOOK_MAX_WAITING
+        self.assertGreaterEqual(places, 12)
+        ids = [f"c{i}" for i in range(1, places + 2)]
+        with self.assertLogs("jarvis.tools.registry", logging.INFO):
+            self.call(*ids)
+            await until(lambda: rec.results)
+        self.assertEqual(rec.results, [(ids[-1], "look", {"error": "busy"}, "silent")])
+        self.assertEqual(rec.phases(ids[-1]), ["error"])
+        self.release(*ids)
+        await until(lambda: len(rec.results) == places + 1)
+        self.assertEqual(self.started, ids[:-1])
+        self.assertEqual(self.most_running, LOOK_MAX_CONCURRENT)
+
+    async def test_without_waiting_places_a_further_call_is_busy_at_once(self) -> None:
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=0))
+        self.call("c1", "c2")
+        await until(lambda: rec.results)
+        self.assertEqual(rec.results, [("c2", "look", {"error": "busy"}, "silent")])
+        self.assertEqual(self.started, ["c1"])
+
+    async def test_the_deadline_counts_from_the_arrival_of_a_waiting_call(self) -> None:
+        clock = ManualClock()
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=1, deadline_s=20.0), sleep=clock.sleep)
+        self.call("c1")
+        await until(lambda: clock.waiting() == [20.0])
+        clock.advance(10.0)
+        self.call("c2")  # waits 10 s for c1's deadline to free the place
+        await until(lambda: clock.waiting() == [10.0, 20.0])
+        clock.advance(10.0)
+        await until(lambda: self.started == ["c1", "c2"])
+        self.assertEqual(clock.waiting(), [10.0])  # the deadline it arrived with, not a new one
+        clock.advance(9.9)
+        await asyncio.sleep(0.01)
+        self.assertEqual(len(rec.results), 1)
+        clock.advance(0.1)
+        await until(lambda: len(rec.results) == 2)
+        self.assertEqual(rec.results[1], ("c2", "look", {"error": "look took longer than 20 seconds"}, "interrupt"))
+        self.assertEqual(rec.phases("c2"), ["start", "error"])
+
+    async def test_a_call_that_waits_past_its_deadline_fails_and_never_runs(self) -> None:
+        clock = ManualClock()
+        cleaning, cleaned = asyncio.Event(), asyncio.Event()
+
+        async def slow_cleanup(args: dict[str, Any]) -> ToolOutcome:
+            self.started.append(args["id"])
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning.set()
+                await cleaned.wait()  # c1 keeps its place after its own deadline
+            raise AssertionError("never reached")
+
+        rec = self.make_runner(make_tool("look", slow_cleanup, max_waiting=1, deadline_s=20.0), sleep=clock.sleep)
+        self.call("c1")
+        await until(lambda: clock.waiting() == [20.0])
+        clock.advance(5.0)
+        self.call("c2")
+        await until(lambda: clock.waiting() == [15.0, 20.0])
+        clock.advance(15.0)
+        await cleaning.wait()
+        clock.advance(5.0)
+        await until(lambda: rec.results)
+        self.assertEqual(rec.results, [("c2", "look", {"error": "look took longer than 20 seconds"}, "interrupt")])
+        self.assertEqual(rec.phases("c2"), ["error"])  # never told "start": it never ran
+        cleaned.set()
+        await until(lambda: len(rec.results) == 2)
+        self.assertEqual(self.started, ["c1"])
+
+    async def test_a_cancelled_waiting_call_leaves_the_queue_and_never_runs(self) -> None:
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=2))
+        self.call("c1", "c2", "c3")
+        await until(lambda: self.started == ["c1"])
+        self.runner.cancel(["c2"], "Cancelled by the voice model")
+        await asyncio.sleep(0.01)
+        self.assertEqual((rec.results, rec.phases("c2")), ([], []))  # a provider cancel sends nothing
+        self.assertTrue(self.runner.busy)
+        self.call("c4")  # c2's waiting place is free again
+        self.release("c1")
+        await until(lambda: self.started == ["c1", "c3"])
+        self.release("c3", "c4")
+        await until(lambda: len(rec.results) == 3)
+        self.assertEqual(self.started, ["c1", "c3", "c4"])
+        self.assertEqual(rec.phases("c2"), [])
+        self.call("c2")  # the provider repeats it: still cancelled
+        await asyncio.sleep(0.01)
+        self.assertEqual(self.started, ["c1", "c3", "c4"])
+
+    async def test_a_waiting_call_cancelled_just_after_it_got_its_place_never_runs(self) -> None:
+        case = self
+
+        class CancelC2OnC1Result(Recorder):
+            async def send_result(self, call_id: str, name: str, result: dict[str, Any], scheduling: str) -> None:
+                if call_id == "c1":
+                    # c1's run has just handed its place to c2, whose wakeup is already queued: a cancel
+                    # in the same loop turn (the provider's ToolCancel) must still keep c2 from running.
+                    case.runner.cancel(["c2"], "Cancelled by the voice model")
+                await super().send_result(call_id, name, result, scheduling)
+
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=2), recorder=CancelC2OnC1Result())
+        self.call("c1", "c2", "c3")
+        await until(lambda: self.started == ["c1"])
+        self.release("c1")
+        await until(lambda: "c3" in self.started)
+        self.release("c3")
+        await until(lambda: len(rec.results) == 2)
+        self.assertEqual(self.started, ["c1", "c3"])
+        self.assertEqual(rec.phases("c2"), [])  # never told "start"
+        self.assertEqual((self.runner._holders, self.runner._waiting), ({}, {}))
+
+    async def test_cancel_all_closes_running_and_waiting_calls_and_empties_the_queue(self) -> None:
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=2))
+        self.call("c1", "c2", "c3")
+        await until(lambda: self.started == ["c1"])
+        self.runner.cancel_all(TOOL_CANCELLED_BY_HALT, answer=HALTED_CALL_REASON)
+        await until(lambda: len(rec.results) == 3 and self.idle_reports == 1)
+        closing = {"cancelled": True, "reason": HALTED_CALL_REASON}
+        self.assertEqual(sorted(rec.results), [(cid, "look", closing, "silent") for cid in ("c1", "c2", "c3")])
+        self.assertEqual(self.started, ["c1"])
+        self.assertEqual([rec.phases(cid) for cid in ("c1", "c2", "c3")], [["start", "cancelled"], [], []])
+        self.release("c4")
+        self.call("c4")  # every place is free
+        await until(lambda: rec.phases("c4") == ["start", "ok"])
+
+    async def test_close_leaves_no_task_behind_with_waiting_calls(self) -> None:
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=2))
+        self.call("c1", "c2", "c3")
+        await until(lambda: self.started == ["c1"])
+        await self.runner.close()
+        self.assertEqual(self.runner._tasks, {})  # every call's task has ended
+        self.assertEqual((self.runner._holders, self.runner._waiting), ({}, {}))
+        await until(lambda: self.idle_reports == 1)
+        self.assertEqual(self.started, ["c1"])
+        self.assertEqual(rec.results, [])  # provider calls end with the session: nothing to close
+        self.assertEqual([rec.phases(cid) for cid in ("c1", "c2", "c3")], [["start", "cancelled"], [], []])
+        await asyncio.sleep(0.01)
+        self.assertEqual(self.started, ["c1"])  # nothing runs late
+
+    async def test_a_failed_running_call_gives_its_place_to_a_waiting_call(self) -> None:
+        rec = self.make_runner(self.look_tool(max_concurrent=1, max_waiting=1))
+        self.runner.call("c1", "look", {"id": "c1", "fail": True})
+        self.call("c2")
+        await until(lambda: self.started == ["c1"])
+        self.release("c1")
+        await until(lambda: self.started == ["c1", "c2"])
+        self.release("c2")
+        await until(lambda: len(rec.results) == 2)
+        self.assertEqual(
+            rec.results,
+            [("c1", "look", {"error": "the zoom model is busy right now"}, "interrupt"), ("c2", "look", {"answer": "c2"}, "interrupt")],
+        )
+        self.assertEqual((rec.phases("c1"), rec.phases("c2")), (["start", "error"], ["start", "ok"]))
+
+    async def test_the_policy_is_asked_again_when_a_waiting_call_gets_its_place(self) -> None:
+        # A look at a window the user stopped sharing while the call waited must not run.
+        tool = self.look_tool(max_concurrent=1, max_waiting=1, precondition=lambda v: None if v.screen_on else "Share a window first.")
+        rec = self.make_runner(tool)
+        self.call("c1", "c2")
+        await until(lambda: self.started == ["c1"])
+        rec.view = SessionView(live=True, halted=False, screen_on=False)
+        self.release("c1")
+        await until(lambda: len(rec.results) == 2)
+        self.assertEqual(rec.results[1], ("c2", "look", {"refused": True, "reason": "Share a window first."}, "when_idle"))
+        self.assertEqual(rec.phases("c2"), ["denied"])
+        self.assertEqual(self.started, ["c1"])
 
 
 class WithinTest(unittest.IsolatedAsyncioTestCase):

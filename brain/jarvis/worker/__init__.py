@@ -1,4 +1,4 @@
-"""The worker (milestones M3a and M3b): a Claude agent that reads files on this machine through four
+"""The worker: a Claude agent that reads files on this machine through four
 pure-Python tools the brain runs itself and, in a write job, changes files and runs commands inside an
 operating-system sandbox.
 

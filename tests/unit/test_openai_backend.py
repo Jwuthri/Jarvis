@@ -28,7 +28,7 @@ from jarvis.live.base import (
     Transcript,
 )
 
-from tests.unit.test_openai_codec import JPEG, PROBE_CFG, load_recording
+from tests.unit.test_openai_codec import JPEG, RECORDED_CFG, load_recording
 
 _DROP = object()
 
@@ -168,7 +168,7 @@ class BackendTestCase(unittest.IsolatedAsyncioTestCase):
             self.provider, retry_delays_s=self.retry_delays, notify_silence_s=0.05, vad_response_wait_s=0.1
         )
         self.received: list[Any] = []
-        await self.backend.connect(PROBE_CFG)
+        await self.backend.connect(RECORDED_CFG)
         self.consumer = asyncio.create_task(self._consume())
         await self.wait_for(lambda: any(isinstance(e, Ready) for e in self.received))
 
@@ -197,7 +197,7 @@ class ConnectTest(BackendTestCase):
     async def test_connect_configures_session_and_emits_ready(self) -> None:
         transport = self.provider.last
         self.assertEqual(self.provider.models, ["gpt-realtime-2.1"])
-        self.assertEqual(transport.sent, [codec.session_update(PROBE_CFG)])
+        self.assertEqual(transport.sent, [codec.session_update(RECORDED_CFG)])
         self.assertEqual(self.received[0], Ready("sess_0", recv_t_us=self.received[0].recv_t_us))
         self.assertIsInstance(self.backend, LiveBackend)
 
@@ -235,7 +235,7 @@ class ConnectTest(BackendTestCase):
 
     async def test_connect_twice_is_an_error(self) -> None:
         with self.assertRaises(RuntimeError):
-            await self.backend.connect(PROBE_CFG)
+            await self.backend.connect(RECORDED_CFG)
 
 
 class TurnDetectionTest(unittest.IsolatedAsyncioTestCase):
@@ -243,7 +243,7 @@ class TurnDetectionTest(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider()
         turn_detection = codec.TurnDetection(type="semantic_vad", eagerness="low")
         backend = rt.OpenAIRealtimeBackend(provider, turn_detection=turn_detection, transcription_model="gpt-transcribe")
-        await backend.connect(PROBE_CFG)
+        await backend.connect(RECORDED_CFG)
         update = provider.last.sent[0]
         self.assertEqual(update["session"]["audio"]["input"]["turn_detection"], {"type": "semantic_vad", "eagerness": "low"})
         self.assertEqual(update["session"]["audio"]["input"]["transcription"]["model"], "gpt-transcribe")
@@ -252,7 +252,7 @@ class TurnDetectionTest(unittest.IsolatedAsyncioTestCase):
     async def test_default_is_plain_server_vad(self) -> None:
         provider = FakeProvider()
         backend = rt.OpenAIRealtimeBackend(provider)
-        await backend.connect(PROBE_CFG)
+        await backend.connect(RECORDED_CFG)
         update = provider.last.sent[0]
         self.assertEqual(update["session"]["audio"]["input"]["turn_detection"], {"type": "server_vad"})
         self.assertEqual(update["session"]["audio"]["input"]["transcription"]["model"], "gpt-live-transcribe")
@@ -273,7 +273,7 @@ class HandshakeErrorTest(unittest.IsolatedAsyncioTestCase):
 
         backend = rt.OpenAIRealtimeBackend(refusing)
         with self.assertRaisesRegex(rt.ProviderConnectError, "invalid_model"):
-            await backend.connect(PROBE_CFG)
+            await backend.connect(RECORDED_CFG)
         self.assertTrue(provider.last.closed)
 
     async def test_bad_config_fails_before_connecting(self) -> None:
@@ -301,7 +301,7 @@ class TextAndInterruptTest(BackendTestCase):
         self.assertEqual(self.of(Idle), [])
 
     async def test_user_text_after_a_cut_is_answered_only_after_the_heard_words_are_rewritten(self) -> None:
-        # typed_replace_0 (2026-12-19): the server held the typed item and response.create until the
+        # Measured on 2026-12-19: the server held the typed item and response.create until the
         # cancelled response's done and started the new response 25 ms later, before any event sent
         # on receiving that done could arrive. So response.create waits for the rewrite.
         transport = self.provider.last
@@ -394,7 +394,7 @@ class TextAndInterruptTest(BackendTestCase):
         self.assertEqual(
             self.provider.last.after_handshake(), [codec.item_delete("a1"), codec.assistant_text("Two plus", None)]
         )
-        # Reported as soon as the rewrite is made, since the response has already ended (finding F-T1).
+        # Reported as soon as the rewrite is made, since the response has already ended.
         await self.wait_for(lambda: any(t.cut for t in self.of(Transcript)))
         cut = self.of(Transcript)[-1]
         self.assertEqual((cut.text, cut.final, cut.response, cut.cut), ("Two plus", True, 1, True))
@@ -467,7 +467,7 @@ class AbandonedTurnTest(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider()
         turn_detection = codec.TurnDetection(type="semantic_vad", eagerness="high")
         backend = rt.OpenAIRealtimeBackend(provider, turn_detection=turn_detection)
-        await backend.connect(PROBE_CFG)
+        await backend.connect(RECORDED_CFG)
         provider.last.push({"type": "input_audio_buffer.speech_started", "audio_start_ms": 0, "item_id": "u1"})
         async with asyncio.timeout(1):
             while not backend.decoder.speaking:
@@ -733,7 +733,7 @@ class ToolResultTest(BackendTestCase):
 
 
 def look_call(response_id: str, call_id: str) -> list[dict[str, Any]]:
-    """A completed response that makes one call, in the recorded order of its events (t11 raw logs)."""
+    """A completed response that makes one call, in the order the real API sends its events."""
     call = {"id": f"fc_{call_id}", "type": "function_call", "call_id": call_id, "name": "get_weather", "arguments": ""}
     return [
         created(response_id),
@@ -765,7 +765,7 @@ def answer_events(response_id: str, item_id: str, nbytes: int) -> list[dict[str,
 
 
 class UnheardToolResultTest(BackendTestCase):
-    """A result the user heard nothing of leaves the conversation with its call (report 2026-12-19-m2b-stale-reading)."""
+    """A result the user heard nothing of leaves the conversation with its call."""
 
     async def answered(self, result: dict[str, Any], scheduling: str = "when_idle") -> FakeTransport:
         """call_1 made and answered with ``result``; for when_idle, its reply r2 has started and has audio."""
@@ -784,7 +784,7 @@ class UnheardToolResultTest(BackendTestCase):
         return [(e.call_id, e.reason) for e in self.of(ToolResultRemoved)]
 
     async def test_halt_at_the_answers_first_audio_deletes_both_items_after_its_done(self) -> None:
-        # Case 9: the session's halt, then the client's flush at 1 ms played (measured).
+        # The session's halt at the answer's first audio, then the client's flush at 1 ms played (measured).
         transport = await self.answered({"answer": "4817"})
         mark = len(transport.after_handshake())
         await self.backend.interrupt(0, response=None)
@@ -911,7 +911,7 @@ class HaltDuringTheOutputSendTest(BackendTestCase):
     transport = GatedOutputTransport
 
     async def test_the_result_on_the_wire_at_the_halt_is_removed_once_its_echo_arrives(self) -> None:
-        # t9_c13_halt_batch_0_d: the halt came while the result was being sent, so no reply was asked for.
+        # Measured: the halt came while the result was being sent, so no reply was asked for.
         transport = self.provider.last
         assert isinstance(transport, GatedOutputTransport)
         transport.push(*look_call("r1", "call_1"))
@@ -1021,7 +1021,7 @@ class ReconnectTest(BackendTestCase):
         self.assertIn("connection lost: connection dropped", logs.output[0])
         second = self.provider.last
         self.assertIsNot(first, second)
-        self.assertEqual(second.sent[0], codec.session_update(PROBE_CFG))
+        self.assertEqual(second.sent[0], codec.session_update(RECORDED_CFG))
         await self.wait_for(lambda: len(second.after_handshake()) == 2)
         self.assertEqual(
             second.after_handshake(), [codec.audio_append(b"\x01\x00" * 240), codec.audio_append(b"\x02\x00" * 240)]

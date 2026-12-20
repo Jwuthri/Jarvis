@@ -661,12 +661,10 @@ test('a finished user line without words shows "(no words heard)"; a partial emp
 // ---- background job panel ----
 
 const TASK_PHASES = PROTOCOL.$defs.task.properties.phase.enum;
-// Fields this client reads that protocol/jarvis.v1.json does not define yet; the brain's slice adds them.
-const PROPOSED_TASK_PHASES = ['undone'];
-const task = (phase, text, { jobId = 'job-1', cost = 0, ...proposed } = {}) => {
-  assert.ok(TASK_PHASES.includes(phase) || PROPOSED_TASK_PHASES.includes(phase), `"${phase}" is not a task phase`);
-  for (const field of Object.keys(proposed)) assert.ok(['access', 'undo', 'dry_run'].includes(field), `"${field}" is not a task field`);
-  return { type: 'task', job_id: jobId, phase, text, cost_usd: cost, ...proposed };
+const task = (phase, text, { jobId = 'job-1', cost = 0, ...extra } = {}) => {
+  assert.ok(TASK_PHASES.includes(phase), `"${phase}" is not a task phase`);
+  for (const field of Object.keys(extra)) assert.ok(['access', 'undo', 'dry_run'].includes(field), `"${field}" is not a task field`);
+  return { type: 'task', job_id: jobId, phase, text, cost_usd: cost, ...extra };
 };
 
 /** What the panel shows, read from its elements. */
@@ -1672,8 +1670,8 @@ test('while a control job runs, neither the camera nor window sharing can be tur
 
 const CONTROL_QUESTION = 'Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and '
   + 'cannot be undone. Screenshots go to Anthropic while the job runs. Goal: open the calendar';
-// CONTROL_ACCESS ("control") and CONTROL_ACTION ("worker.control") come from the control-job contract; the
-// protocol's task.access enum does not list "control" yet, so task() does not check access values.
+// CONTROL_ACCESS ("control") is in the protocol's task.access enum and CONTROL_ACTION ("worker.control") is a
+// confirm.request action; task() checks field names only, not access values.
 
 test('a control confirmation draws a stronger card that focuses nothing and answers only an armed click', () => {
   const app = confirmApp({ live: true });

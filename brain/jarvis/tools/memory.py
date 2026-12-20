@@ -1,4 +1,4 @@
-"""The remember voice tool: stores one short fact the user asked Jarvis to remember (milestone M4).
+"""The remember voice tool: stores one short fact the user asked Jarvis to remember.
 
 Only a user who spoke or typed in the last USER_INPUT_WINDOW_S seconds can make Jarvis remember
 something, as with run_task: text on a shared window alone must never write to memory. A fact that

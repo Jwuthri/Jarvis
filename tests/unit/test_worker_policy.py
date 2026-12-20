@@ -134,7 +134,7 @@ class RootsTest(PolicyFixture):
         self.assertEqual(self.check("   ").reason, EMPTY_PATH)
         self.assertEqual(self.check("a\x00.py").reason, INVALID_PATH)
         self.assertEqual(self.policy.check(None, base=self.policy.base).reason, EMPTY_PATH)  # type: ignore[arg-type]
-        # A lone surrogate is valid JSON but no file name (report job-3): a refusal, not an exception.
+        # A lone surrogate is valid JSON but no file name: a refusal, not an exception.
         self.assertEqual(self.check("\ud800").reason, INVALID_PATH)
         self.assertEqual(self.check("sub/\udfff.py").reason, INVALID_PATH)
 
@@ -193,7 +193,7 @@ class HardDenyTest(PolicyFixture):
                     self.assertEqual(self.check(f"sub/{variant}").reason, SECRET_FILE)
 
     def test_unicode_variants_that_a_case_insensitive_file_system_folds_are_denied(self) -> None:
-        # Report sec-2: on APFS ".\u017fsh" (long s) opens ".ssh", "\u00df" (sharp s) folds to "ss" and a
+        # On APFS ".\u017fsh" (long s) opens ".ssh", "\u00df" (sharp s) folds to "ss" and a
         # ligature or an accent can name the same file. realpath keeps the name as asked, so the rules
         # must fold it themselves.
         cases = {

@@ -1,4 +1,4 @@
-"""Voice tools (design section 6).
+"""Voice tools.
 
 - ``registry``: the registry, the policy every call passes, and the runner that executes calls.
 - ``catalog``: ``voice_tools``, the registry of every tool the voice model is offered.

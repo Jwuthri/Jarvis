@@ -147,7 +147,7 @@ FrameSource = Literal["screen", "camera"]
 
 FLUSH_TIMEOUT_S = 0.5
 # Taken off the estimate of what the user heard: the client plays nothing of a response until it holds
-# its 80 ms prebuffer (design), and network and output latency come on top. Not measured; it errs
+# its 80 ms prebuffer, and network and output latency come on top. Not measured; it errs
 # towards fewer words.
 PLAYBACK_START_MARGIN_MS = 80
 NOT_IMPLEMENTED = frozenset({"question.reply", "task.steer", "client.result"})
@@ -287,7 +287,7 @@ class Metrics:
 
 
 class UsageTotals:
-    """Token counts summed from the backend's Usage events. Prices come with the cost meter (milestone M4)."""
+    """Token counts summed from the backend's Usage events. Prices come with the cost meter."""
 
     def __init__(self) -> None:
         self.tokens_by_modality: dict[str, int] = {}
@@ -1965,7 +1965,7 @@ class Session:
         """A transcript of a response with audio: partial while its audio plays, final once the client played it."""
         line = self._model_line(response)
         if line.cut:
-            # Finding F-T1: the provider can still send the cut reply's full text; the client keeps
+            # The provider can still send the cut reply's full text; the client keeps
             # showing the heard words.
             log.info("model transcript of cut response %d dropped: its heard words replaced it", response)
             return

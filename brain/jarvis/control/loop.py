@@ -2,7 +2,7 @@
 
 ``ControlWorker.run`` drives the Messages API tool-use loop with one tool, the computer toolset
 (``computer_toolset_20260801``: GA, no beta header, no name and no display size; read from the
-claude-api skill and the computer use tool page on 2026-12-19). The model's calls are tool_use blocks
+Claude vision and computer use documentation on 2026-12-19). The model's calls are tool_use blocks
 named after a member of the toolset, several per turn at times; the loop runs them in order, answers
 each with a tool_result that echoes ``"toolset_name": "computer"``, and after the first failure answers
 the rest of the turn with the documented "Not executed" text without running them.

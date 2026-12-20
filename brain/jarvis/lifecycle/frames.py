@@ -1,4 +1,4 @@
-"""Screen and camera frame pacing (design section 9) and the brain's own limit on frames sent to the provider.
+"""Screen and camera frame pacing and the brain's own limit on frames sent to the provider.
 
 The client change-gates frames and sends at most ``capture.pace.screen_fps`` screen frames and
 ``capture.pace.camera_fps`` camera frames. The brain picks those rates from the conversation state

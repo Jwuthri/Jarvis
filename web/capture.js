@@ -1,4 +1,4 @@
-// Screen sharing (design section 3, "Frames and snapshots"): one window or browser tab from
+// Screen sharing: one window or browser tab from
 // getDisplayMedia, a change gate on a 32x18 grayscale thumbnail, JPEG frames at about 1024 px on the long
 // edge, and native-resolution snapshots for look_closely. The brain sets the pace (capture.pace); this
 // module never sends faster than screen_fps and sends nothing when it is 0. Image bytes stay in memory
@@ -183,7 +183,7 @@ export class SnapshotFailed extends Error {
   }
 }
 
-/** The user picked something this phase does not share (a whole screen), or the browser cannot share. */
+/** The user picked something Jarvis does not share (a whole screen), or the browser cannot share. */
 export class ShareRefused extends Error {
   constructor(message) {
     super(message);
@@ -214,7 +214,7 @@ export class ScreenShare {
     if (!SHAREABLE_SURFACES.has(settings.displaySurface)) {
       for (const t of stream.getTracks()) t.stop();
       const what = settings.displaySurface === 'monitor' ? 'a whole screen' : `a source of type "${settings.displaySurface}"`;
-      throw new ShareRefused(`Only a window or a browser tab may be shared in this phase. You picked ${what}, so nothing was shared.`);
+      throw new ShareRefused(`Only a window or a browser tab can be shared. You picked ${what}, so nothing was shared.`);
     }
     try {
       return new ScreenShare(track, settings, handlers);

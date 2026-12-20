@@ -1,7 +1,7 @@
 """look_closely: the handler over a snapshot broker and a fake vision client, the answer cap, and ClaudeVision.
 
 ClaudeVision is tested against a stand-in ``anthropic`` module placed in sys.modules, and its import
-guard with a patched importer: the real package is never imported on this machine.
+guard with a patched importer: the real package is never imported by these tests.
 """
 
 import asyncio
@@ -18,6 +18,7 @@ from jarvis.tools import look
 from jarvis.tools.look import (
     ANSWER_MAX_CHARS,
     LOOK_MAX_CONCURRENT,
+    LOOK_MAX_WAITING,
     NOT_INSTALLED,
     SNAPSHOT_NOTE,
     ClaudeVision,
@@ -109,6 +110,12 @@ class LookToolTest(unittest.IsolatedAsyncioTestCase):
         # Measured: the model sometimes asks one look per value in a single response.
         self.assertEqual(look_closely_tool(self.broker, FakeVision()).max_concurrent, LOOK_MAX_CONCURRENT)
         self.assertEqual(LOOK_MAX_CONCURRENT, 3)
+
+    def test_a_burst_of_twelve_looks_is_served(self) -> None:
+        # Measured: asked to read a list of 9 values, the model made 9 calls in one response.
+        tool = look_closely_tool(self.broker, FakeVision())
+        self.assertEqual(tool.max_waiting, LOOK_MAX_WAITING)
+        self.assertGreaterEqual(tool.max_concurrent + tool.max_waiting, 12)
 
     def test_the_answer_waits_for_the_spoken_preamble(self) -> None:
         # Measured: delivered "interrupt", the answer cut the preamble off in every measured look.

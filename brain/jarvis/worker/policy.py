@@ -178,7 +178,7 @@ def _display(path: Path, base: str) -> str:
     return text
 
 
-# Write access (M3b).
+# Write access.
 
 OUTSIDE_WRITE_ROOTS = "the path is outside the write folders"
 GIT_FOLDER = "files inside a .git folder cannot be changed with the file tools"

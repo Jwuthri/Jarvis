@@ -76,7 +76,7 @@ class DefaultsTest(ConfigTestCase):
         self.assertTrue(instructions.startswith(voice_instructions(look_closely=True)))
         self.assertIn("You cannot read files yourself.", instructions)
         self.assertIn("For anything that needs reading files or code on the user's computer", instructions)
-        self.assertNotIn("remote", instructions)  # the brain now runs on the user's own computer
+        self.assertNotIn("remote", instructions)  # the brain runs on the user's own computer
         self.assertIn("call run_task with a clear goal in the user's words", instructions)
         self.assertIn('say "On it"', instructions)
         self.assertIn("never call task_status to wait for it, only when the user asks how it is going", instructions)

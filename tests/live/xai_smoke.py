@@ -1,7 +1,7 @@
-"""xAI realtime smoke test through the real XaiRealtimeBackend. IT CALLS THE PAID xAI API.
+"""xAI realtime smoke test through the real XaiRealtimeBackend.
 
-Run it only on the machine that holds the xAI account, by hand; never in CI and never on a machine
-that must not call model APIs. Usage, from the repository root:
+It calls the paid API with your own credentials; run it by hand, never in CI. Usage, from the
+repository root:
 
     PYTHONPATH=brain:. python -m tests.live.xai_smoke --secret-source my_secrets:mint_xai_secret \
         [--model grok-voice-3.0] [--voice eve] [--seed 0]

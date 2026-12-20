@@ -1,21 +1,22 @@
-"""Gemini Live smoke test through the real GeminiLiveBackend. USER'S MACHINE ONLY: it calls the paid Gemini API.
+"""Gemini Live smoke test through the real GeminiLiveBackend.
 
-Never run on a machine that must not call model APIs. It needs ``google-genai==3.9.0`` and the
-user's own credentials, which the SDK finds by itself (``GEMINI_API_KEY`` or ``GOOGLE_API_KEY`` for
-the Developer API; application default credentials with ``GOOGLE_CLOUD_PROJECT`` and
-``GOOGLE_CLOUD_LOCATION`` for ``--platform vertex``). This script never reads or prints a key.
+It calls the paid API with your own credentials; run it by hand, never in CI. It needs
+``google-genai==3.9.0``; the SDK finds the credentials by itself (``GEMINI_API_KEY`` or
+``GOOGLE_API_KEY`` for the Developer API; application default credentials with
+``GOOGLE_CLOUD_PROJECT`` and ``GOOGLE_CLOUD_LOCATION`` for ``--platform vertex``). This script never
+reads or prints a key.
 
 Usage, from the repository root:
 
     PYTHONPATH=brain:. python -m tests.live.gemini_smoke --i-will-pay \
         [--model gemini-live-1] [--platform developer|vertex] [--trials 10] [--seed 0]
 
-Checks, each against an assumption of brain/jarvis/live/gemini_codec.py (A1-A10) or gemini_live.py (A11):
+Checks, each against an assumption of brain/jarvis/live/gemini_codec.py (A1-A10, A12-A14) or gemini_live.py (A11):
 
-1. latency (D2): tests/live/fixtures/math_16k.wav streamed in real time as 20 ms chunks, then
+1. latency: tests/live/fixtures/math_16k.wav streamed in real time as 20 ms chunks, then
    silence; end of speech -> first AudioOut. Records whether voiceActivity arrived (A1), the
    transcripts (A2), ResponseDone/Idle order (A3), usage per turn (A5), resumption handles.
-2. barge-in (D3): a long answer, the question spoken again over it after a seeded 0.5-1.5 s; speech
+2. barge-in: a long answer, the question spoken again over it after a seeded 0.5-1.5 s; speech
    onset -> SpeechStarted and -> Interrupted, then interrupt(played_ms) as the session would, and a
    typed "What was the last thing you told me?" whose answer shows whether the note held (A7).
 3. context: a "context" line, then 6 s of silence; passes if no audio starts (A4).

@@ -28,7 +28,7 @@ from tests.unit.test_worker_agent import ScriptedModel, text_turn, tool_turn
 @unittest.skipUnless(ON_MACOS, SKIP_REASON)
 class WriteJobOnMacOSTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        top = Path(canonical(tempfile.mkdtemp(prefix="jarvis-m3b-")))
+        top = Path(canonical(tempfile.mkdtemp(prefix="jarvis-write-job-")))
         self.addCleanup(shutil.rmtree, top, True)
         self.home = top / "home"
         self.root = self.home / "project"

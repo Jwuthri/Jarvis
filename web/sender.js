@@ -1,4 +1,4 @@
-// Audio-priority send scheduler (design section 3). Every 20 ms tick, driven by the mic worklet's chunks,
+// Audio-priority send scheduler. Every 20 ms tick, driven by the mic worklet's chunks,
 // sends the mic chunk first, then at most 2 queued image pieces, each only while the socket's
 // bufferedAmount is under 24 KB. Snapshot pieces go before frame pieces. A newer frame replaces a queued
 // frame of the same kind that has not started sending; a frame already partly sent is finished first,

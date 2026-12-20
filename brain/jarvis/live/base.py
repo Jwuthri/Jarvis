@@ -1,4 +1,4 @@
-"""The LiveBackend interface (design section 5) shared by every live-model adapter and the session.
+"""The LiveBackend interface shared by every live-model adapter and the session.
 
 Contract every adapter follows:
 
@@ -308,10 +308,9 @@ class LiveBackend(Protocol):
         before its first audio, or a discard comes before any reply to it started (this includes the
         results recorded at a discard, which no reply follows). An adapter that can delete
         conversation items then removes the call and its result from the provider conversation, so
-        the model does not answer a later question from a result it never told the user (report
-        2026-12-19-m2b-stale-reading, case 9), and emits ``ToolResultRemoved`` for the call. A reply
-        of which the user heard some words keeps its results; so does a "silent" result, which starts
-        no reply.
+        the model does not answer a later question from a result it never told the user, and emits
+        ``ToolResultRemoved`` for the call. A reply of which the user heard some words keeps its
+        results; so does a "silent" result, which starts no reply.
         """
         ...
 

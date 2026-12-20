@@ -610,7 +610,7 @@ class HaltTest(SessionTestCase):
 
 
 class ErrorTest(SessionTestCase):
-    async def test_later_milestone_messages_get_not_implemented(self) -> None:
+    async def test_unimplemented_messages_get_not_implemented(self) -> None:
         self.make_session()
         link = await self.attach()
         later = {"question.reply", "task.steer", "client.result"}
@@ -794,8 +794,8 @@ class LifecycleTest(SessionTestCase):
         self.assertEqual(link.closed[0], 1001)
 
 
-class ReviewRegressionTest(SessionTestCase):
-    """Defects found in review: numbering across live runs, halt while thinking, typed text, stale state."""
+class RegressionTest(SessionTestCase):
+    """Numbering across live runs, halt while thinking, typed text and stale state."""
 
     async def test_response_numbers_continue_across_live_stop_and_start(self) -> None:
         self.make_session(ttfa_ms=0, pace=1.0)
@@ -983,7 +983,7 @@ def paces(link: MemoryLink) -> list[float]:
 
 
 class ScreenPaceTest(SessionTestCase):
-    """capture.pace follows design section 9: the provider ceiling when busy, else 0.33, else 0."""
+    """capture.pace is the provider ceiling when busy, else 0.33, else 0."""
 
     async def test_pace_is_sent_once_per_change_of_live_halt_and_screen(self) -> None:
         self.make_session(pacer=Pacer(speech_busy_s=0.1, start_busy_s=0.15))
@@ -1779,17 +1779,20 @@ class ToolSessionTest(SessionTestCase):
         )
         await until(lambda: self.phases(link) == ["denied"])
 
-    async def test_a_fourth_call_while_three_run_is_busy(self) -> None:
-        extra = [{"at_ms": 40, **LOOK_CALL, "call_id": f"call_{n}"} for n in (2, 3, 4)]
+    async def test_calls_beyond_three_wait_for_a_free_place_and_a_thirteenth_is_busy(self) -> None:
+        # Measured: asked to read a list of 9 values, the model made 9 calls in one response.
+        extra = [{"at_ms": 40, **LOOK_CALL, "call_id": f"call_{n}"} for n in range(2, 14)]
         link = await self.live_and_sharing(self.look_script(*extra))
         request = await link.wait_for(is_type("snapshot.request"))
         await until(lambda: self.backend.tool_results)
-        self.assertEqual(self.backend.tool_results, [("call_4", "look_closely", {"error": "busy"}, "silent")])
-        await until(lambda: self.phases(link, "call_4") == ["error"])
+        self.assertEqual(self.backend.tool_results, [("call_13", "look_closely", {"error": "busy"}, "silent")])
+        await until(lambda: self.phases(link, "call_13") == ["error"])
+        await until(lambda: all(self.phases(link, f"call_{n}") == ["start"] for n in (1, 2, 3)))
+        self.assertEqual([self.phases(link, f"call_{n}") for n in range(4, 13)], [[]] * 9)  # waiting, not shown as running
         await self.send_snapshot(link, request["id"], png(100))
-        await until(lambda: all(self.phases(link, f"call_{n}") == ["start", "ok"] for n in (1, 2, 3)))
-        self.assertEqual(len(link.messages("snapshot.request")), 1)
-        self.assertEqual(len(self.vision.calls), 3)
+        await until(lambda: all(self.phases(link, f"call_{n}") == ["start", "ok"] for n in range(1, 13)))
+        self.assertEqual(len(link.messages("snapshot.request")), 1)  # the waiting calls read the shared snapshot
+        self.assertEqual(len(self.vision.calls), 12)
 
     async def test_two_looks_in_one_response_share_one_snapshot_and_each_gets_its_own_result(self) -> None:
         # Measured (6 of 35): the model asked one look per value, and the second was answered "busy".
@@ -2213,10 +2216,10 @@ class ToolWithOpenAITest(ScreenHaltWithOpenAITest):
         self.assertEqual(self.phases_of(link, "call_9"), ["start", "ok"])
 
     async def test_a_look_whose_answer_nobody_heard_is_removed_and_the_next_look_runs(self) -> None:
-        # Report 2026-12-19-m2b-stale-reading, case 9: the halt came at the answer's audio.begin and
+        # Measured on 2026-12-19 in recorded live sessions: the halt came at the answer's audio.begin and
         # the client flushed it at 1 ms played. The look's result stayed in the conversation with no
         # answer after it, and the model gave the old value as current 4 of 4 times. Deleting the
-        # look's function_call and function_call_output items made it look again (case 5, 3 of 3).
+        # look's function_call and function_call_output items made it look again (3 of 3).
         link = await self.live_openai_sharing()
         transport = self.provider.last
         self.push_call("r1", "call_9", preamble_bytes=48000)
@@ -2333,7 +2336,7 @@ class ToolWithOpenAITest(ScreenHaltWithOpenAITest):
         await self.session.handle_binary(link, frame)
 
     async def test_the_client_sees_only_the_heard_words_of_a_cut_reply(self) -> None:
-        # Finding F-T1: after the rewrite the model remembers "The secret"; the client must show the same.
+        # After the rewrite the model remembers "The secret"; the client must show the same.
         provider = self.make_openai_session()
         link = await self.attach()
         await self.start_live(link)
@@ -2363,7 +2366,7 @@ class ToolWithOpenAITest(ScreenHaltWithOpenAITest):
 
 
 class CutTranscriptTest(SessionTestCase):
-    """Finding F-T1: the client's line of a cut reply shows what the user heard."""
+    """The client's line of a cut reply shows what the user heard."""
 
     def model_lines(self, link: MemoryLink) -> list[dict[str, Any]]:
         return [m for m in link.messages("transcript") if m["role"] == "model"]
@@ -3222,7 +3225,7 @@ class TaskSessionTest(SessionTestCase):
 
     async def test_task_stop_and_halt_do_not_block_the_client_messages(self) -> None:
         # The job is stuck in a file tool that takes a while to reach its next file: stopping it must not
-        # hold up the client's reader loop (report ui-2), and the halt that follows must not wait for it.
+        # hold up the client's reader loop, and the halt that follows must not wait for it.
         release = asyncio.Event()
         link = await self.live()
         await self.start_job(link)

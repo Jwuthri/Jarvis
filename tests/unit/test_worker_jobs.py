@@ -222,7 +222,7 @@ class JobsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.jobs.stop())  # nothing is running any more
 
     async def test_stop_right_after_start_still_reports_started_first(self) -> None:
-        # Stopped before the job's task has run once (report job-2): the events still begin with "started".
+        # Stopped before the job's task has run once: the events still begin with "started".
         self.worker.hold = asyncio.Event()
         self.jobs.start("g")
         snapshot = await self.jobs.stop()
@@ -236,7 +236,7 @@ class JobsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([phase for phase, _ in self.phases()], ["started", "done"])
 
     async def test_overlapping_stops_cancel_the_job_once(self) -> None:
-        # Report job-1: a second cancel broke the job out of its wait for the tool thread.
+        # A second cancel broke the job out of its wait for the tool thread.
         release = asyncio.Event()
         self.worker.hold = asyncio.Event()
 
