@@ -21,6 +21,7 @@ The only things that leave the machine are the calls to the model providers you 
 - [What works](#what-works)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
+- [Desktop app (macOS)](#desktop-app-macos)
 - [Using Jarvis](#using-jarvis)
 - [Jobs: read, write, control](#jobs-read-write-control)
 - [Voice providers](#voice-providers)
@@ -159,6 +160,48 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 | Click **Share window**, pick one window, ask "what is on my screen?" | It describes the window |
 | Ask for a small number or a line of code on that window | It says "one moment" and reads it exactly |
 | Ask "find where the port is set in the Jarvis project" | "On it", then the answer a few seconds later |
+
+## Desktop app (macOS)
+
+A desktop app replaces the Chrome page: one window and a menu-bar item. It starts the brain itself,
+so there is no terminal and no URL. It is new and **has not run on a real Mac yet**; the Chrome page
+keeps working. Details, decisions and limits: [`desktop/README.md`](desktop/README.md).
+
+Build it once on your Mac:
+
+1. Xcode's command-line tools, Rust and the Tauri command-line tool (pinned version):
+
+   ```bash
+   xcode-select --install
+   ```
+
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+   ```bash
+   cargo install tauri-cli --version "=2.13.1" --locked
+   ```
+
+2. The Python environment of [Quick start](#steps), step 2 (the app runs the brain from `.venv`).
+
+3. Build the app:
+
+   ```bash
+   cd desktop/app && cargo tauri build --bundles app
+   ```
+
+4. Open `desktop/target/release/bundle/macos/Jarvis.app`. In the **Keys** panel, save your OpenAI and
+   Anthropic keys (they go to the macOS Keychain and only to the brain), click **Restart brain**, then
+   **Start**.
+
+Check first, in this order: the badge leaves "starting the brain"; the Keys panel shows your keys;
+Start asks for the microphone; talking over Jarvis stops it (no echo); STOP works. The full list is
+in [`desktop/README.md`](desktop/README.md#first-launch-what-to-check).
+
+A locally built app is signed ad hoc, so macOS may ask again for the microphone, the camera and the
+Keychain after each rebuild. For control jobs, grant Screen Recording (and Accessibility for drive
+mode) to **Jarvis**, which starts the brain, not to the terminal (to verify on your Mac).
 
 ## Using Jarvis
 
@@ -464,6 +507,7 @@ brain/jarvis/
   memory.py                  facts and session summaries
 protocol/jarvis.v1.json      every message between page and brain
 web/                         the Chrome page (plain JavaScript)
+desktop/                     the desktop app: Rust core (Tauri) and its window
 scripts/jarvis-local.sh      start script
 tests/                       unit, integration and live scripts
 ```

@@ -1,0 +1,156 @@
+name: desktop
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - "protocol/**"
+      - "tests/fixtures/wire_frames.json"
+      - "brain/**"
+      - "requirements.txt"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "protocol/**"
+      - "tests/fixtures/wire_frames.json"
+      - "brain/**"
+      - "requirements.txt"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.13.1"
+
+defaults:
+  run:
+    working-directory: desktop
+
+jobs:
+  macos:
+    name: macOS (build, test, bundle)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Brain environment (for the tests against the real brain)
+        working-directory: .
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri
+            desktop/target
+          key: macos-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
+      - name: Lock file (made once, then committed)
+        run: test -f Cargo.lock || cargo generate-lockfile
+      - name: Format (the differences become a patch; the job fails on them at the end)
+        run: |
+          cargo fmt --all
+          git diff -- . > ../fmt.patch
+          git checkout -- .
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Tests against the real brain (fake backend, 127.0.0.1)
+        run: cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
+      - name: Tauri command-line tool
+        run: command -v cargo-tauri || cargo install tauri-cli --version "=${TAURI_CLI_VERSION}" --locked
+      - name: Bundle the app
+        working-directory: desktop/app
+        run: cargo tauri build --bundles app
+      - name: Sizes
+        run: |
+          du -sh target/release/bundle/macos/Jarvis.app
+          ls -l target/release/jarvis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-macos-app
+          path: desktop/target/release/bundle/macos/Jarvis.app
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cargo.lock
+          path: desktop/Cargo.lock
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fmt.patch
+          path: fmt.patch
+      - name: Formatting is clean
+        run: test ! -s ../fmt.patch
+
+  linux:
+    name: Linux (build, test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Brain environment
+        working-directory: .
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+      - name: System libraries for the web view and the tray
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: linux-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
+      - name: Lock file (made once, then committed)
+        run: test -f Cargo.lock || cargo generate-lockfile
+      - name: Tests
+        run: cargo test --workspace
+      - name: Tests against the real brain (fake backend, 127.0.0.1)
+        run: cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
+
+  windows:
+    name: Windows (build, test)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (from rust-toolchain.toml)
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: windows-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
+      - name: Lock file (made once, then committed)
+        shell: bash
+        run: test -f Cargo.lock || cargo generate-lockfile
+      # The brain itself does not run on Windows yet (it uses Unix signal handlers), so the tests
+      # against the real brain are not run here.
+      - name: Tests
+        run: cargo test --workspace
