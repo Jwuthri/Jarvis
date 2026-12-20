@@ -187,11 +187,11 @@ pub fn f32_to_pcm16le(samples: &[f32], out: &mut Vec<u8>) {
 
 /// PCM16 little-endian bytes to float samples in [-1, 1), appended to `out`. None for an odd length.
 pub fn pcm16le_to_f32(bytes: &[u8], out: &mut Vec<f32>) -> Option<()> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     out.reserve(bytes.len() / 2);
-    out.extend(bytes.chunks_exact(2).map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0));
+    out.extend(bytes.as_chunks::<2>().0.iter().map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0));
     Some(())
 }
 

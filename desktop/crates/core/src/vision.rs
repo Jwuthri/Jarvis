@@ -217,7 +217,7 @@ pub fn downscale_bgra(src: &[u8], width: usize, height: usize, stride: usize, ou
                 let x0 = ox * width / out_w;
                 let x1 = ((ox + 1) * width / out_w).max(x0 + 1);
                 let cell = &mut sums[ox * 4..ox * 4 + 4];
-                for px in row[x0 * 4..x1 * 4].chunks_exact(4) {
+                for px in row[x0 * 4..x1 * 4].as_chunks::<4>().0 {
                     cell[0] += u32::from(px[0]);
                     cell[1] += u32::from(px[1]);
                     cell[2] += u32::from(px[2]);
@@ -251,7 +251,7 @@ pub fn encode_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Result<
 
 /// PNG (RGB, 8 bits) of tightly packed BGRA pixels.
 pub fn encode_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgb);

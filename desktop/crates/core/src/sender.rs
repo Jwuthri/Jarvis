@@ -41,6 +41,7 @@ impl Job {
     }
 }
 
+#[derive(Default)]
 pub struct Sender {
     seq: SeqCounter,
     snapshots: VecDeque<Job>,
@@ -53,11 +54,6 @@ pub struct Tick {
     pub pieces: usize,
 }
 
-impl Default for Sender {
-    fn default() -> Sender {
-        Sender { seq: SeqCounter::default(), snapshots: VecDeque::new(), frames: VecDeque::new() }
-    }
-}
 
 impl Sender {
     /// Image pieces still queued.

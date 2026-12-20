@@ -166,10 +166,7 @@ impl LinkHandle {
             return false;
         }
         self.queued.fetch_add(message.len(), Ordering::AcqRel);
-        if self.tx.send(message).is_err() {
-            return false;
-        }
-        true
+        self.tx.send(message).is_ok()
     }
 }
 
