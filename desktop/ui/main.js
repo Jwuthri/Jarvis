@@ -85,15 +85,21 @@ function takesSpace(target) {
 
 function onKey(event) {
   if (event.key === ' ') {
-    // Space wakes Jarvis from standby, unless a field or a button has the focus.
-    if (event.repeat || view?.badge.state !== 'standby' || takesSpace(event.target)) return;
-    event.preventDefault();
-    act({ action: 'wake', reason: 'space' });
+    // Space interrupts Jarvis while it speaks and wakes it from standby, unless a field or a button has
+    // the focus or a dialog is open. Not while a mouse-and-keyboard job waits or runs: the keys Jarvis
+    // types could land in this window.
+    if (event.repeat || ui.ask.open || takesSpace(event.target) || view?.control_busy) return;
+    if (view?.interrupt_visible) {
+      event.preventDefault();
+      act({ action: 'interrupt' });
+    } else if (view?.badge.state === 'standby') {
+      event.preventDefault();
+      act({ action: 'wake', reason: 'space' });
+    }
     return;
   }
   if (event.key !== 'Escape' || event.repeat || ui.ask.open) return;
-  // Esc once stops Jarvis talking; a second Esc within a second stops everything.
-  if (view?.interrupt_visible) act({ action: 'interrupt' });
+  // Esc twice within a second stops everything.
   const now = performance.now();
   if (now - lastEscAt <= ESC_WINDOW_MS) {
     lastEscAt = -Infinity;
@@ -141,7 +147,7 @@ function showControlError(text) {
 
 const ECHO_QUESTIONS = {
   auto: 'Use the speakers and let Jarvis ignore its own echo? You can still talk over it. The brain restarts now, so a running session or job ends.',
-  'half-duplex': 'Use the speakers with no talking over Jarvis? It will not listen while it speaks; use Interrupt or Esc to stop it. The brain restarts now, so a running session or job ends.',
+  'half-duplex': 'Use the speakers with no talking over Jarvis? It will not listen while it speaks; use Interrupt or Space to stop it. The brain restarts now, so a running session or job ends.',
   off: 'Use a headset? Jarvis will not filter its own voice, so do not use the speakers. The brain restarts now, so a running session or job ends.',
 };
 

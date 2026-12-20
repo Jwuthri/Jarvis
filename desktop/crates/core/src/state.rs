@@ -113,7 +113,7 @@ pub enum UserAction {
         #[serde(default)]
         remember: Option<Remember>,
     },
-    /// Stop the reply Jarvis is speaking (the Interrupt button or Escape).
+    /// Stop the reply Jarvis is speaking (the Interrupt button or Space).
     Interrupt,
     /// Take back the approvals of one access level.
     ApprovalRevoke {

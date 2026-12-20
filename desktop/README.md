@@ -154,12 +154,13 @@ choice, it is locked while a mouse-and-keyboard job waits or runs.
 | Choice | Brain option | Use it when |
 |---|---|---|
 | Speakers (Jarvis ignores its own echo) | `--echo-guard auto` (default) | Laptop or desk speakers: the brain lets the microphone through only when it is clearly louder than the echo of what Jarvis plays, so you can still talk over Jarvis |
-| Speakers, no talking over Jarvis | `--echo-guard half-duplex` | Speakers and Jarvis still interrupts itself: it does not listen while it speaks; stop it with Interrupt or Esc |
+| Speakers, no talking over Jarvis | `--echo-guard half-duplex` | Speakers and Jarvis still interrupts itself: it does not listen while it speaks; stop it with Interrupt or Space |
 | Headset | `--echo-guard off` | Headphones or a headset: nothing comes back, nothing is filtered |
 
-**Interrupt.** While Jarvis speaks, an Interrupt button shows in the top bar; Esc in the window does the
-same. It stops the reply, like talking over Jarvis, and nothing else. Esc twice within a second is still
-STOP. The app silences the voice at once and the brain ends the reply. There is no system-wide
+**Interrupt.** While Jarvis speaks, an Interrupt button shows in the top bar; Space in the window does
+the same, unless a text field or a button has the focus, and not while a mouse-and-keyboard job waits or
+runs (the keys Jarvis types could land in the window). It stops the reply, like talking over Jarvis, and
+nothing else. Esc twice within a second is still STOP. The app silences the voice at once and the brain ends the reply. There is no system-wide
 shortcut for Interrupt.
 
 **Echo probe.** One command measures how much echo comes back on your Mac. Close other apps that play
@@ -224,7 +225,7 @@ Settings > Privacy & Security; the brain checks them before a job starts.
 | 2 | Keys panel | OpenAI and Anthropic show "saved" or "from the environment" | Paste the key, Save, then Restart brain. macOS may ask once for Keychain access: Always Allow |
 | 3 | Click Start | macOS asks for the microphone (first time), then "listening" | A refusal shows how to turn it on in System Settings |
 | 4 | Sound "Speakers (Jarvis ignores its own echo)", no headset: say hello, let Jarvis answer to the end, then talk over a long answer | Answers are not "(interrupted)" unless you spoke; talking over it stops it | Run the echo probe and keep its table; try "Speakers, no talking over Jarvis" |
-| 5 | While Jarvis speaks: Interrupt, then Esc once | The reply stops each time; Jarvis keeps listening | |
+| 5 | While Jarvis speaks: Interrupt, then Space (click the conversation first so no field has the focus) | The reply stops each time; Jarvis keeps listening | |
 | 6 | STOP, Esc twice, Control+Option+Esc | Silence until Resume | If the shortcut is taken, a notice says so |
 | 7 | Share window | The system picker lists windows only, never Jarvis itself or a whole screen | If macOS asks for Screen Recording, note it: to verify |
 | 8 | Ask about small text in the shared window | "Looking closely...", then the exact text | |

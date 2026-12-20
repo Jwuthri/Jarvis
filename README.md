@@ -197,7 +197,7 @@ Build it once on your Mac:
 
 Check first, in this order: the badge leaves "starting the brain"; the Keys panel shows your keys;
 Start asks for the microphone; with **Sound** on "Speakers" Jarvis does not interrupt itself, and
-talking over it, **Interrupt** or Esc stops it; STOP works. To measure the echo on your Mac, run
+talking over it, **Interrupt** or Space stops it; STOP works. To measure the echo on your Mac, run
 `desktop/target/release/bundle/macos/Jarvis.app/Contents/MacOS/jarvis --echo-probe` and keep the table
 it prints. The full list is
 in [`desktop/README.md`](desktop/README.md#first-launch-what-to-check).
