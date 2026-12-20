@@ -237,7 +237,7 @@
         "client": {
           "type": "object",
           "properties": {
-            "kind": {"enum": ["web", "mac"]},
+            "kind": {"enum": ["web", "mac", "desktop"]},
             "version": {"type": "string", "minLength": 1, "maxLength": 64},
             "tools": {
               "type": "array",

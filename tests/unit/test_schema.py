@@ -302,5 +302,12 @@ class KeywordSemanticsTest(unittest.TestCase):
         self.check({"oneOf": [{"type": "integer"}, {"type": "number"}]}, [1.5], [1, "x"])
 
 
+class ClientKindTest(unittest.TestCase):
+    def test_hello_accepts_every_client_kind(self) -> None:
+        for kind in ("web", "mac", "desktop"):
+            with self.subTest(kind):
+                schema.validate("client", {**HELLO, "client": {"kind": kind, "version": "0.1.0", "tools": []}})
+
+
 if __name__ == "__main__":
     unittest.main()
