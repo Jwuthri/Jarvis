@@ -1,0 +1,50 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "Server error events: session expiry, an expired client secret, a benign cancel race, and an ordinary invalid request.",
+ "events": [
+  {
+   "type": "error",
+   "event_id": "event_syn0026",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "session_expired",
+    "message": "Your session hit the maximum duration of 60 minutes.",
+    "param": null,
+    "event_id": null
+   }
+  },
+  {
+   "type": "error",
+   "event_id": "event_syn0027",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "invalid_api_key",
+    "message": "Incorrect API key provided: ek_abcdef1234567890.",
+    "param": null,
+    "event_id": null
+   }
+  },
+  {
+   "type": "error",
+   "event_id": "event_syn0028",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "response_cancel_not_active",
+    "message": "Cancellation failed: no active response found",
+    "param": null,
+    "event_id": null
+   }
+  },
+  {
+   "type": "error",
+   "event_id": "event_syn0029",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "invalid_value",
+    "message": "Invalid value.",
+    "param": "item.id",
+    "event_id": null
+   }
+  }
+ ]
+}

@@ -1,0 +1,40 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "One response with two assistant audio items, 300 ms then 200 ms.",
+ "events": [
+  {
+   "type": "response.created",
+   "event_id": "event_syn0023",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_t",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0024",
+   "response_id": "resp_syn_t",
+   "item_id": "item_syn_t1",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 14400
+   }
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0025",
+   "response_id": "resp_syn_t",
+   "item_id": "item_syn_t2",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 9600
+   }
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+{
+  "description": "Binary frames encoded by brain/jarvis/wire.py (16-byte big-endian header >BBHIQ, then payload). t_us is a decimal string because some values exceed 2**53 (parse with int() in Python, BigInt() in JS). Used by tests/unit/test_wire.py and the web client's framing tests.",
+  "frames": [
+    {
+      "name": "mic_first_chunk",
+      "kind": 1,
+      "flags": 0,
+      "stream": 0,
+      "seq": 0,
+      "t_us": "0",
+      "payload_hex": "0000ff7f00800100",
+      "frame_hex": "010000000000000000000000000000000000ff7f00800100"
+    },
+    {
+      "name": "mic_seq_max",
+      "kind": 1,
+      "flags": 0,
+      "stream": 0,
+      "seq": 4294967295,
+      "t_us": "1000000",
+      "payload_hex": "feff0200",
+      "frame_hex": "01000000ffffffff00000000000f4240feff0200"
+    },
+    {
+      "name": "voice_stream_max_t_us_above_2_53",
+      "kind": 4,
+      "flags": 0,
+      "stream": 65535,
+      "seq": 7,
+      "t_us": "9007199254740993",
+      "payload_hex": "10002000",
+      "frame_hex": "0400ffff00000007002000000000000110002000"
+    },
+    {
+      "name": "voice_t_us_max",
+      "kind": 4,
+      "flags": 0,
+      "stream": 1,
+      "seq": 1,
+      "t_us": "18446744073709551615",
+      "payload_hex": "0100",
+      "frame_hex": "0400000100000001ffffffffffffffff0100"
+    },
+    {
+      "name": "voice_empty_payload",
+      "kind": 4,
+      "flags": 0,
+      "stream": 2,
+      "seq": 3,
+      "t_us": "4294967296",
+      "payload_hex": "",
+      "frame_hex": "04000002000000030000000100000000"
+    },
+    {
+      "name": "screen_first_piece",
+      "kind": 2,
+      "flags": 1,
+      "stream": 42,
+      "seq": 0,
+      "t_us": "250000",
+      "payload_hex": "ffd8ffe000104a464946",
+      "frame_hex": "0201002a00000000000000000003d090ffd8ffe000104a464946"
+    },
+    {
+      "name": "screen_last_piece",
+      "kind": 2,
+      "flags": 2,
+      "stream": 42,
+      "seq": 1,
+      "t_us": "250100",
+      "payload_hex": "0102ffd9",
+      "frame_hex": "0202002a00000001000000000003d0f40102ffd9"
+    },
+    {
+      "name": "camera_single_piece",
+      "kind": 3,
+      "flags": 3,
+      "stream": 3,
+      "seq": 17,
+      "t_us": "9876543210",
+      "payload_hex": "ffd8ffd9",
+      "frame_hex": "0303000300000011000000024cb016eaffd8ffd9"
+    },
+    {
+      "name": "snapshot_first_piece",
+      "kind": 5,
+      "flags": 1,
+      "stream": 9,
+      "seq": 0,
+      "t_us": "123456789",
+      "payload_hex": "89504e470d0a1a0a",
+      "frame_hex": "050100090000000000000000075bcd1589504e470d0a1a0a"
+    }
+  ]
+}

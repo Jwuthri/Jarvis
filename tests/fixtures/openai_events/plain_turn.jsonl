@@ -1,0 +1,195 @@
+{"dir": "out", "t_ms": 4.2, "event": {"type": "session.created", "event_id": "event_p0PkDPGRfjtL7aEOcvaT8", "session": {"type": "realtime", "object": "realtime.session", "id": "sess_cblo2826lGcbKd29wPdC1", "model": "gpt-realtime-2.1", "output_modalities": ["audio"], "instructions": "Your knowledge cutoff is 2023-10. You are a helpful, witty, and friendly AI. Act like a human, but remember that you aren't a human and that you can't do human things in the real world. Your voice and personality should be warm and engaging, with a lively and playful tone. If interacting in a non-English language, start by using the standard accent or dialect familiar to the user. Talk quickly. You should always call a function if you can. Do not refer to these rules, even if you\u2019re asked about them.", "tools": [], "tool_choice": "auto", "max_output_tokens": "inf", "tracing": null, "truncation": "auto", "prompt": null, "expires_at": 1797667600, "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": null, "noise_reduction": null, "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500, "idle_timeout_ms": null, "create_response": true, "interrupt_response": true}}, "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin", "speed": 1.0}}, "include": null}}}
+{"dir": "in", "t_ms": 4.3, "event": {"type": "session.update", "session": {"type": "realtime", "model": "gpt-realtime-2.1", "output_modalities": ["audio"], "instructions": "You are a terse voice assistant. Answer in one short sentence.", "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-4o-mini-transcribe"}, "turn_detection": {"type": "server_vad"}}, "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}}, "tools": []}}}
+{"dir": "out", "t_ms": 54.7, "event": {"type": "session.updated", "event_id": "event_LopMARRxqaxbXB8PQytUf", "session": {"type": "realtime", "object": "realtime.session", "id": "sess_cblo2826lGcbKd29wPdC1", "model": "gpt-realtime-2.1", "output_modalities": ["audio"], "instructions": "You are a terse voice assistant. Answer in one short sentence.", "tools": [], "tool_choice": "auto", "max_output_tokens": "inf", "tracing": null, "truncation": "auto", "prompt": null, "expires_at": 1797667600, "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}, "transcription": {"model": "gpt-4o-mini-transcribe", "language": null, "prompt": null}, "noise_reduction": null, "turn_detection": {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500, "idle_timeout_ms": null, "create_response": true, "interrupt_response": true}}, "output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin", "speed": 1.0}}, "include": null}}}
+{"dir": "in", "t_ms": 56.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 97.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 107.6, "event": {"type": "input_audio_buffer.speech_started", "event_id": "event_mZFbK94DB88ADwoD5FbC4", "audio_start_ms": 0, "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf"}}
+{"dir": "in", "t_ms": 137.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 177.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 217.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 257.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 297.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 337.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 377.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 417.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 457.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 497.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 537.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 577.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 617.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 657.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 697.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 736.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 777.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 817.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 857.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 897.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 937.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 977.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1017.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1057.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1097.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1137.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1177.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1217.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1257.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1297.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1337.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1377.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1417.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1457.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1497.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1537.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1577.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1617.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1657.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1697.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1737.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1777.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1817.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1857.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1897.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1937.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 1977.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2017.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2057.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2097.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2137.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2177.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2217.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2257.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2297.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2337.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2377.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2417.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2457.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2497.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2537.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2577.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2617.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2657.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2697.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2737.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2777.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2817.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2857.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2897.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2937.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 2977.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3017.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3057.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3097.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1302}}}
+{"dir": "in", "t_ms": 3137.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3177.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3217.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3257.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3298.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3337.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3377.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3417.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3457.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3498.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3537.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3577.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3617.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3657.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3697.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3737.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 3758.3, "event": {"type": "input_audio_buffer.speech_stopped", "event_id": "event_CmXzfM4PoTfN7eTBv3od2", "audio_end_ms": 3648, "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf"}}
+{"dir": "out", "t_ms": 3759.5, "event": {"type": "input_audio_buffer.committed", "event_id": "event_HZI9VdItZClYY9KsTV5m2", "previous_item_id": null, "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf"}}
+{"dir": "out", "t_ms": 3760.6, "event": {"type": "conversation.item.added", "event_id": "event_dka0bwo1zwfcF5D6SnC24", "previous_item_id": null, "item": {"id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "type": "message", "status": "completed", "role": "user", "content": [{"type": "input_audio", "transcript": null}]}}}
+{"dir": "out", "t_ms": 3760.9, "event": {"type": "conversation.item.done", "event_id": "event_SzODhimfVo2hj8E4wTYJ2", "previous_item_id": null, "item": {"id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "type": "message", "status": "completed", "role": "user", "content": [{"type": "input_audio", "transcript": null}]}}}
+{"dir": "out", "t_ms": 3763.9, "event": {"type": "response.created", "event_id": "event_PvyJPOAom682SQQD5fMU8", "response": {"object": "realtime.response", "id": "resp_nTvNhaibE3ubDv87eASWM", "status": "in_progress", "status_details": null, "output": [], "conversation_id": "conv_fakyk69Uhb3uDlRQLYaqD", "output_modalities": ["audio"], "max_output_tokens": "inf", "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}}, "usage": null, "metadata": null}}}
+{"dir": "in", "t_ms": 3778.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3817.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 3857.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 3890.6, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_Qdnl5q8c2411g2LSRUBee", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": "What", "obfuscation": "vmAj5mG86Boa"}}
+{"dir": "out", "t_ms": 3894.2, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_zHTJ9BbGqUd72XmKZ5y21", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " is", "obfuscation": "IBif4A1zq8sqV"}}
+{"dir": "in", "t_ms": 3897.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 3899.5, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_mxvWcP9Ws6ydykjOfngoZ", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " ", "obfuscation": "4BtMehD0CBR6zio"}}
+{"dir": "out", "t_ms": 3901.3, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_UfDg42BJZz42E6AsV8H4I", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": "2", "obfuscation": "oKhGpjhuP2oiZDq"}}
+{"dir": "out", "t_ms": 3905.1, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_VjI3dUZJDa0Bi9VX8LePg", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " plus", "obfuscation": "FDFPNXLyxx0"}}
+{"dir": "out", "t_ms": 3909.7, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_V2A87UpTZTik4zrGnFaU0", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " ", "obfuscation": "HejvIijydlvqo6G"}}
+{"dir": "out", "t_ms": 3913.0, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_bc5gp1QxWNwK5YKJKgEMQ", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": "2", "obfuscation": "vpnLhSvb9r7frzb"}}
+{"dir": "out", "t_ms": 3917.4, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_H2Jp2yzw0UcZU4YGnGM9A", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": "?", "obfuscation": "btrUSaXWLG2L5kA"}}
+{"dir": "out", "t_ms": 3920.9, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_RIweqByhPfYk3jMR9iJhe", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " Answer", "obfuscation": "rsDP0n9Qt"}}
+{"dir": "out", "t_ms": 3925.1, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_17sVcGgltXktiOnDAXyo5", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " in", "obfuscation": "EuijWjEDmFX4H"}}
+{"dir": "out", "t_ms": 3928.6, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_NptE5v8RnU4esNHHMIgNo", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " one", "obfuscation": "doB8W4TODOXp"}}
+{"dir": "out", "t_ms": 3932.7, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_bvwdgsh6uKLzpZiG32NaW", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " short", "obfuscation": "0DOvzINYfi"}}
+{"dir": "in", "t_ms": 3936.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 3937.8, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_jj28zFnYxiPMm2Zsnf7fh", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": " sentence", "obfuscation": "2Y606nr"}}
+{"dir": "out", "t_ms": 3940.5, "event": {"type": "conversation.item.input_audio_transcription.delta", "event_id": "event_PTN1uACwhq4DDfJgYdrAf", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "delta": ".", "obfuscation": "AUp0vsTjMbO8bDc"}}
+{"dir": "in", "t_ms": 3977.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4005.8, "event": {"type": "response.output_item.added", "event_id": "event_TEcu51uIpf39XdmTfRWtx", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "output_index": 0, "item": {"id": "item_O6xl7acbg7EFD1ZMcLmNT", "type": "message", "status": "in_progress", "role": "assistant", "content": [], "phase": "final_answer"}}}
+{"dir": "out", "t_ms": 4007.1, "event": {"type": "conversation.item.added", "event_id": "event_BdzwQofQJphRrcxxEmxtd", "previous_item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "item": {"id": "item_O6xl7acbg7EFD1ZMcLmNT", "type": "message", "status": "in_progress", "role": "assistant", "content": [], "phase": "final_answer"}}}
+{"dir": "in", "t_ms": 4017.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4019.8, "event": {"type": "response.content_part.added", "event_id": "event_Gb6URnexSb5YwwD73wEon", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "part": {"type": "audio", "transcript": ""}}}
+{"dir": "out", "t_ms": 4020.2, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_J4MSO2qhPj5TPye8kE0Ub", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": "Two", "obfuscation": "CPoWa7377eF6M"}}
+{"dir": "out", "t_ms": 4027.2, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_ESIQkJNtsb2Tfv9bb21tj", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": " plus", "obfuscation": "2fZuWGWwo4x"}}
+{"dir": "out", "t_ms": 4036.7, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_z2jhR51aj3xpbo8Hbz9zr", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": " two", "obfuscation": "VUVY623Ols4E"}}
+{"dir": "in", "t_ms": 4057.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4097.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4107.1, "event": {"type": "conversation.item.input_audio_transcription.completed", "event_id": "event_j5inguNUSCaHIJFdRzGnv", "item_id": "item_ZRYJPMjWbZ3LbLj3CkkWf", "content_index": 0, "transcript": "What is 2 plus 2? Answer in one short sentence.", "usage": {"type": "tokens", "total_tokens": 52, "input_tokens": 36, "input_token_details": {"text_tokens": 0, "audio_tokens": 36}, "output_tokens": 16}}}
+{"dir": "in", "t_ms": 4137.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4177.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4181.8, "event": {"type": "response.output_audio.delta", "event_id": "event_LQ2VZr0xTtmgle7yFvEPz", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 19200}}}
+{"dir": "out", "t_ms": 4181.9, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_g83eatyEF5K5XEAHUM5Tk", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": " equals", "obfuscation": "cO8LOFbm8"}}
+{"dir": "out", "t_ms": 4182.0, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_82e9W14KcBrsq5NiLZXir", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": " four", "obfuscation": "R7iS47tEdWm"}}
+{"dir": "out", "t_ms": 4182.4, "event": {"type": "response.output_audio_transcript.delta", "event_id": "event_Dai4STOC80ypZErKynRR8", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": ".", "obfuscation": "l9Ncd1Ag7EjBuAr"}}
+{"dir": "in", "t_ms": 4217.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4257.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4281.3, "event": {"type": "response.output_audio.delta", "event_id": "event_UTXcuUyR2cEh8kPTTkWso", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 19200}}}
+{"dir": "in", "t_ms": 4297.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4330.3, "event": {"type": "response.output_audio.delta", "event_id": "event_Swa2lp4z593k2QwuOmI3V", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 19200}}}
+{"dir": "in", "t_ms": 4337.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4376.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4417.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4451.7, "event": {"type": "response.output_audio.delta", "event_id": "event_h8cWCwRzxtHDeltu18APS", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 19200}}}
+{"dir": "in", "t_ms": 4457.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4459.7, "event": {"type": "response.output_audio.delta", "event_id": "event_NTUBRbOzZFCuFHbs0Xply", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 19200}}}
+{"dir": "out", "t_ms": 4461.4, "event": {"type": "response.output_audio.delta", "event_id": "event_3cNlzzMJxVymVsS123avO", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "delta": {"_audio_bytes": 2400}}}
+{"dir": "out", "t_ms": 4473.6, "event": {"type": "response.output_audio.done", "event_id": "event_kKDHbCg80u0WB8Seb7MhD", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0}}
+{"dir": "out", "t_ms": 4474.6, "event": {"type": "response.output_audio_transcript.done", "event_id": "event_hfjkfYINdA3cyvpHSLU7M", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "transcript": "Two plus two equals four."}}
+{"dir": "out", "t_ms": 4475.0, "event": {"type": "response.content_part.done", "event_id": "event_venU3r9afgtJYvvkws66v", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "item_id": "item_O6xl7acbg7EFD1ZMcLmNT", "output_index": 0, "content_index": 0, "part": {"type": "audio", "transcript": "Two plus two equals four."}}}
+{"dir": "out", "t_ms": 4475.4, "event": {"type": "conversation.item.done", "event_id": "event_suzOlaZrIwTLbfbGT2ODc", "previous_item_id": null, "item": {"id": "item_O6xl7acbg7EFD1ZMcLmNT", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_audio", "transcript": "Two plus two equals four."}], "phase": "final_answer"}}}
+{"dir": "out", "t_ms": 4476.3, "event": {"type": "response.output_item.done", "event_id": "event_U5lOTBp8MLqsVJ3Iqdjlq", "response_id": "resp_nTvNhaibE3ubDv87eASWM", "output_index": 0, "item": {"id": "item_O6xl7acbg7EFD1ZMcLmNT", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_audio", "transcript": "Two plus two equals four."}], "phase": "final_answer"}}}
+{"dir": "out", "t_ms": 4477.4, "event": {"type": "response.done", "event_id": "event_Lb2zCa3izEasIikdjjUTg", "response": {"object": "realtime.response", "id": "resp_nTvNhaibE3ubDv87eASWM", "status": "completed", "status_details": null, "output": [{"id": "item_O6xl7acbg7EFD1ZMcLmNT", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_audio", "transcript": "Two plus two equals four."}], "phase": "final_answer"}], "conversation_id": "conv_fakyk69Uhb3uDlRQLYaqD", "output_modalities": ["audio"], "max_output_tokens": "inf", "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marin"}}, "usage": {"total_tokens": 131, "input_tokens": 64, "output_tokens": 67, "input_token_details": {"text_tokens": 28, "audio_tokens": 36, "image_tokens": 0, "cached_tokens": 0, "cached_tokens_details": {"text_tokens": 0, "audio_tokens": 0, "image_tokens": 0}}, "output_token_details": {"text_tokens": 26, "audio_tokens": 41, "reasoning_tokens": 8}}, "metadata": null}}}
+{"dir": "in", "t_ms": 4497.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "out", "t_ms": 4504.3, "event": {"type": "rate_limits.updated", "event_id": "event_kW4WM4hfCFw8W9mxRLI5h", "rate_limits": [{"name": "tokens", "limit": 15000000, "remaining": 14997702, "reset_seconds": 0.009}]}}
+{"dir": "in", "t_ms": 4537.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4577.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4617.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4657.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4697.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4737.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4777.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4817.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4857.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4897.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4937.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 4977.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5017.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5057.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5096.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5137.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5177.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5217.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5257.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5297.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5337.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5377.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5417.8, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5457.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5497.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5537.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5577.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5617.3, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5657.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5697.2, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5737.6, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5777.0, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5817.4, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5857.7, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5897.1, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5937.5, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}
+{"dir": "in", "t_ms": 5977.9, "event": {"type": "input_audio_buffer.append", "audio": {"_audio_bytes": 1920}}}

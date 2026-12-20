@@ -1,0 +1,27 @@
+{
+ "source": "synthetic: written from the Gemini Live API documentation on 2026-12-19, never recorded from the service",
+ "description": "A call the server cancels (documented for BLOCKING calls on an interruption).",
+ "messages": [
+  {
+   "setupComplete": {}
+  },
+  {
+   "toolCall": {
+    "functionCalls": [
+     {
+      "id": "function-call-7",
+      "name": "task_status",
+      "args": {}
+     }
+    ]
+   }
+  },
+  {
+   "toolCallCancellation": {
+    "ids": [
+     "function-call-7"
+    ]
+   }
+  }
+ ]
+}

@@ -24,8 +24,7 @@ tests/live/results/
 reference/
 
 # Kept on the development machine only: notes, harnesses and scripts tied to one private test setup
-docs/design.md
-docs/freefall-analysis.md
+docs/
 tests/devbox/
 tests/live/*-checks.md
 tests/live/landlock_probe.py

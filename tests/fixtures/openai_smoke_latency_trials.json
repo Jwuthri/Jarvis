@@ -1,0 +1,67 @@
+{
+ "note": "first-audio latency of 20 measured trials (2026-12-18), numbers only",
+ "latency": {
+  "trials": [
+   {
+    "first_audio_ms": 1142.2
+   },
+   {
+    "first_audio_ms": 1089.0
+   },
+   {
+    "first_audio_ms": 1229.8
+   },
+   {
+    "first_audio_ms": 1197.6
+   },
+   {
+    "first_audio_ms": 1355.6
+   },
+   {
+    "first_audio_ms": 1335.1
+   },
+   {
+    "first_audio_ms": 1070.7
+   },
+   {
+    "first_audio_ms": 1139.1
+   },
+   {
+    "first_audio_ms": 1889.1
+   },
+   {
+    "first_audio_ms": 4637.7
+   },
+   {
+    "first_audio_ms": 1100.1
+   },
+   {
+    "first_audio_ms": 1335.5
+   },
+   {
+    "first_audio_ms": 1237.8
+   },
+   {
+    "first_audio_ms": 1102.5
+   },
+   {
+    "first_audio_ms": 1133.8
+   },
+   {
+    "first_audio_ms": 1905.2
+   },
+   {
+    "first_audio_ms": 1236.2
+   },
+   {
+    "first_audio_ms": 1211.4
+   },
+   {
+    "first_audio_ms": 1106.4
+   },
+   {
+    "first_audio_ms": 1555.9
+   }
+  ]
+ }
+}

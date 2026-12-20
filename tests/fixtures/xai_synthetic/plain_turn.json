@@ -1,0 +1,229 @@
+{
+ "source": "synthetic from the xAI documentation of 2026-12-19, never recorded from the real service",
+ "description": "Handshake, one spoken user turn with cumulative transcription updates, and one audio answer. Uses the response.audio.delta alias once, a transcript done without its transcript field (as in the reference's example) and a response.done without usage.",
+ "events": [
+  {
+   "event_id": "event_x001",
+   "type": "session.created",
+   "session": {
+    "id": "sess_x1",
+    "type": "realtime",
+    "object": "realtime.session",
+    "model": "grok-voice-3.0"
+   }
+  },
+  {
+   "event_id": "event_x002",
+   "type": "conversation.created",
+   "conversation": {
+    "id": "conv_x1",
+    "object": "realtime.conversation"
+   }
+  },
+  {
+   "event_id": "event_x003",
+   "type": "session.updated",
+   "session": {
+    "id": "sess_x1",
+    "type": "realtime",
+    "object": "realtime.session",
+    "model": "grok-voice-3.0",
+    "voice": "eve",
+    "turn_detection": {
+     "type": "server_vad"
+    }
+   }
+  },
+  {
+   "event_id": "event_x004",
+   "type": "input_audio_buffer.speech_started",
+   "item_id": "msg_x1",
+   "audio_start_ms": 120
+  },
+  {
+   "event_id": "event_x005",
+   "type": "conversation.item.input_audio_transcription.updated",
+   "item_id": "msg_x1",
+   "transcript": "What is the whether"
+  },
+  {
+   "event_id": "event_x006",
+   "type": "conversation.item.input_audio_transcription.updated",
+   "item_id": "msg_x1",
+   "transcript": "What is the weather in Paris"
+  },
+  {
+   "event_id": "event_x007",
+   "type": "input_audio_buffer.speech_stopped",
+   "item_id": "msg_x1",
+   "audio_end_ms": 1900
+  },
+  {
+   "event_id": "event_x008",
+   "type": "input_audio_buffer.committed",
+   "previous_item_id": null,
+   "item_id": "msg_x1"
+  },
+  {
+   "event_id": "event_x009",
+   "type": "conversation.item.added",
+   "previous_item_id": null,
+   "item": {
+    "id": "msg_x1",
+    "object": "realtime.item",
+    "type": "message",
+    "status": "completed",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_audio",
+      "transcript": "What is the weather in Paris"
+     }
+    ]
+   }
+  },
+  {
+   "event_id": "event_x010",
+   "type": "conversation.item.input_audio_transcription.completed",
+   "item_id": "msg_x1",
+   "transcript": "What is the weather in Paris?",
+   "content_index": 0
+  },
+  {
+   "event_id": "event_x011",
+   "type": "response.created",
+   "response": {
+    "id": "resp_x1",
+    "object": "realtime.response",
+    "status": "in_progress",
+    "output": [],
+    "metadata": null
+   }
+  },
+  {
+   "event_id": "event_x012",
+   "type": "response.output_item.added",
+   "response_id": "resp_x1",
+   "output_index": 0,
+   "item": {
+    "id": "msg_x2",
+    "object": "realtime.item",
+    "type": "message",
+    "status": "in_progress",
+    "role": "assistant",
+    "content": []
+   }
+  },
+  {
+   "event_id": "event_x013",
+   "type": "conversation.item.added",
+   "previous_item_id": "msg_x1",
+   "item": {
+    "id": "msg_x2",
+    "object": "realtime.item",
+    "type": "message",
+    "status": "in_progress",
+    "role": "assistant",
+    "content": []
+   }
+  },
+  {
+   "event_id": "event_x014",
+   "type": "response.content_part.added",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "part": {
+    "type": "audio"
+   }
+  },
+  {
+   "event_id": "event_x015",
+   "type": "response.output_audio_transcript.delta",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": "It is sunny "
+  },
+  {
+   "event_id": "event_x016",
+   "type": "response.output_audio.delta",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 9600
+   }
+  },
+  {
+   "event_id": "event_x017",
+   "type": "response.output_audio_transcript.delta",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": "in Paris."
+  },
+  {
+   "event_id": "event_x018",
+   "type": "response.audio.delta",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 4800
+   }
+  },
+  {
+   "event_id": "event_x019",
+   "type": "response.output_audio.done",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2"
+  },
+  {
+   "event_id": "event_x020",
+   "type": "response.output_audio_transcript.done",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2"
+  },
+  {
+   "event_id": "event_x021",
+   "type": "response.content_part.done",
+   "response_id": "resp_x1",
+   "item_id": "msg_x2",
+   "output_index": 0,
+   "content_index": 0,
+   "part": {
+    "type": "audio"
+   }
+  },
+  {
+   "event_id": "event_x022",
+   "type": "response.output_item.done",
+   "response_id": "resp_x1",
+   "output_index": 0,
+   "item": {
+    "id": "msg_x2",
+    "object": "realtime.item",
+    "type": "message",
+    "status": "completed",
+    "role": "assistant",
+    "content": []
+   }
+  },
+  {
+   "event_id": "event_x023",
+   "type": "response.done",
+   "response": {
+    "id": "resp_x1",
+    "object": "realtime.response",
+    "status": "completed",
+    "metadata": null
+   }
+  }
+ ]
+}

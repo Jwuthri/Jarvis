@@ -1,0 +1,33 @@
+{
+ "source": "synthetic: written from the Gemini Live API documentation on 2026-12-19, never recorded from the service",
+ "description": "The user speaks and the model (proactive audio) chooses not to answer.",
+ "messages": [
+  {
+   "setupComplete": {}
+  },
+  {
+   "voiceActivity": {
+    "type": "ACTIVITY_START",
+    "audioOffset": "1.250s"
+   }
+  },
+  {
+   "serverContent": {
+    "inputTranscription": {
+     "text": "Hmm, never mind."
+    }
+   }
+  },
+  {
+   "voiceActivity": {
+    "type": "ACTIVITY_END",
+    "audioOffset": "1.250s"
+   }
+  },
+  {
+   "serverContent": {
+    "turnComplete": true
+   }
+  }
+ ]
+}

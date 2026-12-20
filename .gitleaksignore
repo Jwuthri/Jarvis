@@ -1,0 +1,23 @@
+# Fake values in tests and fixtures (they test the secret masking). Each was checked by hand.
+# Format: file:rule:line. A real key must never be added here.
+tests/fixtures/openai_synthetic/errors.json:generic-api-key:22
+tests/unit/test_gemini_backend.py:generic-api-key:440
+tests/unit/test_memory.py:generic-sk-key:54
+tests/unit/test_memory_tool.py:generic-sk-key:14
+tests/unit/test_worker_agent.py:generic-sk-key:59
+tests/unit/test_worker_audit.py:generic-sk-key:13
+tests/unit/test_worker_fs_tools.py:generic-sk-key:26
+tests/unit/test_worker_fs_tools.py:github-pat:340
+tests/unit/test_worker_fs_tools.py:private-key:186
+tests/unit/test_worker_redact.py:generic-sk-key:11
+tests/unit/test_worker_redact.py:generic-sk-key:30
+tests/unit/test_worker_redact.py:generic-sk-key:31
+tests/unit/test_worker_redact.py:gitlab-pat:99
+tests/unit/test_worker_redact.py:jwt:12
+tests/unit/test_worker_redact.py:private-key:118
+tests/unit/test_worker_redact.py:private-key:14
+tests/unit/test_worker_redact.py:private-key:61
+tests/unit/test_worker_redact.py:stripe-access-token:97
+tests/unit/test_worker_redact.py:stripe-access-token:98
+tests/unit/test_worker_sandbox.py:generic-sk-key:465
+tests/unit/test_worker_write_tools.py:generic-sk-key:46

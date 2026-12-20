@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Jarvis</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div id="browser-banner" class="banner" role="alert" hidden>
+    Jarvis supports Chrome on desktop only. Audio capture, echo cancellation and playback may not work in this browser.
+  </div>
+  <div id="notice" class="banner notice" role="alert" hidden></div>
+  <div id="control-banner" class="banner control-banner" role="alert" hidden>
+    Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.
+  </div>
+
+  <header class="bar">
+    <h1>Jarvis</h1>
+    <span id="state-badge" class="badge" data-state="off" aria-live="polite">off</span>
+    <span id="sharing-chip" class="sharing-chip" role="status" title="This window is shared with Jarvis" hidden></span>
+    <span id="camera-chip" class="sharing-chip" role="status" title="Jarvis sees the camera" hidden>CAMERA ON</span>
+    <span id="cost-meter" class="cost-meter" role="status" title="Estimated cost at list prices, against the caps" hidden></span>
+    <span id="mic-light" class="mic-light" title="Lit while mic audio is uploading to the brain">mic &rarr; brain</span>
+  </header>
+
+  <main>
+    <section class="controls" aria-label="Session controls">
+      <button id="start-button" type="button" class="primary" disabled>Start</button>
+      <button id="share-button" type="button" disabled>Share window</button>
+      <button id="camera-button" type="button" disabled>Camera</button>
+      <button id="memory-button" type="button">Memory</button>
+      <button id="halt-button" type="button" class="halt" title="Stop everything (Esc twice)">STOP</button>
+      <button id="wake-button" type="button" class="resume" title="Wake Jarvis (Space)" hidden>Wake</button>
+      <button id="resume-button" type="button" class="resume" hidden>Resume</button>
+    </section>
+
+    <section id="memory-panel" class="memory-panel" aria-label="Memory" hidden>
+      <div class="memory-head">
+        <span class="memory-title">What Jarvis remembers between sessions</span>
+        <span id="memory-status" class="memory-status" role="status" aria-live="polite"></span>
+      </div>
+      <ol id="memory-list" class="memory-list"></ol>
+    </section>
+
+    <section id="confirm-list" class="confirm-list" aria-label="Waiting for your answer" aria-live="assertive" hidden></section>
+
+    <section class="transcript-panel" aria-label="Transcript">
+      <ol id="transcript" class="transcript" aria-live="polite"></ol>
+    </section>
+    <p id="tool-status" class="tool-status" role="status" aria-live="polite" hidden></p>
+
+    <section id="task-panel" class="task-panel" aria-label="Background job" hidden>
+      <div class="task-head">
+        <span id="task-state" class="task-state" role="status" aria-live="polite"></span>
+        <span id="task-goal" class="task-goal"></span>
+        <span id="task-access" class="task-access"></span>
+        <span id="task-meta" class="task-meta"></span>
+        <button id="task-stop" type="button" class="task-stop" hidden>Stop job</button>
+        <button id="task-undo" type="button" class="task-undo" hidden>Undo changes</button>
+      </div>
+      <ol id="task-notes" class="task-notes" hidden></ol>
+      <p id="task-result" class="task-result" aria-live="polite" hidden></p>
+      <p id="task-undone" class="task-undone" aria-live="polite" hidden></p>
+    </section>
+
+    <form id="text-form" class="text-form" autocomplete="off">
+      <label for="text-input" class="visually-hidden">Type to Jarvis</label>
+      <input id="text-input" type="text" maxlength="4000" placeholder="Type to Jarvis" disabled>
+      <button id="text-send" type="submit" disabled>Send</button>
+    </form>
+  </main>
+
+  <footer id="stats" class="stats">not connected</footer>
+
+  <video id="camera-preview" class="camera-preview" aria-label="Camera preview" autoplay muted playsinline hidden></video>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
