@@ -12,6 +12,7 @@ from typing import Literal
 from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, ControlMode
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import DEFAULT_CONTROL_MODEL
+from jarvis.worker.approval import APPROVALS, DEFAULT_APPROVAL, NEVER_IN_DRIVE, Approval
 from jarvis.lifecycle.cost import (
     DEFAULT_CAP_DAY_USD,
     DEFAULT_CAP_HOUR_USD,
@@ -110,19 +111,26 @@ _WITH_TASKS = (
 )
 # One more sentence when run_task offers access "write".
 _WITH_WRITE = (
-    ' Jobs that change files or run commands need access "write" and the user\'s click on Allow on the '
-    "screen: say so when you start one, and never claim a change happened unless a \"[task\" line or "
-    "task_status says so."
+    ' Jobs that change files or run commands need access "write" and the user\'s approval, a click on Allow on the '
+    "screen unless run_task's result says the job started: say so when you start one, and never claim a change "
+    "happened unless a \"[task\" line or task_status says so."
 )
 # One more sentence when run_task offers access "control".
 _WITH_CONTROL = (
     ' Jobs that must use apps on the screen with the mouse and keyboard need access "control" and the user\'s '
-    'click on Allow: say so when you start one, tell the user they can stop it by moving the mouse or saying '
+    'approval: say so when you start one, tell the user they can stop it by moving the mouse or saying '
     '"Jarvis, stop", and never claim it did something unless a "[task" line or task_status says so.'
+)
+# The same sentence when control jobs work in one app in the background.
+_WITH_CONTROL_BACKGROUND = (
+    ' Jobs that must use an app on the screen need access "control" and the user\'s approval. They work in one app '
+    'in the background, the one named in "app" or the app in front, with Jarvis\'s own cursor, while the user keeps '
+    'their mouse and keyboard. Say so when you start one, tell the user they can stop it by saying "Jarvis, stop" '
+    'or with STOP, and never claim it did something unless a "[task" line or task_status says so.'
 )
 # The same sentence when control jobs run as a dry run.
 _WITH_CONTROL_DRY_RUN = (
-    ' Jobs that must use apps on the screen need access "control" and the user\'s click on Allow. Control jobs are '
+    ' Jobs that must use apps on the screen need access "control" and the user\'s approval. Control jobs are '
     "a dry run here: they only show what Jarvis would do with the mouse and keyboard, and never click or type "
     'anything. Say so when you start one, tell the user they can stop it by moving the mouse or saying "Jarvis, '
     'stop", and never say that such a job clicked, typed or changed anything: tell the user what it would do.'
@@ -140,21 +148,24 @@ _WITH_CAMERA = (
 
 def voice_instructions(
     *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
-    memory: bool = False, camera: bool = False,
+    memory: bool = False, camera: bool = False, control_background: bool = False,
 ) -> str:
     """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
-    offered it. ``control_dry_run``: control jobs only show what they would do."""
+    offered it. ``control_dry_run``: control jobs only show what they would do; ``control_background``: they
+    work in one app in the background."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
-    if control_dry_run and not control:
-        raise ValueError("a dry run applies only to control jobs")
+    if (control_dry_run or control_background) and not control:
+        raise ValueError("a dry run and background mode apply only to control jobs")
+    if control_dry_run and control_background:
+        raise ValueError("control jobs run either as a dry run or in the background")
     return (
         _PERSONA
         + (_WITH_LOOK_CLOSELY if look_closely else _WITHOUT_TOOLS)
         + (_WITH_CAMERA if camera else "")
         + (_WITH_TASKS if tasks else "")
         + (_WITH_WRITE if write else "")
-        + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL) if control else "")
+        + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL_BACKGROUND if control_background else _WITH_CONTROL) if control else "")
         + (_WITH_MEMORY if memory else "")
     )
 
@@ -202,6 +213,9 @@ class Config:
     control_mode: ControlMode = DEFAULT_CONTROL_MODE
     control_model: str = DEFAULT_CONTROL_MODEL
     control_allow_apps: tuple[str, ...] = ()
+    # Whether write and control jobs ask for a click each time, once per session, or never (worker.approval).
+    write_approval: Approval = DEFAULT_APPROVAL
+    control_approval: Approval = DEFAULT_APPROVAL
     # Memory: facts and session summaries in the state folder (False: --no-memory).
     memory: bool = True
     summary_model: str = DEFAULT_SUMMARY_MODEL
@@ -266,6 +280,14 @@ class Config:
         if self.control_mode != DEFAULT_CONTROL_MODE and not self.allow_control:
             raise ValueError(f"control_mode {self.control_mode} applies only with allow_control")
         deny_list(self.control_allow_apps)  # ValueError: an id that is not on the deny list
+        for name, needs, enabled in (("write_approval", "a write root", bool(self.write_roots)), ("control_approval", "allow_control", self.allow_control)):
+            value = getattr(self, name)
+            if value not in APPROVALS:
+                raise ValueError(f"{name} must be one of {APPROVALS}, got {value!r}")
+            if value != DEFAULT_APPROVAL and not enabled:
+                raise ValueError(f"{name} {value} applies only with {needs}")
+        if self.control_approval == "never" and self.control_mode == "drive":
+            raise ValueError(NEVER_IN_DRIVE)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -360,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--write-root", type=Path, action="append", dest="write_roots",
         help=(
-            "a folder that write jobs may change and run commands in, after the user clicks Allow; repeat for "
+            "a folder that write jobs may change and run commands in, once the user allows it; repeat for "
             "several (default: none, so jobs can only read)"
         ),
     )
@@ -384,9 +406,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--control-mode", choices=CONTROL_MODES,
         help=(
             f"how control jobs act (needs --allow-control; default {DEFAULT_CONTROL_MODE}): dry-run sees the screen and "
-            "shows what Jarvis would do with the mouse and keyboard without posting any input; drive uses them"
+            "shows what Jarvis would do with the mouse and keyboard without posting any input; drive uses them; "
+            "background works in one app with Jarvis's own cursor while you keep your mouse and keyboard"
         ),
     )
+    for access, needs in (("write", "--write-root"), ("control", "--allow-control")):
+        serve.add_argument(
+            f"--{access}-approval", choices=APPROVALS, default=DEFAULT_APPROVAL,
+            help=(
+                f"when {access} jobs ask for your click on Allow (needs {needs}; default {DEFAULT_APPROVAL}): each job, "
+                "once per session (the card offers Allow for this session), or never"
+                + (" (refused in drive mode)" if access == "control" else "")
+            ),
+        )
     serve.add_argument(
         "--control-model", default=DEFAULT_CONTROL_MODEL,
         help=f"Claude model of control jobs (computer use; default {DEFAULT_CONTROL_MODEL})",
@@ -555,6 +587,8 @@ def config_from_args(argv: Sequence[str] | None = None) -> Config:
             control_mode=args.control_mode or DEFAULT_CONTROL_MODE,
             control_model=args.control_model,
             control_allow_apps=control_allow_apps,
+            write_approval=args.write_approval,
+            control_approval=args.control_approval,
             memory=args.memory,
             summary_model=args.summary_model,
             live_prices=live_prices,

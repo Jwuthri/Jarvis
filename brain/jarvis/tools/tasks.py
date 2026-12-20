@@ -6,8 +6,10 @@ access "write" or "control", as soon as it waits for the user's click on Allow.
 
 Only a user who spoke or typed in the last USER_INPUT_WINDOW_S seconds can start a job: the voice
 model also sees the shared window, and text on it alone must never start a job. A write or control job
-also needs the click: nothing the voice model or the worker says can answer the confirmation. While a
-spending cap holds, no job starts.
+also needs the user's approval (``worker.approval``): a click on Allow, unless the user's settings or a
+permission for this session allow it; nothing the voice model or the worker says can answer the
+confirmation. A control job in background mode works in one app, named in ``app`` or the app in front,
+chosen here before it waits (reads only). While a spending cap holds, no job starts.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from typing import Any
 
 from jarvis.control.dry_run import DRY_RUN_MARK
 from jarvis.control.guards import TAKEOVER_REASON
+from jarvis.control.target import TargetError
 from jarvis.live.base import ToolScheduling
 from jarvis.tools.look import cap_answer
 from jarvis.tools.registry import SessionView, Tool, ToolFailure, ToolOutcome
@@ -61,6 +64,11 @@ STILL_RUNNING_NOTE = (
 )
 # A write job's result is spoken ("when_idle"): the user must learn at once that a click is needed.
 WAITING_NOTE = "The user must click Allow on the screen before the job starts. Tell them so in a few words."
+# A write or control job that the user's settings or a permission for this session allowed starts at once.
+ALLOWED_NOTE = (
+    "The user allowed this kind of job earlier, so it starts without a click. It runs in the background; you will get "
+    "a message when it ends. Do not call task_status to wait for it."
+)
 STILL_WAITING_NOTE = (
     "The job waits for the user to click Allow on the screen; it has not started. You will get a message if it "
     "is not allowed."
@@ -87,14 +95,14 @@ RUN_TASK_DESCRIPTION = (
 _WRITE_DESCRIPTION = (
     "Start a background job on the user's computer. With access \"read\" (the default) it reads files and "
     "code and reports back. With access \"write\" it may also change files and run commands, only inside "
-    "these folders: {roots}; its commands run in a sandbox{network}. A write job starts only after the user "
-    "clicks Allow on the screen. Use it for anything that needs files, code, commands or several steps. "
+    "these folders: {roots}; its commands run in a sandbox{network}. A write job starts only once the user "
+    "allows it, by a click on Allow on the screen unless they allowed such jobs earlier. Use it for anything that needs files, code, commands or several steps. "
     'Returns at once; a line starting with "[task" tells you when the job has ended or was not allowed. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
 _CONTROL_DESCRIPTION = (
-    "Start a background job on the user's computer. {modes} A job with access {consent} starts only after the "
-    "user clicks Allow on the screen. Use it for anything that needs files, code, apps on the screen or several "
+    "Start a background job on the user's computer. {modes} A job with access {consent} starts only once the user "
+    "allows it, by a click on Allow on the screen unless they allowed such jobs earlier. Use it for anything that needs files, code, apps on the screen or several "
     'steps. Returns at once; a line starting with "[task" tells you when the job has ended or was not allowed. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
@@ -110,6 +118,12 @@ _MODE_TEXT = {
         "moves the mouse."
     ),
 }
+# The control text when control jobs work in one app in the background.
+_BACKGROUND_MODE_TEXT = (
+    'With access "control" it works in one app of this Mac in the background, with Jarvis\'s own cursor, while the '
+    'user keeps their mouse and keyboard: the app named in "app", or the app in front when "app" is left out. It '
+    "sees only that app's window and clicks and types only there; it is not sandboxed and cannot be undone."
+)
 # The control text when control jobs run as a dry run.
 _DRY_RUN_MODE_TEXT = (
     'With access "control" it sees the user\'s whole screen and only shows what Jarvis would do there with the mouse '
@@ -118,12 +132,20 @@ _DRY_RUN_MODE_TEXT = (
 )
 _ACCESS_PARAMETER_TEXT = {
     "read": '"read" (default) to only read',
-    "write": '"write" to change files or run commands, after the user clicks Allow',
-    "control": '"control" to use the screen, mouse and keyboard of this Mac, after the user clicks Allow',
+    "write": '"write" to change files or run commands, once the user allows it',
+    "control": '"control" to use the screen, mouse and keyboard of this Mac, once the user allows it',
+}
+_BACKGROUND_ACCESS_PARAMETER_TEXT = '"control" to work in one app with Jarvis\'s own cursor, in the background, once the user allows it'
+APP_MAX_CHARS = 80
+_APP_PROPERTY: dict[str, Any] = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": APP_MAX_CHARS,
+    "description": 'Only with access "control": the app to work in, by its name, for example Notes. Leave it out to work in the app in front.',
 }
 _DRY_RUN_ACCESS_PARAMETER_TEXT = (
     '"control" to see the screen and show what Jarvis would do with the mouse and keyboard, without doing it (a dry '
-    "run), after the user clicks Allow"
+    "run), once the user allows it"
 )
 _GOAL_PROPERTY: dict[str, Any] = {
     "type": "string",
@@ -144,39 +166,46 @@ def access_modes(scope: WriteScope | None, control: bool) -> tuple[Access, ...]:
     return ("read",) + (("write",) if scope is not None else ()) + (("control",) if control else ())
 
 
-def run_task_parameters(modes: tuple[Access, ...], dry_run: bool = False) -> dict[str, Any]:
+def run_task_parameters(modes: tuple[Access, ...], dry_run: bool = False, background: bool = False) -> dict[str, Any]:
     """The run_task parameters: the goal, and an access mode when more than "read" is offered. ``dry_run``:
-    control jobs only show what they would do."""
+    control jobs only show what they would do; ``background``: they work in one app, named in "app"."""
+    if dry_run and background:
+        raise ValueError("control jobs run either as a dry run or in the background")
     if modes == ("read",):
         return RUN_TASK_PARAMETERS
-    texts = {**_ACCESS_PARAMETER_TEXT, "control": _DRY_RUN_ACCESS_PARAMETER_TEXT} if dry_run else _ACCESS_PARAMETER_TEXT
-    return {
-        "type": "object",
-        "properties": {
-            "goal": _GOAL_PROPERTY,
-            "access": {
-                "type": "string",
-                "enum": list(modes),
-                "description": "; ".join(texts[mode] for mode in modes) + ".",
-            },
-        },
-        "required": ["goal"],
-        "additionalProperties": False,
+    texts = dict(_ACCESS_PARAMETER_TEXT)
+    if dry_run:
+        texts["control"] = _DRY_RUN_ACCESS_PARAMETER_TEXT
+    if background:
+        texts["control"] = _BACKGROUND_ACCESS_PARAMETER_TEXT
+    properties: dict[str, Any] = {
+        "goal": _GOAL_PROPERTY,
+        "access": {"type": "string", "enum": list(modes), "description": "; ".join(texts[mode] for mode in modes) + "."},
     }
+    if background and "control" in modes:
+        properties["app"] = _APP_PROPERTY
+    return {"type": "object", "properties": properties, "required": ["goal"], "additionalProperties": False}
 
 
-def run_task_description(scope: WriteScope | None, control: bool = False, dry_run: bool = False) -> str:
+def run_task_description(scope: WriteScope | None, control: bool = False, dry_run: bool = False, background: bool = False) -> str:
     """The run_task description: read-only, naming the write folders when write jobs are offered, and
-    the screen, mouse and keyboard when control jobs are offered (``dry_run``: they only show what they would do)."""
-    if dry_run and not control:
-        raise ValueError("a dry run applies only to control jobs")
+    the screen, mouse and keyboard when control jobs are offered (``dry_run``: they only show what they
+    would do; ``background``: they work in one app with Jarvis's own cursor)."""
+    if (dry_run or background) and not control:
+        raise ValueError("a dry run and background mode apply only to control jobs")
+    if dry_run and background:
+        raise ValueError("control jobs run either as a dry run or in the background")
     network = "" if scope is None else (" with network access" if scope.network else " without network")
     roots = "" if scope is None else ", ".join(scope.roots)
     if not control:
         return RUN_TASK_DESCRIPTION if scope is None else _WRITE_DESCRIPTION.format(roots=roots, network=network)
     modes = access_modes(scope, control)
     consent = " or ".join(f'"{mode}"' for mode in modes if mode in CONSENT_ACCESS)
-    mode_texts = {**_MODE_TEXT, "control": _DRY_RUN_MODE_TEXT} if dry_run else _MODE_TEXT
+    mode_texts = dict(_MODE_TEXT)
+    if dry_run:
+        mode_texts["control"] = _DRY_RUN_MODE_TEXT
+    if background:
+        mode_texts["control"] = _BACKGROUND_MODE_TEXT
     texts = " ".join(mode_texts[mode].format(roots=roots, network=network) for mode in modes)
     return _CONTROL_DESCRIPTION.format(modes=texts, consent=consent)
 TASK_STATUS_DESCRIPTION = (
@@ -274,6 +303,7 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
     answered = -1  # the user-input count that the last run_task or task_status call answered
     scope = jobs.write_scope
     modes = access_modes(scope, jobs.control_offered)
+    background = jobs.control_mode == "background"
 
     async def run_task(args: dict[str, Any]) -> ToolOutcome:
         goal = args.get("goal")
@@ -288,13 +318,26 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
             raise ToolFailure("control jobs are off: a job cannot use the screen, mouse or keyboard")
         if access not in modes:
             raise ToolFailure(f"the access must be one of {', '.join(modes)}")
+        app = args.get("app")
+        if app is not None and not (access == "control" and background):
+            raise ToolFailure('"app" applies only to control jobs, which work in one app')
+        if app is not None and (not isinstance(app, str) or not app.strip() or len(app) > APP_MAX_CHARS):
+            raise ToolFailure(f"the app must be its name, at most {APP_MAX_CHARS} characters")
         if capped():
             log.info("run_task refused: a spending cap holds")
             return ToolOutcome({"refused": True, "reason": CAPPED_REASON}, "No job: the spending limit was reached", "denied")
         nonlocal answered
         answered = user_inputs()
+        target = None
+        if access == "control":
+            try:
+                target = await jobs.control_target(app)
+            except TargetError as exc:
+                log.info("run_task refused: no target app (%s)", exc.reason)
+                raise ToolFailure(exc.reason) from None
+        asks = access in CONSENT_ACCESS and jobs.would_ask(access, target)
         try:
-            job_id = jobs.start(goal, access)
+            job_id = jobs.start(goal, access, target)
         except JobBusy as exc:
             log.info("run_task refused: %s is still active", exc.job_id)
             active = jobs.snapshot()
@@ -307,9 +350,13 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
         except UndoRunning as exc:
             log.info("run_task refused: the changes of %s are being undone", exc.job_id)
             raise ToolFailure(f"the changes of {exc.job_id} are being undone; start the job once that has finished") from None
-        if access in CONSENT_ACCESS:
+        if asks:
             return ToolOutcome(
                 {"job_id": job_id, "status": "waiting_for_approval", "note": WAITING_NOTE}, f"{job_id} waits for Allow",
+            )
+        if access in CONSENT_ACCESS:
+            return ToolOutcome(
+                {"job_id": job_id, "status": "started", "note": ALLOWED_NOTE}, f"Started {job_id}", scheduling=RUN_TASK_STARTED_SCHEDULING,
             )
         return ToolOutcome(
             {"job_id": job_id, "status": "started", "note": STARTED_NOTE}, f"Started {job_id}",
@@ -339,8 +386,8 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
     return [
         Tool(
             name=RUN_TASK,
-            description=run_task_description(scope, jobs.control_offered, jobs.control_dry_run),
-            parameters=run_task_parameters(modes, jobs.control_dry_run),
+            description=run_task_description(scope, jobs.control_offered, jobs.control_dry_run, background),
+            parameters=run_task_parameters(modes, jobs.control_dry_run, background),
             handler=run_task,
             scheduling=TASK_RESULT_SCHEDULING,
             start_text="Starting a job",

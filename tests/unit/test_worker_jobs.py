@@ -8,8 +8,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from jarvis import schema
+from jarvis.control.dry_run import ControlMode
 from jarvis.control.guards import TAKEOVER_REASON
-from jarvis.control.loop import ControlStopped, UserTookOver
+from jarvis.control.loop import ControlStopped, OnCursor, UserTookOver
+from jarvis.control.target import ControlTarget
 from jarvis.worker.agent import (
     UNEXPECTED_FAILURE,
     Access,
@@ -33,6 +35,7 @@ from jarvis.worker.jobs import (
     TaskEvent,
     UndoRunning,
 )
+from jarvis.worker.approval import Approved
 from jarvis.worker.undo import Restored, UndoError
 
 from tests.unit.test_tools import until
@@ -344,10 +347,10 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
     async def on_finished(self, snapshot: JobSnapshot) -> None:
         self.finished.append(snapshot)
 
-    async def consent(self, snapshot: JobSnapshot) -> bool:
+    async def consent(self, snapshot: JobSnapshot) -> Approved | None:
         self.asked.append(snapshot)
         self.answer = asyncio.get_running_loop().create_future()
-        return await self.answer
+        return "click" if await self.answer else None
 
     def messages(self) -> list[dict[str, Any]]:
         return [event.message() for event in self.events]
@@ -371,7 +374,7 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.worker.accesses, ["write"])
         self.assertEqual(self.messages(), [
             {"type": "task", "job_id": "job-1", "phase": "waiting", "text": "fix the failing test", "cost_usd": 0.0, "access": "write"},
-            {"type": "task", "job_id": "job-1", "phase": "started", "text": "fix the failing test", "cost_usd": 0.0, "access": "write"},
+            {"type": "task", "job_id": "job-1", "phase": "started", "text": "fix the failing test", "cost_usd": 0.0, "access": "write", "approval": "click"},
             {"type": "task", "job_id": "job-1", "phase": "note", "text": "run: make test", "cost_usd": 0.02},
             {"type": "task", "job_id": "job-1", "phase": "done", "text": self.worker.summary, "cost_usd": 0.042, "undo": True},
         ])
@@ -539,15 +542,28 @@ if __name__ == "__main__":
 class FakeControl:
     """ControlRunner for tests: reports its steps, then waits until released, ends as scripted, or watches the stop flag."""
 
-    def __init__(self, *, dry_run: bool = False) -> None:
+    def __init__(self, *, dry_run: bool = False, mode: ControlMode | None = None) -> None:
         self.dry_run = dry_run
+        self.mode: ControlMode = mode or ("dry-run" if dry_run else "drive")
+        self.targets: list[str | None] = []  # the app names resolve_target was asked for
+        self.cursor: OnCursor | None = None
         self.steps: list[Step] = []
         self.hold: asyncio.Event | None = None
         self.error: Exception | None = None
         self.stop_flags: list[threading.Event] = []
         self.flag_at_cancel: bool | None = None
 
-    async def run(self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event) -> WorkerResult:
+    async def resolve_target(self, app: str | None) -> ControlTarget | None:
+        self.targets.append(app)
+        if self.mode != "background":
+            return None
+        return ControlTarget("com.example.Notes" if app is None else f"com.example.{app}", app or "Notes", 501)
+
+    async def run(
+        self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event, target: ControlTarget | None, on_cursor: OnCursor | None,
+    ) -> WorkerResult:
+        assert (self.mode == "background") == (target is not None)
+        self.cursor = on_cursor
         self.stop_flags.append(stop)
         for step in self.steps:
             await on_step(step)
@@ -585,9 +601,9 @@ class ControlJobsTest(unittest.IsolatedAsyncioTestCase):
     async def on_finished(self, snapshot: JobSnapshot) -> None:
         self.finished.append(snapshot)
 
-    async def consent(self, snapshot: JobSnapshot) -> bool:
+    async def consent(self, snapshot: JobSnapshot) -> Approved | None:
         self.answer = asyncio.get_running_loop().create_future()
-        return await self.answer
+        return "click" if await self.answer else None
 
     async def allowed(self) -> None:
         job_id = self.jobs.start("fill in the form", "control")

@@ -128,6 +128,7 @@ from jarvis.wire import (
     response_stream,
 )
 from jarvis.worker.agent import Worker
+from jarvis.worker.approval import ApprovalPolicy, Approved
 from jarvis.worker.jobs import (
     STARTED_TEXT_MAX_CHARS,
     ControlRunner,
@@ -164,6 +165,12 @@ CONTROL_CONFIRM_ACTION = "worker.control"
 CONTROL_QUESTION = (
     "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and "
     "cannot be undone. Screenshots go to Anthropic while the job runs."
+)
+# A background job names its one app ({app}: the brain's quotable form of the app's name).
+CONTROL_BACKGROUND_QUESTION = (
+    "Allow Jarvis to work in {app} in the background with its own cursor? It sees only {app}'s window and clicks and "
+    "types only there; your mouse and keyboard stay yours. This is not sandboxed and cannot be undone. Screenshots of "
+    "that window go to Anthropic while the job runs."
 )
 # A dry run still asks: the screenshots leave the machine.
 CONTROL_DRY_RUN_QUESTION = (
@@ -323,13 +330,18 @@ class _Confirm:
     detail: str
     deadline: float  # on the session clock
     answer: asyncio.Future[tuple[ConfirmOutcome, str]]  # the outcome and who or what closed it
+    options: tuple[str, ...] = ()  # ("once", "session") when the card offers Allow for this session
+    remember: bool = False  # the user clicked Allow for this session
 
     def pending(self, now: float) -> dict[str, Any]:
         """The pendingConfirm of welcome.sync, and the body of confirm.request."""
-        return {
+        pending = {
             "confirm_id": self.confirm_id, "job_id": self.job_id, "action": self.action, "detail": self.detail,
             "question": self.question, "tier": "click", "expires_ms": max(0, int((self.deadline - now) * 1000)),
         }
+        if self.options:
+            pending["options"] = list(self.options)
+        return pending
 
 
 @dataclass(slots=True)
@@ -421,6 +433,7 @@ class Session:
         memory: MemoryStore | None = None,
         summary_model: SummaryModel | None = None,
         meter: CostMeter | None = None,
+        approvals: ApprovalPolicy | None = None,
     ) -> None:
         """``worker`` runs the jobs of run_task; without it the task tools are not offered. ``control``
         runs control jobs (it needs ``worker``). ``clock`` times the user's last input, the jobs, the
@@ -454,6 +467,8 @@ class Session:
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
         self._meter = meter
+        # When write and control jobs need the user's click (each job, by default), and the permissions for this session.
+        self._approvals = ApprovalPolicy() if approvals is None else approvals
         self._usage_timer: asyncio.TimerHandle | None = None
         self._billed_at: float | None = None  # connected time of a per-minute live model is charged up to here
         self._billing_timer: asyncio.TimerHandle | None = None
@@ -495,7 +510,7 @@ class Session:
             None if worker is None
             else JobManager(
                 worker, on_task=self._on_task_event, on_finished=self._on_job_finished, consent=self._ask_to_allow,
-                control=control, clock=clock,
+                control=control, approvals=self._approvals, on_cursor=self._send, clock=clock,
             )
         )
         # Finished user utterances and typed texts, for the brain process: task_status reads it to tell
@@ -591,6 +606,7 @@ class Session:
                 "sync": {
                     "confirms": [] if self._confirm is None else [self._confirm.pending(self._clock())],
                     "questions": [], "jobs": self._sync_jobs(), "halted": self._halted, "pace": self._pace.to_json(),
+                    "approvals": self._approvals.active(),
                 },
             }
         )
@@ -967,8 +983,21 @@ class Session:
             await self._send_error("confirm_not_open", f"confirm.reply ignored: {message['confirm_id']} is not open")
             return
         outcome: ConfirmOutcome = "yes" if message["yes"] else "no"
+        if message.get("remember") == "session":
+            if not message["yes"] or "session" not in confirm.options:
+                await self._send_error("bad_message", f"confirm.reply: {confirm.confirm_id} does not offer Allow for this session")
+                return
+            confirm.remember = True
         log.info("confirmation %s for %s: %s by %s", confirm.confirm_id, confirm.job_id, outcome, message["via"])
         confirm.answer.set_result((outcome, message["via"]))
+
+    async def _on_approval_revoke(self, message: dict[str, Any]) -> None:
+        """The user took back the permissions of one access level (or both): every such job asks again."""
+        if self._approvals.revoke(message.get("access")):
+            await self._send_approvals()
+
+    async def _send_approvals(self) -> None:
+        await self._send({"type": "approvals", "approvals": self._approvals.active()})
 
     async def _on_task_undo(self, message: dict[str, Any]) -> None:
         job_id = message["job_id"]
@@ -998,6 +1027,9 @@ class Session:
         log.info("halted (%s)", message.get("reason", "no reason given"))
         # Before the job is stopped below, so a waiting job ends as not allowed by the halt.
         self._close_confirm("halt", "halt")
+        # STOP also ends every permission for this session: the next job asks again.
+        if self._approvals.end_session_grants():
+            self._spawn(self._send_approvals())
         self._tools.cancel_all(TOOL_CANCELLED_BY_HALT, answer=HALTED_CALL_REASON)
         if self._connected:
             # Results that finished but have not started a reply are replaced, so the model does not
@@ -2218,21 +2250,33 @@ class Session:
             self._spawn(self._flush_job_notices())
         self._arm_standby()
 
-    async def _ask_to_allow(self, snapshot: JobSnapshot) -> bool:
-        """Ask the user to allow write or control job ``snapshot`` with a click-only confirmation card;
-        True only for a click (or key press) on Allow from the client. Denied, CONFIRM_TIMEOUT_S without
-        an answer, a halt, the end of the protocol session or a stop of the job: False, or cancelled.
+    async def _ask_to_allow(self, snapshot: JobSnapshot) -> Approved | None:
+        """Allow write or control job ``snapshot``, or not: how it was allowed, or None.
+
+        The one decision path. Never while halted or without a client session. Then the approval policy
+        (worker.approval) may allow it without a click, by the setting "never" or a permission for this
+        session of the same scope; a control job then still needs every way to stop it (as after a click).
+        Otherwise a click-only confirmation card asks: "click" only for a click (or key press) on Allow
+        from the client, which can also give a permission for this session when the card offers it.
+        Denied, CONFIRM_TIMEOUT_S without an answer, a halt, the end of the protocol session or a stop of
+        the job: None, or cancelled.
 
         The card waits across a client reconnect (welcome.sync lists it). Nothing the voice model or
         the worker says can answer it: only a confirm.reply message from the client does.
         """
         assert self._jobs is not None  # only the job manager asks
+        covers = snapshot.scope
+        if covers is None:
+            raise RuntimeError("a job that needs approval carries its scope")
         # The brain-written part comes first, and the goal (written by the voice model) last, on one
         # line and without invisible or direction-changing characters, so it can neither push the
         # brain's words out of view nor make them read differently.
         goal = quotable(snapshot.goal)
         if snapshot.access == "control":
-            asked = CONTROL_DRY_RUN_QUESTION if snapshot.dry_run else CONTROL_QUESTION
+            if snapshot.target is not None:
+                asked = CONTROL_BACKGROUND_QUESTION.format(app=quotable(snapshot.target.name))
+            else:
+                asked = CONTROL_DRY_RUN_QUESTION if snapshot.dry_run else CONTROL_QUESTION
             action, question = CONTROL_CONFIRM_ACTION, f"{asked} Goal: {goal}"
         else:
             scope = self._jobs.write_scope
@@ -2243,15 +2287,24 @@ class Session:
             question = f"Allow Jarvis to change files in {', '.join(scope.roots)} and run commands there?{network} Goal: {goal}"
         if self._halted or self._session_id is None:
             log.info("job %s not allowed: %s", snapshot.job_id, "the session is halted" if self._halted else "no client session")
-            return False
+            return None
+        approved = self._approvals.decide(covers)
+        if approved is not None:
+            overtaken = self._overtaken(snapshot, self._halts, self._session_id)
+            if overtaken is not None:
+                log.info("job %s not allowed without a click: %s", snapshot.job_id, overtaken)
+                return None
+            log.info("job %s allowed without a click (%s): %s", snapshot.job_id, approved, covers.text)
+            return approved
         if self._confirm is not None:
             # The job manager runs one job at a time, so a second confirmation means a bug; refuse it.
             log.error("job %s not allowed: confirmation %s is still open", snapshot.job_id, self._confirm.confirm_id)
-            return False
+            return None
         self._confirms += 1
         confirm = _Confirm(
             confirm_id=f"c-{self._confirms}", job_id=snapshot.job_id, action=action, question=question, detail=goal,
             deadline=self._clock() + CONFIRM_TIMEOUT_S, answer=asyncio.get_running_loop().create_future(),
+            options=("once", "session") if self._approvals.offers_session(covers.access) else (),
         )
         self._confirm = confirm
         halts, session_id = self._halts, self._session_id
@@ -2274,9 +2327,14 @@ class Session:
             overtaken = self._overtaken(snapshot, halts, session_id)
             if overtaken is not None:
                 log.info("job %s not allowed: %s after the Allow click", snapshot.job_id, overtaken)
-                return False
+                return None
         log.info("job %s %s (%s by %s)", snapshot.job_id, "allowed" if outcome == "yes" else "not allowed", outcome, by)
-        return outcome == "yes"
+        if outcome != "yes":
+            return None
+        if confirm.remember:
+            self._approvals.grant(covers)
+            await self._send_approvals()
+        return "click"
 
     def _overtaken(self, snapshot: JobSnapshot, halts: int, session_id: str | None) -> str | None:
         """What happened since the card opened that voids its Allow click, or None."""

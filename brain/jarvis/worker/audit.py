@@ -107,15 +107,18 @@ class AuditLog:
         keys: list[str] | None = None,
         text_length: int | None = None,
         error: str | None = None,
+        via: str | None = None,
     ) -> None:
         """One action of a control job: model ``coordinates`` (screenshot pixels), screen ``points``, key
-        names and the length of typed text. Never a screenshot and never the typed text."""
-        self._write(
-            {
-                "event": "control", "job_id": job_id, "kind": kind, "verdict": verdict, "frontmost": frontmost,
-                "coordinates": coordinates, "points": points, "keys": keys, "text_length": text_length, "error": error,
-            }
-        )
+        names and the length of typed text, and in background mode ``via``, how it reached the app
+        (accessibility, events, or Jarvis's cursor only). Never a screenshot and never the typed text."""
+        record: dict[str, Any] = {
+            "event": "control", "job_id": job_id, "kind": kind, "verdict": verdict, "frontmost": frontmost,
+            "coordinates": coordinates, "points": points, "keys": keys, "text_length": text_length, "error": error,
+        }
+        if via is not None:
+            record["via"] = via
+        self._write(record)
 
     def undo(self, event: Literal["snapshot", "restore"], *, undo_id: str, roots: list[str], entries: int = 0, size: int = 0) -> None:
         """An undo snapshot taken before a write job, or a restore of one."""

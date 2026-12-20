@@ -395,8 +395,9 @@ class VoiceInstructionsWriteTest(unittest.TestCase):
         with_write = voice_instructions(look_closely=True, tasks=True, write=True)
         self.assertTrue(with_write.startswith(voice_instructions(look_closely=True, tasks=True)))
         self.assertIn(
-            'Jobs that change files or run commands need access "write" and the user\'s click on Allow on the screen: '
-            'say so when you start one, and never claim a change happened unless a "[task" line or task_status says so.',
+            'Jobs that change files or run commands need access "write" and the user\'s approval, a click on Allow on the '
+            "screen unless run_task's result says the job started: say so when you start one, and never claim a change "
+            'happened unless a "[task" line or task_status says so.',
             with_write,
         )
         self.assertNotIn('access "write"', voice_instructions(look_closely=True, tasks=True))
@@ -494,8 +495,26 @@ class IntegrationFlagsTest(ConfigTestCase):
         )
         self.assertEqual((config.cap_hour_usd, config.cap_day_usd, config.standby_after_s, config.wake_on_voice), (0.0, 25.5, 0.0, False))
 
+    def test_the_approval_settings(self) -> None:
+        config = config_from_args(["serve", "--backend", "fake"])
+        self.assertEqual((config.write_approval, config.control_approval), ("each", "each"))
+        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "never"])
+        self.assertEqual((config.control_mode, config.control_approval), ("background", "never"))
+        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", "session"])
+        self.assertEqual(config.control_approval, "session")
+        self.assertIn("control jobs in drive mode always ask", self.usage_error(
+            ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", "never"]
+        ))
+        self.assertIn("control_approval session applies only with allow_control", self.usage_error(
+            ["serve", "--backend", "fake", "--control-approval", "session"]
+        ))
+        self.assertIn("write_approval never applies only with a write root", self.usage_error(
+            ["serve", "--backend", "fake", "--write-approval", "never"]
+        ))
+        self.assertIn("invalid choice: 'always'", self.usage_error(["serve", "--backend", "fake", "--write-approval", "always"]))
+
     def test_the_control_mode(self) -> None:
-        for mode in ("dry-run", "drive"):
+        for mode in ("dry-run", "drive", "background"):
             with self.subTest(mode=mode):
                 config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", mode])
                 self.assertEqual(config.control_mode, mode)
@@ -562,7 +581,7 @@ class IntegrationInstructionsTest(unittest.TestCase):
         self.assertIn("never say that such a job clicked, typed or changed anything", dry_run)
         self.assertIn('"Jarvis, stop"', dry_run)
         self.assertTrue(dry_run.startswith(voice_instructions(look_closely=True, tasks=True)))
-        with self.assertRaisesRegex(ValueError, "a dry run applies only to control jobs"):
+        with self.assertRaisesRegex(ValueError, "a dry run and background mode apply only to control jobs"):
             voice_instructions(look_closely=True, tasks=True, control_dry_run=True)
 
 

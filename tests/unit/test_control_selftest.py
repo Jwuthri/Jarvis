@@ -37,7 +37,7 @@ class InstalledBundleIdsTest(unittest.TestCase):
 
 
 class ModeStatusesTest(unittest.TestCase):
-    def test_a_dry_run_needs_screen_recording_only_and_drive_also_accessibility(self) -> None:
+    def test_a_dry_run_needs_screen_recording_only_and_drive_and_background_also_accessibility(self) -> None:
         cases = [
             ((True, True), (True, True)),
             ((True, False), (True, False)),
@@ -47,8 +47,9 @@ class ModeStatusesTest(unittest.TestCase):
         for (capture, accessibility), (dry_run_on, drive_on) in cases:
             with self.subTest(screen_recording=capture, accessibility=accessibility):
                 statuses = mode_statuses(FakeProbe(capture=capture, accessibility=accessibility))
-                self.assertEqual(list(statuses), ["dry-run", "drive"])
+                self.assertEqual(list(statuses), ["dry-run", "drive", "background"])
                 self.assertEqual((statuses["dry-run"].on, statuses["drive"].on), (dry_run_on, drive_on))
+                self.assertEqual(statuses["background"].on, drive_on)
         line = mode_statuses(FakeProbe(accessibility=False))["drive"].log_line()
         self.assertTrue(line.startswith("control OFF: Accessibility is not granted"), line)
 

@@ -9,12 +9,12 @@ from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 
 CLIENT_TYPES = {
     "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
-    "task.steer", "task.stop", "task.undo", "memory.list", "memory.delete", "halt", "resume", "wake", "ping", "client.result",
+    "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "halt", "resume", "wake", "ping", "client.result",
     "snapshot.failed",
 }
 BRAIN_TYPES = {
     "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace", "snapshot.request",
-    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "question", "question.closed", "memory.added",
+    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals", "cursor", "question", "question.closed", "memory.added",
     "memory.items", "usage", "error", "pong", "client.call",
 }
 

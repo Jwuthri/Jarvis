@@ -9,16 +9,21 @@ the events they post.
 
 A driver that posts a mouse-down or a key-down releases it before the method returns, also when it
 stops early or fails, and ``release_all`` releases anything still held (after a cancelled thread).
+
+Background mode uses a ``BackgroundDriver`` instead: one target app, its window alone, and events that
+reach only that app's process.
 """
 
 from __future__ import annotations
 
 import threading
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from jarvis.control.geometry import ImageSize, Point, ScreenSize
 from jarvis.control.keys import KeyCombo, Modifier
+from jarvis.control.target import ControlTarget
 
 Button = Literal["left", "right"]
 ScrollDirection = Literal["up", "down", "left", "right"]
@@ -33,12 +38,23 @@ class DriverError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class WindowArea:
+    """One window: its window number (CGWindowID) and its bounds in global screen points."""
+
+    window_id: int
+    origin: Point
+    size: ScreenSize
+
+
+@dataclass(frozen=True, slots=True)
 class Screenshot:
-    """A JPEG of the main display, already shrunk to fit the model. Held in memory only."""
+    """A JPEG of the main display, or in background mode of ``window`` alone, already shrunk to fit the
+    model. Held in memory only."""
 
     data: bytes
     size: ImageSize
     media_type: str = "image/jpeg"
+    window: WindowArea | None = None
 
 
 class ScreenReader(Protocol):
@@ -95,3 +111,66 @@ class Driver(ScreenReader, Protocol):
     def release_all(self) -> None:
         """Release every mouse button and key this driver still holds down."""
         ...
+
+
+class BackgroundDriver(ABC):
+    """The driver of background mode: one target app, its front window alone, Jarvis's own cursor. Besides
+    the input methods of a Driver it chooses and binds the target and says when it cannot be used. Every
+    input method acts on the bound target alone, never at the HID event tap, and records in ``last_via``
+    how the app was reached: "accessibility", "events" (posted to its process) or "cursor" (nothing was
+    posted; only Jarvis's own cursor moved). The real one is ``macos_background.MacBackgroundDriver``."""
+
+    last_via: str | None
+
+    @abstractmethod
+    def resolve(self, name: str | None) -> ControlTarget:
+        """The app named ``name``, or the app in front. Reads only. Raises target.TargetError."""
+
+    @abstractmethod
+    def begin(self, target: ControlTarget, stop: threading.Event) -> ControlTarget:
+        """Bind to ``target`` for one allowed job, opening it without bringing it to the front if needed."""
+
+    @abstractmethod
+    def end(self) -> None:
+        """Unbind from the job's target."""
+
+    @abstractmethod
+    def window(self) -> WindowArea | None:
+        """The target's front window now, or None."""
+
+    @abstractmethod
+    def screenshot(self, long_edge: int) -> Screenshot:
+        """The target's front window alone (``Screenshot.window`` set)."""
+
+    @abstractmethod
+    def frontmost_app(self) -> str | None:
+        """The bundle id of the app in front (the user's), or None."""
+
+    @abstractmethod
+    def target_refusal(self) -> str | None:
+        """Why the target cannot be used now (it quit or was restarted), or None."""
+
+    @abstractmethod
+    def keyboard_refusal(self) -> str | None:
+        """Why Jarvis must not type into the target now (focus unknown, not the target's, a password field), or None."""
+
+    @abstractmethod
+    def move(self, to: Point) -> None: ...
+
+    @abstractmethod
+    def click(self, at: Point, *, button: Button, count: int, modifiers: frozenset[Modifier]) -> None: ...
+
+    @abstractmethod
+    def drag(self, start: Point, end: Point, *, modifiers: frozenset[Modifier], stop: threading.Event) -> None: ...
+
+    @abstractmethod
+    def scroll(self, at: Point, *, direction: ScrollDirection, amount: int, modifiers: frozenset[Modifier]) -> None: ...
+
+    @abstractmethod
+    def type_text(self, text: str, *, stop: threading.Event) -> None: ...
+
+    @abstractmethod
+    def key(self, combo: KeyCombo) -> None: ...
+
+    @abstractmethod
+    def release_all(self) -> None: ...

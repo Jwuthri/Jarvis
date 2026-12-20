@@ -66,6 +66,30 @@ FORBIDDEN: tuple[tuple[frozenset[Modifier], str, str], ...] = (
     (frozenset({"cmd", "alt"}), "escape", "force-quit applications"),
 )
 
+# Shortcuts that act outside the one app a background job works in, or take the app or its window away
+# from the job: refused in background mode on top of FORBIDDEN, with the same "at least these modifiers"
+# rule. Events posted to one process may never reach the system's own shortcuts; they are refused anyway.
+BACKGROUND_FORBIDDEN: tuple[tuple[frozenset[Modifier], str, str], ...] = (
+    (frozenset({"cmd"}), "tab", "switch apps"),
+    (frozenset({"cmd"}), "space", "open Spotlight"),
+    (frozenset({"ctrl"}), "space", "change the input source"),
+    (frozenset({"cmd"}), "q", "quit the app"),
+    (frozenset({"cmd"}), "h", "hide the app"),
+    (frozenset({"cmd"}), "m", "minimise the window"),
+    (frozenset({"cmd", "alt"}), "d", "show or hide the Dock"),
+    *((frozenset({"cmd", "shift"}), digit, "take a screenshot or a recording") for digit in ("3", "4", "5", "6")),
+    *((frozenset({"ctrl"}), arrow, "switch spaces or open Mission Control") for arrow in ("left", "right", "up", "down")),
+    *((frozenset(), key, "open Mission Control, Launchpad or the desktop") for key in ("f3", "f4", "f11")),
+)
+
+
+def background_refusal(combo: KeyCombo) -> str | None:
+    """Why ``combo`` is refused in background mode, or None. The message holds parsed key names only."""
+    for needed, key, effect in BACKGROUND_FORBIDDEN:
+        if combo.key == key and needed <= combo.modifiers:
+            return f"Jarvis does not press {'+'.join(combo.names)} in the background: it would {effect}"
+    return None
+
 
 SHOWN_NAME_CHARS = 20
 # The refusals as logged: they never hold the model's text.

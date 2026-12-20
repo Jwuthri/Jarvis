@@ -7,10 +7,15 @@ waits for it; a file tool running at that moment stops at its next file, a comma
 
 A job has an access mode. A "read" job starts at once. A "write" job and a "control" job (the screen,
 mouse and keyboard of this Mac, run by ``control`` instead of the file worker) first wait: the manager
-awaits ``consent`` (the session asks the user with a click-only confirmation card), and only a True
-answer lets it run. A False answer or a failure of ``consent`` ends the job "stopped" with the reason
-NOT_ALLOWED; a stop while it waits (stop_task, the brain's shutdown) ends it "stopped" with the
-reason STOPPED_WAITING. Either way its worker never runs.
+awaits ``consent`` (the session decides with ``approvals``, and asks the user with a click-only
+confirmation card when the job is not allowed already), and only an answer that says how the job was
+allowed (one of approval.APPROVED) lets it run. Any other answer or a failure of ``consent`` ends the
+job "stopped" with the reason NOT_ALLOWED; a stop while it waits (stop_task, the brain's shutdown) ends
+it "stopped" with the reason STOPPED_WAITING. Either way its worker never runs. Each waiting job's
+snapshot carries its ``scope`` (approval.Scope), which is what a permission covers.
+
+A control job in background mode works in one target app, chosen before it waits (``control_target``)
+and carried in its snapshot and its task messages.
 
 Every job has a stop flag. ``stop()`` sets it before it cancels the job's task: a control job checks it
 before every action and between the events of one action, so it ends within one action and releases
@@ -36,8 +41,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from jarvis.control.dry_run import ControlMode
 from jarvis.control.guards import TAKEOVER_REASON
-from jarvis.control.loop import ControlStopped, UserTookOver
+from jarvis.control.loop import ControlStopped, OnCursor, UserTookOver
+from jarvis.control.target import ControlTarget
 from jarvis.tools.look import cap_answer
 from jarvis.worker.agent import (
     ACCESS_MODES,
@@ -50,6 +57,7 @@ from jarvis.worker.agent import (
     WorkerResult,
     WriteScope,
 )
+from jarvis.worker.approval import APPROVED, ApprovalPolicy, Approved, Scope, control_scope, write_scope
 from jarvis.worker.undo import UndoError
 
 log = logging.getLogger(__name__)
@@ -98,10 +106,13 @@ class TaskEvent:
     access: Access
     undo: bool = False  # on an end phase: the job's write roots can be restored with task.undo
     dry_run: bool = False  # a control job that only shows what it would do
+    app: str | None = None  # a control job in background mode: the name of its target app
+    approval: Approved | None = None  # on "started" of a write or control job: how it was allowed
 
     def message(self) -> dict[str, Any]:
-        """The protocol's "task" message. ``access`` (and ``dry_run`` for a dry run) goes on the phases that
-        open a job, ``undo`` on an end phase that offers it."""
+        """The protocol's "task" message. ``access`` (and ``dry_run`` for a dry run, ``app`` for a background
+        job) goes on the phases that open a job, ``approval`` on "started" of a job that needed one, ``undo``
+        on an end phase that offers it."""
         message: dict[str, Any] = {
             "type": "task", "job_id": self.job_id, "phase": self.phase, "text": self.text, "cost_usd": round(self.cost_usd, 6),
         }
@@ -109,6 +120,10 @@ class TaskEvent:
             message["access"] = self.access
             if self.dry_run:
                 message["dry_run"] = True
+            if self.app is not None:
+                message["app"] = self.app
+        if self.phase == "started" and self.approval is not None:
+            message["approval"] = self.approval
         if self.undo:
             message["undo"] = True
         return message
@@ -128,6 +143,8 @@ class JobSnapshot:
     access: Access = "read"
     undo: bool = False  # the job's write roots can still be restored with task.undo
     dry_run: bool = False  # a control job that only shows what it would do
+    target: ControlTarget | None = None  # a control job in background mode: its app
+    scope: Scope | None = None  # a write or control job: what a permission for it covers
 
     def status(self) -> dict[str, Any]:
         """The task_status result for the voice model."""
@@ -137,6 +154,8 @@ class JobSnapshot:
         }
         if self.dry_run:
             status["dry_run"] = True
+        if self.target is not None:
+            status["app"] = self.target.name
         if self.summary is not None:
             status["summary"] = self.summary
         if self.reason is not None:
@@ -150,14 +169,26 @@ class ControlRunner(Protocol):
         """Whether its jobs only show what they would do and post no input event."""
         ...
 
-    async def run(self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event) -> WorkerResult:
+    @property
+    def mode(self) -> ControlMode:
+        ...
+
+    async def resolve_target(self, app: str | None) -> ControlTarget | None:
+        """The target app of a job asked for now (background mode), else None. Reads only; raises TargetError."""
+        ...
+
+    async def run(
+        self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event, target: ControlTarget | None,
+        on_cursor: OnCursor | None,
+    ) -> WorkerResult:
         """Do one control job. Raises ControlStopped, UserTookOver or WorkerFailed; a cancel ends it within one action."""
         ...
 
 
 OnTask = Callable[[TaskEvent], Awaitable[None]]
 OnFinished = Callable[[JobSnapshot], Awaitable[None]]
-Consent = Callable[[JobSnapshot], Awaitable[bool]]
+# How the job was allowed (one of approval.APPROVED), or None when it was not.
+Consent = Callable[[JobSnapshot], Awaitable[Approved | None]]
 
 
 @dataclass(slots=True)
@@ -167,6 +198,9 @@ class _Job:
     access: Access
     started: float  # when it was created, then when it was allowed (write jobs)
     dry_run: bool = False
+    target: ControlTarget | None = None
+    scope: Scope | None = None
+    approval: Approved | None = None
     state: JobState = "running"
     ended: float | None = None
     steps: int = 0
@@ -190,10 +224,13 @@ class JobManager:
         on_finished: OnFinished,
         consent: Consent | None = None,
         control: ControlRunner | None = None,
+        approvals: ApprovalPolicy | None = None,
+        on_cursor: OnCursor | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """``control`` runs control jobs; without it only read (and write) jobs can start. ``consent`` asks
-        the user to allow a write or control job; it is required when either can run."""
+        """``control`` runs control jobs; without it only read (and write) jobs can start. ``consent`` allows
+        a write or control job; it is required when either can run. ``approvals`` (each job asks, by default)
+        is what ``would_ask`` reads; ``on_cursor`` gets the cursor messages of control jobs."""
         if (worker.write_scope is not None or control is not None) and consent is None:
             raise ValueError("write and control jobs need a consent callback")
         self._worker = worker
@@ -201,6 +238,8 @@ class JobManager:
         self._on_task = on_task
         self._on_finished = on_finished
         self._consent = consent
+        self._approvals = ApprovalPolicy() if approvals is None else approvals
+        self._on_cursor = on_cursor
         self._clock = clock
         self._count = 0
         self._job: _Job | None = None  # the active job, or the last one
@@ -222,6 +261,34 @@ class JobManager:
         return self._control is not None and self._control.dry_run
 
     @property
+    def control_mode(self) -> ControlMode | None:
+        """The mode of control jobs in this brain, or None when they are off."""
+        return None if self._control is None else self._control.mode
+
+    async def control_target(self, app: str | None) -> ControlTarget | None:
+        """The target app of a control job asked for now: None outside background mode. Raises TargetError."""
+        if self._control is None:
+            raise ValueError("control jobs are off in this brain")
+        return await self._control.resolve_target(app)
+
+    def scope(self, access: Access, target: ControlTarget | None = None) -> Scope | None:
+        """What a permission for a job of ``access`` (in ``target``) covers; None for a read job."""
+        if access == "write":
+            if self.write_scope is None:
+                raise ValueError("write access is off in this brain: jobs can only read")
+            return write_scope(self.write_scope)
+        if access == "control":
+            if self._control is None:
+                raise ValueError("control jobs are off in this brain")
+            return control_scope(self._control.mode, target)
+        return None
+
+    def would_ask(self, access: Access, target: ControlTarget | None = None) -> bool:
+        """Whether a job of ``access`` (in ``target``) asked for now would wait for the user's click."""
+        scope = self.scope(access, target)
+        return scope is not None and self._approvals.decide(scope) is None
+
+    @property
     def control_running(self) -> bool:
         """Whether a control job is running now (not waiting for Allow): it may be using the mouse and keyboard."""
         job = self._job
@@ -241,9 +308,11 @@ class JobManager:
         """The active job, or the last one; None when there has never been a job."""
         return None if self._job is None else self._snapshot(self._job)
 
-    def start(self, goal: str, access: Access = "read") -> str:
-        """Start a job in the background and return its id: a read job runs at once, a write job waits
-        for consent. Raises JobBusy, UndoRunning, or ValueError for a bad goal or an access mode this brain lacks."""
+    def start(self, goal: str, access: Access = "read", target: ControlTarget | None = None) -> str:
+        """Start a job in the background and return its id: a read job runs at once, a write or control job
+        waits for consent; a control job in background mode works in ``target`` (from ``control_target``).
+        Raises JobBusy, UndoRunning, or ValueError for a bad goal, an access mode this brain lacks or a target
+        where there must be none (or none where there must be one)."""
         if not isinstance(goal, str) or not goal.strip():
             raise ValueError("the goal must be a non-empty string")
         if len(goal) > GOAL_MAX_CHARS:
@@ -254,6 +323,10 @@ class JobManager:
             raise ValueError("write access is off in this brain: jobs can only read")
         if access == "control" and self._control is None:
             raise ValueError("control jobs are off in this brain")
+        background = access == "control" and self.control_mode == "background"
+        if background != (target is not None):
+            raise ValueError("a control job has a target app in background mode, and only there")
+        scope = self.scope(access, target)
         job = self._job
         if job is not None and job.state in ACTIVE_STATES:
             raise JobBusy(job.id)
@@ -265,7 +338,7 @@ class JobManager:
         self._count += 1
         job = _Job(
             f"job-{self._count}", goal.strip(), access, self._clock(), dry_run=access == "control" and self.control_dry_run,
-            state="waiting" if access in CONSENT_ACCESS else "running",
+            target=target, scope=scope, state="waiting" if access in CONSENT_ACCESS else "running",
         )
         self._job = job
         job.task = asyncio.get_running_loop().create_task(self._run(job), name=job.id)
@@ -339,7 +412,7 @@ class JobManager:
         return JobSnapshot(
             job_id=job.id, goal=job.goal, state=job.state, elapsed_s=round(max(0.0, end - job.started), 1),
             steps=job.steps, notes=tuple(job.notes), cost_usd=job.cost_usd, summary=job.summary, reason=job.reason,
-            access=job.access, undo=job.undo_id is not None, dry_run=job.dry_run,
+            access=job.access, undo=job.undo_id is not None, dry_run=job.dry_run, target=job.target, scope=job.scope,
         )
 
     async def _run(self, job: _Job) -> None:
@@ -350,7 +423,8 @@ class JobManager:
             job.announced.set()
         try:
             if job.state == "waiting":
-                if not await self._allowed(job):
+                job.approval = await self._allowed(job)
+                if job.approval is None:
                     job.reason = NOT_ALLOWED
                     await self._finish(job, "stopped", NOT_ALLOWED_TEXT)
                     return
@@ -396,18 +470,18 @@ class JobManager:
 
         if job.access == "control":
             assert self._control is not None  # start() refuses control jobs without it
-            return await self._control.run(job.id, job.goal, on_step, stop=job.stop)
+            return await self._control.run(job.id, job.goal, on_step, stop=job.stop, target=job.target, on_cursor=self._on_cursor)
         return await self._worker.run(job.id, job.goal, on_step, access=job.access)
 
-    async def _allowed(self, job: _Job) -> bool:
-        """Whether the user allowed the waiting job; a failure of the consent callback counts as no."""
+    async def _allowed(self, job: _Job) -> Approved | None:
+        """How the waiting job was allowed, or None; a failure of the consent callback counts as no."""
         assert self._consent is not None
         try:
             allowed = await self._consent(self._snapshot(job))
         except Exception:
             log.exception("job %s: asking the user failed; the job is not allowed", job.id)
-            return False
-        return allowed is True
+            return None
+        return allowed if allowed in APPROVED else None
 
     async def _finish(self, job: _Job, state: JobState, text: str) -> None:
         if job.access == "write" and job.state == "running":
@@ -432,6 +506,11 @@ class JobManager:
     async def _emit(self, job: _Job, phase: TaskPhase, text: str) -> None:
         undo = phase in END_PHASES and job.undo_id is not None
         try:
-            await self._on_task(TaskEvent(job.id, phase, text, job.cost_usd, job.access, undo, job.dry_run))
+            await self._on_task(
+                TaskEvent(
+                    job.id, phase, text, job.cost_usd, job.access, undo, job.dry_run,
+                    None if job.target is None else job.target.name, job.approval if phase == "started" else None,
+                )
+            )
         except Exception:
             log.exception("job %s: the task message callback failed", job.id)

@@ -33,6 +33,7 @@ from jarvis.worker.agent import (
     WriteKit,
     worker_installed,
 )
+from jarvis.worker.approval import ApprovalPolicy
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
 from jarvis.worker.sandbox import prepare_write_access
@@ -146,12 +147,13 @@ def control_worker(config: Config, audit: AuditLog) -> ControlWorker:
     """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
 
     A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
-    can post an input event.
+    can post an input event. Background mode gets a driver that posts only to the target app's process.
     """
     # Imported here: the real driver loads macOS frameworks when it is built.
     from jarvis.control.macos import MacDriver, MacScreen
+    from jarvis.control.macos_background import MacBackgroundDriver
 
-    driver = DryRunDriver(MacScreen()) if config.control_mode == "dry-run" else MacDriver()
+    driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacDriver, "background": MacBackgroundDriver}[config.control_mode]()
     return ControlWorker(claude_control_model(config.control_model), driver, audit, denied=deny_list(config.control_allow_apps))
 
 
@@ -220,7 +222,7 @@ async def _serve(config: Config) -> None:
         instructions=voice_instructions(
             look_closely=vision is not None, tasks=worker is not None, write=worker is not None and worker.write_scope is not None,
             control=control is not None, control_dry_run=control is not None and control.dry_run,
-            memory=memory is not None, camera=sees,
+            memory=memory is not None, camera=sees, control_background=control is not None and control.mode == "background",
         ),
         client_grace_s=config.client_grace_s,
         vision=vision,
@@ -231,6 +233,7 @@ async def _serve(config: Config) -> None:
         memory=memory,
         summary_model=summary_model,
         meter=cost_meter(config, used_claude),
+        approvals=ApprovalPolicy(config.write_approval, config.control_approval, control_mode=config.control_mode),
     )
     server = BrainServer(session=session, token=token, web_root=config.web_root, host=config.host, port=config.port)
     await server.start()
