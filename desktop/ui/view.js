@@ -12,7 +12,7 @@ export function elements(doc = document) {
     cards: $('cards'), transcriptPanel: $('transcript-panel'), transcript: $('transcript'), toolStatus: $('tool-status'),
     textForm: $('text-form'), textInput: $('text-input'), textSend: $('text-send'),
     job: $('job'), jobState: $('job-state'), jobGoal: $('job-goal'), jobAccess: $('job-access'), jobMeta: $('job-meta'),
-    jobNotes: $('job-notes'), jobResult: $('job-result'), jobUndone: $('job-undone'), jobStop: $('job-stop'), jobUndo: $('job-undo'),
+    jobNotes: $('job-notes'), jobResult: $('job-result'), jobUndone: $('job-undone'), jobStop: $('job-stop'), jobUndo: $('job-undo'), jobDismiss: $('job-dismiss'), drive: $('drive'),
     memoryToggle: $('memory-toggle'), memory: $('memory'), memoryStatus: $('memory-status'), memoryList: $('memory-list'),
     keysToggle: $('keys-toggle'), keys: $('keys'), keysList: $('keys-list'), keysError: $('keys-error'), keysRestart: $('keys-restart'),
     cameraPanel: $('camera-panel'), cameraPreview: $('camera-preview'), stats: $('stats'),
@@ -183,6 +183,8 @@ function renderJob(ui, job, cache, doc) {
       item.textContent = note;
       return item;
     }));
+    // The newest step is the one to see: the list follows it as notes arrive.
+    ui.jobNotes.scrollTop = ui.jobNotes.scrollHeight;
   }
   show(ui.jobNotes, job.notes.length > 0);
   show(ui.jobResult, job.result !== null);
@@ -194,6 +196,7 @@ function renderJob(ui, job, cache, doc) {
   if (job.undo !== null) button(ui.jobUndo, job.undo);
   show(ui.jobUndone, job.undone_text !== null);
   setText(ui.jobUndone, job.undone_text ?? '');
+  show(ui.jobDismiss, job.dismiss);
 }
 
 function renderMemory(ui, memory, cache, handlers, doc) {

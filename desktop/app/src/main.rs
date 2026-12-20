@@ -107,6 +107,27 @@ fn set_microphone(
     app.send(CoreEvent::MicChanged)
 }
 
+/// Whether drive mode (Jarvis may use the mouse and keyboard) is on.
+#[tauri::command]
+fn drive_mode(handle: AppHandle) -> Result<bool, String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())?;
+    Ok(config::load_drive(&config_dir))
+}
+
+/// Save drive mode and restart the brain with it.
+#[tauri::command]
+fn set_drive_mode(handle: AppHandle, app: State<'_, App>, on: bool) -> Result<(), String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())?;
+    config::save_drive(&config_dir, on)?;
+    app.send(CoreEvent::User(UserAction::RestartBrain))
+}
+
 struct TauriWindow(AppHandle);
 
 impl runtime::Window for TauriWindow {
@@ -221,7 +242,9 @@ fn main() {
             save_key,
             remove_key,
             microphones,
-            set_microphone
+            set_microphone,
+            drive_mode,
+            set_drive_mode
         ])
         .setup(move |app| setup(app, setup_tx, rx))
         .on_window_event(|window, event| {

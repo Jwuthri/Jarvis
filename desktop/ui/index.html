@@ -58,6 +58,7 @@
         <div class="row">
           <button id="job-stop" type="button" hidden>Stop job</button>
           <button id="job-undo" type="button" hidden>Undo changes</button>
+          <button id="job-dismiss" type="button" hidden>Dismiss</button>
         </div>
       </section>
 
@@ -78,6 +79,12 @@
           <div class="row"><button id="keys-restart" type="button">Restart brain</button></div>
           <p class="muted">A saved or removed key is used from the brain's next start.</p>
         </div>
+      </section>
+
+      <section class="panel">
+        <h2>Mouse and keyboard</h2>
+        <label class="drive-pick"><input id="drive" type="checkbox"> Let Jarvis use the mouse and keyboard</label>
+        <p class="muted">Off by default. When on, Jarvis may ask to drive an app for you; every job still waits for your Allow click, and STOP or moving the mouse stops it. Changing this restarts the brain. It needs <b>Jarvis</b> allowed in System Settings &gt; Privacy &amp; Security &gt; Screen Recording and &gt; Accessibility.</p>
       </section>
 
       <section class="panel" id="camera-panel" hidden>

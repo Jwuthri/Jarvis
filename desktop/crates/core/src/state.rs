@@ -20,8 +20,9 @@ use crate::keys::KeyStatus;
 pub const TRANSCRIPT_MAX_LINES: usize = 300;
 /// How long a tool error or refusal stays in the status line.
 pub const TOOL_NOTICE_MS: u64 = 4_000;
-/// The job panel keeps the newest notes of a job, as the brain does.
-pub const TASK_NOTES_MAX: usize = 5;
+/// The job panel keeps every note of a job as it arrives, up to this many (a reconnect brings back only
+/// the brain's newest few).
+pub const TASK_NOTES_MAX: usize = 500;
 /// A confirmation card's Allow stays disabled this long after the card appears, so a click meant for
 /// something else cannot land on it.
 pub const CONFIRM_ARM_MS: u64 = 1_000;
@@ -94,6 +95,8 @@ pub enum UserAction {
     },
     TaskStop,
     TaskUndo,
+    /// Close the panel of a job that ended; it stays closed until another job starts.
+    TaskDismiss,
     MemoryToggle,
     MemoryDelete {
         memory_id: String,
@@ -280,6 +283,8 @@ pub struct Model {
     tools: Vec<(String, String)>,
     tool_notice: Option<(String, u64)>,
     job: Option<Job>,
+    /// The ended job the user closed, so a reconnect does not bring its panel back.
+    dismissed_job: Option<String>,
     cards: Vec<Card>,
     memory: Memory,
     notice: Option<String>,
@@ -320,6 +325,7 @@ impl Default for Model {
             tools: Vec::new(),
             tool_notice: None,
             job: None,
+            dismissed_job: None,
             cards: Vec::new(),
             memory: Memory::default(),
             notice: None,
@@ -708,6 +714,11 @@ impl Model {
                 }
                 if let Some(job) = self.job.as_mut() {
                     job.stopping = true;
+                }
+            }
+            UserAction::TaskDismiss => {
+                if let Some(job) = self.job.take_if(|job| job.ended()) {
+                    self.dismissed_job = Some(job.id);
                 }
             }
             UserAction::TaskUndo => {
@@ -1170,7 +1181,10 @@ impl Model {
     }
 
     fn sync_jobs(&mut self, jobs: &[JobSummary], now: u64) {
-        let Some(entry) = jobs.last() else {
+        let Some(entry) = jobs
+            .last()
+            .filter(|entry| self.dismissed_job.as_ref() != Some(&entry.job_id))
+        else {
             self.job = None;
             return;
         };
@@ -1389,6 +1403,8 @@ pub struct JobView {
     pub stop: Option<Button>,
     pub undo: Option<Button>,
     pub undone_text: Option<String>,
+    /// The panel of an ended job can be closed.
+    pub dismiss: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1490,6 +1506,12 @@ fn tool_running_text(name: &str) -> String {
         "remember" => "Remembering...".into(),
         other => format!("Running {other}..."),
     }
+}
+
+/// Elapsed time as m:ss.
+fn minutes_seconds(seconds: f64) -> String {
+    let total = seconds.max(0.0).floor() as u64;
+    format!("{}:{:02}", total / 60, total % 60)
 }
 
 fn live_label(live: LiveState) -> &'static str {
@@ -1655,10 +1677,7 @@ impl Model {
         } else {
             job.elapsed_s
         };
-        let mut meta = vec![
-            job.id.clone(),
-            format!("{} s", elapsed.max(0.0).floor() as u64),
-        ];
+        let mut meta = vec![job.id.clone(), minutes_seconds(elapsed)];
         // The brain's cost is a list-price estimate, so the panel says so.
         if let Some(cost) = job.cost_usd {
             meta.push(format!("est. ${cost:.2}"));
@@ -1704,6 +1723,7 @@ impl Model {
                 enabled: !job.undoing && connected,
             }),
             undone_text: job.undone_text.clone(),
+            dismiss: job.ended(),
         }
     }
 

@@ -252,9 +252,11 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
     let job = model.view(3_400).job.unwrap();
     assert_eq!(
         job.notes,
-        vec!["step 2", "step 3", "step 4", "step 5", "step 6"]
+        (0..7).map(|i| format!("step {i}")).collect::<Vec<_>>(),
+        "every note is kept"
     );
-    assert_eq!(job.meta, "job-5 · 2 s · est. $0.01");
+    assert_eq!(job.meta, "job-5 · 0:02 · est. $0.01");
+    assert!(!job.dismiss, "a running job cannot be closed");
     assert!(job.stop.unwrap().enabled);
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"done","text":"Fixed.","cost_usd":0.31,"undo":true}"#), 9_400);
     let job = model.view(20_000).job.unwrap();
@@ -263,7 +265,7 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
         ("Done", Some("Fixed."))
     );
     assert_eq!(
-        job.meta, "job-5 · 8 s · est. $0.31",
+        job.meta, "job-5 · 0:08 · est. $0.31",
         "the time stops at the end"
     );
     assert!(job.undo.as_ref().unwrap().enabled);
@@ -282,6 +284,19 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
     let job = model.view(21_000).job.unwrap();
     assert_eq!(job.undo, None);
     assert_eq!(job.undone_text.as_deref(), Some("Undone: restored."));
+    assert!(job.dismiss, "an ended job's panel can be closed");
+    model.on_user(UserAction::TaskDismiss, 22_000);
+    assert_eq!(model.view(22_000).job, None);
+    model.on_brain(brain(r#"{"type":"task","job_id":"job-6","phase":"started","text":"next","cost_usd":0,"access":"read"}"#), 80_000);
+    model.on_brain(
+        brain(r#"{"type":"task","job_id":"job-6","phase":"note","text":"look","cost_usd":0}"#),
+        80_000,
+    );
+    let job = model
+        .view(155_000)
+        .job
+        .expect("the next job opens the panel again");
+    assert_eq!(job.meta, "job-6 · 1:15 · est. $0.00");
 }
 
 #[test]
@@ -527,7 +542,7 @@ fn a_lost_socket_flushes_voice_and_a_resumed_welcome_rebuilds_cards_and_jobs() {
     let job = view.job.unwrap();
     assert_eq!(
         (job.state_text, job.meta.as_str()),
-        ("waiting for your OK", "job-3 · 42 s")
+        ("waiting for your OK", "job-3 · 0:42")
     );
     model.tick(121_000);
     assert!(

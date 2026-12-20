@@ -1,5 +1,6 @@
 // Wiring: the core's view comes in as the "view" event; the user's actions go out through the
-// commands the window may call (act, ready, save_key, remove_key, microphones, set_microphone).
+// commands the window may call (act, ready, save_key, remove_key, microphones, set_microphone,
+// drive_mode, set_drive_mode).
 // No state logic lives here.
 import { elements, render } from './view.js';
 
@@ -143,6 +144,23 @@ function wire() {
     if (await ask('Restart the brain now? A running session or job ends.')) act({ action: 'restart_brain' });
   });
   ui.jobStop.addEventListener('click', () => act({ action: 'task_stop' }));
+  ui.jobDismiss.addEventListener('click', () => act({ action: 'task_dismiss' }));
+  ui.drive.addEventListener('change', async () => {
+    const on = ui.drive.checked;
+    const question = on
+      ? 'Let Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends. Each job still asks for your Allow first.'
+      : 'Stop letting Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends.';
+    if (!(await ask(question))) {
+      ui.drive.checked = !on;
+      return;
+    }
+    try {
+      await tauri.core.invoke('set_drive_mode', { on });
+    } catch (err) {
+      ui.drive.checked = !on;
+      console.error('drive mode not saved:', err);
+    }
+  });
   ui.jobUndo.addEventListener('click', async () => {
     const id = view?.job?.id ?? 'the job';
     const question = `Undo the changes of ${id}? Its folders go back to how they were before the job started. `
@@ -176,6 +194,7 @@ async function main() {
   });
   await tauri.core.invoke('ready');
   await refreshMics();
+  ui.drive.checked = await tauri.core.invoke('drive_mode').catch(() => false);
 }
 
 main().catch((err) => console.error('the window could not start:', err));

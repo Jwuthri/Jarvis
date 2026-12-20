@@ -11,6 +11,8 @@
     "allow-save-key",
     "allow-remove-key",
     "allow-microphones",
-    "allow-set-microphone"
+    "allow-set-microphone",
+    "allow-drive-mode",
+    "allow-set-drive-mode"
   ]
 }
