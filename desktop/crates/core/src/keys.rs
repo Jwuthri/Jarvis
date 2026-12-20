@@ -16,7 +16,13 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 5] = [Provider::Openai, Provider::Anthropic, Provider::Google, Provider::Xai, Provider::Openrouter];
+    pub const ALL: [Provider; 5] = [
+        Provider::Openai,
+        Provider::Anthropic,
+        Provider::Google,
+        Provider::Xai,
+        Provider::Openrouter,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -79,18 +85,29 @@ pub struct KeyStatus {
 
 /// The status of every provider. `stored(p)` says whether the store holds a key for p; `env(name)` is
 /// the app's own environment.
-pub fn statuses(stored: impl Fn(Provider) -> bool, env: impl Fn(&str) -> Option<String>) -> Vec<KeyStatus> {
+pub fn statuses(
+    stored: impl Fn(Provider) -> bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<KeyStatus> {
     Provider::ALL
         .into_iter()
         .map(|provider| {
             let source = if stored(provider) {
                 KeySource::Saved
-            } else if provider.environment_variables().any(|name| env(name).is_some_and(|v| !v.trim().is_empty())) {
+            } else if provider
+                .environment_variables()
+                .any(|name| env(name).is_some_and(|v| !v.trim().is_empty()))
+            {
                 KeySource::Environment
             } else {
                 KeySource::Missing
             };
-            KeyStatus { provider, label: provider.label(), variable: provider.variable(), source }
+            KeyStatus {
+                provider,
+                label: provider.label(),
+                variable: provider.variable(),
+                source,
+            }
         })
         .collect()
 }
@@ -104,7 +121,9 @@ pub struct ChildEnv {
 }
 
 /// `load(p)` reads the stored key of p from the credential store.
-pub fn child_env<E>(mut load: impl FnMut(Provider) -> Result<Option<String>, E>) -> Result<ChildEnv, E> {
+pub fn child_env<E>(
+    mut load: impl FnMut(Provider) -> Result<Option<String>, E>,
+) -> Result<ChildEnv, E> {
     let mut env = ChildEnv::default();
     for provider in Provider::ALL {
         if let Some(key) = load(provider)? {
@@ -147,21 +166,33 @@ mod tests {
         let source = |p: Provider| list.iter().find(|s| s.provider == p).unwrap().source;
         assert_eq!(source(Provider::Openai), KeySource::Saved);
         assert_eq!(source(Provider::Anthropic), KeySource::Saved);
-        assert_eq!(source(Provider::Google), KeySource::Environment, "GOOGLE_API_KEY counts for Google");
-        assert_eq!(source(Provider::Xai), KeySource::Missing, "blank is missing");
+        assert_eq!(
+            source(Provider::Google),
+            KeySource::Environment,
+            "GOOGLE_API_KEY counts for Google"
+        );
+        assert_eq!(
+            source(Provider::Xai),
+            KeySource::Missing,
+            "blank is missing"
+        );
         assert_eq!(source(Provider::Openrouter), KeySource::Missing);
     }
 
     #[test]
     fn a_stored_google_key_overrides_google_api_key() {
-        let env = child_env(|p| Ok::<_, ()>((p == Provider::Google).then(|| "k".to_string()))).unwrap();
+        let env =
+            child_env(|p| Ok::<_, ()>((p == Provider::Google).then(|| "k".to_string()))).unwrap();
         assert_eq!(env.set, vec![("GEMINI_API_KEY", "k".to_string())]);
         assert_eq!(env.remove, vec!["GOOGLE_API_KEY"]);
     }
 
     #[test]
     fn a_store_error_stops_the_whole_env() {
-        assert_eq!(child_env(|_| Err::<Option<String>, _>("locked")), Err("locked"));
+        assert_eq!(
+            child_env(|_| Err::<Option<String>, _>("locked")),
+            Err("locked")
+        );
     }
 
     #[test]

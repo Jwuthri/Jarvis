@@ -31,7 +31,10 @@ pub struct Ready {
 
 impl std::fmt::Debug for Ready {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ready").field("port", &self.port).field("token", &"(hidden)").finish()
+        f.debug_struct("Ready")
+            .field("port", &self.port)
+            .field("token", &"(hidden)")
+            .finish()
     }
 }
 
@@ -41,23 +44,44 @@ pub fn parse_ready(line: &str) -> Option<Ready> {
     let (port, rest) = rest.split_once("/#t=")?;
     let port: u16 = port.parse().ok().filter(|p| *p > 0)?;
     let token = rest.trim();
-    let valid = !token.is_empty() && token.len() <= 256 && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    valid.then(|| Ready { port, token: token.to_string() })
+    let valid = !token.is_empty()
+        && token.len() <= 256
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid.then(|| Ready {
+        port,
+        token: token.to_string(),
+    })
 }
 
 /// The Python of the repository's virtual environment.
 pub fn python_path(repo: &Path) -> PathBuf {
-    if cfg!(windows) { repo.join(".venv").join("Scripts").join("python.exe") } else { repo.join(".venv").join("bin").join("python") }
+    if cfg!(windows) {
+        repo.join(".venv").join("Scripts").join("python.exe")
+    } else {
+        repo.join(".venv").join("bin").join("python")
+    }
 }
 
 /// The arguments after the Python executable. The app owns `--port` (always 0, a free port); the
 /// user's options follow, with `--backend openai` first when they name no backend.
 pub fn command_args(user_args: &[String]) -> Result<Vec<String>, String> {
-    if let Some(arg) = user_args.iter().find(|a| *a == "--port" || a.starts_with("--port=")) {
-        return Err(format!("The brain options may not set {arg}: the app picks a free port itself."));
+    if let Some(arg) = user_args
+        .iter()
+        .find(|a| *a == "--port" || a.starts_with("--port="))
+    {
+        return Err(format!(
+            "The brain options may not set {arg}: the app picks a free port itself."
+        ));
     }
-    let mut args: Vec<String> = ["-m", "jarvis", "serve", "--port", "0"].map(String::from).to_vec();
-    if !user_args.iter().any(|a| a == "--backend" || a.starts_with("--backend=")) {
+    let mut args: Vec<String> = ["-m", "jarvis", "serve", "--port", "0"]
+        .map(String::from)
+        .to_vec();
+    if !user_args
+        .iter()
+        .any(|a| a == "--backend" || a.starts_with("--backend="))
+    {
         args.extend(["--backend".to_string(), "openai".to_string()]);
     }
     args.extend(user_args.iter().cloned());
@@ -107,7 +131,10 @@ pub struct BrainProcess {
 
 impl BrainProcess {
     /// Start the brain and wait until it listens. `events` gets `Exited` if it later dies by itself.
-    pub async fn start(spec: BrainSpec, events: mpsc::UnboundedSender<BrainEvent>) -> Result<(BrainProcess, Ready), String> {
+    pub async fn start(
+        spec: BrainSpec,
+        events: mpsc::UnboundedSender<BrainEvent>,
+    ) -> Result<(BrainProcess, Ready), String> {
         let python = python_path(&spec.repo);
         if !python.is_file() {
             return Err(format!(
@@ -131,7 +158,9 @@ impl BrainProcess {
         for name in &spec.env.remove {
             command.env_remove(name);
         }
-        let mut child = command.spawn().map_err(|err| format!("The brain could not start ({}): {err}", python.display()))?;
+        let mut child = command
+            .spawn()
+            .map_err(|err| format!("The brain could not start ({}): {err}", python.display()))?;
         let tail = Tail::default();
         let log = open_log(&spec.log_path).await;
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -146,16 +175,29 @@ impl BrainProcess {
         };
         let Some(ready) = ready else {
             // The brain closed its output (it is exiting) or took too long.
-            return Err(match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-                Ok(status) => {
-                    let status = status.map(|s| s.to_string()).unwrap_or_else(|err| err.to_string());
-                    failure(&format!("The brain stopped before it was ready ({status})."), &tail)
-                }
-                Err(_) => {
-                    terminate(&mut child).await;
-                    failure(&format!("The brain did not say where it listens within {} s.", READY_TIMEOUT.as_secs()), &tail)
-                }
-            });
+            return Err(
+                match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                    Ok(status) => {
+                        let status = status
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|err| err.to_string());
+                        failure(
+                            &format!("The brain stopped before it was ready ({status})."),
+                            &tail,
+                        )
+                    }
+                    Err(_) => {
+                        terminate(&mut child).await;
+                        failure(
+                            &format!(
+                                "The brain did not say where it listens within {} s.",
+                                READY_TIMEOUT.as_secs()
+                            ),
+                            &tail,
+                        )
+                    }
+                },
+            );
         };
         let (stop_tx, stop_rx) = oneshot::channel();
         let watch_tail = tail.clone();
@@ -169,7 +211,14 @@ impl BrainProcess {
                 _ = stop_rx => terminate(&mut child).await,
             }
         });
-        Ok((BrainProcess { stop: Some(stop_tx), done: Some(done), tail }, ready))
+        Ok((
+            BrainProcess {
+                stop: Some(stop_tx),
+                done: Some(done),
+                tail,
+            },
+            ready,
+        ))
     }
 
     /// Ask the brain to stop (SIGTERM), wait up to STOP_GRACE, then kill it. Only this child is signalled.
@@ -215,7 +264,12 @@ async fn open_log(path: &Path) -> Option<tokio::fs::File> {
 
 /// Read lines until the pipe closes: each goes to the tail and the log, except the ready line, which is
 /// handed over once and never stored.
-async fn drain(pipe: impl AsyncRead + Unpin, tail: Tail, mut log: Option<tokio::fs::File>, mut ready: Option<oneshot::Sender<Ready>>) {
+async fn drain(
+    pipe: impl AsyncRead + Unpin,
+    tail: Tail,
+    mut log: Option<tokio::fs::File>,
+    mut ready: Option<oneshot::Sender<Ready>>,
+) {
     let mut reader = BufReader::new(pipe);
     let mut raw = Vec::new();
     loop {
@@ -225,7 +279,9 @@ async fn drain(pipe: impl AsyncRead + Unpin, tail: Tail, mut log: Option<tokio::
             Ok(_) => {}
         }
         // Bytes that are not UTF-8 are replaced, never a reason to stop reading: a full pipe would block the brain.
-        let line = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_string();
+        let line = String::from_utf8_lossy(&raw)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
         if let Some(found) = ready.as_ref().and_then(|_| parse_ready(&line)) {
             if let Some(sender) = ready.take() {
                 let _ = sender.send(found);
@@ -233,7 +289,8 @@ async fn drain(pipe: impl AsyncRead + Unpin, tail: Tail, mut log: Option<tokio::
             continue;
         }
         if let Some(file) = log.as_mut()
-            && (file.write_all(line.as_bytes()).await.is_err() || file.write_all(b"\n").await.is_err())
+            && (file.write_all(line.as_bytes()).await.is_err()
+                || file.write_all(b"\n").await.is_err())
         {
             log = None;
         }
@@ -263,8 +320,17 @@ mod tests {
     #[test]
     fn the_ready_line_gives_port_and_token() {
         let ready = parse_ready("Open http://localhost:54321/#t=abc-DEF_123\n").unwrap();
-        assert_eq!(ready, Ready { port: 54321, token: "abc-DEF_123".into() });
-        assert!(!format!("{ready:?}").contains("abc"), "Debug hides the token");
+        assert_eq!(
+            ready,
+            Ready {
+                port: 54321,
+                token: "abc-DEF_123".into()
+            }
+        );
+        assert!(
+            !format!("{ready:?}").contains("abc"),
+            "Debug hides the token"
+        );
         assert_eq!(parse_ready("Open http://localhost:0/#t=abc"), None);
         assert_eq!(parse_ready("Open http://localhost:80/#t="), None);
         assert_eq!(parse_ready("Open http://localhost:80/#t=a b"), None);
@@ -273,9 +339,33 @@ mod tests {
 
     #[test]
     fn the_app_owns_the_port_and_defaults_the_backend() {
-        assert_eq!(command_args(&[]).unwrap(), ["-m", "jarvis", "serve", "--port", "0", "--backend", "openai"]);
-        let args = command_args(&["--backend".into(), "fake".into(), "--no-memory".into()]).unwrap();
-        assert_eq!(args, ["-m", "jarvis", "serve", "--port", "0", "--backend", "fake", "--no-memory"]);
+        assert_eq!(
+            command_args(&[]).unwrap(),
+            [
+                "-m",
+                "jarvis",
+                "serve",
+                "--port",
+                "0",
+                "--backend",
+                "openai"
+            ]
+        );
+        let args =
+            command_args(&["--backend".into(), "fake".into(), "--no-memory".into()]).unwrap();
+        assert_eq!(
+            args,
+            [
+                "-m",
+                "jarvis",
+                "serve",
+                "--port",
+                "0",
+                "--backend",
+                "fake",
+                "--no-memory"
+            ]
+        );
         assert!(command_args(&["--port".into(), "8791".into()]).is_err());
         assert!(command_args(&["--port=8791".into()]).is_err());
     }

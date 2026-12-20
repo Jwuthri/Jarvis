@@ -40,7 +40,11 @@ fn kernel_table() -> &'static [f64] {
             let u = i as f64 / TABLE_STEPS as f64;
             let x = u / ZERO_CROSSINGS as f64;
             let window = bessel_i0(KAISER_BETA * (1.0 - x * x).sqrt()) / norm;
-            let sinc = if i == 0 { 1.0 } else { (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u) };
+            let sinc = if i == 0 {
+                1.0
+            } else {
+                (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u)
+            };
             *entry = sinc * window;
         }
         table
@@ -62,7 +66,9 @@ pub fn check_rate(name: &str, rate: u32) -> Result<(), RateError> {
     if (MIN_RATE..=MAX_RATE).contains(&rate) {
         Ok(())
     } else {
-        Err(RateError(format!("{name}={rate} must be between {MIN_RATE} and {MAX_RATE} Hz")))
+        Err(RateError(format!(
+            "{name}={rate} must be between {MIN_RATE} and {MAX_RATE} Hz"
+        )))
     }
 }
 
@@ -180,7 +186,9 @@ impl Resampler {
 pub fn f32_to_pcm16le(samples: &[f32], out: &mut Vec<u8>) {
     out.reserve(samples.len() * 2);
     for &sample in samples {
-        let value = (f64::from(sample) * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+        let value = (f64::from(sample) * 32768.0)
+            .round()
+            .clamp(-32768.0, 32767.0) as i16;
         out.extend_from_slice(&value.to_le_bytes());
     }
 }
@@ -191,7 +199,13 @@ pub fn pcm16le_to_f32(bytes: &[u8], out: &mut Vec<f32>) -> Option<()> {
         return None;
     }
     out.reserve(bytes.len() / 2);
-    out.extend(bytes.as_chunks::<2>().0.iter().map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0));
+    out.extend(
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0),
+    );
     Some(())
 }
 
@@ -211,7 +225,10 @@ pub struct Chunker {
 impl Chunker {
     pub fn new(size: usize) -> Chunker {
         assert!(size > 0, "chunk size must be positive");
-        Chunker { size, buf: Vec::with_capacity(size) }
+        Chunker {
+            size,
+            buf: Vec::with_capacity(size),
+        }
     }
 
     pub fn size(&self) -> usize {
@@ -246,7 +263,11 @@ mod tests {
     use super::*;
 
     fn sine(rate: u32, freq: f64, n: usize) -> Vec<f32> {
-        (0..n).map(|i| (2.0 * std::f64::consts::PI * freq * i as f64 / f64::from(rate)).sin() as f32 * 0.5).collect()
+        (0..n)
+            .map(|i| {
+                (2.0 * std::f64::consts::PI * freq * i as f64 / f64::from(rate)).sin() as f32 * 0.5
+            })
+            .collect()
     }
 
     fn resample_all(input: &[f32], from: u32, to: u32, block: usize) -> Vec<f32> {
@@ -268,11 +289,20 @@ mod tests {
 
     #[test]
     fn output_length_matches_the_rate_ratio() {
-        for (from, to) in [(48_000, 24_000), (24_000, 48_000), (44_100, 16_000), (48_000, 48_000)] {
+        for (from, to) in [
+            (48_000, 24_000),
+            (24_000, 48_000),
+            (44_100, 16_000),
+            (48_000, 48_000),
+        ] {
             let input = sine(from, 440.0, from as usize);
             let out = resample_all(&input, from, to, 128);
             let expected = to as i64;
-            assert!((out.len() as i64 - expected).abs() <= 1, "{from}->{to}: {} samples", out.len());
+            assert!(
+                (out.len() as i64 - expected).abs() <= 1,
+                "{from}->{to}: {} samples",
+                out.len()
+            );
         }
     }
 
@@ -300,7 +330,10 @@ mod tests {
     fn a_passband_tone_keeps_its_level_and_a_tone_above_nyquist_is_removed() {
         let pass = resample_all(&sine(48_000, 1000.0, 48_000), 48_000, 24_000, 480);
         let level = rms(&pass[2_000..pass.len() - 2_000]);
-        assert!((level - 0.5 / 2f32.sqrt()).abs() < 0.01, "passband rms {level}");
+        assert!(
+            (level - 0.5 / 2f32.sqrt()).abs() < 0.01,
+            "passband rms {level}"
+        );
         // 15 kHz is above the 12 kHz Nyquist frequency of 24 kHz: it must not alias into the output.
         let stop = resample_all(&sine(48_000, 15_000.0, 48_000), 48_000, 24_000, 480);
         let leak = rms(&stop[2_000..stop.len() - 2_000]);
@@ -333,6 +366,9 @@ mod tests {
         chunker.push(&[1.0, 2.0, 3.0], |c| seen.push(c.to_vec()));
         assert!(seen.is_empty());
         chunker.push(&[4.0, 5.0, 6.0, 7.0, 8.0, 9.0], |c| seen.push(c.to_vec()));
-        assert_eq!(seen, vec![vec![1.0, 2.0, 3.0, 4.0], vec![5.0, 6.0, 7.0, 8.0]]);
+        assert_eq!(
+            seen,
+            vec![vec![1.0, 2.0, 3.0, 4.0], vec![5.0, 6.0, 7.0, 8.0]]
+        );
     }
 }

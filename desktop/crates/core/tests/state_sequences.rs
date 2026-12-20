@@ -1,6 +1,8 @@
 //! The state model driven by recorded message sequences, as the brain sends them.
 
-use jarvis_core::state::{Effect, LinkPhase, MediaEvent, Model, UserAction, cost_view, format_created, Usage};
+use jarvis_core::state::{
+    Effect, LinkPhase, MediaEvent, Model, Usage, UserAction, cost_view, format_created,
+};
 use jarvis_protocol::frame::Kind;
 use jarvis_protocol::{BrainMessage, ClientMessage, ReplyVia, SnapshotFailReason};
 
@@ -35,13 +37,25 @@ fn live() -> Model {
     assert_eq!(model.take_effects(), vec![Effect::StartAudio]);
     model.on_media(MediaEvent::AudioStarted, 0);
     model.take_effects();
-    model.on_brain(brain(r#"{"type":"state","live":"listening","worker":"idle","halted":false}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"state","live":"listening","worker":"idle","halted":false}"#),
+        0,
+    );
     model.take_effects();
     model
 }
 
 fn sent(effects: &[Effect]) -> Vec<ClientMessage> {
-    effects.iter().filter_map(|e| if let Effect::Send(m) = e { Some(m.clone()) } else { None }).collect()
+    effects
+        .iter()
+        .filter_map(|e| {
+            if let Effect::Send(m) = e {
+                Some(m.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -53,8 +67,14 @@ fn a_fresh_welcome_resets_voice_configures_audio_and_reports_media() {
     model.on_media(welcome(WELCOME), 0);
     let effects = model.take_effects();
     assert!(effects.contains(&Effect::ResetVoice));
-    assert!(effects.contains(&Effect::ConfigureAudio { in_rate: 24_000, out_rate: 24_000 }));
-    assert!(effects.contains(&Effect::DropFrames(Kind::Camera)), "camera_fps 0 drops queued camera frames");
+    assert!(effects.contains(&Effect::ConfigureAudio {
+        in_rate: 24_000,
+        out_rate: 24_000
+    }));
+    assert!(
+        effects.contains(&Effect::DropFrames(Kind::Camera)),
+        "camera_fps 0 drops queued camera frames"
+    );
     let messages = sent(&effects);
     assert_eq!(messages.len(), 1);
     assert!(matches!(messages[0], ClientMessage::MediaState { .. }));
@@ -72,11 +92,32 @@ fn start_goes_live_only_after_audio_started() {
     assert!(!model.uploads_mic());
     model.on_media(MediaEvent::AudioStarted, 0);
     let messages = sent(&model.take_effects());
-    assert!(matches!(messages[0], ClientMessage::MediaState { mic: jarvis_protocol::MicState::On, .. }));
-    assert_eq!(messages[1], ClientMessage::LiveStart { voice: None, language: None });
-    model.on_brain(brain(r#"{"type":"state","live":"connecting","worker":"idle","halted":false}"#), 0);
-    assert!(model.uploads_mic(), "connecting keeps the audio of a voice wake");
-    model.on_brain(brain(r#"{"type":"state","live":"capped","worker":"idle","halted":false}"#), 0);
+    assert!(matches!(
+        messages[0],
+        ClientMessage::MediaState {
+            mic: jarvis_protocol::MicState::On,
+            ..
+        }
+    ));
+    assert_eq!(
+        messages[1],
+        ClientMessage::LiveStart {
+            voice: None,
+            language: None
+        }
+    );
+    model.on_brain(
+        brain(r#"{"type":"state","live":"connecting","worker":"idle","halted":false}"#),
+        0,
+    );
+    assert!(
+        model.uploads_mic(),
+        "connecting keeps the audio of a voice wake"
+    );
+    model.on_brain(
+        brain(r#"{"type":"state","live":"capped","worker":"idle","halted":false}"#),
+        0,
+    );
     assert!(!model.uploads_mic(), "capped drops it");
 }
 
@@ -84,7 +125,10 @@ fn start_goes_live_only_after_audio_started() {
 fn a_failed_audio_start_shows_why() {
     let mut model = connected();
     model.on_user(UserAction::Start, 0);
-    model.on_media(MediaEvent::AudioFailed("Microphone access is off".into()), 0);
+    model.on_media(
+        MediaEvent::AudioFailed("Microphone access is off".into()),
+        0,
+    );
     let view = model.view(0);
     assert_eq!(view.start.label, "Start");
     assert!(view.notice.unwrap().contains("Microphone access is off"));
@@ -115,16 +159,29 @@ fn transcript_partials_finals_and_cuts() {
     }
     let lines = model.view(0).transcript;
     assert_eq!(lines.len(), 2);
-    assert_eq!((lines[0].text.as_str(), lines[0].is_final), ("What is two plus two?", true));
-    assert_eq!((lines[1].text.as_str(), lines[1].cut), ("The secret code", true), "a later full text does not replace a cut line");
+    assert_eq!(
+        (lines[0].text.as_str(), lines[0].is_final),
+        ("What is two plus two?", true)
+    );
+    assert_eq!(
+        (lines[1].text.as_str(), lines[1].cut),
+        ("The secret code", true),
+        "a later full text does not replace a cut line"
+    );
 }
 
 #[test]
 fn transcript_keys_include_the_session_so_turns_can_restart() {
     let mut model = live();
-    model.on_brain(brain(r#"{"type":"transcript","role":"model","text":"one","final":true,"turn":1}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"transcript","role":"model","text":"one","final":true,"turn":1}"#),
+        0,
+    );
     model.on_media(welcome(&WELCOME.replace("s-1", "s-2")), 0);
-    model.on_brain(brain(r#"{"type":"transcript","role":"model","text":"two","final":true,"turn":1}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"transcript","role":"model","text":"two","final":true,"turn":1}"#),
+        0,
+    );
     assert_eq!(model.view(0).transcript.len(), 2);
 }
 
@@ -132,10 +189,16 @@ fn transcript_keys_include_the_session_so_turns_can_restart() {
 fn tool_status_shows_running_tools_and_errors_for_four_seconds() {
     let mut model = live();
     model.on_brain(brain(r#"{"type":"tool","call_id":"c1","name":"look_closely","phase":"start","text":"Looking"}"#), 0);
-    assert_eq!(model.view(0).tool_status.unwrap().text, "Looking closely...");
+    assert_eq!(
+        model.view(0).tool_status.unwrap().text,
+        "Looking closely..."
+    );
     model.on_brain(brain(r#"{"type":"tool","call_id":"c1","name":"look_closely","phase":"error","text":"no snapshot within 4 seconds"}"#), 1_000);
     let status = model.view(1_000).tool_status.unwrap();
-    assert_eq!((status.text.as_str(), status.kind), ("no snapshot within 4 seconds", "notice"));
+    assert_eq!(
+        (status.text.as_str(), status.kind),
+        ("no snapshot within 4 seconds", "notice")
+    );
     model.tick(5_000);
     assert_eq!(model.view(5_000).tool_status, None);
 }
@@ -148,29 +211,73 @@ fn a_write_job_needs_an_armed_allow_click_then_offers_undo() {
     let card = &model.view(500).cards[0];
     assert!(!card.allow_enabled, "not armed in the first second");
     assert!(card.deny_enabled);
-    model.on_user(UserAction::ConfirmReply { confirm_id: "c-1".into(), yes: true, via: ReplyVia::Click }, 500);
-    assert!(sent(&model.take_effects()).is_empty(), "an early click is not sent");
-    model.on_user(UserAction::ConfirmReply { confirm_id: "c-1".into(), yes: true, via: ReplyVia::Click }, 1_200);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::ConfirmReply { confirm_id: "c-1".into(), yes: true, via: ReplyVia::Click }]);
+    model.on_user(
+        UserAction::ConfirmReply {
+            confirm_id: "c-1".into(),
+            yes: true,
+            via: ReplyVia::Click,
+        },
+        500,
+    );
+    assert!(
+        sent(&model.take_effects()).is_empty(),
+        "an early click is not sent"
+    );
+    model.on_user(
+        UserAction::ConfirmReply {
+            confirm_id: "c-1".into(),
+            yes: true,
+            via: ReplyVia::Click,
+        },
+        1_200,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::ConfirmReply {
+            confirm_id: "c-1".into(),
+            yes: true,
+            via: ReplyVia::Click
+        }]
+    );
     assert_eq!(model.view(1_200).cards[0].status, "Allowed: starting...");
-    model.on_brain(brain(r#"{"type":"confirm.closed","confirm_id":"c-1","outcome":"yes","by":"click"}"#), 1_300);
+    model.on_brain(
+        brain(r#"{"type":"confirm.closed","confirm_id":"c-1","outcome":"yes","by":"click"}"#),
+        1_300,
+    );
     assert!(model.view(1_300).cards.is_empty());
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"started","text":"fix the test","cost_usd":0,"access":"write"}"#), 1_400);
     for i in 0..7 {
         model.on_brain(brain(&format!(r#"{{"type":"task","job_id":"job-5","phase":"note","text":"step {i}","cost_usd":0.01}}"#)), 2_000);
     }
     let job = model.view(3_400).job.unwrap();
-    assert_eq!(job.notes, vec!["step 2", "step 3", "step 4", "step 5", "step 6"]);
+    assert_eq!(
+        job.notes,
+        vec!["step 2", "step 3", "step 4", "step 5", "step 6"]
+    );
     assert_eq!(job.meta, "job-5 · 2 s · est. $0.01");
     assert!(job.stop.unwrap().enabled);
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"done","text":"Fixed.","cost_usd":0.31,"undo":true}"#), 9_400);
     let job = model.view(20_000).job.unwrap();
-    assert_eq!((job.state_text, job.result.as_deref()), ("Done", Some("Fixed.")));
-    assert_eq!(job.meta, "job-5 · 8 s · est. $0.31", "the time stops at the end");
+    assert_eq!(
+        (job.state_text, job.result.as_deref()),
+        ("Done", Some("Fixed."))
+    );
+    assert_eq!(
+        job.meta, "job-5 · 8 s · est. $0.31",
+        "the time stops at the end"
+    );
     assert!(job.undo.as_ref().unwrap().enabled);
     model.on_user(UserAction::TaskUndo, 20_000);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::TaskUndo { job_id: "job-5".into() }]);
-    assert_eq!(model.view(20_000).job.unwrap().undo.unwrap().label, "Undoing...");
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::TaskUndo {
+            job_id: "job-5".into()
+        }]
+    );
+    assert_eq!(
+        model.view(20_000).job.unwrap().undo.unwrap().label,
+        "Undoing..."
+    );
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"undone","text":"Undone: restored.","cost_usd":0.31}"#), 21_000);
     let job = model.view(21_000).job.unwrap();
     assert_eq!(job.undo, None);
@@ -183,8 +290,16 @@ fn a_failed_undo_offers_it_again() {
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"started","text":"g","cost_usd":0,"access":"write"}"#), 0);
     model.on_brain(brain(r#"{"type":"task","job_id":"job-5","phase":"done","text":"ok","cost_usd":0,"undo":true}"#), 0);
     model.on_user(UserAction::TaskUndo, 0);
-    model.on_brain(brain(r#"{"type":"error","code":"undo_failed","message":"not the last job","fatal":false}"#), 0);
-    assert_eq!(model.view(0).job.unwrap().undo.unwrap().label, "Undo changes");
+    model.on_brain(
+        brain(
+            r#"{"type":"error","code":"undo_failed","message":"not the last job","fatal":false}"#,
+        ),
+        0,
+    );
+    assert_eq!(
+        model.view(0).job.unwrap().undo.unwrap().label,
+        "Undo changes"
+    );
 }
 
 #[test]
@@ -193,11 +308,24 @@ fn a_control_job_never_offers_undo_and_shows_the_banner_and_dry_run_card() {
     model.on_brain(brain(r#"{"type":"task","job_id":"job-8","phase":"waiting","text":"open calendar","cost_usd":0,"access":"control","dry_run":true}"#), 0);
     model.on_brain(brain(r#"{"type":"confirm.request","confirm_id":"c-2","job_id":"job-8","action":"worker.control","detail":"d","question":"Allow?","tier":"click","expires_ms":60000}"#), 0);
     let card = &model.view(0).cards[0];
-    assert_eq!((card.title, card.allow_label), (Some("Jarvis asks to look at your screen (dry run)"), "Allow dry run"));
+    assert_eq!(
+        (card.title, card.allow_label),
+        (
+            Some("Jarvis asks to look at your screen (dry run)"),
+            "Allow dry run"
+        )
+    );
     model.on_brain(brain(r#"{"type":"task","job_id":"job-8","phase":"started","text":"open calendar","cost_usd":0,"access":"control","dry_run":true}"#), 0);
     let view = model.view(0);
-    assert!(view.control_banner.unwrap().starts_with("Jarvis is looking at your screen. Dry run"));
-    assert!(!view.share.button.enabled, "no window sharing while a control job runs");
+    assert!(
+        view.control_banner
+            .unwrap()
+            .starts_with("Jarvis is looking at your screen. Dry run")
+    );
+    assert!(
+        !view.share.button.enabled,
+        "no window sharing while a control job runs"
+    );
     model.on_brain(brain(r#"{"type":"task","job_id":"job-8","phase":"done","text":"done","cost_usd":0.05,"undo":true}"#), 0);
     assert_eq!(model.view(0).job.unwrap().undo, None);
 }
@@ -206,9 +334,19 @@ fn a_control_job_never_offers_undo_and_shows_the_banner_and_dry_run_card() {
 fn halt_silences_drops_cards_and_abandons_snapshots() {
     let mut model = live();
     model.on_brain(brain(r#"{"type":"confirm.request","confirm_id":"c-3","action":"worker.write","detail":"d","question":"q","tier":"click","expires_ms":60000}"#), 0);
-    model.on_user(UserAction::Halt { reason: "stop button".into() }, 0);
+    model.on_user(
+        UserAction::Halt {
+            reason: "stop button".into(),
+        },
+        0,
+    );
     let effects = model.take_effects();
-    assert_eq!(sent(&effects), vec![ClientMessage::Halt { reason: Some("stop button".into()) }]);
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::Halt {
+            reason: Some("stop button".into())
+        }]
+    );
     assert!(effects.contains(&Effect::FlushVoiceLocally));
     assert!(effects.contains(&Effect::AbandonSnapshots(SnapshotFailReason::CaptureFailed)));
     let view = model.view(0);
@@ -216,28 +354,77 @@ fn halt_silences_drops_cards_and_abandons_snapshots() {
     assert!(view.resume_visible);
     assert_eq!(view.badge.text, "stopped: press Resume");
     assert!(!model.uploads_mic());
-    model.on_user(UserAction::SendText { text: "hello".into() }, 0);
+    model.on_user(
+        UserAction::SendText {
+            text: "hello".into(),
+        },
+        0,
+    );
     assert!(sent(&model.take_effects()).is_empty());
-    assert!(model.view(0).notice.unwrap().starts_with("Jarvis is stopped"));
+    assert!(
+        model
+            .view(0)
+            .notice
+            .unwrap()
+            .starts_with("Jarvis is stopped")
+    );
     model.on_user(UserAction::Resume, 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::Resume { reason: None }]);
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::Resume { reason: None }]
+    );
 }
 
 #[test]
 fn snapshot_requests_are_answered_at_once_when_nothing_is_shared() {
     let mut model = live();
-    model.on_brain(brain(r#"{"type":"snapshot.request","id":9,"source":"screen"}"#), 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::SnapshotFailed { id: 9, reason: SnapshotFailReason::NotSharing }]);
+    model.on_brain(
+        brain(r#"{"type":"snapshot.request","id":9,"source":"screen"}"#),
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::SnapshotFailed {
+            id: 9,
+            reason: SnapshotFailReason::NotSharing
+        }]
+    );
     model.on_user(UserAction::ShareWindow, 0);
     assert_eq!(model.take_effects(), vec![Effect::PickWindow]);
-    model.on_media(MediaEvent::ShareStarted { label: "Notes".into(), width: 1512, height: 982 }, 0);
+    model.on_media(
+        MediaEvent::ShareStarted {
+            label: "Notes".into(),
+            width: 1512,
+            height: 982,
+        },
+        0,
+    );
     let messages = sent(&model.take_effects());
-    assert!(matches!(messages[0], ClientMessage::MediaState { w: Some(1512), h: Some(982), .. }));
+    assert!(matches!(
+        messages[0],
+        ClientMessage::MediaState {
+            w: Some(1512),
+            h: Some(982),
+            ..
+        }
+    ));
     assert_eq!(model.view(0).share.label.as_deref(), Some("SHARING: Notes"));
-    model.on_brain(brain(r#"{"type":"snapshot.request","id":10,"source":"screen"}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"snapshot.request","id":10,"source":"screen"}"#),
+        0,
+    );
     assert_eq!(model.take_effects(), vec![Effect::TakeSnapshot(10)]);
-    model.on_brain(brain(r#"{"type":"snapshot.request","id":11,"source":"camera"}"#), 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::SnapshotFailed { id: 11, reason: SnapshotFailReason::CaptureFailed }]);
+    model.on_brain(
+        brain(r#"{"type":"snapshot.request","id":11,"source":"camera"}"#),
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::SnapshotFailed {
+            id: 11,
+            reason: SnapshotFailReason::CaptureFailed
+        }]
+    );
     model.on_brain(brain(r#"{"type":"snapshot.cancel","id":10}"#), 0);
     assert_eq!(model.take_effects(), vec![Effect::CancelSnapshot(10)]);
 }
@@ -248,7 +435,14 @@ fn a_share_that_arrives_after_end_session_is_stopped() {
     model.on_user(UserAction::ShareWindow, 0);
     model.on_user(UserAction::Stop, 0);
     model.take_effects();
-    model.on_media(MediaEvent::ShareStarted { label: "Notes".into(), width: 10, height: 10 }, 0);
+    model.on_media(
+        MediaEvent::ShareStarted {
+            label: "Notes".into(),
+            width: 10,
+            height: 10,
+        },
+        0,
+    );
     assert_eq!(model.take_effects(), vec![Effect::StopShare]);
     assert!(!model.view(0).share.on);
 }
@@ -258,28 +452,57 @@ fn frames_are_accepted_only_while_sharing_live_unhalted_and_paced() {
     let mut model = live();
     assert!(!model.accepts_frame(Kind::Screen));
     model.on_user(UserAction::ShareWindow, 0);
-    model.on_media(MediaEvent::ShareStarted { label: "w".into(), width: 1, height: 1 }, 0);
+    model.on_media(
+        MediaEvent::ShareStarted {
+            label: "w".into(),
+            width: 1,
+            height: 1,
+        },
+        0,
+    );
     assert!(model.accepts_frame(Kind::Screen));
-    model.on_brain(brain(r#"{"type":"capture.pace","screen_fps":0,"camera_fps":0,"heartbeat_s":30}"#), 0);
-    assert!(model.take_effects().contains(&Effect::DropFrames(Kind::Screen)));
+    model.on_brain(
+        brain(r#"{"type":"capture.pace","screen_fps":0,"camera_fps":0,"heartbeat_s":30}"#),
+        0,
+    );
+    assert!(
+        model
+            .take_effects()
+            .contains(&Effect::DropFrames(Kind::Screen))
+    );
     assert!(!model.accepts_frame(Kind::Screen));
-    model.on_brain(brain(r#"{"type":"capture.pace","screen_fps":1,"camera_fps":0,"heartbeat_s":30}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"capture.pace","screen_fps":1,"camera_fps":0,"heartbeat_s":30}"#),
+        0,
+    );
     assert!(model.accepts_frame(Kind::Screen));
-    model.on_brain(brain(r#"{"type":"state","live":"halted","worker":"idle","halted":true}"#), 0);
-    assert!(!model.accepts_frame(Kind::Screen), "the spoken stop phrase halts frames too");
+    model.on_brain(
+        brain(r#"{"type":"state","live":"halted","worker":"idle","halted":true}"#),
+        0,
+    );
+    assert!(
+        !model.accepts_frame(Kind::Screen),
+        "the spoken stop phrase halts frames too"
+    );
 }
 
 #[test]
 fn a_lost_socket_flushes_voice_and_a_resumed_welcome_rebuilds_cards_and_jobs() {
     let mut model = live();
-    model.on_brain(brain(r#"{"type":"tool","call_id":"c1","name":"run_task","phase":"start","text":""}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"tool","call_id":"c1","name":"run_task","phase":"start","text":""}"#),
+        0,
+    );
     model.on_media(MediaEvent::LinkLost, 0);
     let effects = model.take_effects();
     assert!(effects.contains(&Effect::FlushVoiceLocally));
     assert!(effects.contains(&Effect::DropSnapshotsSilently));
     let view = model.view(0);
     assert_eq!(view.badge.state, "reconnecting");
-    assert_eq!(view.tool_status, None, "a lost final phase must not leave the line up");
+    assert_eq!(
+        view.tool_status, None,
+        "a lost final phase must not leave the line up"
+    );
     let resumed = r#"{"type":"welcome","v":1,"session_id":"s-1","resumed":true,"provider":"openai","model":"m","voice":"v",
       "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":0.5},
       "sync":{"confirms":[{"confirm_id":"c-12","job_id":"job-3","action":"worker.write","detail":"d","question":"Allow?","tier":"click","expires_ms":21000}],
@@ -287,15 +510,30 @@ fn a_lost_socket_flushes_voice_and_a_resumed_welcome_rebuilds_cards_and_jobs() {
       "pace":{"screen_fps":0.5,"camera_fps":0,"heartbeat_s":30}}}"#;
     model.on_media(welcome(resumed), 100_000);
     let effects = model.take_effects();
-    assert!(!effects.contains(&Effect::ResetVoice), "a resumed session keeps its responses");
-    assert!(!sent(&effects).contains(&ClientMessage::LiveStart { voice: None, language: None }), "still live: no new live.start");
+    assert!(
+        !effects.contains(&Effect::ResetVoice),
+        "a resumed session keeps its responses"
+    );
+    assert!(
+        !sent(&effects).contains(&ClientMessage::LiveStart {
+            voice: None,
+            language: None
+        }),
+        "still live: no new live.start"
+    );
     let view = model.view(100_000);
     assert_eq!(view.cards.len(), 1);
     assert_eq!(view.cards[0].status, "21 s left");
     let job = view.job.unwrap();
-    assert_eq!((job.state_text, job.meta.as_str()), ("waiting for your OK", "job-3 · 42 s"));
+    assert_eq!(
+        (job.state_text, job.meta.as_str()),
+        ("waiting for your OK", "job-3 · 42 s")
+    );
     model.tick(121_000);
-    assert!(model.view(121_000).cards.is_empty(), "the card goes at its deadline");
+    assert!(
+        model.view(121_000).cards.is_empty(),
+        "the card goes at its deadline"
+    );
 }
 
 #[test]
@@ -304,7 +542,10 @@ fn end_session_while_disconnected_sends_live_stop_on_the_resumed_welcome() {
     model.on_media(MediaEvent::LinkLost, 0);
     model.on_user(UserAction::Stop, 0);
     model.take_effects();
-    model.on_media(welcome(&WELCOME.replace("\"resumed\":false", "\"resumed\":true")), 0);
+    model.on_media(
+        welcome(&WELCOME.replace("\"resumed\":false", "\"resumed\":true")),
+        0,
+    );
     let messages = sent(&model.take_effects());
     assert_eq!(messages[0], ClientMessage::LiveStop);
 }
@@ -313,14 +554,26 @@ fn end_session_while_disconnected_sends_live_stop_on_the_resumed_welcome() {
 fn a_failed_link_stops_sharing_and_tells_the_user() {
     let mut model = live();
     model.on_user(UserAction::ShareWindow, 0);
-    model.on_media(MediaEvent::ShareStarted { label: "w".into(), width: 1, height: 1 }, 0);
+    model.on_media(
+        MediaEvent::ShareStarted {
+            label: "w".into(),
+            width: 1,
+            height: 1,
+        },
+        0,
+    );
     model.take_effects();
     model.on_media(MediaEvent::LinkFailed("Lost the connection".into()), 0);
     let effects = model.take_effects();
     assert!(effects.contains(&Effect::StopShare));
     let view = model.view(0);
     assert_eq!(view.badge.state, "offline");
-    assert_eq!(view.link, LinkPhase::Failed { message: "Lost the connection".into() });
+    assert_eq!(
+        view.link,
+        LinkPhase::Failed {
+            message: "Lost the connection".into()
+        }
+    );
     model.on_user(UserAction::Reconnect, 0);
     assert_eq!(model.take_effects(), vec![Effect::Reconnect]);
 }
@@ -335,8 +588,18 @@ fn memory_panel_lists_deletes_and_shows_refusals() {
     let memory = model.view(0).memory;
     assert_eq!(memory.status, "1 fact");
     assert_eq!(memory.items[0].created, "2026-12-18 21:04 UTC");
-    model.on_user(UserAction::MemoryDelete { memory_id: "m-1".into() }, 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::MemoryDelete { memory_id: "m-1".into() }]);
+    model.on_user(
+        UserAction::MemoryDelete {
+            memory_id: "m-1".into(),
+        },
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::MemoryDelete {
+            memory_id: "m-1".into()
+        }]
+    );
     assert!(model.view(0).memory.items[0].deleting);
     model.on_brain(brain(r#"{"type":"error","code":"control_running","message":"a control job is running","fatal":false}"#), 0);
     let memory = model.view(0).memory;
@@ -347,25 +610,54 @@ fn memory_panel_lists_deletes_and_shows_refusals() {
 #[test]
 fn standby_offers_wake_and_capped_asks_before_resuming() {
     let mut model = live();
-    model.on_brain(brain(r#"{"type":"state","live":"standby","worker":"idle","halted":false}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"state","live":"standby","worker":"idle","halted":false}"#),
+        0,
+    );
     let view = model.view(0);
     assert!(view.wake_visible);
     assert_eq!(view.badge.text, "asleep: speak, click or press Space");
-    model.on_user(UserAction::Wake { reason: "click".into() }, 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::Wake { reason: Some("click".into()) }]);
+    model.on_user(
+        UserAction::Wake {
+            reason: "click".into(),
+        },
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::Wake {
+            reason: Some("click".into())
+        }]
+    );
     model.on_brain(brain(r#"{"type":"usage","usd_session":3.1,"usd_hour":3.1,"usd_today":3.1,"cap_hour_usd":3,"cap_day_usd":10,"estimated":true}"#), 0);
-    model.on_brain(brain(r#"{"type":"state","live":"capped","worker":"idle","halted":false}"#), 0);
+    model.on_brain(
+        brain(r#"{"type":"state","live":"capped","worker":"idle","halted":false}"#),
+        0,
+    );
     let view = model.view(0);
     assert!(view.resume_visible);
-    assert_eq!(view.cap_question.unwrap(), "Jarvis stopped at your hourly cost limit of $3.00. Resume and allow up to $3.00 more this hour?");
+    assert_eq!(
+        view.cap_question.unwrap(),
+        "Jarvis stopped at your hourly cost limit of $3.00. Resume and allow up to $3.00 more this hour?"
+    );
     assert_eq!(view.cost.unwrap().level, "over");
 }
 
 #[test]
 fn typed_text_is_sent_and_shown() {
     let mut model = live();
-    model.on_user(UserAction::SendText { text: "  What time is it?  ".into() }, 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::Text { text: "What time is it?".into() }]);
+    model.on_user(
+        UserAction::SendText {
+            text: "  What time is it?  ".into(),
+        },
+        0,
+    );
+    assert_eq!(
+        sent(&model.take_effects()),
+        vec![ClientMessage::Text {
+            text: "What time is it?".into()
+        }]
+    );
     let line = &model.view(0).transcript[0];
     assert_eq!(line.text, "What time is it?");
 }
@@ -383,10 +675,23 @@ fn the_transcript_keeps_the_newest_300_lines() {
 
 #[test]
 fn cost_view_and_created_formatting() {
-    let usage = Usage { usd_session: 0.42, usd_hour: 2.5, usd_today: 1.37, cap_hour_usd: 3.0, cap_day_usd: 0.0, estimated: true };
+    let usage = Usage {
+        usd_session: 0.42,
+        usd_hour: 2.5,
+        usd_today: 1.37,
+        cap_hour_usd: 3.0,
+        cap_day_usd: 0.0,
+        estimated: true,
+    };
     let view = cost_view(&usage);
-    assert_eq!(view.text, "est. session $0.42 · hour $2.50 of $3.00 · today $1.37 (no cap)");
+    assert_eq!(
+        view.text,
+        "est. session $0.42 · hour $2.50 of $3.00 · today $1.37 (no cap)"
+    );
     assert_eq!(view.level, "warn");
-    assert_eq!(format_created("2026-12-18T21:04:05Z"), "2026-12-18 21:04 UTC");
+    assert_eq!(
+        format_created("2026-12-18T21:04:05Z"),
+        "2026-12-18 21:04 UTC"
+    );
     assert_eq!(format_created("yesterday"), "yesterday");
 }

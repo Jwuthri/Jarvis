@@ -20,7 +20,9 @@ use jarvis_protocol::{BrainMessage, ClientMessage, SnapshotFailReason};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::BrainConfig;
-use crate::platform::{self, AudioPorts, CameraEvent, DEVICE_RATE, FrameSlot, PlatformError, ShareEvent, Sink};
+use crate::platform::{
+    self, AudioPorts, CameraEvent, DEVICE_RATE, FrameSlot, PlatformError, ShareEvent, Sink,
+};
 
 /// The mic rates this app can send; the brain picks one.
 const MIC_RATES: [u32; 2] = [16_000, 24_000];
@@ -46,20 +48,45 @@ pub enum CoreEvent {
     /// The window loaded: send it the current view.
     ViewWanted,
     /// The user saved or removed a key; the brain uses it from its next start.
-    KeyChanged { provider: Provider, stored: bool },
+    KeyChanged {
+        provider: Provider,
+        stored: bool,
+    },
     Notice(String),
     Shutdown(oneshot::Sender<()>),
-    Link { generation: u64, event: LinkEvent },
-    Brain { generation: u64, event: BrainEvent },
-    BrainStarted { generation: u64, result: Result<(BrainProcess, Ready), String>, stored: HashSet<Provider> },
+    Link {
+        generation: u64,
+        event: LinkEvent,
+    },
+    Brain {
+        generation: u64,
+        event: BrainEvent,
+    },
+    BrainStarted {
+        generation: u64,
+        result: Result<(BrainProcess, Ready), String>,
+        stored: HashSet<Provider>,
+    },
     /// The brain stopped for a restart the user asked for.
     BrainStopped,
     AudioOpened(Result<Audio, PlatformError>),
     Share(ShareEvent),
     Camera(CameraEvent),
-    FrameEncoded { kind: Kind, source: u64, frame_id: u16, thumb: Option<Box<Thumbnail>>, jpeg: Result<Vec<u8>, String> },
-    SnapshotEncoded { id: u16, result: Result<Snapshot, String> },
-    PreviewEncoded { source: u64, jpeg: Result<Vec<u8>, String> },
+    FrameEncoded {
+        kind: Kind,
+        source: u64,
+        frame_id: u16,
+        thumb: Option<Box<Thumbnail>>,
+        jpeg: Result<Vec<u8>, String>,
+    },
+    SnapshotEncoded {
+        id: u16,
+        result: Result<Snapshot, String>,
+    },
+    PreviewEncoded {
+        source: u64,
+        jpeg: Result<Vec<u8>, String>,
+    },
 }
 
 pub type CoreSender = mpsc::UnboundedSender<CoreEvent>;
@@ -243,18 +270,31 @@ impl<W: Window> Core<W> {
             }
             CoreEvent::Notice(text) => self.media(MediaEvent::Notice(text)),
             CoreEvent::Shutdown(_) => unreachable!("handled in run"),
-            CoreEvent::Link { generation, event } if generation == self.link_generation => self.on_link(event),
-            CoreEvent::Link { .. } => {}
-            CoreEvent::Brain { generation, event: BrainEvent::Exited { status, tail } } if generation == self.brain_generation => {
-                self.on_brain_exit(status, tail)
+            CoreEvent::Link { generation, event } if generation == self.link_generation => {
+                self.on_link(event)
             }
+            CoreEvent::Link { .. } => {}
+            CoreEvent::Brain {
+                generation,
+                event: BrainEvent::Exited { status, tail },
+            } if generation == self.brain_generation => self.on_brain_exit(status, tail),
             CoreEvent::Brain { .. } => {}
-            CoreEvent::BrainStarted { generation, result, stored } => self.on_brain_started(generation, result, stored),
+            CoreEvent::BrainStarted {
+                generation,
+                result,
+                stored,
+            } => self.on_brain_started(generation, result, stored),
             CoreEvent::BrainStopped => self.start_brain(),
             CoreEvent::AudioOpened(result) => self.on_audio_opened(result),
             CoreEvent::Share(event) => self.on_share(event),
             CoreEvent::Camera(event) => self.on_camera(event),
-            CoreEvent::FrameEncoded { kind, source, frame_id, thumb, jpeg } => self.on_frame_encoded(kind, source, frame_id, thumb, jpeg),
+            CoreEvent::FrameEncoded {
+                kind,
+                source,
+                frame_id,
+                thumb,
+                jpeg,
+            } => self.on_frame_encoded(kind, source, frame_id, thumb, jpeg),
             CoreEvent::SnapshotEncoded { id, result } => self.on_snapshot_encoded(id, result),
             CoreEvent::PreviewEncoded { source, jpeg } => {
                 if self.camera.as_ref().is_some_and(|c| c.source == source) {
@@ -276,7 +316,8 @@ impl<W: Window> Core<W> {
             LinkEvent::Message(message) => self.on_brain_message(message),
             LinkEvent::Voice { response, payload } => {
                 let halted = self.model.halted();
-                let note = self.with_player(|router, player| router.voice(player, response, &payload, halted));
+                let note = self
+                    .with_player(|router, player| router.voice(player, response, &payload, halted));
                 self.voice_note(note);
             }
             LinkEvent::Rtt(ms) => self.media(MediaEvent::Rtt(ms)),
@@ -294,16 +335,23 @@ impl<W: Window> Core<W> {
         let halted = self.model.halted();
         match message {
             BrainMessage::AudioBegin { response } => {
-                let note = self.with_player(|router, player| router.begin(player, response, halted));
+                let note =
+                    self.with_player(|router, player| router.begin(player, response, halted));
                 self.voice_note(note);
             }
-            BrainMessage::AudioEnd { response, total_samples } => {
-                let note = self.with_player(|router, player| router.end(player, response, total_samples, halted));
+            BrainMessage::AudioEnd {
+                response,
+                total_samples,
+            } => {
+                let note = self.with_player(|router, player| {
+                    router.end(player, response, total_samples, halted)
+                });
                 self.voice_note(note);
             }
             BrainMessage::AudioFlush { response } => {
                 let latency = self.latency_ms();
-                let answer = self.with_player(|router, player| router.flush(player, response, latency));
+                let answer =
+                    self.with_player(|router, player| router.flush(player, response, latency));
                 self.send(&answer);
             }
             other => {
@@ -314,7 +362,10 @@ impl<W: Window> Core<W> {
     }
 
     /// Run `f` with the router and, while the voice device runs, the player.
-    fn with_player<T>(&mut self, f: impl FnOnce(&mut VoiceRouter, Option<&mut ResponsePlayer>) -> T) -> T {
+    fn with_player<T>(
+        &mut self,
+        f: impl FnOnce(&mut VoiceRouter, Option<&mut ResponsePlayer>) -> T,
+    ) -> T {
         if self.audio.is_some() {
             let mut player = self.player.lock().expect("player lock");
             f(&mut self.router, Some(&mut player))
@@ -334,11 +385,15 @@ impl<W: Window> Core<W> {
     }
 
     fn latency_ms(&self) -> u64 {
-        self.audio.as_ref().map_or(0, |a| u64::from(a.latency_us.load(Ordering::Relaxed)) / 1000)
+        self.audio.as_ref().map_or(0, |a| {
+            u64::from(a.latency_us.load(Ordering::Relaxed)) / 1000
+        })
     }
 
     fn send(&self, message: &ClientMessage) -> bool {
-        self.link.as_ref().is_some_and(|link| link.send_json(message))
+        self.link
+            .as_ref()
+            .is_some_and(|link| link.send_json(message))
     }
 
     // ---- the brain ----
@@ -376,7 +431,12 @@ impl<W: Window> Core<W> {
             let stored_set: HashSet<Provider> = stored.keys().copied().collect();
             let result = if problems.is_empty() {
                 let env = keys::child_env(|p| Ok::<_, ()>(stored.remove(&p))).expect("infallible");
-                let spec = BrainSpec { repo: config.repo, args: config.args, env, log_path: config.log_path };
+                let spec = BrainSpec {
+                    repo: config.repo,
+                    args: config.args,
+                    env,
+                    log_path: config.log_path,
+                };
                 let (events_tx, mut events_rx) = mpsc::unbounded_channel();
                 let forward = tx.clone();
                 tokio::spawn(async move {
@@ -386,9 +446,16 @@ impl<W: Window> Core<W> {
                 });
                 BrainProcess::start(spec, events_tx).await
             } else {
-                Err(format!("The keys could not be read from the Keychain, so the brain was not started. {}", problems.join("; ")))
+                Err(format!(
+                    "The keys could not be read from the Keychain, so the brain was not started. {}",
+                    problems.join("; ")
+                ))
             };
-            let _ = tx.send(CoreEvent::BrainStarted { generation, result, stored: stored_set });
+            let _ = tx.send(CoreEvent::BrainStarted {
+                generation,
+                result,
+                stored: stored_set,
+            });
         });
     }
 
@@ -398,7 +465,12 @@ impl<W: Window> Core<W> {
         self.media(MediaEvent::Keys(statuses));
     }
 
-    fn on_brain_started(&mut self, generation: u64, result: Result<(BrainProcess, Ready), String>, stored: HashSet<Provider>) {
+    fn on_brain_started(
+        &mut self,
+        generation: u64,
+        result: Result<(BrainProcess, Ready), String>,
+        stored: HashSet<Provider>,
+    ) {
         self.stored_keys = stored;
         self.publish_keys();
         if generation != self.brain_generation {
@@ -423,7 +495,8 @@ impl<W: Window> Core<W> {
         self.ready = None;
         self.close_link();
         let now = Instant::now();
-        self.restarts.retain(|at| now.duration_since(*at) < RESTART_WINDOW);
+        self.restarts
+            .retain(|at| now.duration_since(*at) < RESTART_WINDOW);
         let mut message = format!("The brain stopped ({status}).");
         if !tail.is_empty() {
             message.push_str(" Its last lines:\n");
@@ -511,13 +584,16 @@ impl<W: Window> Core<W> {
                     Ok(mic) => self.mic = Some(mic),
                     Err(err) => {
                         self.mic = None;
-                        self.media(MediaEvent::Notice(format!("The brain asked for a microphone rate this app cannot send: {err}")));
+                        self.media(MediaEvent::Notice(format!(
+                            "The brain asked for a microphone rate this app cannot send: {err}"
+                        )));
                     }
                 }
             }
             Effect::ResetVoice => {
                 self.router.reset();
-                *self.player.lock().expect("player lock") = ResponsePlayer::new(DEVICE_RATE, PREBUFFER_MS);
+                *self.player.lock().expect("player lock") =
+                    ResponsePlayer::new(DEVICE_RATE, PREBUFFER_MS);
             }
             Effect::FlushVoiceLocally => {
                 let latency = self.latency_ms();
@@ -571,7 +647,10 @@ impl<W: Window> Core<W> {
                 let encoding = self.pending.remove(&id).is_some();
                 let queued = self.sender.drop_snapshot(id);
                 if encoding || queued {
-                    eprintln!("snapshot {id} cancelled by the brain while {}", if encoding { "encoding" } else { "sending" });
+                    eprintln!(
+                        "snapshot {id} cancelled by the brain while {}",
+                        if encoding { "encoding" } else { "sending" }
+                    );
                 }
             }
             Effect::Reconnect => self.connect(),
@@ -611,8 +690,18 @@ impl<W: Window> Core<W> {
         tokio::task::spawn_blocking(move || {
             let (producer, consumer) = rtrb::RingBuffer::new(MIC_RING);
             let latency_us = Arc::new(AtomicU32::new(0));
-            let ports = AudioPorts { mic: producer, mic_dropped, player, render_missed, output_latency_us: latency_us.clone() };
-            let result = platform::audio::VoiceDevice::open(ports).map(|device| Audio { device, mic: consumer, latency_us });
+            let ports = AudioPorts {
+                mic: producer,
+                mic_dropped,
+                player,
+                render_missed,
+                output_latency_us: latency_us.clone(),
+            };
+            let result = platform::audio::VoiceDevice::open(ports).map(|device| Audio {
+                device,
+                mic: consumer,
+                latency_us,
+            });
             let _ = tx.send(CoreEvent::AudioOpened(result));
         });
     }
@@ -645,7 +734,10 @@ impl<W: Window> Core<W> {
             let player = self.player.lock().expect("player lock");
             (player.underruns(), player.buffered_ms())
         };
-        self.media(MediaEvent::PlayerStats { underruns, buffered_ms });
+        self.media(MediaEvent::PlayerStats {
+            underruns,
+            buffered_ms,
+        });
     }
 
     /// Every 20 ms: microphone chunks first, each with its share of image pieces; playback reports;
@@ -665,7 +757,10 @@ impl<W: Window> Core<W> {
                 }
                 chunk.commit_all();
             }
-            self.player.lock().expect("player lock").take_events(&mut self.player_events);
+            self.player
+                .lock()
+                .expect("player lock")
+                .take_events(&mut self.player_events);
         }
         let upload = self.model.uploads_mic();
         let mut sent_audio = false;
@@ -676,7 +771,10 @@ impl<W: Window> Core<W> {
                 self.sender.tick(&mut out, None, t_us);
             }
             for pcm in &chunks {
-                sent_audio |= self.sender.tick(&mut out, upload.then_some(pcm.as_slice()), t_us).audio;
+                sent_audio |= self
+                    .sender
+                    .tick(&mut out, upload.then_some(pcm.as_slice()), t_us)
+                    .audio;
             }
         }
         if sent_audio {
@@ -698,9 +796,19 @@ impl<W: Window> Core<W> {
         match event {
             ShareEvent::Started(share) => {
                 self.sources += 1;
-                self.share = Some(Capture { source: self.sources, frames: share.frames, _handle: share.handle, encoding: false, frame_id: 0 });
+                self.share = Some(Capture {
+                    source: self.sources,
+                    frames: share.frames,
+                    _handle: share.handle,
+                    encoding: false,
+                    frame_id: 0,
+                });
                 self.gate = FrameGate::default();
-                self.media(MediaEvent::ShareStarted { label: share.label, width: share.width, height: share.height });
+                self.media(MediaEvent::ShareStarted {
+                    label: share.label,
+                    width: share.width,
+                    height: share.height,
+                });
                 eprintln!("sharing a window of {}x{} px", share.width, share.height);
             }
             ShareEvent::Cancelled => self.media(MediaEvent::ShareCancelled),
@@ -713,7 +821,13 @@ impl<W: Window> Core<W> {
         match event {
             CameraEvent::Started(feed) => {
                 self.sources += 1;
-                self.camera = Some(Capture { source: self.sources, frames: feed.frames, _handle: feed.handle, encoding: false, frame_id: 0 });
+                self.camera = Some(Capture {
+                    source: self.sources,
+                    frames: feed.frames,
+                    _handle: feed.handle,
+                    encoding: false,
+                    frame_id: 0,
+                });
                 self.pacer = CameraPacer::default();
                 self.media(MediaEvent::CameraStarted { label: feed.label });
             }
@@ -728,11 +842,15 @@ impl<W: Window> Core<W> {
 
     fn poll_share(&mut self) {
         let now = self.now();
-        let Some(share) = self.share.as_mut() else { return };
+        let Some(share) = self.share.as_mut() else {
+            return;
+        };
         if share.encoding {
             return;
         }
-        let Some(frame) = Self::latest(&share.frames) else { return };
+        let Some(frame) = Self::latest(&share.frames) else {
+            return;
+        };
         if !self.gate.wants_thumbnail(now) {
             return;
         }
@@ -750,19 +868,32 @@ impl<W: Window> Core<W> {
         let (source, frame_id, tx) = (share.source, share.frame_id, self.tx.clone());
         tokio::task::spawn_blocking(move || {
             let jpeg = vision::frame_jpeg(frame.as_ref());
-            let _ = tx.send(CoreEvent::FrameEncoded { kind: Kind::Screen, source, frame_id, thumb: Some(Box::new(thumb)), jpeg });
+            let _ = tx.send(CoreEvent::FrameEncoded {
+                kind: Kind::Screen,
+                source,
+                frame_id,
+                thumb: Some(Box::new(thumb)),
+                jpeg,
+            });
         });
     }
 
     fn poll_camera(&mut self) {
         let now = self.now();
-        let Some(camera) = self.camera.as_mut() else { return };
-        let Some(frame) = Self::latest(&camera.frames) else { return };
+        let Some(camera) = self.camera.as_mut() else {
+            return;
+        };
+        let Some(frame) = Self::latest(&camera.frames) else {
+            return;
+        };
         if self.last_preview.elapsed() >= CAMERA_PREVIEW_EVERY {
             self.last_preview = Instant::now();
             let (source, tx, frame) = (camera.source, self.tx.clone(), frame.clone());
             tokio::task::spawn_blocking(move || {
-                let _ = tx.send(CoreEvent::PreviewEncoded { source, jpeg: preview_jpeg(frame.as_ref()) });
+                let _ = tx.send(CoreEvent::PreviewEncoded {
+                    source,
+                    jpeg: preview_jpeg(frame.as_ref()),
+                });
             });
         }
         if camera.encoding || !self.pacer.due(now) {
@@ -772,25 +903,51 @@ impl<W: Window> Core<W> {
         let (source, frame_id, tx) = (camera.source, camera.frame_id, self.tx.clone());
         tokio::task::spawn_blocking(move || {
             let jpeg = vision::frame_jpeg(frame.as_ref());
-            let _ = tx.send(CoreEvent::FrameEncoded { kind: Kind::Camera, source, frame_id, thumb: None, jpeg });
+            let _ = tx.send(CoreEvent::FrameEncoded {
+                kind: Kind::Camera,
+                source,
+                frame_id,
+                thumb: None,
+                jpeg,
+            });
         });
     }
 
     /// Queue an encoded frame unless its source, the session, the pace or the socket ended meanwhile.
-    fn on_frame_encoded(&mut self, kind: Kind, source: u64, frame_id: u16, thumb: Option<Box<Thumbnail>>, jpeg: Result<Vec<u8>, String>) {
+    fn on_frame_encoded(
+        &mut self,
+        kind: Kind,
+        source: u64,
+        frame_id: u16,
+        thumb: Option<Box<Thumbnail>>,
+        jpeg: Result<Vec<u8>, String>,
+    ) {
         let now = self.now();
         let capture = match kind {
             Kind::Screen => self.share.as_mut(),
             _ => self.camera.as_mut(),
         };
-        let Some(capture) = capture.filter(|c| c.source == source) else { return };
+        let Some(capture) = capture.filter(|c| c.source == source) else {
+            return;
+        };
         capture.encoding = false;
         let jpeg = match jpeg {
             Ok(jpeg) => jpeg,
             Err(err) => {
                 // A source whose frames cannot be encoded is unusable: stop it and say why.
-                let message = format!("{} stopped because a frame could not be encoded: {err}", if kind == Kind::Screen { "Window sharing" } else { "The camera" });
-                self.media(if kind == Kind::Screen { MediaEvent::ShareEnded(message) } else { MediaEvent::CameraEnded(message) });
+                let message = format!(
+                    "{} stopped because a frame could not be encoded: {err}",
+                    if kind == Kind::Screen {
+                        "Window sharing"
+                    } else {
+                        "The camera"
+                    }
+                );
+                self.media(if kind == Kind::Screen {
+                    MediaEvent::ShareEnded(message)
+                } else {
+                    MediaEvent::CameraEnded(message)
+                });
                 return;
             }
         };
@@ -810,18 +967,33 @@ impl<W: Window> Core<W> {
 
     fn take_snapshot(&mut self, id: u16) {
         let Some(share) = self.share.as_ref() else {
-            self.send(&ClientMessage::SnapshotFailed { id, reason: SnapshotFailReason::NotSharing });
+            self.send(&ClientMessage::SnapshotFailed {
+                id,
+                reason: SnapshotFailReason::NotSharing,
+            });
             return;
         };
         let Some(frame) = Self::latest(&share.frames) else {
             eprintln!("snapshot {id} failed: the shared window has not sent a picture yet");
-            self.send(&ClientMessage::SnapshotFailed { id, reason: SnapshotFailReason::CaptureFailed });
+            self.send(&ClientMessage::SnapshotFailed {
+                id,
+                reason: SnapshotFailReason::CaptureFailed,
+            });
             return;
         };
-        self.pending.insert(id, Pending { socket: self.socket, share: share.source });
+        self.pending.insert(
+            id,
+            Pending {
+                socket: self.socket,
+                share: share.source,
+            },
+        );
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let _ = tx.send(CoreEvent::SnapshotEncoded { id, result: vision::snapshot(frame.as_ref()) });
+            let _ = tx.send(CoreEvent::SnapshotEncoded {
+                id,
+                result: vision::snapshot(frame.as_ref()),
+            });
         });
     }
 
@@ -839,18 +1011,31 @@ impl<W: Window> Core<W> {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 eprintln!("snapshot {id} failed: {err}");
-                self.send(&ClientMessage::SnapshotFailed { id, reason: SnapshotFailReason::CaptureFailed });
+                self.send(&ClientMessage::SnapshotFailed {
+                    id,
+                    reason: SnapshotFailReason::CaptureFailed,
+                });
                 return;
             }
         };
-        let reason = if self.share.as_ref().is_none_or(|s| s.source != pending.share) {
+        let reason = if self
+            .share
+            .as_ref()
+            .is_none_or(|s| s.source != pending.share)
+        {
             Err(SnapshotFailReason::NotSharing)
         } else {
             self.model.snapshot_allowed()
         };
         match reason {
             Ok(()) => {
-                eprintln!("snapshot {id}: {:?} {}x{} px, {} bytes queued", snapshot.kind, snapshot.width, snapshot.height, snapshot.bytes.len());
+                eprintln!(
+                    "snapshot {id}: {:?} {}x{} px, {} bytes queued",
+                    snapshot.kind,
+                    snapshot.width,
+                    snapshot.height,
+                    snapshot.bytes.len()
+                );
                 self.sender.enqueue_snapshot(id, snapshot.bytes);
             }
             Err(reason) => {
@@ -869,7 +1054,14 @@ fn preview_jpeg(frame: &dyn PixelFrame) -> Result<Vec<u8>, String> {
     let (w, h) = vision::scaled_size(width, height, CAMERA_PREVIEW_EDGE);
     let mut result = Err("the frame had no pixels".to_string());
     frame.with_bgra(&mut |bytes, stride| {
-        let small = vision::downscale_bgra(bytes, width as usize, height as usize, stride, w as usize, h as usize);
+        let small = vision::downscale_bgra(
+            bytes,
+            width as usize,
+            height as usize,
+            stride,
+            w as usize,
+            h as usize,
+        );
         result = vision::encode_jpeg(&small, w, h, vision::JPEG_QUALITY);
     })?;
     result

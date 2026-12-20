@@ -34,7 +34,9 @@ struct App {
 
 impl App {
     fn send(&self, event: CoreEvent) -> Result<(), String> {
-        self.core.send(event).map_err(|_| "Jarvis is shutting down.".to_string())
+        self.core
+            .send(event)
+            .map_err(|_| "Jarvis is shutting down.".to_string())
     }
 }
 
@@ -55,13 +57,19 @@ fn ready(app: State<'_, App>) -> Result<(), String> {
 fn save_key(app: State<'_, App>, provider: Provider, key: String) -> Result<(), String> {
     let key = keys::validate(&key).map_err(str::to_string)?;
     platform::keys::save(provider, &key).map_err(|err| err.0)?;
-    app.send(CoreEvent::KeyChanged { provider, stored: true })
+    app.send(CoreEvent::KeyChanged {
+        provider,
+        stored: true,
+    })
 }
 
 #[tauri::command]
 fn remove_key(app: State<'_, App>, provider: Provider) -> Result<(), String> {
     platform::keys::remove(provider).map_err(|err| err.0)?;
-    app.send(CoreEvent::KeyChanged { provider, stored: false })
+    app.send(CoreEvent::KeyChanged {
+        provider,
+        stored: false,
+    })
 }
 
 struct TauriWindow(AppHandle);
@@ -86,7 +94,9 @@ fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(ALPHABET[(n >> (18 - 6 * i)) as usize & 63] as char);
@@ -106,11 +116,17 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn setup(app: &mut tauri::App, tx: CoreSender, rx: mpsc::UnboundedReceiver<CoreEvent>) -> Result<(), Box<dyn std::error::Error>> {
+fn setup(
+    app: &mut tauri::App,
+    tx: CoreSender,
+    rx: mpsc::UnboundedReceiver<CoreEvent>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let config = match (handle.path().app_config_dir(), handle.path().app_log_dir()) {
         (Ok(config_dir), Ok(log_dir)) => config::load(&config_dir, &log_dir),
-        (Err(err), _) | (_, Err(err)) => Err(format!("The app's folders could not be found: {err}")),
+        (Err(err), _) | (_, Err(err)) => {
+            Err(format!("The app's folders could not be found: {err}"))
+        }
     };
     let core = Core::new(TauriWindow(handle.clone()), tx.clone(), config);
     tauri::async_runtime::spawn(core.run(rx));
@@ -121,7 +137,10 @@ fn setup(app: &mut tauri::App, tx: CoreSender, rx: mpsc::UnboundedReceiver<CoreE
     let quit = MenuItem::with_id(app, "quit", "Quit Jarvis", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &stop, &separator, &quit])?;
-    let mut tray = TrayIconBuilder::with_id("jarvis").menu(&menu).show_menu_on_left_click(true).tooltip("Jarvis");
+    let mut tray = TrayIconBuilder::with_id("jarvis")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .tooltip("Jarvis");
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -129,7 +148,9 @@ fn setup(app: &mut tauri::App, tx: CoreSender, rx: mpsc::UnboundedReceiver<CoreE
     tray.on_menu_event(move |app, event| match event.id().as_ref() {
         "show" => show_main(app),
         "stop" => {
-            let _ = tray_tx.send(CoreEvent::User(UserAction::Halt { reason: "tray".into() }));
+            let _ = tray_tx.send(CoreEvent::User(UserAction::Halt {
+                reason: "tray".into(),
+            }));
         }
         "quit" => app.exit(0),
         _ => {}
@@ -138,11 +159,16 @@ fn setup(app: &mut tauri::App, tx: CoreSender, rx: mpsc::UnboundedReceiver<CoreE
 
     // STOP from anywhere. If the shortcut is taken, the app runs without it and says so.
     let shortcut_tx = tx.clone();
-    if let Err(err) = app.global_shortcut().on_shortcut(STOP_SHORTCUT, move |_app, _shortcut, event| {
-        if event.state == ShortcutState::Pressed {
-            let _ = shortcut_tx.send(CoreEvent::User(UserAction::Halt { reason: "hotkey".into() }));
-        }
-    }) {
+    if let Err(err) =
+        app.global_shortcut()
+            .on_shortcut(STOP_SHORTCUT, move |_app, _shortcut, event| {
+                if event.state == ShortcutState::Pressed {
+                    let _ = shortcut_tx.send(CoreEvent::User(UserAction::Halt {
+                        reason: "hotkey".into(),
+                    }));
+                }
+            })
+    {
         let _ = tx.send(CoreEvent::Notice(format!("The STOP shortcut {STOP_SHORTCUT} could not be registered ({err}). Use the STOP button or the tray menu.")));
     }
     Ok(())
@@ -172,7 +198,9 @@ fn main() {
             // Stop the brain (only the child this app started) before the process ends.
             let (done_tx, done_rx) = oneshot::channel();
             if tx.send(CoreEvent::Shutdown(done_tx)).is_ok() {
-                let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(SHUTDOWN_WAIT, done_rx).await });
+                let _ = tauri::async_runtime::block_on(async {
+                    tokio::time::timeout(SHUTDOWN_WAIT, done_rx).await
+                });
             }
         }
         _ => {

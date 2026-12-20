@@ -18,7 +18,11 @@ const EVENTS_RESERVED: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerEvent {
     /// The last sample of the response was read out.
-    Done { response: u16, played_ms: u64, underruns: u64 },
+    Done {
+        response: u16,
+        played_ms: u64,
+        underruns: u64,
+    },
 }
 
 /// What the player recorded for a response: the answer to a flush of it.
@@ -120,7 +124,11 @@ impl ResponsePlayer {
             rate,
             prebuffer: u64::from(rate) * u64::from(prebuffer_ms) / 1000,
             underruns: 0,
-            ring: Ring { data: vec![0.0; rate as usize * 4], read: 0, write: 0 },
+            ring: Ring {
+                data: vec![0.0; rate as usize * 4],
+                read: 0,
+                write: 0,
+            },
             segments: VecDeque::new(),
             records: VecDeque::with_capacity(RECORDS_KEPT + 1),
             events: Vec::with_capacity(EVENTS_RESERVED),
@@ -143,7 +151,11 @@ impl ResponsePlayer {
     pub fn position(&self) -> Option<Played> {
         let seg = self.segments.front().filter(|seg| seg.started)?;
         let played = self.ring.read.saturating_sub(seg.start).min(seg.written);
-        Some(Played { response: seg.response, played_ms: self.ms(played), underruns: seg.underruns })
+        Some(Played {
+            response: seg.response,
+            played_ms: self.ms(played),
+            underruns: seg.underruns,
+        })
     }
 
     /// Whether a response was handed over and has neither finished nor been flushed.
@@ -153,14 +165,22 @@ impl ResponsePlayer {
 
     pub fn begin(&mut self, response: u16) -> Result<(), PlayerError> {
         if self.records.iter().any(|(r, _)| *r == response) {
-            return Err(PlayerError(format!("audio.begin for response {response}, which already finished")));
+            return Err(PlayerError(format!(
+                "audio.begin for response {response}, which already finished"
+            )));
         }
         if let Some(last) = self.segments.back() {
             if !last.ended {
-                return Err(PlayerError(format!("audio.begin for response {response} before response {} ended", last.response)));
+                return Err(PlayerError(format!(
+                    "audio.begin for response {response} before response {} ended",
+                    last.response
+                )));
             }
             if !response_newer(response, last.response) {
-                return Err(PlayerError(format!("audio.begin for response {response} is not newer than response {}", last.response)));
+                return Err(PlayerError(format!(
+                    "audio.begin for response {response} is not newer than response {}",
+                    last.response
+                )));
             }
         }
         self.segments.push_back(Segment {
@@ -206,14 +226,23 @@ impl ResponsePlayer {
             }
             let seg = self.segments.pop_front().expect("front exists");
             let read = self.ring.read.saturating_sub(seg.start).min(seg.written);
-            self.ring.discard((seg.start + seg.written).saturating_sub(self.ring.read));
+            self.ring
+                .discard((seg.start + seg.written).saturating_sub(self.ring.read));
             let played = read.saturating_sub(unheard);
-            self.remember(Played { response: seg.response, played_ms: self.ms(played), underruns: seg.underruns });
+            self.remember(Played {
+                response: seg.response,
+                played_ms: self.ms(played),
+                underruns: seg.underruns,
+            });
         }
         match self.records.iter().find(|(r, _)| *r == response) {
             Some((_, record)) => *record,
             None => {
-                let record = Played { response, played_ms: 0, underruns: 0 };
+                let record = Played {
+                    response,
+                    played_ms: 0,
+                    underruns: 0,
+                };
                 self.remember(record);
                 record
             }
@@ -226,7 +255,9 @@ impl ResponsePlayer {
         let n = out.len();
         let mut i = 0;
         while i < n {
-            let Some(seg) = self.segments.front_mut() else { break };
+            let Some(seg) = self.segments.front_mut() else {
+                break;
+            };
             let mut avail = (seg.start + seg.written).saturating_sub(self.ring.read);
             if !seg.started {
                 if avail < self.prebuffer && !seg.ended {
@@ -246,7 +277,11 @@ impl ResponsePlayer {
             }
             if seg.ended {
                 let seg = self.segments.pop_front().expect("front exists");
-                let record = Played { response: seg.response, played_ms: self.ms(seg.written), underruns: seg.underruns };
+                let record = Played {
+                    response: seg.response,
+                    played_ms: self.ms(seg.written),
+                    underruns: seg.underruns,
+                };
                 self.remember(record);
                 self.events.push(PlayerEvent::Done {
                     response: record.response,
@@ -273,7 +308,9 @@ impl ResponsePlayer {
     fn streaming(&self, response: u16, what: &str) -> Result<(), PlayerError> {
         match self.segments.back() {
             Some(seg) if seg.response == response && !seg.ended => Ok(()),
-            _ => Err(PlayerError(format!("{what} for response {response}, which is not the streaming response"))),
+            _ => Err(PlayerError(format!(
+                "{what} for response {response}, which is not the streaming response"
+            ))),
         }
     }
 
@@ -317,7 +354,10 @@ mod tests {
         let mut p = player();
         p.begin(1).unwrap();
         p.write(1, &vec![0.5; 1_000]).unwrap();
-        assert!(render(&mut p, 128).iter().all(|&s| s == 0.0), "under 80 ms: silent");
+        assert!(
+            render(&mut p, 128).iter().all(|&s| s == 0.0),
+            "under 80 ms: silent"
+        );
         p.write(1, &vec![0.5; 3_000]).unwrap();
         assert!(render(&mut p, 128).iter().all(|&s| s == 0.5));
         p.end(1).unwrap();
@@ -327,7 +367,14 @@ mod tests {
             total += 128;
         }
         assert!(total >= 4_000);
-        assert_eq!(events(&mut p), vec![PlayerEvent::Done { response: 1, played_ms: 4_000 * 1000 / 48_000, underruns: 0 }]);
+        assert_eq!(
+            events(&mut p),
+            vec![PlayerEvent::Done {
+                response: 1,
+                played_ms: 4_000 * 1000 / 48_000,
+                underruns: 0
+            }]
+        );
     }
 
     #[test]
@@ -365,9 +412,20 @@ mod tests {
         render(&mut p, 24_000);
         // 500 ms read, 100 ms of it still in the output pipeline.
         let played = p.flush(1, 100);
-        assert_eq!(played, Played { response: 1, played_ms: 400, underruns: 0 });
+        assert_eq!(
+            played,
+            Played {
+                response: 1,
+                played_ms: 400,
+                underruns: 0
+            }
+        );
         assert!(render(&mut p, 128).iter().all(|&s| s == 0.0));
-        assert_eq!(p.flush(1, 0), played, "a second flush gives the stored result");
+        assert_eq!(
+            p.flush(1, 0),
+            played,
+            "a second flush gives the stored result"
+        );
     }
 
     #[test]
@@ -393,7 +451,14 @@ mod tests {
     #[test]
     fn a_flush_of_an_unknown_response_counts_zero() {
         let mut p = player();
-        assert_eq!(p.flush(9, 0), Played { response: 9, played_ms: 0, underruns: 0 });
+        assert_eq!(
+            p.flush(9, 0),
+            Played {
+                response: 9,
+                played_ms: 0,
+                underruns: 0
+            }
+        );
         assert!(p.begin(9).is_err(), "a flushed response cannot begin later");
     }
 
@@ -429,6 +494,13 @@ mod tests {
         p.begin(7).unwrap();
         p.write(7, &vec![0.0; 9_600]).unwrap();
         render(&mut p, 4_800);
-        assert_eq!(p.position(), Some(Played { response: 7, played_ms: 100, underruns: 0 }));
+        assert_eq!(
+            p.position(),
+            Some(Played {
+                response: 7,
+                played_ms: 100,
+                underruns: 0
+            })
+        );
     }
 }

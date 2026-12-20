@@ -19,7 +19,11 @@ pub const MIC_CHUNK_MS: u32 = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceNote {
     /// audio.end disagrees with the audio received.
-    Mismatch { response: u16, received: u64, total_samples: u64 },
+    Mismatch {
+        response: u16,
+        received: u64,
+        total_samples: u64,
+    },
     /// A message out of order or for a response that is not streaming; it was dropped.
     Dropped(String),
 }
@@ -78,7 +82,8 @@ impl VoiceRouter {
     }
 
     fn is_flushed(&self, response: u16) -> bool {
-        self.flushed.is_some_and(|flushed| !response_newer(response, flushed))
+        self.flushed
+            .is_some_and(|flushed| !response_newer(response, flushed))
     }
 
     fn accepts(&self, response: u16, halted: bool) -> bool {
@@ -86,69 +91,126 @@ impl VoiceRouter {
     }
 
     /// audio.begin. `player` is None while audio is not started: the voice is then dropped.
-    pub fn begin(&mut self, player: Option<&mut ResponsePlayer>, response: u16, halted: bool) -> Result<(), VoiceNote> {
+    pub fn begin(
+        &mut self,
+        player: Option<&mut ResponsePlayer>,
+        response: u16,
+        halted: bool,
+    ) -> Result<(), VoiceNote> {
         if !self.accepts(response, halted) {
             return Ok(());
         }
         let Some(player) = player else {
-            return Err(VoiceNote::Dropped(format!("audio.begin for response {response}: audio is not started")));
+            return Err(VoiceNote::Dropped(format!(
+                "audio.begin for response {response}: audio is not started"
+            )));
         };
-        let out_rate = self.out_rate.ok_or_else(|| VoiceNote::Dropped("audio.begin before welcome".into()))?;
-        let resampler = Resampler::new(out_rate, self.device_rate).map_err(|RateError(e)| VoiceNote::Dropped(e))?;
-        player.begin(response).map_err(|e| VoiceNote::Dropped(e.0))?;
-        self.stream = Some(Stream { response, resampler, received: 0 });
+        let out_rate = self
+            .out_rate
+            .ok_or_else(|| VoiceNote::Dropped("audio.begin before welcome".into()))?;
+        let resampler = Resampler::new(out_rate, self.device_rate)
+            .map_err(|RateError(e)| VoiceNote::Dropped(e))?;
+        player
+            .begin(response)
+            .map_err(|e| VoiceNote::Dropped(e.0))?;
+        self.stream = Some(Stream {
+            response,
+            resampler,
+            received: 0,
+        });
         self.latest_begun = Some(response);
         self.unfinished.push(response);
         Ok(())
     }
 
     /// One kind-4 frame: PCM16 LE at the brain's voice rate.
-    pub fn voice(&mut self, player: Option<&mut ResponsePlayer>, response: u16, payload: &[u8], halted: bool) -> Result<(), VoiceNote> {
+    pub fn voice(
+        &mut self,
+        player: Option<&mut ResponsePlayer>,
+        response: u16,
+        payload: &[u8],
+        halted: bool,
+    ) -> Result<(), VoiceNote> {
         if !self.accepts(response, halted) {
             return Ok(());
         }
         let Some(player) = player else {
-            return Err(VoiceNote::Dropped(format!("voice audio for response {response}: audio is not started")));
+            return Err(VoiceNote::Dropped(format!(
+                "voice audio for response {response}: audio is not started"
+            )));
         };
         let Some(stream) = self.stream.as_mut().filter(|s| s.response == response) else {
-            return Err(VoiceNote::Dropped(format!("voice audio for response {response} without audio.begin")));
+            return Err(VoiceNote::Dropped(format!(
+                "voice audio for response {response} without audio.begin"
+            )));
         };
         self.pcm.clear();
-        pcm16le_to_f32(payload, &mut self.pcm).ok_or_else(|| VoiceNote::Dropped(format!("voice audio for response {response} has an odd length")))?;
+        pcm16le_to_f32(payload, &mut self.pcm).ok_or_else(|| {
+            VoiceNote::Dropped(format!(
+                "voice audio for response {response} has an odd length"
+            ))
+        })?;
         stream.received += self.pcm.len() as u64;
         self.resampled.clear();
         stream.resampler.process(&self.pcm, &mut self.resampled);
-        player.write(response, &self.resampled).map_err(|e| VoiceNote::Dropped(e.0))
+        player
+            .write(response, &self.resampled)
+            .map_err(|e| VoiceNote::Dropped(e.0))
     }
 
     /// audio.end: the rest of the resampler goes to the player, and the response may end.
-    pub fn end(&mut self, player: Option<&mut ResponsePlayer>, response: u16, total_samples: u64, halted: bool) -> Result<(), VoiceNote> {
+    pub fn end(
+        &mut self,
+        player: Option<&mut ResponsePlayer>,
+        response: u16,
+        total_samples: u64,
+        halted: bool,
+    ) -> Result<(), VoiceNote> {
         if !self.accepts(response, halted) {
             return Ok(());
         }
         let Some(player) = player else {
-            return Err(VoiceNote::Dropped(format!("audio.end for response {response}: audio is not started")));
+            return Err(VoiceNote::Dropped(format!(
+                "audio.end for response {response}: audio is not started"
+            )));
         };
         let Some(mut stream) = self.stream.take_if(|s| s.response == response) else {
-            return Err(VoiceNote::Dropped(format!("audio.end for response {response}, which is not streaming")));
+            return Err(VoiceNote::Dropped(format!(
+                "audio.end for response {response}, which is not streaming"
+            )));
         };
         self.resampled.clear();
         stream.resampler.drain(&mut self.resampled);
-        player.write(response, &self.resampled).map_err(|e| VoiceNote::Dropped(e.0))?;
+        player
+            .write(response, &self.resampled)
+            .map_err(|e| VoiceNote::Dropped(e.0))?;
         player.end(response).map_err(|e| VoiceNote::Dropped(e.0))?;
         if stream.received != total_samples {
-            return Err(VoiceNote::Mismatch { response, received: stream.received, total_samples });
+            return Err(VoiceNote::Mismatch {
+                response,
+                received: stream.received,
+                total_samples,
+            });
         }
         Ok(())
     }
 
     /// audio.flush: empty the player for this response and every older one, drop later frames for them,
     /// and answer with what was heard.
-    pub fn flush(&mut self, player: Option<&mut ResponsePlayer>, response: u16, latency_ms: u64) -> ClientMessage {
+    pub fn flush(
+        &mut self,
+        player: Option<&mut ResponsePlayer>,
+        response: u16,
+        latency_ms: u64,
+    ) -> ClientMessage {
         self.mark_flushed(response);
         let played = match player {
             Some(player) => player.flush(response, latency_ms),
-            None => Played { response, played_ms: 0, underruns: 0 },
+            None => Played {
+                response,
+                played_ms: 0,
+                underruns: 0,
+            },
         };
         playback(played, PlaybackState::Flushed)
     }
@@ -156,7 +218,9 @@ impl VoiceRouter {
     /// Silence the player now without telling the brain: on STOP and on a lost socket. The player keeps
     /// what it recorded, so a later audio.flush of a resumed session gets the right played_ms.
     pub fn flush_locally(&mut self, player: Option<&mut ResponsePlayer>, latency_ms: u64) {
-        let (Some(player), Some(latest)) = (player, self.latest_begun) else { return };
+        let (Some(player), Some(latest)) = (player, self.latest_begun) else {
+            return;
+        };
         self.mark_flushed(latest);
         player.flush(latest, latency_ms);
     }
@@ -164,20 +228,37 @@ impl VoiceRouter {
     /// A player event: the report the brain waits for.
     pub fn on_event(&mut self, event: PlayerEvent) -> ClientMessage {
         match event {
-            PlayerEvent::Done { response, played_ms, underruns } => {
+            PlayerEvent::Done {
+                response,
+                played_ms,
+                underruns,
+            } => {
                 self.unfinished.retain(|r| *r != response);
-                ClientMessage::Playback { response, played_ms, state: PlaybackState::Done, underruns }
+                ClientMessage::Playback {
+                    response,
+                    played_ms,
+                    state: PlaybackState::Done,
+                    underruns,
+                }
             }
         }
     }
 
     fn mark_flushed(&mut self, response: u16) {
-        if self.flushed.is_none_or(|flushed| response_newer(response, flushed)) {
+        if self
+            .flushed
+            .is_none_or(|flushed| response_newer(response, flushed))
+        {
             self.flushed = Some(response);
         }
         let flushed = self.flushed;
-        self.unfinished.retain(|r| !flushed.is_some_and(|f| !response_newer(*r, f)));
-        if self.stream.as_ref().is_some_and(|s| self.is_flushed(s.response)) {
+        self.unfinished
+            .retain(|r| !flushed.is_some_and(|f| !response_newer(*r, f)));
+        if self
+            .stream
+            .as_ref()
+            .is_some_and(|s| self.is_flushed(s.response))
+        {
             self.stream = None;
         }
     }
@@ -189,7 +270,12 @@ impl VoiceRouter {
 }
 
 fn playback(played: Played, state: PlaybackState) -> ClientMessage {
-    ClientMessage::Playback { response: played.response, played_ms: played.played_ms, state, underruns: played.underruns }
+    ClientMessage::Playback {
+        response: played.response,
+        played_ms: played.played_ms,
+        state,
+        underruns: played.underruns,
+    }
 }
 
 /// Device-rate microphone samples to 20 ms PCM16 LE chunks at the brain's mic rate.
@@ -201,9 +287,16 @@ pub struct MicPipeline {
 
 impl MicPipeline {
     pub fn new(device_rate: u32, in_rate: u32) -> Result<MicPipeline, RateError> {
-        let size = chunk_samples(in_rate, MIC_CHUNK_MS)
-            .ok_or_else(|| RateError(format!("{MIC_CHUNK_MS} ms at {in_rate} Hz is not a whole number of samples")))?;
-        Ok(MicPipeline { resampler: Resampler::new(device_rate, in_rate)?, chunker: Chunker::new(size), resampled: Vec::new() })
+        let size = chunk_samples(in_rate, MIC_CHUNK_MS).ok_or_else(|| {
+            RateError(format!(
+                "{MIC_CHUNK_MS} ms at {in_rate} Hz is not a whole number of samples"
+            ))
+        })?;
+        Ok(MicPipeline {
+            resampler: Resampler::new(device_rate, in_rate)?,
+            chunker: Chunker::new(size),
+            resampled: Vec::new(),
+        })
     }
 
     pub fn in_rate(&self) -> u32 {
@@ -259,10 +352,19 @@ mod tests {
         r.end(Some(&mut p), 1, 4_800, false).unwrap();
         let reports = play_out(&mut p, &mut r);
         assert_eq!(reports.len(), 1);
-        let ClientMessage::Playback { response: 1, played_ms, state: PlaybackState::Done, underruns: 0 } = reports[0] else {
+        let ClientMessage::Playback {
+            response: 1,
+            played_ms,
+            state: PlaybackState::Done,
+            underruns: 0,
+        } = reports[0]
+        else {
             panic!("{:?}", reports[0]);
         };
-        assert!((199..=201).contains(&played_ms), "200 ms of 24 kHz audio played as {played_ms} ms");
+        assert!(
+            (199..=201).contains(&played_ms),
+            "200 ms of 24 kHz audio played as {played_ms} ms"
+        );
         assert!(r.unfinished().is_empty());
     }
 
@@ -271,7 +373,14 @@ mod tests {
         let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
         r.begin(Some(&mut p), 2, false).unwrap();
         r.voice(Some(&mut p), 2, &pcm(100), false).unwrap();
-        assert_eq!(r.end(Some(&mut p), 2, 120, false), Err(VoiceNote::Mismatch { response: 2, received: 100, total_samples: 120 }));
+        assert_eq!(
+            r.end(Some(&mut p), 2, 120, false),
+            Err(VoiceNote::Mismatch {
+                response: 2,
+                received: 100,
+                total_samples: 120
+            })
+        );
     }
 
     #[test]
@@ -282,8 +391,20 @@ mod tests {
         let mut out = vec![0.0; 24_000];
         p.render(&mut out);
         let answer = r.flush(Some(&mut p), 3, 0);
-        assert_eq!(answer, ClientMessage::Playback { response: 3, played_ms: 500, state: PlaybackState::Flushed, underruns: 0 });
-        assert_eq!(r.voice(Some(&mut p), 3, &pcm(10), false), Ok(()), "dropped silently: flushed");
+        assert_eq!(
+            answer,
+            ClientMessage::Playback {
+                response: 3,
+                played_ms: 500,
+                state: PlaybackState::Flushed,
+                underruns: 0
+            }
+        );
+        assert_eq!(
+            r.voice(Some(&mut p), 3, &pcm(10), false),
+            Ok(()),
+            "dropped silently: flushed"
+        );
         assert!(!p.is_open(3));
         // A newer response plays again.
         r.begin(Some(&mut p), 4, false).unwrap();
@@ -293,7 +414,15 @@ mod tests {
     #[test]
     fn flush_without_audio_counts_zero() {
         let mut r = router();
-        assert_eq!(r.flush(None, 9, 0), ClientMessage::Playback { response: 9, played_ms: 0, state: PlaybackState::Flushed, underruns: 0 });
+        assert_eq!(
+            r.flush(None, 9, 0),
+            ClientMessage::Playback {
+                response: 9,
+                played_ms: 0,
+                state: PlaybackState::Flushed,
+                underruns: 0
+            }
+        );
     }
 
     #[test]
@@ -301,13 +430,19 @@ mod tests {
         let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
         assert_eq!(r.begin(Some(&mut p), 1, true), Ok(()));
         assert!(!p.is_open(1));
-        assert!(matches!(r.begin(None, 1, false), Err(VoiceNote::Dropped(_))));
+        assert!(matches!(
+            r.begin(None, 1, false),
+            Err(VoiceNote::Dropped(_))
+        ));
     }
 
     #[test]
     fn voice_needs_a_begin() {
         let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        assert!(matches!(r.voice(Some(&mut p), 5, &pcm(10), false), Err(VoiceNote::Dropped(_))));
+        assert!(matches!(
+            r.voice(Some(&mut p), 5, &pcm(10), false),
+            Err(VoiceNote::Dropped(_))
+        ));
     }
 
     #[test]
@@ -320,7 +455,15 @@ mod tests {
         r.flush_locally(Some(&mut p), 0);
         assert!(!p.is_open(6));
         // The resumed session's audio.flush for it gets what was heard.
-        assert_eq!(r.flush(Some(&mut p), 6, 0), ClientMessage::Playback { response: 6, played_ms: 200, state: PlaybackState::Flushed, underruns: 0 });
+        assert_eq!(
+            r.flush(Some(&mut p), 6, 0),
+            ClientMessage::Playback {
+                response: 6,
+                played_ms: 200,
+                state: PlaybackState::Flushed,
+                underruns: 0
+            }
+        );
     }
 
     #[test]

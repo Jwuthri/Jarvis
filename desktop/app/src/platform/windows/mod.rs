@@ -24,7 +24,10 @@ pub mod capture {
     use crate::platform::{PlatformError, ShareEvent, Sink};
 
     pub fn pick_window(_sink: Sink<ShareEvent>) -> Result<(), PlatformError> {
-        Err(PlatformError("Window sharing is not built for Windows yet (it will use the Windows window picker).".into()))
+        Err(PlatformError(
+            "Window sharing is not built for Windows yet (it will use the Windows window picker)."
+                .into(),
+        ))
     }
 }
 
@@ -32,7 +35,9 @@ pub mod camera {
     use crate::platform::{CameraEvent, PlatformError, Sink};
 
     pub fn open(_sink: Sink<CameraEvent>) -> Result<(), PlatformError> {
-        Err(PlatformError("The camera is not built for Windows yet.".into()))
+        Err(PlatformError(
+            "The camera is not built for Windows yet.".into(),
+        ))
     }
 }
 

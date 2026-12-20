@@ -321,11 +321,24 @@ pub enum ClientMessage {
         h: Option<u32>,
     },
     #[serde(rename = "playback")]
-    Playback { response: u16, played_ms: u64, state: PlaybackState, underruns: u64 },
+    Playback {
+        response: u16,
+        played_ms: u64,
+        state: PlaybackState,
+        underruns: u64,
+    },
     #[serde(rename = "confirm.reply")]
-    ConfirmReply { confirm_id: String, yes: bool, via: ReplyVia },
+    ConfirmReply {
+        confirm_id: String,
+        yes: bool,
+        via: ReplyVia,
+    },
     #[serde(rename = "question.reply")]
-    QuestionReply { question_id: String, text: String, via: QuestionVia },
+    QuestionReply {
+        question_id: String,
+        text: String,
+        via: QuestionVia,
+    },
     #[serde(rename = "task.steer")]
     TaskSteer { job_id: String, text: String },
     #[serde(rename = "task.stop")]
@@ -380,7 +393,11 @@ pub enum BrainMessage {
     #[serde(rename = "welcome")]
     Welcome(Welcome),
     #[serde(rename = "state")]
-    State { live: LiveState, worker: WorkerState, halted: bool },
+    State {
+        live: LiveState,
+        worker: WorkerState,
+        halted: bool,
+    },
     #[serde(rename = "transcript")]
     Transcript {
         role: Role,
@@ -404,7 +421,12 @@ pub enum BrainMessage {
     #[serde(rename = "snapshot.cancel")]
     SnapshotCancel { id: u16 },
     #[serde(rename = "tool")]
-    Tool { call_id: String, name: String, phase: ToolPhase, text: String },
+    Tool {
+        call_id: String,
+        name: String,
+        phase: ToolPhase,
+        text: String,
+    },
     #[serde(rename = "task")]
     Task {
         job_id: String,
@@ -421,13 +443,24 @@ pub enum BrainMessage {
     #[serde(rename = "confirm.request")]
     ConfirmRequest(PendingConfirm),
     #[serde(rename = "confirm.closed")]
-    ConfirmClosed { confirm_id: String, outcome: ConfirmOutcome, by: String },
+    ConfirmClosed {
+        confirm_id: String,
+        outcome: ConfirmOutcome,
+        by: String,
+    },
     #[serde(rename = "question")]
     Question(PendingQuestion),
     #[serde(rename = "question.closed")]
-    QuestionClosed { question_id: String, outcome: QuestionOutcome },
+    QuestionClosed {
+        question_id: String,
+        outcome: QuestionOutcome,
+    },
     #[serde(rename = "memory.added")]
-    MemoryAdded { memory_id: String, text: String, source: MemorySource },
+    MemoryAdded {
+        memory_id: String,
+        text: String,
+        source: MemorySource,
+    },
     #[serde(rename = "memory.items")]
     MemoryItems { items: Vec<MemoryItem> },
     #[serde(rename = "usage")]
@@ -440,11 +473,20 @@ pub enum BrainMessage {
         estimated: bool,
     },
     #[serde(rename = "error")]
-    Error { code: String, message: String, fatal: bool },
+    Error {
+        code: String,
+        message: String,
+        fatal: bool,
+    },
     #[serde(rename = "pong")]
     Pong { t_us: u64 },
     #[serde(rename = "client.call")]
-    ClientCall { call_id: String, name: String, args: Map<String, Value>, deadline_s: f64 },
+    ClientCall {
+        call_id: String,
+        name: String,
+        args: Map<String, Value>,
+        deadline_s: f64,
+    },
 }
 
 /// Why a brain text message could not be used.
@@ -463,7 +505,9 @@ impl std::fmt::Display for ParseError {
         match self {
             ParseError::NotAMessage(reason) => write!(f, "not a protocol message: {reason}"),
             ParseError::UnknownType(kind) => write!(f, "unknown message type \"{kind}\""),
-            ParseError::Invalid { kind, reason } => write!(f, "invalid \"{kind}\" message: {reason}"),
+            ParseError::Invalid { kind, reason } => {
+                write!(f, "invalid \"{kind}\" message: {reason}")
+            }
         }
     }
 }
@@ -471,15 +515,34 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 const BRAIN_TYPES: [&str; 21] = [
-    "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace", "snapshot.request",
-    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "question", "question.closed", "memory.added",
-    "memory.items", "usage", "error", "pong", "client.call",
+    "welcome",
+    "state",
+    "transcript",
+    "audio.begin",
+    "audio.flush",
+    "audio.end",
+    "capture.pace",
+    "snapshot.request",
+    "snapshot.cancel",
+    "tool",
+    "task",
+    "confirm.request",
+    "confirm.closed",
+    "question",
+    "question.closed",
+    "memory.added",
+    "memory.items",
+    "usage",
+    "error",
+    "pong",
+    "client.call",
 ];
 
 impl BrainMessage {
     /// Parse one text frame from the brain.
     pub fn parse(text: &str) -> Result<BrainMessage, ParseError> {
-        let value: Value = serde_json::from_str(text).map_err(|err| ParseError::NotAMessage(err.to_string()))?;
+        let value: Value =
+            serde_json::from_str(text).map_err(|err| ParseError::NotAMessage(err.to_string()))?;
         let kind = match value.get("type") {
             Some(Value::String(kind)) => kind.clone(),
             _ => return Err(ParseError::NotAMessage("no string \"type\"".into())),
@@ -487,6 +550,9 @@ impl BrainMessage {
         if !BRAIN_TYPES.contains(&kind.as_str()) {
             return Err(ParseError::UnknownType(kind));
         }
-        serde_json::from_value(value).map_err(|err| ParseError::Invalid { kind, reason: err.to_string() })
+        serde_json::from_value(value).map_err(|err| ParseError::Invalid {
+            kind,
+            reason: err.to_string(),
+        })
     }
 }

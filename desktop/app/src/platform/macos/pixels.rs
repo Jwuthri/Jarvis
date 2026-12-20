@@ -8,10 +8,10 @@ use jarvis_core::vision::PixelFrame;
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
-    kCVPixelFormatType_32BGRA, kCVReturnSuccess, CVPixelBuffer, CVPixelBufferGetBaseAddress,
-    CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType,
-    CVPixelBufferGetWidth, CVPixelBufferIsPlanar, CVPixelBufferLockBaseAddress,
-    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+    CVPixelBufferIsPlanar, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+    CVPixelBufferUnlockBaseAddress, kCVPixelFormatType_32BGRA, kCVReturnSuccess,
 };
 
 use super::super::FrameSlot;
@@ -37,7 +37,9 @@ impl PixelFrame for CvFrame {
 
     fn with_bgra(&self, read: &mut dyn FnMut(&[u8], usize)) -> Result<(), String> {
         let buffer: &CVPixelBuffer = &self.buffer;
-        if CVPixelBufferIsPlanar(buffer) || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA {
+        if CVPixelBufferIsPlanar(buffer)
+            || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA
+        {
             return Err("the image is not in 32-bit BGRA format".into());
         }
         let _lock = ReadLock::new(buffer)?;
@@ -64,11 +66,14 @@ struct ReadLock<'a>(&'a CVPixelBuffer);
 impl<'a> ReadLock<'a> {
     fn new(buffer: &'a CVPixelBuffer) -> Result<ReadLock<'a>, String> {
         // SAFETY: `buffer` is a valid, retained pixel buffer.
-        let status = unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+        let status =
+            unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
         if status == kCVReturnSuccess {
             Ok(ReadLock(buffer))
         } else {
-            Err(format!("the image could not be read (CoreVideo error {status})"))
+            Err(format!(
+                "the image could not be read (CoreVideo error {status})"
+            ))
         }
     }
 }
@@ -87,7 +92,11 @@ pub(super) fn frame_from_sample_buffer(sample: &CMSampleBuffer) -> Option<CvFram
     let buffer = unsafe { sample.image_buffer() }?;
     let width = u32::try_from(CVPixelBufferGetWidth(&buffer)).ok()?;
     let height = u32::try_from(CVPixelBufferGetHeight(&buffer)).ok()?;
-    Some(CvFrame { buffer, width, height })
+    Some(CvFrame {
+        buffer,
+        width,
+        height,
+    })
 }
 
 /// Make `frame` the newest frame of `slot`. Never blocks: when a reader holds the slot, this frame is
@@ -131,7 +140,11 @@ impl Lifecycle {
             Phase::Starting(Some(ref reason)) => Err(reason.clone()),
             Phase::Running | Phase::Closed => Err("it was stopped while starting".to_owned()),
         };
-        *phase = if outcome.is_ok() { Phase::Running } else { Phase::Closed };
+        *phase = if outcome.is_ok() {
+            Phase::Running
+        } else {
+            Phase::Closed
+        };
         outcome
     }
 
@@ -179,7 +192,10 @@ mod tests {
     fn a_stop_while_starting_becomes_the_failure_reason() {
         let lifecycle = Lifecycle::new();
         assert!(!lifecycle.stopped("the camera was disconnected"));
-        assert_eq!(lifecycle.started(), Err("the camera was disconnected".to_owned()));
+        assert_eq!(
+            lifecycle.started(),
+            Err("the camera was disconnected".to_owned())
+        );
         assert!(!lifecycle.stopped("again"));
     }
 

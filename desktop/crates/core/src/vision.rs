@@ -47,7 +47,12 @@ pub type Thumbnail = [f32; THUMB_WIDTH * THUMB_HEIGHT];
 /// Rec. 601 luma (0..255) of a 32 x 18 thumbnail of BGRA pixels. Each cell is the mean of up to 8 x 8
 /// samples spread over its area, so a 6K window costs a few thousand reads, not millions.
 pub fn thumbnail_luma(bgra: &[u8], width: usize, height: usize, stride: usize) -> Thumbnail {
-    assert!(width > 0 && height > 0 && stride >= width * 4 && bgra.len() >= stride * (height - 1) + width * 4);
+    assert!(
+        width > 0
+            && height > 0
+            && stride >= width * 4
+            && bgra.len() >= stride * (height - 1) + width * 4
+    );
     let mut thumb = [0.0f32; THUMB_WIDTH * THUMB_HEIGHT];
     for ty in 0..THUMB_HEIGHT {
         let y0 = ty * height / THUMB_HEIGHT;
@@ -64,7 +69,8 @@ pub fn thumbnail_luma(bgra: &[u8], width: usize, height: usize, stride: usize) -
                 for sx in 0..xs {
                     let x = x0 + (2 * sx + 1) * (x1 - x0) / (2 * xs);
                     let p = &row[x * 4..x * 4 + 3];
-                    sum += 0.114 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.299 * f32::from(p[2]);
+                    sum +=
+                        0.114 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.299 * f32::from(p[2]);
                 }
             }
             thumb[ty * THUMB_WIDTH + tx] = sum / (ys * xs) as f32;
@@ -103,7 +109,14 @@ pub struct FrameGate {
 impl Default for FrameGate {
     fn default() -> FrameGate {
         // One forced frame when sharing starts.
-        FrameGate { fps: 0.0, heartbeat_ms: f64::INFINITY, last_sent_at: None, last_thumb: None, last_check_at: None, forced: true }
+        FrameGate {
+            fps: 0.0,
+            heartbeat_ms: f64::INFINITY,
+            last_sent_at: None,
+            last_thumb: None,
+            last_check_at: None,
+            forced: true,
+        }
     }
 }
 
@@ -196,12 +209,20 @@ pub fn next_frame_id(id: u16) -> u16 {
 
 /// Scale BGRA pixels to `out_w` x `out_h` by averaging each output pixel's source area (a box filter,
 /// which does not alias text the way point sampling does). Returns tightly packed BGRA.
-pub fn downscale_bgra(src: &[u8], width: usize, height: usize, stride: usize, out_w: usize, out_h: usize) -> Vec<u8> {
+pub fn downscale_bgra(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<u8> {
     assert!(out_w > 0 && out_h > 0 && out_w <= width && out_h <= height && stride >= width * 4);
     let mut out = vec![0u8; out_w * out_h * 4];
     if out_w == width && out_h == height {
         for y in 0..height {
-            out[y * width * 4..(y + 1) * width * 4].copy_from_slice(&src[y * stride..y * stride + width * 4]);
+            out[y * width * 4..(y + 1) * width * 4]
+                .copy_from_slice(&src[y * stride..y * stride + width * 4]);
         }
         return out;
     }
@@ -241,7 +262,10 @@ pub fn downscale_bgra(src: &[u8], width: usize, height: usize, stride: usize, ou
 
 /// JPEG of tightly packed BGRA pixels.
 pub fn encode_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, String> {
-    let (w, h) = (u16::try_from(width).map_err(|_| "image too wide for JPEG")?, u16::try_from(height).map_err(|_| "image too tall for JPEG")?);
+    let (w, h) = (
+        u16::try_from(width).map_err(|_| "image too wide for JPEG")?,
+        u16::try_from(height).map_err(|_| "image too tall for JPEG")?,
+    );
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, quality)
         .encode(bgra, w, h, jpeg_encoder::ColorType::Bgra)
@@ -251,15 +275,26 @@ pub fn encode_jpeg(bgra: &[u8], width: u32, height: u32, quality: u8) -> Result<
 
 /// PNG (RGB, 8 bits) of tightly packed BGRA pixels.
 pub fn encode_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let rgb: Vec<u8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[2], p[1], p[0]])
+        .collect();
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_compression(png::Compression::Fast);
-    let mut writer = encoder.write_header().map_err(|err| format!("PNG encoding failed: {err}"))?;
-    writer.write_image_data(&rgb).map_err(|err| format!("PNG encoding failed: {err}"))?;
-    writer.finish().map_err(|err| format!("PNG encoding failed: {err}"))?;
+    let mut writer = encoder
+        .write_header()
+        .map_err(|err| format!("PNG encoding failed: {err}"))?;
+    writer
+        .write_image_data(&rgb)
+        .map_err(|err| format!("PNG encoding failed: {err}"))?;
+    writer
+        .finish()
+        .map_err(|err| format!("PNG encoding failed: {err}"))?;
     Ok(out)
 }
 
@@ -272,7 +307,14 @@ pub fn frame_jpeg(frame: &dyn PixelFrame) -> Result<Vec<u8>, String> {
     let (w, h) = scaled_size(width, height, LONG_EDGE);
     let mut result = Err("the frame had no pixels".to_string());
     frame.with_bgra(&mut |bytes, stride| {
-        let small = downscale_bgra(bytes, width as usize, height as usize, stride, w as usize, h as usize);
+        let small = downscale_bgra(
+            bytes,
+            width as usize,
+            height as usize,
+            stride,
+            w as usize,
+            h as usize,
+        );
         result = encode_jpeg(&small, w, h, JPEG_QUALITY);
     })?;
     result
@@ -285,7 +327,14 @@ pub fn frame_thumbnail(frame: &dyn PixelFrame) -> Result<Thumbnail, String> {
         return Err("the frame is empty".into());
     }
     let mut thumb = None;
-    frame.with_bgra(&mut |bytes, stride| thumb = Some(thumbnail_luma(bytes, width as usize, height as usize, stride)))?;
+    frame.with_bgra(&mut |bytes, stride| {
+        thumb = Some(thumbnail_luma(
+            bytes,
+            width as usize,
+            height as usize,
+            stride,
+        ))
+    })?;
     thumb.ok_or_else(|| "the frame had no pixels".into())
 }
 
@@ -325,7 +374,14 @@ pub fn snapshot(frame: &dyn PixelFrame) -> Result<Snapshot, String> {
     let (w, h) = scaled_size(width, height, SNAPSHOT_LONG_EDGE);
     let mut pixels = None;
     frame.with_bgra(&mut |bytes, stride| {
-        pixels = Some(downscale_bgra(bytes, width as usize, height as usize, stride, w as usize, h as usize));
+        pixels = Some(downscale_bgra(
+            bytes,
+            width as usize,
+            height as usize,
+            stride,
+            w as usize,
+            h as usize,
+        ));
     })?;
     let pixels = pixels.ok_or("the shared window had no pixels")?;
     encode_snapshot(&pixels, w, h, encode_png, encode_jpeg)
@@ -346,9 +402,17 @@ pub fn encode_snapshot(
         bytes = jpeg(pixels, width, height, SNAPSHOT_JPEG_QUALITY)?;
     }
     if bytes.len() > SNAPSHOT_MAX_BYTES {
-        return Err(format!("the snapshot is too large to send ({} bytes)", bytes.len()));
+        return Err(format!(
+            "the snapshot is too large to send ({} bytes)",
+            bytes.len()
+        ));
     }
-    Ok(Snapshot { kind, bytes, width, height })
+    Ok(Snapshot {
+        kind,
+        bytes,
+        width,
+        height,
+    })
 }
 
 #[cfg(test)]
@@ -371,7 +435,12 @@ mod tests {
                     pixels[y * stride + x * 4..y * stride + x * 4 + 4].copy_from_slice(&bgra);
                 }
             }
-            Solid { width, height, stride, pixels }
+            Solid {
+                width,
+                height,
+                stride,
+                pixels,
+            }
         }
     }
 
@@ -387,7 +456,11 @@ mod tests {
     }
 
     fn pace(screen: f64, camera: f64) -> Pace {
-        Pace { screen_fps: screen, camera_fps: camera, heartbeat_s: 30.0 }
+        Pace {
+            screen_fps: screen,
+            camera_fps: camera,
+            heartbeat_s: 30.0,
+        }
     }
 
     #[test]
@@ -429,10 +502,16 @@ mod tests {
         assert!(gate.wants_thumbnail(0));
         assert_eq!(gate.reason(0, &still), Some(SendReason::Start));
         gate.mark_sent(0, still);
-        assert!(!gate.wants_thumbnail(1_000), "within 1.1 s of the last frame");
+        assert!(
+            !gate.wants_thumbnail(1_000),
+            "within 1.1 s of the last frame"
+        );
         assert!(gate.wants_thumbnail(1_100));
         assert_eq!(gate.reason(1_100, &still), None);
-        assert!(!gate.wants_thumbnail(1_200), "within 250 ms of the last check");
+        assert!(
+            !gate.wants_thumbnail(1_200),
+            "within 250 ms of the last check"
+        );
         let mut changed = still;
         changed[..60].fill(255.0);
         assert!(gate.wants_thumbnail(1_350));
@@ -510,12 +589,19 @@ mod tests {
         let shot = encode_snapshot(&[], 1, 1, big, small_jpeg).unwrap();
         assert_eq!(shot.kind, ImageType::Jpeg);
         let huge_jpeg = |_: &[u8], _: u32, _: u32, _: u8| Ok(vec![0u8; SNAPSHOT_MAX_BYTES + 1]);
-        assert!(encode_snapshot(&[], 1, 1, big, huge_jpeg).unwrap_err().contains("too large"));
+        assert!(
+            encode_snapshot(&[], 1, 1, big, huge_jpeg)
+                .unwrap_err()
+                .contains("too large")
+        );
     }
 
     #[test]
     fn image_type_reads_magic_bytes() {
-        assert_eq!(image_type(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]), Some(ImageType::Png));
+        assert_eq!(
+            image_type(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+            Some(ImageType::Png)
+        );
         assert_eq!(image_type(&[0xff, 0xd8, 0xff, 0xe0]), Some(ImageType::Jpeg));
         assert_eq!(image_type(&[0xff, 0xd8]), None);
     }

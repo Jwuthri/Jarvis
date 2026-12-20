@@ -22,7 +22,7 @@
 //!   any app that uses the headset's microphone.
 
 use std::ffi::c_void;
-use std::mem::{size_of, ManuallyDrop};
+use std::mem::{ManuallyDrop, size_of};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -31,29 +31,30 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use coreaudio::audio_unit::audio_format::LinearPcmFlags;
-use coreaudio::audio_unit::render_callback::data::NonInterleaved;
 use coreaudio::audio_unit::render_callback::Args;
+use coreaudio::audio_unit::render_callback::data::NonInterleaved;
 use coreaudio::audio_unit::{AudioUnit, Element, IOType, SampleFormat, Scope, StreamFormat};
 use jarvis_core::player::ResponsePlayer;
 use objc2::runtime::Bool;
 use objc2_audio_toolbox::{
-    kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioOutputUnitProperty_EnableIO,
-    kAudioOutputUnitProperty_SetInputCallback, AURenderCallbackStruct,
-    AUVoiceIOOtherAudioDuckingConfiguration, AUVoiceIOOtherAudioDuckingLevel,
-    AudioUnit as RawAudioUnit, AudioUnitRender, AudioUnitRenderActionFlags,
+    AURenderCallbackStruct, AUVoiceIOOtherAudioDuckingConfiguration,
+    AUVoiceIOOtherAudioDuckingLevel, AudioUnit as RawAudioUnit, AudioUnitRender,
+    AudioUnitRenderActionFlags, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
+    kAudioOutputUnitProperty_EnableIO, kAudioOutputUnitProperty_SetInputCallback,
 };
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaType, AVMediaTypeAudio};
 use objc2_core_audio::{
-    kAudioDevicePropertyLatency, kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreams,
+    AudioConvertHostTimeToNanos, AudioGetCurrentHostTime, AudioObjectGetPropertyData,
+    AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress,
+    AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyLatency,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreams,
     kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
-    kAudioStreamPropertyLatency, AudioConvertHostTimeToNanos, AudioGetCurrentHostTime,
-    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
-    AudioObjectPropertyAddress, AudioObjectPropertyScope, AudioObjectPropertySelector,
+    kAudioStreamPropertyLatency,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 
-use super::super::{AudioPorts, PlatformError, DEVICE_RATE};
+use super::super::{AudioPorts, DEVICE_RATE, PlatformError};
 
 /// Largest microphone buffer the capture callback takes in one call. Larger buffers are dropped and
 /// counted in `mic_dropped`. Device buffers on macOS are a few hundred to a few thousand frames, so
@@ -94,23 +95,41 @@ impl VoiceDevice {
     /// blocking thread).
     pub fn open(ports: AudioPorts) -> Result<VoiceDevice, PlatformError> {
         ensure_microphone_access()?;
-        let AudioPorts { mic, mic_dropped, player, render_missed, output_latency_us } = ports;
+        let AudioPorts {
+            mic,
+            mic_dropped,
+            player,
+            render_missed,
+            output_latency_us,
+        } = ports;
         let mut warnings = Vec::new();
 
         let mut unit = AudioUnit::new_uninitialized(IOType::VoiceProcessingIO)
             .map_err(|err| unit_error("The voice unit could not be created", err))?;
         let enable = 1u32;
-        unit.set_property(kAudioOutputUnitProperty_EnableIO, Scope::Input, Element::Input, Some(&enable))
-            .map_err(|err| unit_error("The voice unit could not turn on the microphone", err))?;
-        unit.set_property(kAudioOutputUnitProperty_EnableIO, Scope::Output, Element::Output, Some(&enable))
-            .map_err(|err| unit_error("The voice unit could not turn on the speaker", err))?;
+        unit.set_property(
+            kAudioOutputUnitProperty_EnableIO,
+            Scope::Input,
+            Element::Input,
+            Some(&enable),
+        )
+        .map_err(|err| unit_error("The voice unit could not turn on the microphone", err))?;
+        unit.set_property(
+            kAudioOutputUnitProperty_EnableIO,
+            Scope::Output,
+            Element::Output,
+            Some(&enable),
+        )
+        .map_err(|err| unit_error("The voice unit could not turn on the speaker", err))?;
 
         // Both sides at the same rate and format: what the microphone delivers to the app (output scope
         // of the input element) and what the app renders (input scope of the output element).
         let format = StreamFormat {
             sample_rate: f64::from(DEVICE_RATE),
             sample_format: SampleFormat::F32,
-            flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED | LinearPcmFlags::IS_NON_INTERLEAVED,
+            flags: LinearPcmFlags::IS_FLOAT
+                | LinearPcmFlags::IS_PACKED
+                | LinearPcmFlags::IS_NON_INTERLEAVED,
             channels: 1,
         };
         unit.set_stream_format(format, Scope::Output, Element::Input)
@@ -154,17 +173,34 @@ impl VoiceDevice {
         };
         device
             .unit
-            .set_property(kAudioOutputUnitProperty_SetInputCallback, Scope::Global, Element::Output, Some(&input_callback))
-            .map_err(|err| unit_error("The voice unit could not attach the microphone callback", err))?;
+            .set_property(
+                kAudioOutputUnitProperty_SetInputCallback,
+                Scope::Global,
+                Element::Output,
+                Some(&input_callback),
+            )
+            .map_err(|err| {
+                unit_error(
+                    "The voice unit could not attach the microphone callback",
+                    err,
+                )
+            })?;
 
         let path_delay_us = Arc::new(AtomicU32::new(0));
-        let render = speaker_callback(player, render_missed, Arc::clone(&output_latency_us), Arc::clone(&path_delay_us));
+        let render = speaker_callback(
+            player,
+            render_missed,
+            Arc::clone(&output_latency_us),
+            Arc::clone(&path_delay_us),
+        );
+        device.unit.set_render_callback(render).map_err(|err| {
+            unit_error("The voice unit could not attach the speaker callback", err)
+        })?;
+
         device
             .unit
-            .set_render_callback(render)
-            .map_err(|err| unit_error("The voice unit could not attach the speaker callback", err))?;
-
-        device.unit.initialize().map_err(|err| unit_error("The voice unit could not be prepared", err))?;
+            .initialize()
+            .map_err(|err| unit_error("The voice unit could not be prepared", err))?;
 
         match output_path_delay_us() {
             Ok(us) => {
@@ -176,7 +212,10 @@ impl VoiceDevice {
             )),
         }
 
-        device.unit.start().map_err(|err| unit_error("The voice unit could not start", err))?;
+        device
+            .unit
+            .start()
+            .map_err(|err| unit_error("The voice unit could not start", err))?;
         Ok(device)
     }
 
@@ -207,7 +246,11 @@ fn speaker_callback(
     path_delay_us: Arc<AtomicU32>,
 ) -> impl FnMut(Args<NonInterleaved<f32>>) -> Result<(), ()> + 'static {
     move |args: Args<NonInterleaved<f32>>| {
-        let Args { mut data, time_stamp, .. } = args;
+        let Args {
+            mut data,
+            time_stamp,
+            ..
+        } = args;
         if let Some(out) = data.channels_mut().next() {
             match player.try_lock() {
                 Ok(mut player) => player.render(out),
@@ -223,7 +266,8 @@ fn speaker_callback(
             // SAFETY: reads the host clock; no preconditions.
             let now = unsafe { AudioGetCurrentHostTime() };
             // SAFETY: converts a host-time interval to nanoseconds; no preconditions.
-            let ahead_ns = unsafe { AudioConvertHostTimeToNanos(time_stamp.mHostTime.saturating_sub(now)) };
+            let ahead_ns =
+                unsafe { AudioConvertHostTimeToNanos(time_stamp.mHostTime.saturating_sub(now)) };
             let total_us = ahead_ns / 1_000 + u64::from(path_delay_us.load(Ordering::Relaxed));
             output_latency_us.store(total_us.min(MAX_LATENCY_US) as u32, Ordering::Relaxed);
         }
@@ -252,7 +296,9 @@ unsafe extern "C-unwind" fn capture_callback(
     let state = unsafe { ref_con.cast::<CaptureState>().as_mut() };
     let count = frames as usize;
     if count > state.samples.len() {
-        state.mic_dropped.fetch_add(u64::from(frames), Ordering::Relaxed);
+        state
+            .mic_dropped
+            .fetch_add(u64::from(frames), Ordering::Relaxed);
         return 0;
     }
     let mut list = AudioBufferList {
@@ -266,15 +312,26 @@ unsafe extern "C-unwind" fn capture_callback(
     // SAFETY: the unit, flags and timestamp come from this callback's caller, and `list` points to a
     // buffer with room for `frames` mono float samples, the format set on the input element.
     let status = unsafe {
-        AudioUnitRender(state.unit, action_flags.as_ptr(), time_stamp, bus, frames, NonNull::from(&mut list))
+        AudioUnitRender(
+            state.unit,
+            action_flags.as_ptr(),
+            time_stamp,
+            bus,
+            frames,
+            NonNull::from(&mut list),
+        )
     };
     if status != 0 {
-        state.mic_dropped.fetch_add(u64::from(frames), Ordering::Relaxed);
+        state
+            .mic_dropped
+            .fetch_add(u64::from(frames), Ordering::Relaxed);
         return 0;
     }
     let (_, rest) = state.mic.push_partial_slice(&state.samples[..count]);
     if !rest.is_empty() {
-        state.mic_dropped.fetch_add(rest.len() as u64, Ordering::Relaxed);
+        state
+            .mic_dropped
+            .fetch_add(rest.len() as u64, Ordering::Relaxed);
     }
     0
 }
@@ -282,14 +339,20 @@ unsafe extern "C-unwind" fn capture_callback(
 /// Checks microphone access and asks the user when they have not decided yet. Waits for the answer.
 fn ensure_microphone_access() -> Result<(), PlatformError> {
     // SAFETY: AVMediaTypeAudio is an immutable constant of AVFoundation.
-    let media = unsafe { AVMediaTypeAudio }
-        .ok_or_else(|| PlatformError("macOS did not provide the audio media type, so microphone access cannot be checked.".into()))?;
+    let media = unsafe { AVMediaTypeAudio }.ok_or_else(|| {
+        PlatformError(
+            "macOS did not provide the audio media type, so microphone access cannot be checked."
+                .into(),
+        )
+    })?;
     // SAFETY: `media` is AVMediaTypeAudio, one of the two media types this method accepts.
     let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(media) };
     match status {
         AVAuthorizationStatus::Authorized => Ok(()),
         AVAuthorizationStatus::NotDetermined => request_microphone_access(media),
-        AVAuthorizationStatus::Denied | AVAuthorizationStatus::Restricted => Err(PlatformError(MIC_DENIED.into())),
+        AVAuthorizationStatus::Denied | AVAuthorizationStatus::Restricted => {
+            Err(PlatformError(MIC_DENIED.into()))
+        }
         other => Err(PlatformError(format!(
             "macOS reported an unknown microphone permission state ({}). Check System Settings > Privacy & Security > Microphone, then press Start again.",
             other.0
@@ -327,17 +390,30 @@ fn output_path_delay_us() -> Result<u32, String> {
         kAudioObjectPropertyScopeGlobal,
     )
     .map_err(|status| format!("default speaker, code {status}"))?;
-    let rate: f64 = object_value(device, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
-        .map_err(|status| format!("speaker sample rate, code {status}"))?;
+    let rate: f64 = object_value(
+        device,
+        kAudioDevicePropertyNominalSampleRate,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .map_err(|status| format!("speaker sample rate, code {status}"))?;
     if rate.is_nan() || rate <= 0.0 {
         return Err("speaker sample rate, none reported".into());
     }
-    let device_frames: u32 = object_value(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput)
-        .map_err(|status| format!("speaker latency, code {status}"))?;
-    let streams = output_streams(device).map_err(|status| format!("speaker streams, code {status}"))?;
+    let device_frames: u32 = object_value(
+        device,
+        kAudioDevicePropertyLatency,
+        kAudioObjectPropertyScopeOutput,
+    )
+    .map_err(|status| format!("speaker latency, code {status}"))?;
+    let streams =
+        output_streams(device).map_err(|status| format!("speaker streams, code {status}"))?;
     let stream_frames: u32 = match streams.first() {
-        Some(&stream) => object_value(stream, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal)
-            .map_err(|status| format!("speaker stream latency, code {status}"))?,
+        Some(&stream) => object_value(
+            stream,
+            kAudioStreamPropertyLatency,
+            kAudioObjectPropertyScopeGlobal,
+        )
+        .map_err(|status| format!("speaker stream latency, code {status}"))?,
         None => 0,
     };
     let frames = u64::from(device_frames) + u64::from(stream_frames);
@@ -375,7 +451,13 @@ fn output_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, i32> {
     let mut size = 0u32;
     // SAFETY: every pointer is valid for the call.
     let status = unsafe {
-        AudioObjectGetPropertyDataSize(device, NonNull::from(&address), 0, ptr::null(), NonNull::from(&mut size))
+        AudioObjectGetPropertyDataSize(
+            device,
+            NonNull::from(&address),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+        )
     };
     if status != 0 {
         return Err(status);
@@ -403,8 +485,15 @@ fn output_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, i32> {
     Ok(streams)
 }
 
-fn property_address(selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain }
+fn property_address(
+    selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope,
+) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: scope,
+        mElement: kAudioObjectPropertyElementMain,
+    }
 }
 
 /// "What failed (code N)." for a Core Audio failure.
@@ -417,7 +506,9 @@ fn os_code(err: coreaudio::Error) -> String {
     match err {
         coreaudio::Error::Unknown(status) => format!("code {status}"),
         coreaudio::Error::AudioFormat(inner) => format!("code {}", inner.as_os_status()),
-        coreaudio::Error::Audio(_) | coreaudio::Error::AudioCodec(_) | coreaudio::Error::AudioUnit(_) => {
+        coreaudio::Error::Audio(_)
+        | coreaudio::Error::AudioCodec(_)
+        | coreaudio::Error::AudioUnit(_) => {
             format!("code {}", err.as_os_status())
         }
         other => other.to_string(),

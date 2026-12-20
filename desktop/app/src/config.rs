@@ -38,14 +38,22 @@ pub fn built_from() -> PathBuf {
 pub fn parse(text: Option<&str>, default_repo: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let file: File = match text {
         None => File::default(),
-        Some(text) => serde_json::from_str(text).map_err(|err| format!("{FILE_NAME} is not valid: {err}"))?,
+        Some(text) => {
+            serde_json::from_str(text).map_err(|err| format!("{FILE_NAME} is not valid: {err}"))?
+        }
     };
     let repo = file.repo.unwrap_or_else(|| default_repo.to_path_buf());
-    let repo = repo
-        .canonicalize()
-        .map_err(|err| format!("The Jarvis repository was not found at {} ({err}). Set \"repo\" in {FILE_NAME}.", repo.display()))?;
+    let repo = repo.canonicalize().map_err(|err| {
+        format!(
+            "The Jarvis repository was not found at {} ({err}). Set \"repo\" in {FILE_NAME}.",
+            repo.display()
+        )
+    })?;
     if !repo.join("brain").join("jarvis").is_dir() {
-        return Err(format!("{} is not the Jarvis repository (it has no brain/jarvis folder). Set \"repo\" in {FILE_NAME}.", repo.display()));
+        return Err(format!(
+            "{} is not the Jarvis repository (it has no brain/jarvis folder). Set \"repo\" in {FILE_NAME}.",
+            repo.display()
+        ));
     }
     Ok((repo, file.args))
 }
@@ -58,8 +66,13 @@ pub fn load(config_dir: &Path, log_dir: &Path) -> Result<BrainConfig, String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => return Err(format!("{} could not be read: {err}", path.display())),
     };
-    let (repo, args) = parse(text.as_deref(), &built_from()).map_err(|err| format!("{err} ({})", path.display()))?;
-    Ok(BrainConfig { repo, args, log_path: log_dir.join("brain.log") })
+    let (repo, args) = parse(text.as_deref(), &built_from())
+        .map_err(|err| format!("{err} ({})", path.display()))?;
+    Ok(BrainConfig {
+        repo,
+        args,
+        log_path: log_dir.join("brain.log"),
+    })
 }
 
 #[cfg(test)]
@@ -79,7 +92,10 @@ mod tests {
 
     #[test]
     fn the_file_sets_repo_and_args() {
-        let text = format!(r#"{{"repo": {:?}, "args": ["--no-memory"]}}"#, repo_root().display().to_string());
+        let text = format!(
+            r#"{{"repo": {:?}, "args": ["--no-memory"]}}"#,
+            repo_root().display().to_string()
+        );
         let (repo, args) = parse(Some(&text), Path::new("/nonexistent")).unwrap();
         assert_eq!(repo, repo_root());
         assert_eq!(args, vec!["--no-memory"]);
@@ -87,11 +103,28 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        assert!(parse(Some("{"), &built_from()).unwrap_err().contains("not valid"));
-        assert!(parse(Some(r#"{"argz": []}"#), &built_from()).unwrap_err().contains("not valid"), "unknown fields are refused");
-        assert!(parse(Some(r#"{"repo": "/nonexistent/jarvis"}"#), &built_from()).unwrap_err().contains("not found"));
+        assert!(
+            parse(Some("{"), &built_from())
+                .unwrap_err()
+                .contains("not valid")
+        );
+        assert!(
+            parse(Some(r#"{"argz": []}"#), &built_from())
+                .unwrap_err()
+                .contains("not valid"),
+            "unknown fields are refused"
+        );
+        assert!(
+            parse(Some(r#"{"repo": "/nonexistent/jarvis"}"#), &built_from())
+                .unwrap_err()
+                .contains("not found")
+        );
         let not_jarvis = std::env::temp_dir();
         let text = format!(r#"{{"repo": {:?}}}"#, not_jarvis.display().to_string());
-        assert!(parse(Some(&text), &built_from()).unwrap_err().contains("no brain/jarvis folder"));
+        assert!(
+            parse(Some(&text), &built_from())
+                .unwrap_err()
+                .contains("no brain/jarvis folder")
+        );
     }
 }

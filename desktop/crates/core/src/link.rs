@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use jarvis_protocol::frame::{self, Kind};
-use jarvis_protocol::{BrainMessage, ClientInfo, ClientKind, ClientMessage, PROTOCOL_VERSION, ParseError, Welcome, close};
+use jarvis_protocol::{
+    BrainMessage, ClientInfo, ClientKind, ClientMessage, PROTOCOL_VERSION, ParseError, Welcome,
+    close,
+};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
@@ -40,11 +43,18 @@ pub enum LinkEvent {
     Open(Box<Welcome>),
     Message(BrainMessage),
     /// A kind-4 voice frame: PCM16 LE at welcome.audio.out_rate.
-    Voice { response: u16, payload: Bytes },
+    Voice {
+        response: u16,
+        payload: Bytes,
+    },
     Rtt(f64),
     /// The socket closed; `was_welcomed` says whether it had a session.
-    Lost { was_welcomed: bool },
-    Reconnecting { in_ms: u64 },
+    Lost {
+        was_welcomed: bool,
+    },
+    Reconnecting {
+        in_ms: u64,
+    },
     /// Given up; the text tells the user what to do.
     Failed(String),
     /// Something the brain sent that this client cannot use; worth a log line, nothing more.
@@ -57,9 +67,15 @@ pub fn fatal_message(code: u16) -> Option<&'static str> {
         close::PROTOCOL_VERSION => Some(
             "The app and the brain speak different protocol versions. Build the app from the same version of the repository as the brain.",
         ),
-        close::BAD_TOKEN => Some("The brain rejected the app's access token. Restart the brain from the app."),
-        close::BAD_ORIGIN => Some("The brain refused the app's address. This is a bug in the app: please report it."),
-        close::TAKEN_OVER => Some("Another Jarvis window or a browser page took over this session. Close it, then click Reconnect."),
+        close::BAD_TOKEN => {
+            Some("The brain rejected the app's access token. Restart the brain from the app.")
+        }
+        close::BAD_ORIGIN => {
+            Some("The brain refused the app's address. This is a bug in the app: please report it.")
+        }
+        close::TAKEN_OVER => Some(
+            "Another Jarvis window or a browser page took over this session. Close it, then click Reconnect.",
+        ),
         _ => None,
     }
 }
@@ -80,7 +96,8 @@ impl Backoff {
     /// The delay before the next try, or None when the window has passed.
     pub fn next(&mut self, now: Instant) -> Option<Duration> {
         let deadline = *self.deadline.get_or_insert(now + RECONNECT_WINDOW);
-        let delay = Duration::from_millis((BACKOFF_FIRST_MS << self.attempt.min(16)).min(BACKOFF_MAX_MS));
+        let delay =
+            Duration::from_millis((BACKOFF_FIRST_MS << self.attempt.min(16)).min(BACKOFF_MAX_MS));
         if now + delay > deadline {
             return None;
         }
@@ -92,14 +109,19 @@ impl Backoff {
 /// The handshake request: the brain's session path on 127.0.0.1, with Origin equal to http://<Host>.
 pub fn request(port: u16) -> Request {
     let host = format!("127.0.0.1:{port}");
-    let mut request = format!("ws://{host}/v1/session").into_client_request().expect("a loopback URL is valid");
-    let origin = HeaderValue::from_str(&format!("http://{host}")).expect("an ASCII origin is a valid header");
+    let mut request = format!("ws://{host}/v1/session")
+        .into_client_request()
+        .expect("a loopback URL is valid");
+    let origin = HeaderValue::from_str(&format!("http://{host}"))
+        .expect("an ASCII origin is a valid header");
     request.headers_mut().insert("Origin", origin);
     request
 }
 
 fn socket_config() -> WebSocketConfig {
-    WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE_BYTES)).max_frame_size(Some(MAX_MESSAGE_BYTES))
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
 }
 
 pub fn hello(config: &LinkConfig, session_id: Option<String>) -> ClientMessage {
@@ -107,7 +129,11 @@ pub fn hello(config: &LinkConfig, session_id: Option<String>) -> ClientMessage {
         v: PROTOCOL_VERSION,
         token: config.token.clone(),
         session_id,
-        client: ClientInfo { kind: ClientKind::Desktop, version: config.version.clone(), tools: Vec::new() },
+        client: ClientInfo {
+            kind: ClientKind::Desktop,
+            version: config.version.clone(),
+            tools: Vec::new(),
+        },
         mic_rates: config.mic_rates.clone(),
     }
 }
@@ -174,8 +200,20 @@ impl LinkHandle {
 pub fn spawn(config: LinkConfig, events: mpsc::UnboundedSender<LinkEvent>) -> LinkHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     let (shutdown, shutdown_rx) = watch::channel(false);
-    let handle = LinkHandle { tx, queued: Arc::new(AtomicUsize::new(0)), welcomed: Arc::new(AtomicBool::new(false)), shutdown };
-    tokio::spawn(run(config, events, rx, handle.queued.clone(), handle.welcomed.clone(), shutdown_rx));
+    let handle = LinkHandle {
+        tx,
+        queued: Arc::new(AtomicUsize::new(0)),
+        welcomed: Arc::new(AtomicBool::new(false)),
+        shutdown,
+    };
+    tokio::spawn(run(
+        config,
+        events,
+        rx,
+        handle.queued.clone(),
+        handle.welcomed.clone(),
+        shutdown_rx,
+    ));
     handle
 }
 
@@ -198,22 +236,51 @@ async fn run(
     let mut backoff = Backoff::default();
     let mut session_id: Option<String> = None;
     loop {
-        let ended = match tokio_tungstenite::connect_async_with_config(request(config.port), Some(socket_config()), true).await {
+        let ended = match tokio_tungstenite::connect_async_with_config(
+            request(config.port),
+            Some(socket_config()),
+            true,
+        )
+        .await
+        {
             Ok((socket, _response)) => {
-                session(&config, socket, &events, &mut rx, &queued, &welcomed, &mut shutdown, &mut backoff, &mut session_id, clock).await
+                session(
+                    &config,
+                    socket,
+                    &events,
+                    &mut rx,
+                    &queued,
+                    &welcomed,
+                    &mut shutdown,
+                    &mut backoff,
+                    &mut session_id,
+                    clock,
+                )
+                .await
             }
-            Err(err) => Ended { code: None, reason: err.to_string(), was_welcomed: false, by_us: false },
+            Err(err) => Ended {
+                code: None,
+                reason: err.to_string(),
+                was_welcomed: false,
+                by_us: false,
+            },
         };
         welcomed.store(false, Ordering::Release);
         // Messages queued for the dead socket would arrive stale on the next one.
         while rx.try_recv().is_ok() {}
         queued.store(0, Ordering::Release);
-        let _ = events.send(LinkEvent::Lost { was_welcomed: ended.was_welcomed });
+        let _ = events.send(LinkEvent::Lost {
+            was_welcomed: ended.was_welcomed,
+        });
         if ended.by_us || *shutdown.borrow() {
             return;
         }
         if let Some(message) = ended.code.and_then(fatal_message) {
-            let text = if ended.reason.is_empty() { message.to_string() } else { format!("{message} (brain said: {})", ended.reason) };
+            let text = if ended.reason.is_empty() {
+                message.to_string()
+            } else {
+                format!("{message} (brain said: {})", ended.reason)
+            };
             let _ = events.send(LinkEvent::Failed(text));
             return;
         }
@@ -223,7 +290,9 @@ async fn run(
             ));
             return;
         };
-        let _ = events.send(LinkEvent::Reconnecting { in_ms: delay.as_millis() as u64 });
+        let _ = events.send(LinkEvent::Reconnecting {
+            in_ms: delay.as_millis() as u64,
+        });
         tokio::select! {
             () = tokio::time::sleep(delay) => {}
             _ = shutdown.changed() => return,
@@ -248,8 +317,18 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let (mut sink, mut stream) = socket.split();
-    let mut ended = Ended { code: None, reason: String::new(), was_welcomed: false, by_us: false };
-    if let Err(err) = sink.send(Message::Text(hello(config, session_id.clone()).to_json().into())).await {
+    let mut ended = Ended {
+        code: None,
+        reason: String::new(),
+        was_welcomed: false,
+        by_us: false,
+    };
+    if let Err(err) = sink
+        .send(Message::Text(
+            hello(config, session_id.clone()).to_json().into(),
+        ))
+        .await
+    {
         ended.reason = err.to_string();
         return ended;
     }
@@ -315,7 +394,11 @@ where
 }
 
 /// Handle one text frame; returns the welcome when it is one.
-fn on_text(text: &str, events: &mpsc::UnboundedSender<LinkEvent>, clock: Instant) -> Option<Box<Welcome>> {
+fn on_text(
+    text: &str,
+    events: &mpsc::UnboundedSender<LinkEvent>,
+    clock: Instant,
+) -> Option<Box<Welcome>> {
     match BrainMessage::parse(text) {
         Ok(BrainMessage::Welcome(welcome)) => Some(Box::new(welcome)),
         Ok(BrainMessage::Pong { t_us }) => {
@@ -328,11 +411,15 @@ fn on_text(text: &str, events: &mpsc::UnboundedSender<LinkEvent>, clock: Instant
             None
         }
         Err(ParseError::UnknownType(kind)) => {
-            let _ = events.send(LinkEvent::Note(format!("ignoring brain message \"{kind}\": this app does not handle it")));
+            let _ = events.send(LinkEvent::Note(format!(
+                "ignoring brain message \"{kind}\": this app does not handle it"
+            )));
             None
         }
         Err(err) => {
-            let _ = events.send(LinkEvent::Note(format!("brain sent a message this app cannot read: {err}")));
+            let _ = events.send(LinkEvent::Note(format!(
+                "brain sent a message this app cannot read: {err}"
+            )));
             None
         }
     }
@@ -340,10 +427,14 @@ fn on_text(text: &str, events: &mpsc::UnboundedSender<LinkEvent>, clock: Instant
 
 fn on_binary(bytes: Bytes, events: &mpsc::UnboundedSender<LinkEvent>) {
     let event = match frame::decode(&bytes) {
-        Ok(decoded) if decoded.header.kind == Kind::Voice => {
-            LinkEvent::Voice { response: decoded.header.stream, payload: bytes.slice(frame::HEADER_SIZE..) }
-        }
-        Ok(decoded) => LinkEvent::Note(format!("brain sent a binary frame of kind {:?}; only voice goes brain to client", decoded.header.kind)),
+        Ok(decoded) if decoded.header.kind == Kind::Voice => LinkEvent::Voice {
+            response: decoded.header.stream,
+            payload: bytes.slice(frame::HEADER_SIZE..),
+        },
+        Ok(decoded) => LinkEvent::Note(format!(
+            "brain sent a binary frame of kind {:?}; only voice goes brain to client",
+            decoded.header.kind
+        )),
         Err(err) => LinkEvent::Note(format!("brain sent a bad binary frame: {err}")),
     };
     let _ = events.send(event);
@@ -357,11 +448,23 @@ mod tests {
     fn backoff_doubles_to_five_seconds_within_a_minute() {
         let mut backoff = Backoff::default();
         let start = Instant::now();
-        let delays: Vec<u64> = (0..6).map(|_| backoff.next(start).unwrap().as_millis() as u64).collect();
+        let delays: Vec<u64> = (0..6)
+            .map(|_| backoff.next(start).unwrap().as_millis() as u64)
+            .collect();
         assert_eq!(delays, vec![500, 1_000, 2_000, 4_000, 5_000, 5_000]);
-        assert_eq!(backoff.next(start + Duration::from_secs(56)), None, "56 s + 5 s is past the window");
+        assert_eq!(
+            backoff.next(start + Duration::from_secs(56)),
+            None,
+            "56 s + 5 s is past the window"
+        );
         backoff.welcomed();
-        assert_eq!(backoff.next(start + Duration::from_secs(120)).unwrap().as_millis(), 500);
+        assert_eq!(
+            backoff
+                .next(start + Duration::from_secs(120))
+                .unwrap()
+                .as_millis(),
+            500
+        );
     }
 
     #[test]
@@ -374,13 +477,20 @@ mod tests {
 
     #[test]
     fn hello_is_a_desktop_client_with_the_session_to_resume() {
-        let config = LinkConfig { port: 1, token: "t".into(), version: "0.1.0".into(), mic_rates: vec![16_000, 24_000] };
-        let json: serde_json::Value = serde_json::from_str(&hello(&config, Some("s-1".into())).to_json()).unwrap();
+        let config = LinkConfig {
+            port: 1,
+            token: "t".into(),
+            version: "0.1.0".into(),
+            mic_rates: vec![16_000, 24_000],
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&hello(&config, Some("s-1".into())).to_json()).unwrap();
         assert_eq!(json["type"], "hello");
         assert_eq!(json["client"]["kind"], "desktop");
         assert_eq!(json["session_id"], "s-1");
         assert_eq!(json["mic_rates"], serde_json::json!([16_000, 24_000]));
-        let first: serde_json::Value = serde_json::from_str(&hello(&config, None).to_json()).unwrap();
+        let first: serde_json::Value =
+            serde_json::from_str(&hello(&config, None).to_json()).unwrap();
         assert!(first.get("session_id").is_none());
     }
 
@@ -396,13 +506,24 @@ mod tests {
     #[test]
     fn voice_frames_become_voice_events() {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let header = frame::Header { kind: Kind::Voice, flags: 0, stream: 7, seq: 0, t_us: 0 };
+        let header = frame::Header {
+            kind: Kind::Voice,
+            flags: 0,
+            stream: 7,
+            seq: 0,
+            t_us: 0,
+        };
         on_binary(Bytes::from(frame::encode(header, &[1, 2]).unwrap()), &tx);
         match rx.try_recv().unwrap() {
-            LinkEvent::Voice { response, payload } => assert_eq!((response, payload.as_ref()), (7, &[1u8, 2][..])),
+            LinkEvent::Voice { response, payload } => {
+                assert_eq!((response, payload.as_ref()), (7, &[1u8, 2][..]))
+            }
             other => panic!("{other:?}"),
         }
-        let mic = frame::Header { kind: Kind::Mic, ..header };
+        let mic = frame::Header {
+            kind: Kind::Mic,
+            ..header
+        };
         on_binary(Bytes::from(frame::encode(mic, &[]).unwrap()), &tx);
         assert!(matches!(rx.try_recv().unwrap(), LinkEvent::Note(_)));
     }

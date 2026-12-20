@@ -5,7 +5,10 @@
 pub mod frame;
 pub mod messages;
 
-pub use frame::{FLAG_FIRST, FLAG_LAST, FrameError, FrameRef, HEADER_SIZE, Header, Kind, SeqCounter, response_newer};
+pub use frame::{
+    FLAG_FIRST, FLAG_LAST, FrameError, FrameRef, HEADER_SIZE, Header, Kind, SeqCounter,
+    response_newer,
+};
 pub use messages::*;
 
 /// WebSocket close codes the brain uses (brain/jarvis/wire.py, CloseCode).

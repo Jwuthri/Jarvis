@@ -54,19 +54,34 @@ pub struct Tick {
     pub pieces: usize,
 }
 
-
 impl Sender {
     /// Image pieces still queued.
     pub fn queued_pieces(&self) -> usize {
-        self.snapshots.iter().chain(&self.frames).map(|job| (job.data.len() - job.next).div_ceil(MAX_PIECE_PAYLOAD)).sum()
+        self.snapshots
+            .iter()
+            .chain(&self.frames)
+            .map(|job| (job.data.len() - job.next).div_ceil(MAX_PIECE_PAYLOAD))
+            .sum()
     }
 
     /// Queue a screen or camera JPEG; it replaces a queued frame of the same kind that has not started.
     pub fn enqueue_frame(&mut self, kind: Kind, frame_id: u16, jpeg: Vec<u8>) {
-        assert!(matches!(kind, Kind::Screen | Kind::Camera), "frame kind {kind:?} is not Screen or Camera");
+        assert!(
+            matches!(kind, Kind::Screen | Kind::Camera),
+            "frame kind {kind:?} is not Screen or Camera"
+        );
         assert!(!jpeg.is_empty(), "image is empty");
-        let job = Job { kind, stream: frame_id, data: jpeg, next: 0 };
-        match self.frames.iter().position(|queued| queued.kind == kind && !queued.started()) {
+        let job = Job {
+            kind,
+            stream: frame_id,
+            data: jpeg,
+            next: 0,
+        };
+        match self
+            .frames
+            .iter()
+            .position(|queued| queued.kind == kind && !queued.started())
+        {
             Some(index) => self.frames[index] = job,
             None => self.frames.push_back(job),
         }
@@ -82,7 +97,12 @@ impl Sender {
     /// Queue a snapshot image; snapshots are never replaced and go before frames.
     pub fn enqueue_snapshot(&mut self, snapshot_id: u16, image: Vec<u8>) {
         assert!(!image.is_empty(), "image is empty");
-        self.snapshots.push_back(Job { kind: Kind::Snapshot, stream: snapshot_id, data: image, next: 0 });
+        self.snapshots.push_back(Job {
+            kind: Kind::Snapshot,
+            stream: snapshot_id,
+            data: image,
+            next: 0,
+        });
     }
 
     /// Forget the queued snapshot with this id, even if partly sent. Returns whether one was queued.
@@ -101,17 +121,34 @@ impl Sender {
     pub fn tick(&mut self, out: &mut dyn FrameOut, mic: Option<&[u8]>, t_us: u64) -> Tick {
         let mut tick = Tick::default();
         if let Some(pcm) = mic {
-            let header = Header { kind: Kind::Mic, flags: 0, stream: 0, seq: self.seq.next(Kind::Mic), t_us };
+            let header = Header {
+                kind: Kind::Mic,
+                flags: 0,
+                stream: 0,
+                seq: self.seq.next(Kind::Mic),
+                t_us,
+            };
             out.send_frame(frame::encode(header, pcm).expect("valid mic header"));
             tick.audio = true;
         }
         while tick.pieces < MAX_PIECES_PER_TICK && out.queued_bytes() < MAX_QUEUED_BYTES {
-            let queue = if self.snapshots.is_empty() { &mut self.frames } else { &mut self.snapshots };
+            let queue = if self.snapshots.is_empty() {
+                &mut self.frames
+            } else {
+                &mut self.snapshots
+            };
             let Some(job) = queue.front_mut() else { break };
             let start = job.next;
             let end = (start + MAX_PIECE_PAYLOAD).min(job.data.len());
-            let flags = (if start == 0 { FLAG_FIRST } else { 0 }) | (if end == job.data.len() { FLAG_LAST } else { 0 });
-            let header = Header { kind: job.kind, flags, stream: job.stream, seq: self.seq.next(job.kind), t_us };
+            let flags = (if start == 0 { FLAG_FIRST } else { 0 })
+                | (if end == job.data.len() { FLAG_LAST } else { 0 });
+            let header = Header {
+                kind: job.kind,
+                flags,
+                stream: job.stream,
+                seq: self.seq.next(job.kind),
+                t_us,
+            };
             let bytes = frame::encode(header, &job.data[start..end]).expect("valid piece header");
             job.next = end;
             if job.done() {
@@ -154,10 +191,19 @@ mod tests {
         let mut socket = Socket::default();
         sender.enqueue_frame(Kind::Screen, 7, vec![1; MAX_PIECE_PAYLOAD * 3]);
         let tick = sender.tick(&mut socket, Some(&[0, 0]), 5);
-        assert_eq!(tick, Tick { audio: true, pieces: 2 });
+        assert_eq!(
+            tick,
+            Tick {
+                audio: true,
+                pieces: 2
+            }
+        );
         assert_eq!(header(&socket.sent[0]).kind, Kind::Mic);
         let first = header(&socket.sent[1]);
-        assert_eq!((first.kind, first.flags, first.stream, first.seq), (Kind::Screen, FLAG_FIRST, 7, 0));
+        assert_eq!(
+            (first.kind, first.flags, first.stream, first.seq),
+            (Kind::Screen, FLAG_FIRST, 7, 0)
+        );
         assert_eq!(socket.sent[1].len(), MAX_PIECE_BYTES);
         sender.tick(&mut socket, None, 6);
         let last = header(socket.sent.last().unwrap());
@@ -168,9 +214,18 @@ mod tests {
     #[test]
     fn a_full_socket_holds_images_but_never_audio() {
         let mut sender = Sender::default();
-        let mut socket = Socket { queued: MAX_QUEUED_BYTES, ..Socket::default() };
+        let mut socket = Socket {
+            queued: MAX_QUEUED_BYTES,
+            ..Socket::default()
+        };
         sender.enqueue_frame(Kind::Camera, 1, vec![1; 10]);
-        assert_eq!(sender.tick(&mut socket, Some(&[0, 0]), 0), Tick { audio: true, pieces: 0 });
+        assert_eq!(
+            sender.tick(&mut socket, Some(&[0, 0]), 0),
+            Tick {
+                audio: true,
+                pieces: 0
+            }
+        );
         assert_eq!(sender.queued_pieces(), 1);
     }
 
@@ -182,7 +237,10 @@ mod tests {
         sender.enqueue_snapshot(9, vec![2; 10]);
         sender.tick(&mut socket, None, 0);
         let first = header(&socket.sent[0]);
-        assert_eq!((first.kind, first.flags, first.stream), (Kind::Snapshot, FLAG_FIRST | FLAG_LAST, 9));
+        assert_eq!(
+            (first.kind, first.flags, first.stream),
+            (Kind::Snapshot, FLAG_FIRST | FLAG_LAST, 9)
+        );
         assert_eq!(header(&socket.sent[1]).kind, Kind::Screen);
     }
 

@@ -25,7 +25,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Mic, Kind::Screen, Kind::Camera, Kind::Voice, Kind::Snapshot];
+    pub const ALL: [Kind; 5] = [
+        Kind::Mic,
+        Kind::Screen,
+        Kind::Camera,
+        Kind::Voice,
+        Kind::Snapshot,
+    ];
 
     pub fn from_u8(value: u8) -> Option<Kind> {
         Kind::ALL.into_iter().find(|kind| *kind as u8 == value)
@@ -46,9 +52,14 @@ pub enum FrameError {
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FrameError::Short(len) => write!(f, "frame of {len} bytes is shorter than the {HEADER_SIZE}-byte header"),
+            FrameError::Short(len) => write!(
+                f,
+                "frame of {len} bytes is shorter than the {HEADER_SIZE}-byte header"
+            ),
             FrameError::UnknownKind(kind) => write!(f, "unknown frame kind {kind}"),
-            FrameError::ReservedFlags(flags) => write!(f, "flags={flags:#04x} sets bits other than FIRST and LAST"),
+            FrameError::ReservedFlags(flags) => {
+                write!(f, "flags={flags:#04x} sets bits other than FIRST and LAST")
+            }
         }
     }
 }
@@ -98,9 +109,14 @@ pub fn decode(data: &[u8]) -> Result<FrameRef<'_>, FrameError> {
         flags: data[1],
         stream: u16::from_be_bytes([data[2], data[3]]),
         seq: u32::from_be_bytes([data[4], data[5], data[6], data[7]]),
-        t_us: u64::from_be_bytes([data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15]]),
+        t_us: u64::from_be_bytes([
+            data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15],
+        ]),
     };
-    Ok(FrameRef { header, payload: &data[HEADER_SIZE..] })
+    Ok(FrameRef {
+        header,
+        payload: &data[HEADER_SIZE..],
+    })
 }
 
 /// Per-kind sequence numbers for one sender: 0, 1, 2, ... wrapping from 2**32 - 1 back to 0.

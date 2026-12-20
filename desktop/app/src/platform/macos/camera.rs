@@ -14,24 +14,25 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVAuthorizationStatus, AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput,
-    AVCaptureDeviceWasDisconnectedNotification, AVCaptureOutput, AVCaptureSession, AVCaptureSessionErrorKey,
-    AVCaptureSessionPreset1280x720, AVCaptureSessionRuntimeErrorNotification, AVCaptureVideoDataOutput,
+    AVCaptureDeviceWasDisconnectedNotification, AVCaptureOutput, AVCaptureSession,
+    AVCaptureSessionErrorKey, AVCaptureSessionPreset1280x720,
+    AVCaptureSessionRuntimeErrorNotification, AVCaptureVideoDataOutput,
     AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaTypeVideo,
 };
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA};
 use objc2_foundation::{
-    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSString,
+    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
+    NSString,
 };
 
-use super::pixels::{frame_from_sample_buffer, publish, Lifecycle};
 use super::super::{CameraEvent, CameraFeed, FrameSlot, PlatformError, Sink};
+use super::pixels::{Lifecycle, frame_from_sample_buffer, publish};
 
-const ACCESS_OFF: &str =
-    "Camera access is off for Jarvis. Turn it on in System Settings > Privacy & Security > Camera, then try again.";
+const ACCESS_OFF: &str = "Camera access is off for Jarvis. Turn it on in System Settings > Privacy & Security > Camera, then try again.";
 const NOT_AVAILABLE: &str = "The camera is not available on this Mac.";
 
 /// Open the default camera. Returns at once; later Started or Failed reaches `sink`, and after
@@ -72,7 +73,10 @@ fn check_access(sink: Sink<CameraEvent>, queue: DispatchRetained<DispatchQueue>)
         AVAuthorizationStatus::Denied | AVAuthorizationStatus::Restricted => {
             sink(CameraEvent::Failed(ACCESS_OFF.into()));
         }
-        other => sink(CameraEvent::Failed(format!("Camera access could not be checked (status {}).", other.0))),
+        other => sink(CameraEvent::Failed(format!(
+            "Camera access could not be checked (status {}).",
+            other.0
+        ))),
     }
 }
 
@@ -94,28 +98,40 @@ fn start(sink: Sink<CameraEvent>, queue: DispatchRetained<DispatchQueue>) {
     let outcome = if running {
         lifecycle.started()
     } else {
-        Err(lifecycle.close().unwrap_or_else(|| "the system did not say why".to_owned()))
+        Err(lifecycle
+            .close()
+            .unwrap_or_else(|| "the system did not say why".to_owned()))
     };
     match outcome {
         Ok(()) => sink(CameraEvent::Started(CameraFeed {
             label,
             frames,
-            handle: Box::new(CameraHandle { parts: Some(parts), queue, lifecycle }),
+            handle: Box::new(CameraHandle {
+                parts: Some(parts),
+                queue,
+                lifecycle,
+            }),
         })),
         Err(reason) => {
             parts.stop();
-            sink(CameraEvent::Failed(format!("The camera did not start: {reason}")));
+            sink(CameraEvent::Failed(format!(
+                "The camera did not start: {reason}"
+            )));
         }
     }
 }
 
 /// The session with the default camera, BGRA output and end-of-feed observers; the camera's name; the
 /// frame slot. Err is the sentence to report.
-fn configure(sink: &Sink<CameraEvent>, lifecycle: &Arc<Lifecycle>) -> Result<(CameraParts, String, FrameSlot), String> {
+fn configure(
+    sink: &Sink<CameraEvent>,
+    lifecycle: &Arc<Lifecycle>,
+) -> Result<(CameraParts, String, FrameSlot), String> {
     // SAFETY: reading an immutable framework constant.
     let video = unsafe { AVMediaTypeVideo }.ok_or_else(|| NOT_AVAILABLE.to_owned())?;
     // SAFETY: `video` is a valid media type.
-    let device = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(video) }.ok_or_else(|| "No camera was found.".to_owned())?;
+    let device = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(video) }
+        .ok_or_else(|| "No camera was found.".to_owned())?;
     // SAFETY: plain property read of a device the system returned.
     let label = unsafe { device.localizedName() }.to_string();
     // SAFETY: `device` is a video device the system returned.
@@ -135,15 +151,23 @@ fn configure(sink: &Sink<CameraEvent>, lifecycle: &Arc<Lifecycle>) -> Result<(Ca
             session.setSessionPreset(preset);
         }
         if !session.canAddInput(&input) {
-            return Err("The camera did not start: this Mac does not let the app use it right now.".into());
+            return Err(
+                "The camera did not start: this Mac does not let the app use it right now.".into(),
+            );
         }
         session.addInput(&input);
         let output = AVCaptureVideoDataOutput::new();
         output.setVideoSettings(Some(&*settings));
         output.setAlwaysDiscardsLateVideoFrames(true);
-        output.setSampleBufferDelegate_queue(Some(ProtocolObject::from_ref(&*delegate)), Some(&*frames_queue));
+        output.setSampleBufferDelegate_queue(
+            Some(ProtocolObject::from_ref(&*delegate)),
+            Some(&*frames_queue),
+        );
         if !session.canAddOutput(&output) {
-            return Err("The camera did not start: its pictures cannot be read in the needed format.".into());
+            return Err(
+                "The camera did not start: its pictures cannot be read in the needed format."
+                    .into(),
+            );
         }
         session.addOutput(&output);
         (session, output)
@@ -153,12 +177,31 @@ fn configure(sink: &Sink<CameraEvent>, lifecycle: &Arc<Lifecycle>) -> Result<(Ca
     let device_object: &AnyObject = &device;
     let observers = vec![
         // SAFETY: reading immutable framework constants.
-        observe(unsafe { AVCaptureSessionRuntimeErrorNotification }, session_object, sink, lifecycle, runtime_error),
-        observe(unsafe { AVCaptureDeviceWasDisconnectedNotification }, device_object, sink, lifecycle, |_| {
-            "it was disconnected".to_owned()
-        }),
+        observe(
+            unsafe { AVCaptureSessionRuntimeErrorNotification },
+            session_object,
+            sink,
+            lifecycle,
+            runtime_error,
+        ),
+        observe(
+            unsafe { AVCaptureDeviceWasDisconnectedNotification },
+            device_object,
+            sink,
+            lifecycle,
+            |_| "it was disconnected".to_owned(),
+        ),
     ];
-    Ok((CameraParts { session, output, _delegate: delegate, observers }, label, frames))
+    Ok((
+        CameraParts {
+            session,
+            output,
+            _delegate: delegate,
+            observers,
+        },
+        label,
+        frames,
+    ))
 }
 
 /// Video settings asking for 32-bit BGRA pixel buffers.
@@ -189,7 +232,12 @@ fn observe(
     // SAFETY: the block only uses thread-safe values, as notifications may be posted on any thread; the
     // object is the session or device the observer is removed for in `CameraParts::stop`.
     unsafe {
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(name), Some(object), None, &block)
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(name),
+            Some(object),
+            None,
+            &block,
+        )
     }
 }
 
@@ -201,7 +249,10 @@ fn runtime_error(notification: &NSNotification) -> String {
         .userInfo()
         .and_then(|info| info.objectForKey(key))
         .and_then(|error| error.downcast::<NSError>().ok())
-        .map_or_else(|| "the system reported an error without details".to_owned(), |error| error.localizedDescription().to_string())
+        .map_or_else(
+            || "the system reported an error without details".to_owned(),
+            |error| error.localizedDescription().to_string(),
+        )
 }
 
 struct FramesIvars {
@@ -218,7 +269,12 @@ define_class!(
 
     unsafe impl AVCaptureVideoDataOutputSampleBufferDelegate for CameraFrames {
         #[unsafe(method(captureOutput:didOutputSampleBuffer:fromConnection:))]
-        fn did_output(&self, _output: &AVCaptureOutput, sample: &CMSampleBuffer, _connection: &AVCaptureConnection) {
+        fn did_output(
+            &self,
+            _output: &AVCaptureOutput,
+            sample: &CMSampleBuffer,
+            _connection: &AVCaptureConnection,
+        ) {
             if let Some(frame) = frame_from_sample_buffer(sample) {
                 publish(&self.ivars().frames, frame);
             }

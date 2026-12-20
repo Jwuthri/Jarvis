@@ -9,8 +9,9 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use jarvis_protocol::{
-    Access, BrainMessage, ClientMessage, JobState, JobSummary, LiveState, MemoryItem, MicState, OnOff, Pace, PendingConfirm, ReplyVia, Role,
-    SnapshotFailReason, SnapshotSource, TaskPhase, ToolPhase, VideoCaps, Welcome, frame::Kind,
+    Access, BrainMessage, ClientMessage, JobState, JobSummary, LiveState, MemoryItem, MicState,
+    OnOff, Pace, PendingConfirm, ReplyVia, Role, SnapshotFailReason, SnapshotSource, TaskPhase,
+    ToolPhase, VideoCaps, Welcome, frame::Kind,
 };
 use serde::Serialize;
 
@@ -30,7 +31,8 @@ pub const COST_WARN_RATIO: f64 = 0.8;
 pub const CONTROL_ACTION: &str = "worker.control";
 pub const UNDO_FAILED_CODE: &str = "undo_failed";
 const MEMORY_REFUSED_CODES: [&str; 2] = ["memory_off", "control_running"];
-pub const CONTROL_BANNER_TEXT: &str = "Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.";
+pub const CONTROL_BANNER_TEXT: &str =
+    "Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.";
 pub const DRY_RUN_BANNER_TEXT: &str = "Jarvis is looking at your screen. Dry run: nothing is clicked or typed. Move the mouse or say: Jarvis, stop.";
 
 /// What the core must do for the model.
@@ -40,7 +42,10 @@ pub enum Effect {
     StartAudio,
     StopAudio,
     /// The brain's rates, from a welcome.
-    ConfigureAudio { in_rate: u32, out_rate: u32 },
+    ConfigureAudio {
+        in_rate: u32,
+        out_rate: u32,
+    },
     /// A new brain session: forget every response and replace the player.
     ResetVoice,
     /// Silence the player without telling the brain (STOP, a lost socket).
@@ -72,15 +77,27 @@ pub enum UserAction {
     StopSharing,
     CameraOn,
     CameraOff,
-    Halt { reason: String },
+    Halt {
+        reason: String,
+    },
     Resume,
-    Wake { reason: String },
-    SendText { text: String },
-    ConfirmReply { confirm_id: String, yes: bool, via: ReplyVia },
+    Wake {
+        reason: String,
+    },
+    SendText {
+        text: String,
+    },
+    ConfirmReply {
+        confirm_id: String,
+        yes: bool,
+        via: ReplyVia,
+    },
     TaskStop,
     TaskUndo,
     MemoryToggle,
-    MemoryDelete { memory_id: String },
+    MemoryDelete {
+        memory_id: String,
+    },
     Reconnect,
     RestartBrain,
     DismissNotice,
@@ -91,16 +108,25 @@ pub enum UserAction {
 pub enum MediaEvent {
     AudioStarted,
     AudioFailed(String),
-    ShareStarted { label: String, width: u32, height: u32 },
+    ShareStarted {
+        label: String,
+        width: u32,
+        height: u32,
+    },
     ShareCancelled,
     ShareFailed(String),
     ShareEnded(String),
-    CameraStarted { label: String },
+    CameraStarted {
+        label: String,
+    },
     CameraFailed(String),
     CameraEnded(String),
     FrameQueued(Kind),
     MicSent,
-    PlayerStats { underruns: u64, buffered_ms: u64 },
+    PlayerStats {
+        underruns: u64,
+        buffered_ms: u64,
+    },
     DeviceRate(u32),
     BrainStarting,
     BrainReady,
@@ -108,7 +134,9 @@ pub enum MediaEvent {
     /// The link to the brain.
     LinkConnecting,
     LinkOpen(Box<Welcome>),
-    LinkReconnecting { in_ms: u64 },
+    LinkReconnecting {
+        in_ms: u64,
+    },
     LinkLost,
     LinkFailed(String),
     Rtt(f64),
@@ -133,7 +161,10 @@ pub enum LinkPhase {
 enum Source {
     Off,
     Starting,
-    On { label: String, size: Option<(u32, u32)> },
+    On {
+        label: String,
+        size: Option<(u32, u32)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,7 +191,10 @@ impl Job {
     }
 
     fn ended(&self) -> bool {
-        matches!(self.state, JobState::Done | JobState::Failed | JobState::Stopped)
+        matches!(
+            self.state,
+            JobState::Done | JobState::Failed | JobState::Stopped
+        )
     }
 }
 
@@ -264,7 +298,11 @@ impl Default for Model {
             live_requested: false,
             starting: false,
             halt_requested: false,
-            pace: Pace { screen_fps: 0.0, camera_fps: 0.0, heartbeat_s: 30.0 },
+            pace: Pace {
+                screen_fps: 0.0,
+                camera_fps: 0.0,
+                heartbeat_s: 30.0,
+            },
             share: Source::Off,
             screen_frames: 0,
             camera: Source::Off,
@@ -315,7 +353,12 @@ impl Model {
             && !self.halted()
             && matches!(
                 self.live,
-                LiveState::Connecting | LiveState::Listening | LiveState::Hearing | LiveState::Thinking | LiveState::Speaking | LiveState::Standby
+                LiveState::Connecting
+                    | LiveState::Listening
+                    | LiveState::Hearing
+                    | LiveState::Thinking
+                    | LiveState::Speaking
+                    | LiveState::Standby
             )
     }
 
@@ -327,8 +370,14 @@ impl Model {
     /// Whether an encoded frame of this kind may still be queued.
     pub fn accepts_frame(&self, kind: Kind) -> bool {
         let (on, fps) = match kind {
-            Kind::Screen => (matches!(self.share, Source::On { .. }), self.pace.screen_fps),
-            Kind::Camera => (matches!(self.camera, Source::On { .. }), self.pace.camera_fps),
+            Kind::Screen => (
+                matches!(self.share, Source::On { .. }),
+                self.pace.screen_fps,
+            ),
+            Kind::Camera => (
+                matches!(self.camera, Source::On { .. }),
+                self.pace.camera_fps,
+            ),
             _ => return false,
         };
         on && self.captures() && fps > 0.0 && self.connected()
@@ -346,7 +395,9 @@ impl Model {
     }
 
     fn control_running(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| job.access == Access::Control && job.state == JobState::Running)
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.access == Access::Control && job.state == JobState::Running)
     }
 
     fn send(&mut self, message: ClientMessage) -> bool {
@@ -374,7 +425,11 @@ impl Model {
                 self.starting = false;
                 self.show_notice(format!("Could not start audio: {reason}"));
             }
-            MediaEvent::ShareStarted { label, width, height } => self.on_share_started(label, width, height),
+            MediaEvent::ShareStarted {
+                label,
+                width,
+                height,
+            } => self.on_share_started(label, width, height),
             MediaEvent::ShareCancelled => {
                 if self.share == Source::Starting {
                     self.share = Source::Off;
@@ -411,13 +466,18 @@ impl Model {
             MediaEvent::FrameQueued(Kind::Camera) => self.camera_frames += 1,
             MediaEvent::FrameQueued(_) => {}
             MediaEvent::MicSent => self.mic_light_until = now + MIC_LIGHT_HOLD_MS,
-            MediaEvent::PlayerStats { underruns, buffered_ms } => {
+            MediaEvent::PlayerStats {
+                underruns,
+                buffered_ms,
+            } => {
                 self.underruns = underruns;
                 self.buffered_ms = buffered_ms;
             }
             MediaEvent::DeviceRate(rate) => self.device_rate = Some(rate),
             MediaEvent::BrainStarting => self.link = LinkPhase::BrainStarting,
-            MediaEvent::BrainReady | MediaEvent::LinkConnecting => self.link = LinkPhase::Connecting,
+            MediaEvent::BrainReady | MediaEvent::LinkConnecting => {
+                self.link = LinkPhase::Connecting
+            }
             MediaEvent::BrainFailed(message) => {
                 self.on_socket_lost();
                 self.link = LinkPhase::BrainDown { message };
@@ -432,7 +492,9 @@ impl Model {
                 self.on_socket_lost();
             }
             MediaEvent::LinkFailed(message) => {
-                self.link = LinkPhase::Failed { message: message.clone() };
+                self.link = LinkPhase::Failed {
+                    message: message.clone(),
+                };
                 // Nothing could receive the window or the camera any more: stop both.
                 self.release_share();
                 self.release_camera();
@@ -456,21 +518,49 @@ impl Model {
                 self.live = live;
                 self.brain_halted = halted;
             }
-            BrainMessage::Transcript { role, text, is_final, turn, cut } => self.on_transcript(role, text, is_final, turn, cut),
+            BrainMessage::Transcript {
+                role,
+                text,
+                is_final,
+                turn,
+                cut,
+            } => self.on_transcript(role, text, is_final, turn, cut),
             BrainMessage::CapturePace(pace) => self.set_pace(pace),
             BrainMessage::SnapshotRequest { id, source } => self.on_snapshot_request(id, source),
             BrainMessage::SnapshotCancel { id } => self.effect(Effect::CancelSnapshot(id)),
-            BrainMessage::Tool { call_id, name, phase, text } => self.on_tool(call_id, name, phase, text, now),
-            BrainMessage::Task { job_id, phase, text, cost_usd, access, undo, dry_run } => {
-                self.on_task(job_id, phase, text, cost_usd, access.unwrap_or_default(), undo == Some(true), dry_run == Some(true), now)
-            }
+            BrainMessage::Tool {
+                call_id,
+                name,
+                phase,
+                text,
+            } => self.on_tool(call_id, name, phase, text, now),
+            BrainMessage::Task {
+                job_id,
+                phase,
+                text,
+                cost_usd,
+                access,
+                undo,
+                dry_run,
+            } => self.on_task(
+                job_id,
+                phase,
+                text,
+                cost_usd,
+                access.unwrap_or_default(),
+                undo == Some(true),
+                dry_run == Some(true),
+                now,
+            ),
             BrainMessage::ConfirmRequest(confirm) => {
                 // A window stopped with STOP shows no card: the brain closes it as not allowed.
                 if !self.halted() {
                     self.open_card(confirm, now);
                 }
             }
-            BrainMessage::ConfirmClosed { confirm_id, .. } => self.cards.retain(|card| card.id != confirm_id),
+            BrainMessage::ConfirmClosed { confirm_id, .. } => {
+                self.cards.retain(|card| card.id != confirm_id)
+            }
             BrainMessage::MemoryItems { items } => {
                 self.memory.items = Some(items);
                 self.memory.loading = false;
@@ -483,23 +573,45 @@ impl Model {
                     self.refresh_memory();
                 }
             }
-            BrainMessage::Usage { usd_session, usd_hour, usd_today, cap_hour_usd, cap_day_usd, estimated } => {
-                self.usage = Some(Usage { usd_session, usd_hour, usd_today, cap_hour_usd, cap_day_usd, estimated });
+            BrainMessage::Usage {
+                usd_session,
+                usd_hour,
+                usd_today,
+                cap_hour_usd,
+                cap_day_usd,
+                estimated,
+            } => {
+                self.usage = Some(Usage {
+                    usd_session,
+                    usd_hour,
+                    usd_today,
+                    cap_hour_usd,
+                    cap_day_usd,
+                    estimated,
+                });
             }
-            BrainMessage::Error { code, message, fatal } => {
+            BrainMessage::Error {
+                code,
+                message,
+                fatal,
+            } => {
                 if code == UNDO_FAILED_CODE
                     && let Some(job) = self.job.as_mut()
                 {
                     job.undoing = false;
                 }
-                if MEMORY_REFUSED_CODES.contains(&code.as_str()) && (self.memory.loading || !self.memory.deleting.is_empty()) {
+                if MEMORY_REFUSED_CODES.contains(&code.as_str())
+                    && (self.memory.loading || !self.memory.deleting.is_empty())
+                {
                     self.memory.loading = false;
                     self.memory.deleting.clear();
                     self.memory.refused = Some(message.clone());
                 }
                 self.system_line(format!("brain error {code}: {message}"));
                 if fatal {
-                    self.show_notice(format!("The brain reported a fatal error ({code}): {message}"));
+                    self.show_notice(format!(
+                        "The brain reported a fatal error ({code}): {message}"
+                    ));
                 }
             }
             // The link handles welcome and pong; the core routes the voice messages.
@@ -509,7 +621,9 @@ impl Model {
             | BrainMessage::AudioEnd { .. }
             | BrainMessage::AudioFlush { .. } => {}
             // This client offers no client-executed tools and shows no worker questions, as the web client.
-            BrainMessage::ClientCall { .. } | BrainMessage::Question(_) | BrainMessage::QuestionClosed { .. } => {}
+            BrainMessage::ClientCall { .. }
+            | BrainMessage::Question(_)
+            | BrainMessage::QuestionClosed { .. } => {}
         }
     }
 
@@ -555,14 +669,26 @@ impl Model {
                 if self.live != LiveState::Standby || self.halted() {
                     return;
                 }
-                if !self.send(ClientMessage::Wake { reason: Some(reason) }) {
+                if !self.send(ClientMessage::Wake {
+                    reason: Some(reason),
+                }) {
                     self.show_notice("Not connected to the brain: Jarvis was not woken.");
                 }
             }
             UserAction::SendText { text } => self.send_text(text),
-            UserAction::ConfirmReply { confirm_id, yes, via } => self.answer_card(confirm_id, yes, via, now),
+            UserAction::ConfirmReply {
+                confirm_id,
+                yes,
+                via,
+            } => self.answer_card(confirm_id, yes, via, now),
             UserAction::TaskStop => {
-                let Some(job) = self.job.as_ref().filter(|job| job.state == JobState::Running && !job.stopping) else { return };
+                let Some(job) = self
+                    .job
+                    .as_ref()
+                    .filter(|job| job.state == JobState::Running && !job.stopping)
+                else {
+                    return;
+                };
                 let job_id = job.id.clone();
                 if !self.send(ClientMessage::TaskStop { job_id }) {
                     self.show_notice("Not connected to the brain: the job was not stopped.");
@@ -573,7 +699,13 @@ impl Model {
                 }
             }
             UserAction::TaskUndo => {
-                let Some(job) = self.job.as_ref().filter(|job| job.ended() && job.undo && !job.undoing) else { return };
+                let Some(job) = self
+                    .job
+                    .as_ref()
+                    .filter(|job| job.ended() && job.undo && !job.undoing)
+                else {
+                    return;
+                };
                 let job_id = job.id.clone();
                 if !self.send(ClientMessage::TaskUndo { job_id }) {
                     self.show_notice("Not connected to the brain: nothing was undone.");
@@ -593,7 +725,9 @@ impl Model {
                 if self.memory.deleting.contains(&memory_id) {
                     return;
                 }
-                if !self.send(ClientMessage::MemoryDelete { memory_id: memory_id.clone() }) {
+                if !self.send(ClientMessage::MemoryDelete {
+                    memory_id: memory_id.clone(),
+                }) {
                     self.show_notice("Not connected to the brain: nothing was deleted.");
                     return;
                 }
@@ -616,7 +750,11 @@ impl Model {
     /// Expire confirmation cards (the brain has closed them as not allowed) and the tool notice.
     pub fn tick(&mut self, now: u64) {
         self.cards.retain(|card| now < card.deadline);
-        if self.tool_notice.as_ref().is_some_and(|(_, until)| now >= *until) {
+        if self
+            .tool_notice
+            .as_ref()
+            .is_some_and(|(_, until)| now >= *until)
+        {
             self.tool_notice = None;
         }
     }
@@ -640,7 +778,10 @@ impl Model {
             out_rate: welcome.audio.out_rate,
             video: welcome.caps.video,
         });
-        self.effect(Effect::ConfigureAudio { in_rate: welcome.audio.in_rate, out_rate: welcome.audio.out_rate });
+        self.effect(Effect::ConfigureAudio {
+            in_rate: welcome.audio.in_rate,
+            out_rate: welcome.audio.out_rate,
+        });
         self.set_pace(welcome.sync.pace);
         // A job outlives the voice session and the socket, so the panel is redrawn from the brain's state.
         self.sync_jobs(&welcome.sync.jobs, now);
@@ -665,7 +806,10 @@ impl Model {
         // The brain is told the capture state on every welcome, before going live.
         self.send_media_state();
         if self.live_requested && !welcome.resumed {
-            self.send(ClientMessage::LiveStart { voice: None, language: None });
+            self.send(ClientMessage::LiveStart {
+                voice: None,
+                language: None,
+            });
         }
     }
 
@@ -704,9 +848,21 @@ impl Model {
             _ => None,
         };
         self.send(ClientMessage::MediaState {
-            mic: if self.live_requested { MicState::On } else { MicState::Muted },
-            screen: if matches!(self.share, Source::On { .. }) { OnOff::On } else { OnOff::Off },
-            camera: if matches!(self.camera, Source::On { .. }) { OnOff::On } else { OnOff::Off },
+            mic: if self.live_requested {
+                MicState::On
+            } else {
+                MicState::Muted
+            },
+            screen: if matches!(self.share, Source::On { .. }) {
+                OnOff::On
+            } else {
+                OnOff::Off
+            },
+            camera: if matches!(self.camera, Source::On { .. }) {
+                OnOff::On
+            } else {
+                OnOff::Off
+            },
             w: size.map(|(w, _)| w),
             h: size.map(|(_, h)| h),
         });
@@ -728,7 +884,10 @@ impl Model {
             self.resume();
         }
         self.send_media_state();
-        self.send(ClientMessage::LiveStart { voice: None, language: None });
+        self.send(ClientMessage::LiveStart {
+            voice: None,
+            language: None,
+        });
     }
 
     fn stop(&mut self) {
@@ -748,7 +907,9 @@ impl Model {
     }
 
     fn halt(&mut self, reason: String) {
-        let sent = self.send(ClientMessage::Halt { reason: Some(reason) });
+        let sent = self.send(ClientMessage::Halt {
+            reason: Some(reason),
+        });
         self.halt_requested = true;
         self.effect(Effect::FlushVoiceLocally);
         // Frames pause while stopped; the window stays shared and the camera on until the user ends them.
@@ -758,7 +919,9 @@ impl Model {
         // The brain closes every open confirmation on halt as not allowed.
         self.cards.clear();
         if !sent {
-            self.show_notice("Not connected to the brain: STOP silenced this app but could not reach the brain.");
+            self.show_notice(
+                "Not connected to the brain: STOP silenced this app but could not reach the brain.",
+            );
         }
     }
 
@@ -799,7 +962,9 @@ impl Model {
     // ---- screen, camera, snapshots ----
 
     fn on_share_started(&mut self, label: String, width: u32, height: u32) {
-        let wanted = self.share == Source::Starting && self.live_requested && !matches!(self.link, LinkPhase::Failed { .. });
+        let wanted = self.share == Source::Starting
+            && self.live_requested
+            && !matches!(self.link, LinkPhase::Failed { .. });
         if !wanted {
             // The session ended, or the connection failed for good, while the picker was open.
             self.share = Source::Off;
@@ -807,7 +972,10 @@ impl Model {
             return;
         }
         self.notice = None;
-        self.share = Source::On { label, size: (width > 0 && height > 0).then_some((width, height)) };
+        self.share = Source::On {
+            label,
+            size: (width > 0 && height > 0).then_some((width, height)),
+        };
         self.screen_frames = 0;
         self.effect(Effect::SetPace(self.pace));
         self.send_media_state();
@@ -824,15 +992,23 @@ impl Model {
     }
 
     fn on_camera_started(&mut self, label: String) {
-        let wanted = self.camera == Source::Starting && self.live_requested && !matches!(self.link, LinkPhase::Failed { .. });
+        let wanted = self.camera == Source::Starting
+            && self.live_requested
+            && !matches!(self.link, LinkPhase::Failed { .. });
         if !wanted {
             self.camera = Source::Off;
             self.effect(Effect::StopCamera);
             return;
         }
         // The brain sends no frames to a voice model without vision; the user should not think it sees.
-        if self.welcome.as_ref().is_some_and(|w| w.video == VideoCaps::None) {
-            self.show_notice("This voice model cannot see images: the camera is on, but Jarvis does not see it.");
+        if self
+            .welcome
+            .as_ref()
+            .is_some_and(|w| w.video == VideoCaps::None)
+        {
+            self.show_notice(
+                "This voice model cannot see images: the camera is on, but Jarvis does not see it.",
+            );
         } else {
             self.notice = None;
         }
@@ -852,7 +1028,11 @@ impl Model {
     }
 
     fn on_snapshot_request(&mut self, id: u16, source: SnapshotSource) {
-        let refusal = if source != SnapshotSource::Screen { Err(SnapshotFailReason::CaptureFailed) } else { self.snapshot_allowed() };
+        let refusal = if source != SnapshotSource::Screen {
+            Err(SnapshotFailReason::CaptureFailed)
+        } else {
+            self.snapshot_allowed()
+        };
         match refusal {
             Ok(()) => self.effect(Effect::TakeSnapshot(id)),
             Err(reason) => {
@@ -876,8 +1056,16 @@ impl Model {
         self.tools.retain(|(id, _)| *id != call_id);
         match phase {
             ToolPhase::Error | ToolPhase::Denied => {
-                let what = if phase == ToolPhase::Error { "failed" } else { "was refused" };
-                let text = if text.is_empty() { format!("{name} {what}") } else { text };
+                let what = if phase == ToolPhase::Error {
+                    "failed"
+                } else {
+                    "was refused"
+                };
+                let text = if text.is_empty() {
+                    format!("{name} {what}")
+                } else {
+                    text
+                };
                 self.tool_notice = Some((text, now + TOOL_NOTICE_MS));
             }
             _ => {
@@ -891,14 +1079,29 @@ impl Model {
     // ---- jobs ----
 
     #[allow(clippy::too_many_arguments)]
-    fn on_task(&mut self, job_id: String, phase: TaskPhase, text: String, cost_usd: f64, access: Access, undo: bool, dry_run: bool, now: u64) {
+    fn on_task(
+        &mut self,
+        job_id: String,
+        phase: TaskPhase,
+        text: String,
+        cost_usd: f64,
+        access: Access,
+        undo: bool,
+        dry_run: bool,
+        now: u64,
+    ) {
         if matches!(phase, TaskPhase::Started | TaskPhase::Waiting) {
-            if phase == TaskPhase::Waiting && self.job.as_ref().is_some_and(|job| job.id == job_id) {
+            if phase == TaskPhase::Waiting && self.job.as_ref().is_some_and(|job| job.id == job_id)
+            {
                 return;
             }
             self.job = Some(Job {
                 id: job_id,
-                state: if phase == TaskPhase::Waiting { JobState::Waiting } else { JobState::Running },
+                state: if phase == TaskPhase::Waiting {
+                    JobState::Waiting
+                } else {
+                    JobState::Running
+                },
                 access,
                 dry_run,
                 goal: text,
@@ -914,7 +1117,9 @@ impl Model {
             });
             return;
         }
-        let Some(job) = self.job.as_mut().filter(|job| job.id == job_id) else { return };
+        let Some(job) = self.job.as_mut().filter(|job| job.id == job_id) else {
+            return;
+        };
         if phase == TaskPhase::Undone {
             if job.ended() && (job.undo || job.undoing) {
                 job.undo = false;
@@ -924,7 +1129,11 @@ impl Model {
             return;
         }
         // Notes come only while the job runs; a job ends from running, or from waiting when not allowed.
-        let fits = if phase == TaskPhase::Note { job.state == JobState::Running } else { job.live() };
+        let fits = if phase == TaskPhase::Note {
+            job.state == JobState::Running
+        } else {
+            job.live()
+        };
         if !fits {
             return;
         }
@@ -960,7 +1169,11 @@ impl Model {
             _ => None,
         };
         let access = entry.access.unwrap_or_default();
-        let mut notes = entry.notes.clone().or_else(|| known.as_ref().map(|j| j.notes.clone())).unwrap_or_default();
+        let mut notes = entry
+            .notes
+            .clone()
+            .or_else(|| known.as_ref().map(|j| j.notes.clone()))
+            .unwrap_or_default();
         if notes.len() > TASK_NOTES_MAX {
             notes.drain(..notes.len() - TASK_NOTES_MAX);
         }
@@ -969,10 +1182,16 @@ impl Model {
             state: entry.state,
             access,
             dry_run: entry.dry_run == Some(true),
-            goal: entry.goal.clone().or_else(|| known.as_ref().map(|j| j.goal.clone())).unwrap_or_default(),
+            goal: entry
+                .goal
+                .clone()
+                .or_else(|| known.as_ref().map(|j| j.goal.clone()))
+                .unwrap_or_default(),
             notes,
             result,
-            cost_usd: entry.cost_usd.or_else(|| known.as_ref().and_then(|j| j.cost_usd)),
+            cost_usd: entry
+                .cost_usd
+                .or_else(|| known.as_ref().and_then(|j| j.cost_usd)),
             started_at: now.saturating_sub((entry.elapsed_s * 1000.0) as u64),
             elapsed_s: entry.elapsed_s,
             stopping: false,
@@ -992,7 +1211,9 @@ impl Model {
         let control = confirm.action == CONTROL_ACTION;
         let dry_run = control
             && self.job.as_ref().is_some_and(|job| {
-                Some(&job.id) == confirm.job_id.as_ref() && job.access == Access::Control && job.dry_run
+                Some(&job.id) == confirm.job_id.as_ref()
+                    && job.access == Access::Control
+                    && job.dry_run
             });
         self.cards.push(Card {
             id: confirm.confirm_id,
@@ -1007,11 +1228,17 @@ impl Model {
     }
 
     fn answer_card(&mut self, confirm_id: String, yes: bool, via: ReplyVia, now: u64) {
-        let Some(card) = self.cards.iter().find(|card| card.id == confirm_id) else { return };
+        let Some(card) = self.cards.iter().find(|card| card.id == confirm_id) else {
+            return;
+        };
         if card.answer.is_some() || (yes && now < card.armed_at) {
             return;
         }
-        if !self.send(ClientMessage::ConfirmReply { confirm_id: confirm_id.clone(), yes, via }) {
+        if !self.send(ClientMessage::ConfirmReply {
+            confirm_id: confirm_id.clone(),
+            yes,
+            via,
+        }) {
             self.show_notice("Not connected to the brain: your answer was not sent.");
             return;
         }
@@ -1036,7 +1263,13 @@ impl Model {
         };
         let key = format!("{}:{name}:{turn}", self.session);
         // A cut line holds what the user heard; the full text that may come later must not replace it.
-        if !cut && self.lines.iter().rev().any(|line| line.key == key && line.cut) {
+        if !cut
+            && self
+                .lines
+                .iter()
+                .rev()
+                .any(|line| line.key == key && line.cut)
+        {
             return;
         }
         self.show_line(key, line_role, text, is_final, cut);
@@ -1055,7 +1288,13 @@ impl Model {
             line.cut |= cut;
             return;
         }
-        self.lines.push_back(Line { key, role, text, is_final, cut });
+        self.lines.push_back(Line {
+            key,
+            role,
+            text,
+            is_final,
+            cut,
+        });
         while self.lines.len() > TRANSCRIPT_MAX_LINES {
             self.lines.pop_front();
         }
@@ -1173,14 +1412,30 @@ pub struct MemoryItemView {
 pub fn cost_view(usage: &Usage) -> CostView {
     let usd = |value: f64| format!("${value:.2}");
     let period = |name: &str, used: f64, cap: f64| {
-        if cap > 0.0 { format!("{name} {} of {}", usd(used), usd(cap)) } else { format!("{name} {} (no cap)", usd(used)) }
+        if cap > 0.0 {
+            format!("{name} {} of {}", usd(used), usd(cap))
+        } else {
+            format!("{name} {} (no cap)", usd(used))
+        }
     };
     let ratio = f64::max(
-        if usage.cap_hour_usd > 0.0 { usage.usd_hour / usage.cap_hour_usd } else { 0.0 },
-        if usage.cap_day_usd > 0.0 { usage.usd_today / usage.cap_day_usd } else { 0.0 },
+        if usage.cap_hour_usd > 0.0 {
+            usage.usd_hour / usage.cap_hour_usd
+        } else {
+            0.0
+        },
+        if usage.cap_day_usd > 0.0 {
+            usage.usd_today / usage.cap_day_usd
+        } else {
+            0.0
+        },
     );
     let text = [
-        format!("{}session {}", if usage.estimated { "est. " } else { "" }, usd(usage.usd_session)),
+        format!(
+            "{}session {}",
+            if usage.estimated { "est. " } else { "" },
+            usd(usage.usd_session)
+        ),
         period("hour", usage.usd_hour, usage.cap_hour_usd),
         period("today", usage.usd_today, usage.cap_day_usd),
     ]
@@ -1204,8 +1459,14 @@ pub fn format_created(created: &str) -> String {
         && bytes[10] == b'T'
         && bytes[13] == b':'
         && created.ends_with('Z')
-        && [0..4, 5..7, 8..10, 11..13, 14..16].iter().all(|r| bytes[r.clone()].iter().all(u8::is_ascii_digit));
-    if looks_iso { format!("{} {} UTC", &created[..10], &created[11..16]) } else { created.to_string() }
+        && [0..4, 5..7, 8..10, 11..13, 14..16]
+            .iter()
+            .all(|r| bytes[r.clone()].iter().all(u8::is_ascii_digit));
+    if looks_iso {
+        format!("{} {} UTC", &created[..10], &created[11..16])
+    } else {
+        created.to_string()
+    }
 }
 
 fn tool_running_text(name: &str) -> String {
@@ -1240,7 +1501,11 @@ impl Model {
     pub fn view(&self, now: u64) -> View {
         let connected = self.connected();
         let state = if connected {
-            if self.halted() { "halted" } else { live_label(self.live) }
+            if self.halted() {
+                "halted"
+            } else {
+                live_label(self.live)
+            }
         } else {
             match &self.link {
                 LinkPhase::BrainStarting => "starting",
@@ -1258,7 +1523,11 @@ impl Model {
             other => other.to_string(),
         };
         let can_start_source = self.can_start_source();
-        let source = |source: &Source, on_label: &str, off_label: &str, starting_label: &str, prefix: &str| {
+        let source = |source: &Source,
+                      on_label: &str,
+                      off_label: &str,
+                      starting_label: &str,
+                      prefix: &str| {
             let on = matches!(source, Source::On { .. });
             SourceView {
                 on,
@@ -1278,7 +1547,10 @@ impl Model {
             }
         };
         View {
-            badge: Badge { state: state.to_string(), text: badge_text },
+            badge: Badge {
+                state: state.to_string(),
+                text: badge_text,
+            },
             link: self.link.clone(),
             notice: self.notice.clone(),
             start: Button {
@@ -1292,22 +1564,43 @@ impl Model {
                 .to_string(),
                 enabled: !self.starting && (self.live_requested || connected),
             },
-            share: source(&self.share, "Stop sharing", "Share window", "Choosing...", "SHARING: "),
-            camera: source(&self.camera, "Stop camera", "Camera", "Opening camera...", "CAMERA: "),
+            share: source(
+                &self.share,
+                "Stop sharing",
+                "Share window",
+                "Choosing...",
+                "SHARING: ",
+            ),
+            camera: source(
+                &self.camera,
+                "Stop camera",
+                "Camera",
+                "Opening camera...",
+                "CAMERA: ",
+            ),
             wake_visible: state == "standby",
             resume_visible: self.halted() || (connected && self.live == LiveState::Capped),
-            cap_question: (connected && self.live == LiveState::Capped && !self.halted()).then(|| self.cap_question()),
+            cap_question: (connected && self.live == LiveState::Capped && !self.halted())
+                .then(|| self.cap_question()),
             halted: self.halted(),
             can_type: connected && self.live_requested,
             mic_on: now < self.mic_light_until,
             cost: self.usage.as_ref().map(cost_view),
             control_banner: self.control_running().then(|| {
-                if self.job.as_ref().is_some_and(|job| job.dry_run) { DRY_RUN_BANNER_TEXT } else { CONTROL_BANNER_TEXT }
+                if self.job.as_ref().is_some_and(|job| job.dry_run) {
+                    DRY_RUN_BANNER_TEXT
+                } else {
+                    CONTROL_BANNER_TEXT
+                }
             }),
             tool_status: self.tool_status(now),
             transcript: self.lines.iter().cloned().collect(),
             job: self.job.as_ref().map(|job| self.job_view(job, now)),
-            cards: self.cards.iter().map(|card| card_view(card, now, connected)).collect(),
+            cards: self
+                .cards
+                .iter()
+                .map(|card| card_view(card, now, connected))
+                .collect(),
             memory: self.memory_view(),
             stats: self.stats(),
             keys: self.keys.clone(),
@@ -1332,15 +1625,28 @@ impl Model {
         if let Some((text, until)) = &self.tool_notice
             && now < *until
         {
-            return Some(ToolStatus { text: text.clone(), kind: "notice" });
+            return Some(ToolStatus {
+                text: text.clone(),
+                kind: "notice",
+            });
         }
         let (_, name) = self.tools.last()?;
-        Some(ToolStatus { text: tool_running_text(name), kind: "running" })
+        Some(ToolStatus {
+            text: tool_running_text(name),
+            kind: "running",
+        })
     }
 
     fn job_view(&self, job: &Job, now: u64) -> JobView {
-        let elapsed = if job.live() { now.saturating_sub(job.started_at) as f64 / 1000.0 } else { job.elapsed_s };
-        let mut meta = vec![job.id.clone(), format!("{} s", elapsed.max(0.0).floor() as u64)];
+        let elapsed = if job.live() {
+            now.saturating_sub(job.started_at) as f64 / 1000.0
+        } else {
+            job.elapsed_s
+        };
+        let mut meta = vec![
+            job.id.clone(),
+            format!("{} s", elapsed.max(0.0).floor() as u64),
+        ];
         // The brain's cost is a list-price estimate, so the panel says so.
         if let Some(cost) = job.cost_usd {
             meta.push(format!("est. ${cost:.2}"));
@@ -1368,11 +1674,21 @@ impl Model {
             notes: job.notes.clone(),
             result: job.result.clone().filter(|r| !r.is_empty()),
             stop: (job.state == JobState::Running).then(|| Button {
-                label: if job.stopping { "Stopping..." } else { "Stop job" }.into(),
+                label: if job.stopping {
+                    "Stopping..."
+                } else {
+                    "Stop job"
+                }
+                .into(),
                 enabled: !job.stopping && connected,
             }),
             undo: (job.ended() && (job.undo || job.undoing)).then(|| Button {
-                label: if job.undoing { "Undoing..." } else { "Undo changes" }.into(),
+                label: if job.undoing {
+                    "Undoing..."
+                } else {
+                    "Undo changes"
+                }
+                .into(),
                 enabled: !job.undoing && connected,
             }),
             undone_text: job.undone_text.clone(),
@@ -1390,7 +1706,11 @@ impl Model {
                 None if connected => String::new(),
                 None => "Not connected to the brain.".into(),
                 Some(items) if items.is_empty() => "Jarvis remembers nothing yet.".into(),
-                Some(items) => format!("{} {}", items.len(), if items.len() == 1 { "fact" } else { "facts" }),
+                Some(items) => format!(
+                    "{} {}",
+                    items.len(),
+                    if items.len() == 1 { "fact" } else { "facts" }
+                ),
             }
         };
         MemoryView {
@@ -1418,19 +1738,31 @@ impl Model {
         let Some(welcome) = self.welcome.as_ref().filter(|_| self.connected()) else {
             return "not connected".into();
         };
-        let device = self.device_rate.map_or_else(|| "device".to_string(), |r| r.to_string());
+        let device = self
+            .device_rate
+            .map_or_else(|| "device".to_string(), |r| r.to_string());
         let mut parts = vec![
-            format!("RTT {} ms", self.rtt_ms.map_or_else(|| "-".to_string(), |ms| format!("{}", ms.round() as i64))),
+            format!(
+                "RTT {} ms",
+                self.rtt_ms
+                    .map_or_else(|| "-".to_string(), |ms| format!("{}", ms.round() as i64))
+            ),
             format!("underruns {}", self.underruns),
             format!("buffer {} ms", self.buffered_ms),
             format!("mic {device}→{} Hz", welcome.in_rate),
             format!("voice {}→{device} Hz", welcome.out_rate),
         ];
         if matches!(self.share, Source::On { .. }) {
-            parts.push(format!("screen ≤{} fps, {} frames", self.pace.screen_fps, self.screen_frames));
+            parts.push(format!(
+                "screen ≤{} fps, {} frames",
+                self.pace.screen_fps, self.screen_frames
+            ));
         }
         if matches!(self.camera, Source::On { .. }) {
-            parts.push(format!("camera ≤{} fps, {} frames", self.pace.camera_fps, self.camera_frames));
+            parts.push(format!(
+                "camera ≤{} fps, {} frames",
+                self.pace.camera_fps, self.camera_frames
+            ));
         }
         parts.push(format!("{} {}", welcome.provider, welcome.model));
         parts.join(" · ")
@@ -1443,7 +1775,11 @@ fn card_view(card: &Card, now: u64, connected: bool) -> CardView {
         id: card.id.clone(),
         action: card.action.clone(),
         control: card.control,
-        title: card.control.then_some(if card.dry_run { "Jarvis asks to look at your screen (dry run)" } else { "Jarvis asks to control this Mac" }),
+        title: card.control.then_some(if card.dry_run {
+            "Jarvis asks to look at your screen (dry run)"
+        } else {
+            "Jarvis asks to control this Mac"
+        }),
         question: card.question.clone(),
         status: match card.answer {
             Some(true) => "Allowed: starting...".into(),

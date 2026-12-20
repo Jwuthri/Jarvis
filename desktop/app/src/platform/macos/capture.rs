@@ -22,20 +22,21 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use jarvis_core::vision::scaled_size;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{available, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, available, define_class, msg_send, sel};
 use objc2_app_kit::{NSWindow, NSWindowNumberListOptions};
 use objc2_core_foundation::CFArray;
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration, SCContentSharingPickerMode,
-    SCContentSharingPickerObserver, SCFrameStatus, SCShareableContentStyle, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
+    SCContentSharingPickerMode, SCContentSharingPickerObserver, SCFrameStatus,
+    SCShareableContentStyle, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
-use super::pixels::{frame_from_sample_buffer, lock, publish, Lifecycle};
 use super::super::{FrameSlot, PlatformError, Share, ShareEvent, Sink};
+use super::pixels::{Lifecycle, frame_from_sample_buffer, lock, publish};
 
 /// Long edge of captured frames. The app downscales again before sending; this bounds memory for very
 /// large windows.
@@ -57,7 +58,9 @@ static PICKER_USERS: AtomicUsize = AtomicUsize::new(0);
 /// reaches `sink`, and after Started, Ended at most once.
 pub fn pick_window(sink: Sink<ShareEvent>) -> Result<(), PlatformError> {
     if !available!(macos = 14.0) {
-        return Err(PlatformError("Sharing a window needs macOS 14 or later.".into()));
+        return Err(PlatformError(
+            "Sharing a window needs macOS 14 or later.".into(),
+        ));
     }
     if PICKER_OPEN.swap(true, Ordering::AcqRel) {
         return Err(PlatformError("The window picker is already open.".into()));
@@ -74,7 +77,8 @@ fn present(sink: Sink<ShareEvent>) {
     // main thread and only set plain values.
     let (picker, config) = unsafe {
         let picker = SCContentSharingPicker::sharedPicker();
-        let config: Retained<SCContentSharingPickerConfiguration> = SCContentSharingPickerConfiguration::new();
+        let config: Retained<SCContentSharingPickerConfiguration> =
+            SCContentSharingPickerConfiguration::new();
         config.setAllowedPickerModes(SCContentSharingPickerMode::SingleWindow);
         config.setAllowsChangingSelectedContent(false);
         (picker, config)
@@ -83,7 +87,9 @@ fn present(sink: Sink<ShareEvent>) {
         // SAFETY: as above.
         unsafe { config.setExcludedBundleIDs(&NSArray::from_retained_slice(&[own_bundle])) };
     }
-    if let Some(own_windows) = NSWindow::windowNumbersWithOptions(NSWindowNumberListOptions::AllSpaces, mtm) {
+    if let Some(own_windows) =
+        NSWindow::windowNumbersWithOptions(NSWindowNumberListOptions::AllSpaces, mtm)
+    {
         // SAFETY: as above; window numbers are the CGWindowIDs the picker expects.
         unsafe { config.setExcludedWindowIDs(&own_windows) };
     }
@@ -106,7 +112,10 @@ fn finish_pick() {
         let observer = lock(&OBSERVER).take();
         if let Some(observer) = observer {
             // SAFETY: main thread; the observer was added in `present`.
-            unsafe { SCContentSharingPicker::sharedPicker().removeObserver(ProtocolObject::from_ref(&*observer)) };
+            unsafe {
+                SCContentSharingPicker::sharedPicker()
+                    .removeObserver(ProtocolObject::from_ref(&*observer))
+            };
         }
         PICKER_OPEN.store(false, Ordering::Release);
     });
@@ -164,7 +173,12 @@ define_class!(
         }
 
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
-        fn did_choose(&self, _picker: &SCContentSharingPicker, filter: &SCContentFilter, _stream: Option<&SCStream>) {
+        fn did_choose(
+            &self,
+            _picker: &SCContentSharingPicker,
+            filter: &SCContentFilter,
+            _stream: Option<&SCStream>,
+        ) {
             if let Some(pending) = self.take_pending() {
                 finish_pick();
                 start_stream(filter, pending.sink, pending.active);
@@ -175,7 +189,10 @@ define_class!(
         fn did_fail(&self, error: &NSError) {
             if let Some(pending) = self.take_pending() {
                 finish_pick();
-                (pending.sink)(ShareEvent::Failed(format!("The window picker did not open: {}", error.localizedDescription())));
+                (pending.sink)(ShareEvent::Failed(format!(
+                    "The window picker did not open: {}",
+                    error.localizedDescription()
+                )));
             }
         }
     }
@@ -183,7 +200,9 @@ define_class!(
 
 impl PickerObserver {
     fn new(sink: Sink<ShareEvent>, active: PickerActive) -> Retained<PickerObserver> {
-        let this = Self::alloc().set_ivars(PickerIvars { pending: Mutex::new(Some(Pending { sink, active })) });
+        let this = Self::alloc().set_ivars(PickerIvars {
+            pending: Mutex::new(Some(Pending { sink, active })),
+        });
         // SAFETY: NSObject's init has no requirements, and the ivars are set.
         unsafe { msg_send![super(this), init] }
     }
@@ -197,13 +216,24 @@ impl PickerObserver {
 fn start_stream(filter: &SCContentFilter, sink: Sink<ShareEvent>, active: PickerActive) {
     // The picker runs in single-window mode; the filter's style confirms that a window was chosen.
     // SAFETY: `style`, `contentRect` and `pointPixelScale` exist from macOS 14, like the picker.
-    let (style, rect, scale) = unsafe { (filter.style(), filter.contentRect(), filter.pointPixelScale()) };
+    let (style, rect, scale) = unsafe {
+        (
+            filter.style(),
+            filter.contentRect(),
+            filter.pointPixelScale(),
+        )
+    };
     if style != SCShareableContentStyle::Window {
-        sink(ShareEvent::Failed("Only a window can be shared. Nothing was shared.".into()));
+        sink(ShareEvent::Failed(
+            "Only a window can be shared. Nothing was shared.".into(),
+        ));
         return;
     }
-    let Some((width, height)) = pixel_size(rect.size.width, rect.size.height, f64::from(scale)) else {
-        sink(ShareEvent::Failed("Window sharing did not start: the window has no visible size.".into()));
+    let Some((width, height)) = pixel_size(rect.size.width, rect.size.height, f64::from(scale))
+    else {
+        sink(ShareEvent::Failed(
+            "Window sharing did not start: the window has no visible size.".into(),
+        ));
         return;
     };
     let (out_width, out_height) = scaled_size(width, height, MAX_LONG_EDGE);
@@ -244,20 +274,34 @@ fn start_stream(filter: &SCContentFilter, sink: Sink<ShareEvent>, active: Picker
         )
     };
     if let Err(error) = added {
-        sink(ShareEvent::Failed(format!("Window sharing did not start: {}", error.localizedDescription())));
+        sink(ShareEvent::Failed(format!(
+            "Window sharing did not start: {}",
+            error.localizedDescription()
+        )));
         return;
     }
 
-    let parts = StreamParts { stream: stream.clone(), output, _delegate: delegate, _queue: queue, _active: active };
+    let parts = StreamParts {
+        stream: stream.clone(),
+        output,
+        _delegate: delegate,
+        _queue: queue,
+        _active: active,
+    };
     // The completion block owns the parts until the start finishes: then they go into the share's
     // handle, or are released when the start failed.
     let pending = Mutex::new(Some(parts));
     let started = RcBlock::new(move |error: *mut NSError| {
-        let Some(parts) = lock(&pending).take() else { return };
+        let Some(parts) = lock(&pending).take() else {
+            return;
+        };
         // SAFETY: the error is null or a valid NSError for the duration of the call.
         if let Some(error) = unsafe { error.as_ref() } {
             lifecycle.close();
-            sink(ShareEvent::Failed(format!("Window sharing did not start: {}", error.localizedDescription())));
+            sink(ShareEvent::Failed(format!(
+                "Window sharing did not start: {}",
+                error.localizedDescription()
+            )));
             return;
         }
         match lifecycle.started() {
@@ -266,11 +310,16 @@ fn start_stream(filter: &SCContentFilter, sink: Sink<ShareEvent>, active: Picker
                 width,
                 height,
                 frames: frames.clone(),
-                handle: Box::new(ShareHandle { parts: Some(parts), lifecycle: lifecycle.clone() }),
+                handle: Box::new(ShareHandle {
+                    parts: Some(parts),
+                    lifecycle: lifecycle.clone(),
+                }),
             })),
             Err(reason) => {
                 parts.stop();
-                sink(ShareEvent::Failed(format!("Window sharing did not start: {reason}")));
+                sink(ShareEvent::Failed(format!(
+                    "Window sharing did not start: {reason}"
+                )));
             }
         }
     });
@@ -301,7 +350,10 @@ fn window_label(filter: &SCContentFilter) -> String {
     };
     // SAFETY: plain property reads of a window and an application the system returned.
     let (title, app_name) = unsafe {
-        (window.title(), window.owningApplication().map(|app| app.applicationName()))
+        (
+            window.title(),
+            window.owningApplication().map(|app| app.applicationName()),
+        )
     };
     [title, app_name]
         .into_iter()
@@ -338,9 +390,16 @@ define_class!(
 
     unsafe impl SCStreamOutput for StreamOutput {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn did_output(&self, _stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+        fn did_output(
+            &self,
+            _stream: &SCStream,
+            sample: &CMSampleBuffer,
+            kind: SCStreamOutputType,
+        ) {
             // Idle and blank frames carry no new image.
-            if kind != SCStreamOutputType::Screen || frame_status(sample) != Some(SCFrameStatus::Complete) {
+            if kind != SCStreamOutputType::Screen
+                || frame_status(sample) != Some(SCFrameStatus::Complete)
+            {
                 return;
             }
             if let Some(frame) = frame_from_sample_buffer(sample) {
@@ -394,7 +453,9 @@ impl StreamDelegate {
     fn stopped(&self, reason: &str) {
         let ivars = self.ivars();
         if ivars.lifecycle.stopped(reason) {
-            (ivars.sink)(ShareEvent::Ended(format!("Window sharing stopped: {reason}")));
+            (ivars.sink)(ShareEvent::Ended(format!(
+                "Window sharing stopped: {reason}"
+            )));
         }
     }
 }
@@ -420,7 +481,10 @@ impl StreamParts {
     fn stop(self) {
         // SAFETY: the output was added to this stream in `start_stream`.
         let removed = unsafe {
-            self.stream.removeStreamOutput_type_error(ProtocolObject::from_ref(&*self.output), SCStreamOutputType::Screen)
+            self.stream.removeStreamOutput_type_error(
+                ProtocolObject::from_ref(&*self.output),
+                SCStreamOutputType::Screen,
+            )
         };
         // A failed removal leaves nothing to undo: the stream stops below either way.
         drop(removed);
