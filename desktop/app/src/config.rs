@@ -85,9 +85,9 @@ pub fn load(config_dir: &Path, log_dir: &Path) -> Result<BrainConfig, String> {
 
 /// The brain's options with drive mode's added when it is on and `brain.json` sets no control options.
 pub fn with_drive(mut args: Vec<String>, drive: bool) -> Vec<String> {
-    let set_by_hand = args
-        .iter()
-        .any(|arg| arg == "--allow-control" || arg.starts_with("--control-mode"));
+    let set_by_hand = args.iter().any(|arg| {
+        arg == "--allow-control" || arg == "--control-mode" || arg.starts_with("--control-mode=")
+    });
     if drive && !set_by_hand {
         args.extend(DRIVE_ARGS.map(String::from));
     }
@@ -225,5 +225,17 @@ mod tests {
         );
         let own = args(&["--allow-control", "--control-mode=dry-run"]);
         assert_eq!(with_drive(own.clone(), true), own, "brain.json wins");
+        let model = args(&["--control-model", "gpt-6.1-terra"]);
+        assert_eq!(
+            with_drive(model, true),
+            args(&[
+                "--control-model",
+                "gpt-6.1-terra",
+                "--allow-control",
+                "--control-mode",
+                "drive"
+            ]),
+            "--control-model is not a control option"
+        );
     }
 }
