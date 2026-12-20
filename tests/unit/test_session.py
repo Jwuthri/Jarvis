@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import copy
 import dataclasses
 import json
 import logging
@@ -11,12 +12,36 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from jarvis import schema
+from jarvis import schema, settings
+from jarvis import session as session_module
+from jarvis.lifecycle.echo_guard import TAIL_S
 from jarvis.lifecycle.frames import Pacer, RateGate
 from jarvis.live import openai_realtime as rt
 from jarvis.live.fake import FakeBackend, load_script, tone
-from jarvis.live.base import BackendClosedError, Closed, SpeechStopped, ToolCall, Transcript
-from jarvis.session import HALTED_CALL_REASON, SCREEN_OFF_NOTICE, SCREEN_ON_NOTICE, LatencyReservoir, Session, now_us
+from jarvis.live.base import BackendClosedError, Closed, SpeechStarted, SpeechStopped, ToolCall, Transcript
+from jarvis.memory import MemoryStore
+from jarvis.providers.catalog import OPENROUTER_PASS_ON
+from jarvis.session import (
+    HALTED_CALL_REASON,
+    SCREEN_OFF_NOTICE,
+    SCREEN_OFF_NOTICE_BLIND,
+    SCREEN_ON_NOTICE,
+    SCREEN_ON_NOTICE_BLIND,
+    SCREEN_ON_NOTICE_BLIND_NO_LOOK,
+    SETTINGS_BUSY_CAPPED,
+    SETTINGS_BUSY_CONFIRM,
+    SETTINGS_BUSY_JOB,
+    SETTINGS_BUSY_TOOL,
+    SETTINGS_BUSY_UNDO,
+    SETTINGS_ENDS_CONVERSATION,
+    SETTINGS_ENDS_UNDO,
+    SETTINGS_RESTARTING,
+    LatencyReservoir,
+    Session,
+    SettingsCheck,
+    now_us,
+)
+from jarvis.tools.registry import ToolRunner
 from jarvis.tools.look import SNAPSHOT_NOTE, VisionError, look_closely_tool
 from jarvis.tools.registry import HALTED_REASON
 from jarvis.tools.tasks import (
@@ -312,8 +337,12 @@ class AudioPathTest(SessionTestCase):
 
 class InterruptionTest(SessionTestCase):
     async def speaking_parrot(self) -> tuple[MemoryLink, FakeBackend]:
-        """A parrot response of 2 s played at real-time pace, with a few frames already sent."""
-        self.make_session(ttfa_ms=0, pace=1.0)
+        """A parrot response of 2 s played at real-time pace, with a few frames already sent.
+
+        The user speaks into a headset: the parrot's tone is as loud as the user's voice, so the echo guard
+        of loudspeakers would hold the voice back (EchoGuardTest).
+        """
+        self.make_session(ttfa_ms=0, pace=1.0, options={"echo_guard": "off"})
         link = await self.attach()
         backend = await self.start_live(link)
         await self.mic(link, voiced(2000) + silence(500))
@@ -360,8 +389,8 @@ class InterruptionTest(SessionTestCase):
         self.assertEqual(len(backend.interrupts), 1)
 
     async def test_the_estimate_never_counts_the_wait_for_the_client(self) -> None:
-        # Generation runs 4x faster than real time, so far more audio is sent than can have played.
-        self.make_session(ttfa_ms=0, pace=4.0)
+        # Generation runs 4x faster than real time, so far more audio is sent than can have played. A headset.
+        self.make_session(ttfa_ms=0, pace=4.0, options={"echo_guard": "off"})
         link = await self.attach()
         backend = await self.start_live(link)
         await self.mic(link, voiced(2000) + silence(500))
@@ -420,6 +449,36 @@ class InterruptionTest(SessionTestCase):
         self.assertEqual(link.messages("audio.flush"), [])
         self.assertEqual(backend.interrupts, [])
 
+    async def test_interrupt_cuts_the_reply_where_it_was_heard_and_starts_no_new_one(self) -> None:
+        self.make_session(
+            script=[
+                {"at_ms": 0, "event": "Ready", "session_id": "p1"},
+                {"at_ms": 10, "event": "AudioOut", "response": 1, "duration_ms": 500},
+                {"at_ms": 10, "event": "ResponseDone", "response": 1},
+                {"at_ms": 10, "event": "Idle"},
+            ]
+        )
+        link = await self.attach()
+        backend = await self.start_live(link)
+        await link.wait_for(is_type("audio.end"))  # the server is done; the client still plays
+        await self.text(link, {"type": "interrupt"})
+        flush = await link.wait_for(is_type("audio.flush"))
+        self.assertEqual(flush["response"], 1)
+        self.assertEqual(link.messages("state")[-1]["live"], "listening")
+        await self.text(link, {"type": "playback", "response": 1, "played_ms": 210, "state": "flushed", "underruns": 0})
+        await until(lambda: backend.interrupts)
+        self.assertEqual(backend.interrupts, [(1, 210)])
+        await asyncio.sleep(0.05)
+        self.assertEqual(backend.texts, [])
+        self.assertEqual(link.messages("state")[-1]["halted"], False)
+
+        # Nothing plays any more: a second interrupt does nothing.
+        sent = len(link.items)
+        await self.text(link, {"type": "interrupt"})
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(link.items), sent)
+        self.assertEqual(backend.interrupts, [(1, 210)])
+
     async def test_provider_interrupted_takes_the_same_path(self) -> None:
         self.make_session(
             script=[
@@ -442,6 +501,188 @@ class InterruptionTest(SessionTestCase):
         streams = [f.stream for f in link.frames()]
         self.assertEqual(streams, [1, 2])  # the late chunk of response 1 was dropped
         self.assertEqual([m["response"] for m in link.messages("audio.begin")], [1, 2])
+
+
+class EchoGuardTest(SessionTestCase):
+    """The echo guard on the mic path: what the provider receives while a reply plays, and after it."""
+
+    SPOKEN = "The weather in Paris is sunny today, with a light wind."
+    REPLY = [
+        {"at_ms": 0, "event": "Ready", "session_id": "p1"},
+        {"at_ms": 10, "event": "AudioOut", "response": 1, "duration_ms": 3000},
+        {"at_ms": 10, "event": "Transcript", "role": "model", "text": SPOKEN, "final": True, "response": 1},
+        {"at_ms": 10, "event": "ResponseDone", "response": 1},
+        {"at_ms": 10, "event": "Idle"},
+    ]
+    # The reply's tone, 6 dB quieter: Jarvis's own voice as a loudspeaker and a weak canceller leave it in the mic.
+    ECHO = tone(RATE, 20, amplitude=4000)
+    LOUD = tone(RATE, 20, 300.0, amplitude=30000)
+    FADED = 1.0  # well after the end of a reply, its tail has faded
+
+    async def playing(self, mode: str, script: list[dict[str, Any]] | None = None) -> tuple[MemoryLink, list[float], list[bytes]]:
+        """A reply of 3 s that the client is playing; the session clock, and what the provider receives of the mic."""
+        clock = [0.0]
+        self.make_session(script=script or self.REPLY, clock=lambda: clock[0], options={"echo_guard": mode})
+        link = await self.attach()
+        backend = await self.start_live(link)
+        await link.wait_for(is_type("audio.end"))
+        received: list[bytes] = []
+        send_audio = backend.send_audio
+
+        async def record(pcm: bytes) -> None:
+            received.append(pcm)
+            await send_audio(pcm)
+
+        backend.send_audio = record  # type: ignore[method-assign]
+        return link, clock, received
+
+    async def frames(self, link: MemoryLink, clock: list[float], pcm: bytes, count: int) -> None:
+        """``pcm`` ``count`` times on the mic, one 20 ms frame after the other on the session clock."""
+        for _ in range(count):
+            for offset in range(0, len(pcm), CHUNK_BYTES):
+                clock[0] += 0.02
+                await self.mic(link, pcm[offset : offset + CHUNK_BYTES])
+
+    async def done(self, link: MemoryLink, **extra: Any) -> None:
+        await self.text(link, {"type": "playback", "response": 1, "played_ms": 3000, "state": "done", "underruns": 0, **extra})
+
+    async def test_echo_becomes_silence_while_the_reply_plays_and_in_its_tail_then_passes(self) -> None:
+        link, clock, received = await self.playing("auto")
+        clock[0] = 0.5
+        await self.mic(link, self.ECHO * 10)  # enough frames to open the gate if they were taken for a voice
+        self.assertEqual(received, [bytes(len(self.ECHO))] * 10, "silence of the same length")
+        clock[0] = 3.2
+        await self.done(link)
+        clock[0] = 3.2 + TAIL_S - 0.05
+        await self.mic(link, self.ECHO)
+        self.assertEqual(received[-1], bytes(len(self.ECHO)), "the tail")
+        clock[0] = 3.2 + self.FADED
+        with self.assertLogs("jarvis.lifecycle.echo_guard", "INFO") as logs:
+            await self.mic(link, self.ECHO)
+        self.assertEqual(received[-1], self.ECHO)
+        self.assertIn("11 of 11 mic frames held back", logs.output[0])
+
+    async def test_the_output_latency_of_the_client_lengthens_the_tail(self) -> None:
+        link, clock, received = await self.playing("auto")
+        clock[0] = 3.2
+        await self.done(link, latency_ms=400)
+        clock[0] = 3.2 + 0.4 + TAIL_S - 0.05
+        await self.mic(link, self.ECHO)
+        self.assertEqual(received[-1], bytes(len(self.ECHO)), "the audio output still plays the reply's end")
+
+    async def test_half_duplex_holds_back_a_loud_voice_until_the_user_interrupts(self) -> None:
+        link, clock, received = await self.playing("half-duplex")
+        clock[0] = 0.5
+        await self.mic(link, self.LOUD * 5)
+        self.assertEqual(received, [bytes(len(self.LOUD))] * 5)
+        await self.text(link, {"type": "interrupt"})
+        await self.text(link, {"type": "playback", "response": 1, "played_ms": 420, "state": "flushed", "underruns": 0})
+        clock[0] = 0.5 + self.FADED
+        await self.mic(link, self.LOUD)
+        self.assertEqual(received[-1], self.LOUD)
+
+    async def test_half_duplex_lets_a_loud_voice_through_while_a_control_job_runs(self) -> None:
+        # So that "Jarvis, stop" stays possible by voice; Jarvis's own echo is still held back.
+        link, clock, received = await self.playing("half-duplex")
+        clock[0] = 0.1
+        # The guard learns how loud the echo is: words with short gaps between them.
+        await self.frames(link, clock, (self.ECHO * 3 + bytes(len(self.ECHO))), 20)
+        with mock.patch.object(self.session, "_jobs", mock.Mock(control_running=True)):
+            await self.frames(link, clock, self.ECHO, 10)
+            await self.frames(link, clock, self.LOUD, 6)
+        silence = bytes(len(self.ECHO))
+        self.assertEqual(received[:90], [silence] * 90)
+        self.assertEqual([frame == self.LOUD for frame in received[90:]], [False] * 3 + [True] * 3, "the loud voice gets through")
+        await self.frames(link, clock, self.LOUD, 6)
+        self.assertEqual(received[-6:], [silence] * 6, "no control job: half-duplex again")
+
+    async def test_off_passes_every_frame(self) -> None:
+        link, clock, received = await self.playing("off")
+        clock[0] = 0.5
+        await self.mic(link, self.ECHO + self.LOUD)
+        self.assertEqual(received, [self.ECHO, self.LOUD])
+
+    async def test_a_new_protocol_session_keeps_the_guard_and_numbers_its_replies_anew(self) -> None:
+        # Response numbers start over in a new protocol session; the guard, and what it learned, stay.
+        link, clock, received = await self.playing("auto")
+        guard = self.session._echo_guard
+        clock[0] = 3.2
+        await self.done(link)
+        await self.attach()  # no session id: a new protocol session
+        link = self.links[-1]
+        await self.start_live(link)
+        await link.wait_for(is_type("audio.end"))
+        self.assertIs(self.session._echo_guard, guard)
+        clock[0] = 3.6
+        await self.mic(link, self.ECHO)
+        self.assertEqual((guard.stats.frames, guard.stats.held), (1, 1), "the new reply's echo is held back")
+
+    async def user_turn(self, link: MemoryLink, text: str, *, speech_from: int | None) -> mock.Mock:
+        """The provider hears speech start (the guard names the opening it came from, or None), then the turn's
+        final transcript ``text``; returns the guard's heard_own_voice, mocked."""
+        guard = self.session._echo_guard
+        with mock.patch.object(guard, "speech_started", return_value=speech_from), \
+                mock.patch.object(guard, "heard_own_voice") as heard:
+            self.backend._emit(SpeechStarted(recv_t_us=now_us()))
+            self.backend._emit(Transcript("user", text, final=True, recv_t_us=now_us()))
+            if text:
+                await link.wait_for(lambda m: is_type("transcript")(m) and m["role"] == "user" and m["text"] == text)
+            else:
+                await asyncio.sleep(0.05)
+        return heard
+
+    async def test_a_turn_of_jarvis_s_own_words_that_began_in_sound_the_guard_let_through_teaches_it(self) -> None:
+        link, _, _ = await self.playing("auto")
+        with self.assertLogs("jarvis.session", "INFO") as logs:
+            heard = await self.user_turn(link, "the weather in Paris is sunny", speech_from=3)
+        heard.assert_called_once_with(3)
+        self.assertEqual(len([line for line in logs.output if "Jarvis heard its own voice" in line]), 1)
+        self.assertFalse(any("Paris" in line for line in logs.output), "the words are never logged")
+        # The turn is handled as usual.
+        self.assertEqual([m["text"] for m in link.messages("transcript") if m["role"] == "user" and m["final"]][-1], "the weather in Paris is sunny")
+
+    async def test_a_turn_without_words_that_began_in_sound_the_guard_let_through_teaches_it(self) -> None:
+        link, _, _ = await self.playing("auto")
+        heard = await self.user_turn(link, "", speech_from=2)
+        heard.assert_called_once_with(2)
+
+    async def test_the_user_s_own_turns_never_teach_the_guard(self) -> None:
+        link, _, _ = await self.playing("auto")
+        # A turn that quotes the reply, but began in no sound the guard let through.
+        heard = await self.user_turn(link, "the weather in Paris is sunny", speech_from=None)
+        heard.assert_not_called()
+        # Turns that began in sound the guard let through but are the user's own words.
+        for text in ("yes", "what is the weather in London", "yes send the email", "Jarvis, stop"):
+            with self.subTest(text=text):
+                heard = await self.user_turn(link, text, speech_from=4)
+                heard.assert_not_called()
+                if text == "Jarvis, stop":
+                    await self.text(link, {"type": "resume"})
+
+    async def test_a_transcript_without_its_own_speech_start_is_never_compared(self) -> None:
+        link, _, _ = await self.playing("auto")
+        guard = self.session._echo_guard
+        with mock.patch.object(guard, "heard_own_voice") as heard:
+            self.backend._emit(Transcript("user", self.SPOKEN, final=True, recv_t_us=now_us()))
+            await link.wait_for(lambda m: is_type("transcript")(m) and m["role"] == "user" and m["final"])
+        heard.assert_not_called()
+
+    async def test_a_turn_that_starts_before_the_last_one_s_transcript_is_never_compared(self) -> None:
+        # Turn A began in no sound the guard let through; turn B did, but its speech start comes before A's final
+        # transcript, so the next transcript, A's, must not be judged with B's opening, nor B's after it.
+        link, _, _ = await self.playing("auto")
+        guard = self.session._echo_guard
+        with mock.patch.object(guard, "speech_started", side_effect=[None, 5]), \
+                mock.patch.object(guard, "heard_own_voice") as heard:
+            self.backend._emit(SpeechStarted(recv_t_us=now_us()))
+            self.backend._emit(SpeechStarted(recv_t_us=now_us()))
+            for text in ("the weather in Paris is sunny", "sunny today"):
+                self.backend._emit(Transcript("user", text, final=True, recv_t_us=now_us()))
+                await link.wait_for(lambda m, text=text: is_type("transcript")(m) and m["role"] == "user" and m["text"] == text)
+        heard.assert_not_called()
+        # The turn after them is compared again.
+        heard = await self.user_turn(link, "a light wind", speech_from=6)
+        heard.assert_called_once_with(6)
 
 
 class HaltTest(SessionTestCase):
@@ -3630,6 +3871,274 @@ class TaskNoticeWithOpenAITest(SessionTestCase):
         provider.last.push({"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 2600, "item_id": "u2"})
         await until(lambda: self.notices_sent())
         self.assertEqual(len(self.notices_sent()), 1)
+
+
+
+SETTINGS_MESSAGE = next(e for e in schema.examples("brain") if e["type"] == "settings")
+SETTINGS_VALUES = next(e for e in schema.examples("client") if e["type"] == "settings.apply")["values"]
+
+
+class FakeSettings:
+    """The settings port: answers every check with ``answer`` and records checks and applies."""
+
+    def __init__(self, answer: SettingsCheck | None = None) -> None:
+        self.answer = answer if answer is not None else SettingsCheck(pending=object())
+        self.restarting = False
+        self.checks: list[dict[str, Any]] = []
+        self.applied: list[SettingsCheck] = []
+
+    def message(self) -> dict[str, Any]:
+        return copy.deepcopy(SETTINGS_MESSAGE)
+
+    def check(self, values: Any, base_revision: int, *, confirmed: bool, confirm_id: str | None, extra_lines: tuple[str, ...]) -> SettingsCheck:
+        self.checks.append({"values": values, "base_revision": base_revision, "confirmed": confirmed, "confirm_id": confirm_id, "extra_lines": extra_lines})
+        return self.answer
+
+    def apply(self, check: SettingsCheck) -> None:
+        if self.restarting:
+            raise RuntimeError("a restart is already pending")
+        self.restarting = True
+        self.applied.append(check)
+
+
+def apply_message(**fields: Any) -> dict[str, Any]:
+    return {"type": "settings.apply", "base_revision": 2, "confirmed": False, "values": SETTINGS_VALUES, **fields}
+
+
+class SettingsFieldTest(unittest.TestCase):
+    def test_every_settings_field_can_be_named_by_a_schema_error(self) -> None:
+        for field in settings.FIELDS:
+            self.assertEqual(session_module._settings_field({"type": "settings.apply"}, f"$.values.{field}"), field)
+        self.assertEqual(session_module._settings_field({"type": "settings.apply"}, "$.values.access.write_roots[3]"), "access.write_roots[3]")
+        for path in ("$.values.roles.voice", "$.values", "$.base_revision", "$.values.roles.vision.voice"):
+            self.assertIsNone(session_module._settings_field({"type": "settings.apply"}, path))
+        self.assertIsNone(session_module._settings_field({"type": "ping"}, "$.values.language"))
+
+
+class SettingsApplyTest(SessionTestCase):
+    def settings_session(self, *, worker: Any = None) -> FakeSettings:
+        self.port = FakeSettings()
+        self.make_session(script=[{"at_ms": 0, "event": "Ready", "session_id": "p1"}], options={"settings": self.port}, worker=worker)
+        return self.port
+
+    def results(self, link: MemoryLink) -> list[dict[str, Any]]:
+        return link.messages("settings.result")
+
+    async def test_the_settings_message_follows_the_first_state_of_every_welcome(self) -> None:
+        self.settings_session()
+        link = await self.attach()
+        self.assertEqual([m["type"] for m in link.messages()], ["welcome", "state", "settings"])
+        again = await self.attach(session_id=self.session.session_id)
+        self.assertEqual([m["type"] for m in again.messages()][:3], ["welcome", "state", "settings"])
+
+    async def test_without_a_settings_service_apply_is_not_implemented(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        await self.text(link, apply_message())
+        self.assertEqual(link.errors(), ["not_implemented"])
+
+    async def test_the_answers_of_the_check(self) -> None:
+        cases = [
+            (SettingsCheck(errors=(("access.write_roots[0]", "/Users/you/site does not exist"),)),
+             {"status": "invalid", "errors": [{"field": "access.write_roots[0]", "message": "/Users/you/site does not exist"}]}),
+            (SettingsCheck(stale_reason="The settings changed since this page loaded them. Your edits are kept: check them and apply again."),
+             {"status": "stale", "reason": "The settings changed since this page loaded them. Your edits are kept: check them and apply again."}),
+            (SettingsCheck(unchanged=True), {"status": "unchanged"}),
+            (SettingsCheck(confirm_lines=("Commands that Jarvis runs can use the internet.",), confirm_id="c-0123456789ab"),
+             {"status": "confirm", "lines": ["Commands that Jarvis runs can use the internet."], "confirm_id": "c-0123456789ab"}),
+        ]
+        port = self.settings_session()
+        link = await self.attach()
+        for answer, expected in cases:
+            with self.subTest(status=expected["status"]):
+                port.answer = answer
+                await self.text(link, apply_message())
+                self.assertEqual(self.results(link)[-1], {"type": "settings.result", **expected})
+        self.assertEqual(port.applied, [])
+        self.assertEqual(port.checks[0], {"values": SETTINGS_VALUES, "base_revision": 2, "confirmed": False, "confirm_id": None, "extra_lines": ()})
+
+    async def test_a_value_the_protocol_refuses_is_a_field_error(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        cases = [
+            (("roles", "vision", "model"), "", "roles.vision.model", "must have at least 1 characters"),
+            (("language",), "", "language", "must have at least 2 characters"),
+            (("limits", "cap_hour_usd"), -1, "limits.cap_hour_usd", "must be >= 0"),
+            (("access", "read_roots"), [""], "access.read_roots[0]", "must have at least 1 characters"),
+        ]
+        for keys, value, field, reason in cases:
+            with self.subTest(field=field):
+                values = copy.deepcopy(SETTINGS_VALUES)
+                node = values
+                for key in keys[:-1]:
+                    node = node[key]
+                node[keys[-1]] = value
+                await self.text(link, apply_message(values=values))
+                self.assertEqual(self.results(link)[-1], {"type": "settings.result", "status": "invalid", "errors": [{"field": field, "message": reason}]})
+        self.assertEqual((port.checks, link.errors()), ([], []))
+        # Anything else of the message is still a bad message.
+        await self.text(link, apply_message(base_revision=-1))
+        self.assertEqual(link.errors(), ["bad_message"])
+
+    async def test_a_ready_check_commits_once_and_everything_after_it_is_dropped(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        await self.text(link, apply_message(confirmed=True, confirm_id="c-0123456789ab"))
+        self.assertEqual(self.results(link), [{"type": "settings.result", "status": "restarting", "revision": 3}])
+        self.assertEqual(len(port.applied), 1)
+        self.assertEqual(port.checks[-1]["confirm_id"], "c-0123456789ab")
+        sent = len(link.items)
+        await self.text(link, {"type": "live.start"})
+        await self.text(link, {"type": "ping", "t_us": 1})
+        await self.text(link, {"type": "interrupt"})
+        await self.session.handle_binary(link, encode_frame(Kind.MIC, silence(20), seq=0, t_us=0))
+        await asyncio.sleep(0.02)
+        self.assertEqual(len(link.items), sent)
+        self.assertEqual(self.backends[-1].config, None)  # no connection was opened
+        await self.text(link, apply_message())  # a second Apply is told why
+        self.assertEqual(self.results(link)[-1], {"type": "settings.result", "status": "busy", "reason": SETTINGS_RESTARTING})
+        self.assertEqual((len(port.applied), len(port.checks)), (1, 1))
+        # A Take back still counts: the session built next asks for every job of that access level.
+        await self.text(link, {"type": "approval.revoke", "access": "everything"})
+        self.assertEqual(self.session._approvals.revoked, frozenset())
+        await self.text(link, {"type": "approval.revoke", "access": "control"})
+        self.assertEqual(self.session._approvals.revoked, frozenset({"control"}))
+
+    async def test_two_applies_back_to_back_restart_once(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        await asyncio.gather(self.text(link, apply_message()), self.text(link, apply_message()))
+        self.assertEqual([r["status"] for r in self.results(link)], ["restarting", "busy"])
+        self.assertEqual(self.results(link)[1]["reason"], SETTINGS_RESTARTING)
+        self.assertEqual(len(port.applied), 1)
+
+    async def test_busy_reasons_in_order(self) -> None:
+        worker = FakeWorker()
+        worker.hold = asyncio.Event()
+        port = self.settings_session(worker=worker)
+        link = await self.attach()
+
+        async def busy() -> str:
+            await self.text(link, apply_message())
+            result = self.results(link)[-1]
+            self.assertEqual(result["status"], "busy")
+            return result["reason"]
+
+        jobs = self.session._jobs
+        jobs.start("find the frame pacing")
+        await link.wait_for(lambda m: is_type("task")(m) and m["phase"] == "started")
+        port.restarting = True
+        self.assertEqual(await busy(), SETTINGS_RESTARTING)
+        port.restarting = False
+        self.assertEqual(await busy(), SETTINGS_BUSY_JOB)
+        worker.hold.set()
+        await link.wait_for(lambda m: is_type("task")(m) and m["phase"] == "done")
+        jobs._undoing = True
+        self.assertEqual(await busy(), SETTINGS_BUSY_UNDO)
+        jobs._undoing = False
+        self.session._confirm = mock.Mock()
+        self.assertEqual(await busy(), SETTINGS_BUSY_CONFIRM)
+        self.session._confirm = None
+        self.session._capped = True
+        self.assertEqual(await busy(), SETTINGS_BUSY_CAPPED)
+        self.session._capped = False
+        with mock.patch.object(ToolRunner, "busy", new_callable=mock.PropertyMock, return_value=True):
+            self.assertEqual(await busy(), SETTINGS_BUSY_TOOL)
+        self.assertEqual((port.checks, port.applied), ([], []))
+
+    async def test_the_session_lines_of_the_confirmation(self) -> None:
+        port = self.settings_session(worker=FakeWorker(WRITE_SCOPE))
+        port.answer = SettingsCheck(unchanged=True)
+        link = await self.attach()
+        await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], ())
+        await self.start_live(link)
+        await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], (SETTINGS_ENDS_CONVERSATION,))
+        with mock.patch.object(type(self.session._jobs), "snapshot", return_value=mock.Mock(undo=True)):
+            await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], (SETTINGS_ENDS_CONVERSATION, SETTINGS_ENDS_UNDO))
+
+    async def test_the_voice_cannot_start_when_it_is_unavailable(self) -> None:
+        self.make_session(options={"voice_unavailable": "the openai package is not installed: pip install openai==3.42.1"})
+        link = await self.attach()
+        await self.text(link, {"type": "live.start"})
+        (error,) = link.messages("error")
+        self.assertEqual((error["code"], error["message"]), (
+            "voice_unavailable", "Voice is unavailable: the openai package is not installed: pip install openai==3.42.1",
+        ))
+        self.assertIsNone(self.backends[-1].config)
+
+    async def test_a_cap_and_a_halt_carried_over_from_the_session_before(self) -> None:
+        self.make_session(options={"capped": True, "halted": True})
+        self.assertTrue(self.session.capped and self.session.halted)
+        link = await self.attach()
+        welcome, state = link.items[:2]
+        self.assertTrue(welcome["sync"]["halted"])
+        self.assertEqual((state["live"], state["halted"]), ("halted", True))
+        await self.text(link, {"type": "live.start"})
+        self.assertEqual(link.errors(), ["capped"])
+
+    async def test_close_is_idempotent_and_uses_the_code_given(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        await asyncio.gather(self.session.close(code=1012, reason="restarting with new settings"), self.session.close())
+        self.assertEqual(link.closed, (1012, "restarting with new settings"))
+        await self.text(link, {"type": "ping", "t_us": 1})  # the session is gone: nothing more is sent
+
+
+class ProviderTextsTest(SessionTestCase):
+    async def test_the_control_consent_names_the_company(self) -> None:
+        for company in ("Anthropic", "OpenAI", "Google"):
+            with self.subTest(company=company):
+                self.make_session(options={"control_company": company})
+                self.assertTrue(self.session.control_question(dry_run=False).endswith(f"Screenshots go to {company} while the job runs."))
+                self.assertIn("This is a dry run", self.session.control_question(dry_run=True))
+                background = self.session.control_question(dry_run=False, app="Notes")
+                self.assertTrue(background.startswith("Allow Jarvis to work in Notes in the background with its own cursor?"))
+                self.assertTrue(background.endswith(f"Screenshots of that window go to {company} while the job runs."))
+                await self.session.close()
+        self.make_session(options={"control_company": "OpenRouter"})
+        for dry_run in (False, True):
+            question = self.session.control_question(dry_run=dry_run)
+            self.assertIn("Screenshots go to OpenRouter while the job runs. ", question)
+            self.assertTrue(question.endswith(OPENROUTER_PASS_ON))
+        background = self.session.control_question(dry_run=False, app="Notes")
+        self.assertIn("Screenshots of that window go to OpenRouter while the job runs. ", background)
+        self.assertTrue(background.endswith(OPENROUTER_PASS_ON))
+
+    async def test_no_voice_tool_changes_settings(self) -> None:
+        self.make_session(worker=FakeWorker(WRITE_SCOPE), options={"memory": MemoryStore(Path(tempfile.mkdtemp()))})
+        names = [tool["name"] for tool in self.session._tools.declarations()]
+        self.assertIn("run_task", names)
+        self.assertFalse([name for name in names if "setting" in name.lower()])
+
+    async def test_a_voice_that_takes_no_images_is_told_about_the_shared_window_in_words(self) -> None:
+        for vision, on_notice in ((FakeVision(), SCREEN_ON_NOTICE_BLIND), (None, SCREEN_ON_NOTICE_BLIND_NO_LOOK)):
+            with self.subTest(look_closely=vision is not None):
+                self.backends = []
+                blind: list[FakeBackend] = []
+
+                def factory() -> FakeBackend:
+                    backend = FakeBackend(script=load_script(write_script([{"at_ms": 0, "event": "Ready", "session_id": "p1"}])))
+                    backend.caps = dataclasses.replace(backend.caps, video="none", max_fps=0.0)
+                    blind.append(backend)
+                    return backend
+
+                session = Session(
+                    backend_factory=factory, provider="xai", model="grok-voice-3.0", voice="eve", language="en-US",
+                    instructions="test", vision=vision,
+                )
+                link = MemoryLink()
+                await session.attach(link, HELLO)
+                await session.handle_text(link, json.dumps({"type": "live.start"}))
+                await link.wait_state("listening")
+                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 800, "h": 600}))
+                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "off", "camera": "off"}))
+                self.assertEqual([text for text, kind in blind[-1].texts if kind == "context"], [on_notice, SCREEN_OFF_NOTICE_BLIND])
+                await session.close()
+                self.assertEqual(link.invalid, [])
+        self.make_session()
 
 
 if __name__ == "__main__":

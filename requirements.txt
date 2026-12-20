@@ -1,5 +1,6 @@
-# Exact pins: the versions measured to work with Jarvis (websockets for the brain's server, openai for
-# the live voice model, anthropic for look_closely and the worker).
+# Exact pins: the versions measured to work with Jarvis. websockets runs the brain's server; openai
+# serves the OpenAI voice and the OpenAI, xAI and OpenRouter chat models; anthropic serves the Claude
+# models. google-genai==3.9.0 is optional, only for Google (Gemini) choices: pip install google-genai==3.9.0
 websockets==17.4
 openai==3.42.1
 anthropic==2.3.0

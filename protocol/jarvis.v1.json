@@ -45,14 +45,17 @@
         {"$ref": "#/$defs/task.steer"},
         {"$ref": "#/$defs/task.stop"},
         {"$ref": "#/$defs/task.undo"},
+        {"$ref": "#/$defs/approval.revoke"},
         {"$ref": "#/$defs/memory.list"},
         {"$ref": "#/$defs/memory.delete"},
+        {"$ref": "#/$defs/interrupt"},
         {"$ref": "#/$defs/halt"},
         {"$ref": "#/$defs/resume"},
         {"$ref": "#/$defs/wake"},
         {"$ref": "#/$defs/ping"},
         {"$ref": "#/$defs/client.result"},
-        {"$ref": "#/$defs/snapshot.failed"}
+        {"$ref": "#/$defs/snapshot.failed"},
+        {"$ref": "#/$defs/settings.apply"}
       ],
       "examples": [{"type": "ping", "t_us": 1500000}]
     },
@@ -72,6 +75,8 @@
         {"$ref": "#/$defs/task"},
         {"$ref": "#/$defs/confirm.request"},
         {"$ref": "#/$defs/confirm.closed"},
+        {"$ref": "#/$defs/approvals"},
+        {"$ref": "#/$defs/cursor"},
         {"$ref": "#/$defs/question"},
         {"$ref": "#/$defs/question.closed"},
         {"$ref": "#/$defs/memory.added"},
@@ -79,7 +84,9 @@
         {"$ref": "#/$defs/usage"},
         {"$ref": "#/$defs/error"},
         {"$ref": "#/$defs/pong"},
-        {"$ref": "#/$defs/client.call"}
+        {"$ref": "#/$defs/client.call"},
+        {"$ref": "#/$defs/settings"},
+        {"$ref": "#/$defs/settings.result"}
       ],
       "examples": [{"type": "pong", "t_us": 1500000}]
     },
@@ -144,10 +151,34 @@
         "detail": {"type": "string"},
         "question": {"type": "string", "minLength": 1},
         "tier": {"enum": ["voice", "click"]},
-        "expires_ms": {"type": "integer", "minimum": 0}
+        "expires_ms": {"type": "integer", "minimum": 0},
+        "options": {"$ref": "#/$defs/confirmOptions"}
       },
       "required": ["confirm_id", "action", "detail", "question", "tier", "expires_ms"],
       "examples": [{"confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 21000}]
+    },
+    "confirmOptions": {
+      "title": "The answers a confirmation card offers besides Deny",
+      "description": "Absent: one Allow button. ['once', 'session']: two buttons, 'Allow once' (confirm.reply yes) and 'Allow for this session' (confirm.reply yes with remember 'session'), which lets later jobs of the same scope start without a card until the session ends (the brain stops, or restarts with new settings), the user takes it back with approval.revoke, or presses STOP (halt).",
+      "type": "array",
+      "items": {"enum": ["once", "session"]},
+      "examples": [["once", "session"]]
+    },
+    "approval": {
+      "title": "One approval in force, as listed in approvals and welcome.sync",
+      "description": "until 'brain_stop': a permission the user gave with 'Allow for this session'; it lasts until the session ends (the brain stops, or restarts with new settings), approval.revoke or a halt. until 'setting': the brain was started with the approval setting never for this access level; approval.revoke turns it off until the brain stops. text is brain-written and says what it covers (the write folders, the control mode, or the one app of a background control job, also in app).",
+      "type": "object",
+      "properties": {
+        "access": {"enum": ["write", "control"]},
+        "until": {"enum": ["brain_stop", "setting"]},
+        "text": {"type": "string", "minLength": 1},
+        "app": {"type": "string", "minLength": 1}
+      },
+      "required": ["access", "until", "text"],
+      "examples": [
+        {"access": "control", "until": "brain_stop", "text": "work in Notes in the background with its own cursor", "app": "Notes"},
+        {"access": "write", "until": "setting", "text": "every write job starts without asking"}
+      ]
     },
     "pendingQuestion": {
       "title": "A worker question still open, as listed in welcome.sync",
@@ -164,7 +195,7 @@
     },
     "jobSummary": {
       "title": "The current or last job, as listed in welcome.sync",
-      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise.",
+      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise; app names the one app a control job of a brain in background mode works in, and is absent otherwise.",
       "type": "object",
       "properties": {
         "job_id": {"$ref": "#/$defs/id"},
@@ -177,7 +208,8 @@
         "reason": {"type": "string"},
         "cost_usd": {"type": "number", "minimum": 0},
         "undo": {"type": "boolean"},
-        "dry_run": {"type": "boolean"}
+        "dry_run": {"type": "boolean"},
+        "app": {"type": "string", "minLength": 1}
       },
       "required": ["job_id", "state", "elapsed_s"],
       "examples": [
@@ -210,7 +242,8 @@
         "questions": {"type": "array", "items": {"$ref": "#/$defs/pendingQuestion"}},
         "jobs": {"type": "array", "description": "The running job, or else the last one; empty before the first job of this brain process.", "items": {"$ref": "#/$defs/jobSummary"}},
         "halted": {"type": "boolean"},
-        "pace": {"$ref": "#/$defs/capturePace"}
+        "pace": {"$ref": "#/$defs/capturePace"},
+        "approvals": {"type": "array", "description": "The approvals in force: show them while they hold, each with a way to take it back (approval.revoke).", "items": {"$ref": "#/$defs/approval"}}
       },
       "required": ["confirms", "questions", "jobs", "halted", "pace"],
       "examples": [
@@ -237,7 +270,7 @@
         "client": {
           "type": "object",
           "properties": {
-            "kind": {"enum": ["web", "mac"]},
+            "kind": {"enum": ["web", "mac", "desktop"]},
             "version": {"type": "string", "minLength": 1, "maxLength": 64},
             "tools": {
               "type": "array",
@@ -313,33 +346,35 @@
     },
     "playback": {
       "title": "playback (client to brain)",
-      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted.",
+      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted. latency_ms (optional) is that output pipeline delay: the brain's echo guard counts Jarvis's voice as sounding this much longer after a report or a flush.",
       "type": "object",
       "properties": {
         "type": {"const": "playback"},
         "response": {"$ref": "#/$defs/responseNumber"},
         "played_ms": {"type": "integer", "minimum": 0},
         "state": {"enum": ["done", "flushed"]},
-        "underruns": {"type": "integer", "minimum": 0}
+        "underruns": {"type": "integer", "minimum": 0},
+        "latency_ms": {"type": "integer", "minimum": 0, "maximum": 1000}
       },
       "required": ["type", "response", "played_ms", "state", "underruns"],
       "examples": [
-        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0},
+        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0, "latency_ms": 40},
         {"type": "playback", "response": 8, "played_ms": 610, "state": "flushed", "underruns": 1}
       ]
     },
     "confirm.reply": {
       "title": "confirm.reply (client to brain)",
-      "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. The brain answers a confirm_id that is not open with error confirm_not_open.",
+      "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. remember 'session' (only with yes, and only on a card whose options hold 'session') is the 'Allow for this session' button: later jobs of the same scope start without a card (see confirmOptions); the brain answers it on any other card with error bad_message and leaves the card open. The brain answers a confirm_id that is not open with error confirm_not_open.",
       "type": "object",
       "properties": {
         "type": {"const": "confirm.reply"},
         "confirm_id": {"$ref": "#/$defs/id"},
         "yes": {"type": "boolean"},
-        "via": {"enum": ["click", "key"]}
+        "via": {"enum": ["click", "key"]},
+        "remember": {"enum": ["session"]}
       },
       "required": ["type", "confirm_id", "yes", "via"],
-      "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}]
+      "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}, {"type": "confirm.reply", "confirm_id": "c-14", "yes": true, "via": "click", "remember": "session"}]
     },
     "question.reply": {
       "title": "question.reply (client to brain)",
@@ -376,6 +411,17 @@
       "required": ["type", "job_id"],
       "examples": [{"type": "task.undo", "job_id": "job-5"}]
     },
+    "approval.revoke": {
+      "title": "approval.revoke (client to brain)",
+      "description": "Take approvals back: those of access 'write' or 'control', or of both when access is absent. Every later job of that access level asks with a card until the brain stops, also where the brain was started with the approval setting never, and also after a restart with new settings. The brain answers with approvals when anything changed. Not refused while a control job runs: it only takes access away.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "approval.revoke"},
+        "access": {"enum": ["write", "control"]}
+      },
+      "required": ["type"],
+      "examples": [{"type": "approval.revoke"}, {"type": "approval.revoke", "access": "control"}]
+    },
     "task.stop": {
       "title": "task.stop (client to brain)",
       "description": "Stop the running job. The brain answers with task phase stopped, or with error job_not_running when that job is not running.",
@@ -405,6 +451,14 @@
       },
       "required": ["type", "memory_id"],
       "examples": [{"type": "memory.delete", "memory_id": "m-1"}]
+    },
+    "interrupt": {
+      "title": "interrupt (client to brain)",
+      "description": "The user stops the reply Jarvis is speaking (the Interrupt button, or Space while it speaks), as when the user talks over it, but no user turn follows and no new reply starts. The brain flushes every response the client is still playing with audio.flush, cuts each where the playback report says it was heard, and goes back to listening. When nothing is playing it does nothing. It does not halt: tools, jobs, confirmations and approvals go on. Not refused while a control job runs: it only stops speech. Dropped while the brain restarts.",
+      "type": "object",
+      "properties": {"type": {"const": "interrupt"}},
+      "required": ["type"],
+      "examples": [{"type": "interrupt"}]
     },
     "halt": {
       "title": "halt (client to brain)",
@@ -666,7 +720,7 @@
     },
     "task": {
       "title": "task (brain to client)",
-      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
+      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. app (set on waiting and started, with access 'control') names the one app a control job of a brain in background mode works in. approval (set on started of a write or control job) says how it was allowed: 'click' on its card, 'session' by a permission for this session, 'setting' by the approval setting never; a job allowed without a click goes from waiting to started without a confirm.request. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
       "type": "object",
       "properties": {
         "type": {"const": "task"},
@@ -676,7 +730,9 @@
         "cost_usd": {"type": "number", "minimum": 0},
         "access": {"enum": ["read", "write", "control"]},
         "undo": {"type": "boolean"},
-        "dry_run": {"type": "boolean"}
+        "dry_run": {"type": "boolean"},
+        "app": {"type": "string", "minLength": 1},
+        "approval": {"enum": ["click", "session", "setting"]}
       },
       "required": ["type", "job_id", "phase", "text", "cost_usd"],
       "examples": [
@@ -693,12 +749,14 @@
         {"type": "task", "job_id": "job-7", "phase": "stopped", "text": "Stopped: you moved the mouse.", "cost_usd": 0.03},
         {"type": "task", "job_id": "job-8", "phase": "started", "text": "open the calendar and add lunch on Friday", "cost_usd": 0, "access": "control", "dry_run": true},
         {"type": "task", "job_id": "job-8", "phase": "note", "text": "would click at 512, 300", "cost_usd": 0.02},
-        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05}
+        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05},
+        {"type": "task", "job_id": "job-9", "phase": "waiting", "text": "add milk to my shopping list", "cost_usd": 0, "access": "control", "app": "Notes"},
+        {"type": "task", "job_id": "job-9", "phase": "started", "text": "add milk to my shopping list", "cost_usd": 0, "access": "control", "app": "Notes", "approval": "session"}
       ]
     },
     "confirm.request": {
       "title": "confirm.request (brain to client)",
-      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
+      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed; in background mode, that it works in one named app with its own cursor and sees only that app's window): job_id the waiting job, detail its goal, tier 'click', options (see confirmOptions) when the card also offers 'Allow for this session', and the job starts only on confirm.reply yes; no card is sent for a job that an approval in force allows (see approvals); a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
       "type": "object",
       "properties": {
         "type": {"const": "confirm.request"},
@@ -708,12 +766,14 @@
         "detail": {"type": "string"},
         "question": {"type": "string", "minLength": 1},
         "tier": {"enum": ["voice", "click"]},
-        "expires_ms": {"type": "integer", "minimum": 0}
+        "expires_ms": {"type": "integer", "minimum": 0},
+        "options": {"$ref": "#/$defs/confirmOptions"}
       },
       "required": ["type", "confirm_id", "action", "detail", "question", "tier", "expires_ms"],
       "examples": [
         {"type": "confirm.request", "confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 30000},
-        {"type": "confirm.request", "confirm_id": "c-13", "job_id": "job-7", "action": "worker.control", "detail": "fill in the expense form in the open browser tab", "question": "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and cannot be undone. Screenshots go to Anthropic while the job runs. Goal: fill in the expense form in the open browser tab", "tier": "click", "expires_ms": 60000}
+        {"type": "confirm.request", "confirm_id": "c-13", "job_id": "job-7", "action": "worker.control", "detail": "fill in the expense form in the open browser tab", "question": "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and cannot be undone. Screenshots go to Anthropic while the job runs. Goal: fill in the expense form in the open browser tab", "tier": "click", "expires_ms": 60000},
+        {"type": "confirm.request", "confirm_id": "c-14", "job_id": "job-9", "action": "worker.control", "detail": "add milk to my shopping list", "question": "Allow Jarvis to work in Notes in the background with its own cursor? It sees only Notes's window and clicks and types only there; your mouse and keyboard stay yours. This is not sandboxed and cannot be undone. Screenshots of that window go to Anthropic while the job runs. Goal: add milk to my shopping list", "tier": "click", "expires_ms": 60000, "options": ["once", "session"]}
       ]
     },
     "confirm.closed": {
@@ -728,6 +788,54 @@
       },
       "required": ["type", "confirm_id", "outcome", "by"],
       "examples": [{"type": "confirm.closed", "confirm_id": "c-12", "outcome": "yes", "by": "click"}]
+    },
+    "approvals": {
+      "title": "approvals (brain to client)",
+      "description": "The approvals in force now, sent whenever they change (a click on 'Allow for this session', approval.revoke, a halt); welcome.sync carries them too. An empty list: every write and control job asks with a card. Show each while it holds, with a way to take it back (approval.revoke).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "approvals"},
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}
+      },
+      "required": ["type", "approvals"],
+      "examples": [
+        {"type": "approvals", "approvals": [{"access": "control", "until": "brain_stop", "text": "work in Notes in the background with its own cursor", "app": "Notes"}]},
+        {"type": "approvals", "approvals": []}
+      ]
+    },
+    "cursor": {
+      "title": "cursor (brain to client)",
+      "description": "Where a control job acts, so a client can draw Jarvis's own cursor (a desktop app: an overlay pointer; the web page: a line of text). phase 'begin' comes right before an input action is posted, phase 'end' once it is done (outcome 'done'), stopped part-way by a guard ('refused') or failed ('failed'); an action that a guard refuses before it starts sends neither. x and y are global screen points (origin at the top-left corner of the main display, y down), where the action happens: the point of a click, the start of a drag on begin and its end on end, Jarvis's last position (or the window's centre) for typing and keys. label is brain-written and never holds typed text ('click at 512, 300', 'type 12 characters', in a dry run 'would click at 512, 300'). mode is the brain's control mode: in 'drive' the real pointer is there too, in 'dry-run' nothing happens there, in 'background' only Jarvis's cursor is there and window is the target app's front window (its window number, app name and bundle id, and bounds in global points). The cursor of a job ends with the job's task end phase.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "cursor"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "phase": {"enum": ["begin", "end"]},
+        "mode": {"enum": ["dry-run", "background", "drive"]},
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 120},
+        "outcome": {"enum": ["done", "refused", "failed"]},
+        "window": {
+          "type": "object",
+          "properties": {
+            "id": {"type": "integer", "minimum": 0},
+            "app": {"type": "string", "minLength": 1},
+            "bundle_id": {"type": "string", "minLength": 1},
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "w": {"type": "number", "minimum": 0},
+            "h": {"type": "number", "minimum": 0}
+          },
+          "required": ["id", "app", "bundle_id", "x", "y", "w", "h"]
+        }
+      },
+      "required": ["type", "job_id", "phase", "mode", "x", "y", "label"],
+      "examples": [
+        {"type": "cursor", "job_id": "job-9", "phase": "begin", "mode": "background", "x": 812.0, "y": 344.0, "label": "click at 512, 300", "window": {"id": 4711, "app": "Notes", "bundle_id": "com.apple.Notes", "x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}},
+        {"type": "cursor", "job_id": "job-9", "phase": "end", "mode": "background", "x": 812.0, "y": 344.0, "label": "click at 512, 300", "outcome": "done", "window": {"id": 4711, "app": "Notes", "bundle_id": "com.apple.Notes", "x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}},
+        {"type": "cursor", "job_id": "job-8", "phase": "begin", "mode": "dry-run", "x": 640.0, "y": 415.0, "label": "would click at 640, 415"}
+      ]
     },
     "question": {
       "title": "question (brain to client)",
@@ -795,7 +903,7 @@
     },
     "error": {
       "title": "error (brain to client)",
-      "description": "Codes in use: 'bad_message' (the message failed validation; message names the path), 'not_implemented' (a valid message this brain does not handle), 'protocol_version' (followed by close 4400), 'not_live' and 'halted' (typed text ignored), 'already_live', 'backend_failed' (the live provider rejected an input), 'backend_closed', 'internal_error' (the brain failed to handle one message; the connection stays open), 'context_lost' (the provider connection was reopened and the model no longer remembers the conversation before it), 'job_not_running' (task.stop for a job that is not running), 'undo_failed' (task.undo refused or failed; message says why), 'confirm_not_open' (confirm.reply for a confirmation that is not open), 'not_standby' (wake outside standby), 'wake_failed' (the wake could not connect; still in standby), 'capped' (refused while a spending cap holds), 'control_running' (confirm.reply, resume, memory.delete, task.undo or text refused, or a media.state that turns the screen or the camera on kept off, while a control job uses the mouse and keyboard, since the job could have sent it; a lost client, a muted mic, live.stop or a closed provider connection stops a control job instead), 'memory_off' (memory.list or memory.delete to a brain started with --no-memory), 'memory_failed' (memory.delete could not write the memory file; memory.items follows), and provider error codes passed through. fatal true means the brain closes the socket next.",
+      "description": "Codes in use: 'bad_message' (the message failed validation; message names the path), 'not_implemented' (a valid message this brain does not handle), 'protocol_version' (followed by close 4400), 'not_live' and 'halted' (typed text ignored), 'already_live', 'backend_failed' (the live provider rejected an input), 'backend_closed', 'internal_error' (the brain failed to handle one message; the connection stays open), 'context_lost' (the provider connection was reopened and the model no longer remembers the conversation before it), 'job_not_running' (task.stop for a job that is not running), 'undo_failed' (task.undo refused or failed; message says why), 'confirm_not_open' (confirm.reply for a confirmation that is not open), 'not_standby' (wake outside standby), 'wake_failed' (the wake could not connect; still in standby), 'capped' (refused while a spending cap holds), 'control_running' (confirm.reply, resume, memory.delete, task.undo, settings.apply or text refused, or a media.state that turns the screen or the camera on kept off, while a control job uses the mouse and keyboard, since the job could have sent it; a lost client, a muted mic, live.stop or a closed provider connection stops a control job instead), 'memory_off' (memory.list or memory.delete to a brain started with --no-memory), 'memory_failed' (memory.delete could not write the memory file; memory.items follows), 'voice_unavailable' (live.start refused: the chosen voice cannot run here; message says why), and provider error codes passed through. fatal true means the brain closes the socket next.",
       "type": "object",
       "properties": {
         "type": {"const": "error"},
@@ -833,6 +941,1268 @@
       },
       "required": ["type", "call_id", "name", "args", "deadline_s"],
       "examples": [{"type": "client.call", "call_id": "cc-1", "name": "ax_table", "args": {"app": "Finder"}, "deadline_s": 10}]
+    },
+
+    "settingsRole": {
+      "title": "settingsRole (part of settingsValues)",
+      "description": "The provider and model of one role (vision, worker, control, summary). model is a model id of that provider: one from the catalogue or one typed by the user (other model). OpenRouter ids are vendor/model, for example anthropic/claude-sonnet-5.5.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "enum": [
+            "anthropic",
+            "openai",
+            "gemini",
+            "xai",
+            "openrouter"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "examples": [
+        {
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5"
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-6.1-terra"
+        },
+        {
+          "provider": "openrouter",
+          "model": "anthropic/claude-sonnet-5.5"
+        }
+      ]
+    },
+    "settingsVoice": {
+      "title": "settingsVoice (part of settingsValues)",
+      "description": "The live voice provider, its model id and the voice name. The fake backend is a start flag only and never appears here.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "enum": [
+            "openai",
+            "gemini",
+            "xai"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "voice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "voice"
+      ],
+      "examples": [
+        {
+          "provider": "openai",
+          "model": "gpt-realtime-2.1",
+          "voice": "marin"
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-live-1",
+          "voice": "Zephyr"
+        }
+      ]
+    },
+    "settingsValues": {
+      "title": "settingsValues (part of settings and settings.apply)",
+      "description": "Every value the settings screen can change; the same object is stored in settings.json under 'values'. The brain rejects unknown fields and lists longer than 32 entries itself (this validator has no additionalProperties or maxItems). Paths are absolute. A cap of 0 means no cap; standby_after_s 0 means never.",
+      "type": "object",
+      "properties": {
+        "roles": {
+          "type": "object",
+          "properties": {
+            "voice": {
+              "$ref": "#/$defs/settingsVoice"
+            },
+            "vision": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "worker": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "control": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "summary": {
+              "$ref": "#/$defs/settingsRole"
+            }
+          },
+          "required": [
+            "voice",
+            "vision",
+            "worker",
+            "control",
+            "summary"
+          ]
+        },
+        "language": {
+          "type": "string",
+          "description": "BCP-47 tag.",
+          "minLength": 2,
+          "maxLength": 35
+        },
+        "access": {
+          "type": "object",
+          "properties": {
+            "read_roots": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "write_roots": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "worker_network": {
+              "type": "boolean"
+            },
+            "control": {
+              "type": "boolean"
+            },
+            "control_mode": {
+              "description": "How control jobs act, in order of reach: 'dry-run' only shows what they would do; 'background' works in one app with Jarvis's own cursor while the user keeps the mouse and keyboard; 'drive' uses the mouse and keyboard of the whole Mac. A change to a mode of more reach is a widening that the user confirms.",
+              "enum": [
+                "dry-run",
+                "background",
+                "drive"
+              ]
+            },
+            "control_allow_apps": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              }
+            }
+          },
+          "required": [
+            "read_roots",
+            "write_roots",
+            "worker_network",
+            "control",
+            "control_mode",
+            "control_allow_apps"
+          ]
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "cap_hour_usd": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "cap_day_usd": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "standby_after_s": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "wake_on_voice": {
+              "type": "boolean"
+            },
+            "memory": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cap_hour_usd",
+            "cap_day_usd",
+            "standby_after_s",
+            "wake_on_voice",
+            "memory"
+          ]
+        }
+      },
+      "required": [
+        "roles",
+        "language",
+        "access",
+        "limits"
+      ],
+      "examples": [
+        {
+          "roles": {
+            "voice": {
+              "provider": "openai",
+              "model": "gpt-realtime-2.1",
+              "voice": "marin"
+            },
+            "vision": {
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5"
+            },
+            "worker": {
+              "provider": "anthropic",
+              "model": "claude-sonnet-5-5"
+            },
+            "control": {
+              "provider": "anthropic",
+              "model": "claude-sonnet-5-5"
+            },
+            "summary": {
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5"
+            }
+          },
+          "language": "en-US",
+          "access": {
+            "read_roots": [
+              "/Users/you"
+            ],
+            "write_roots": [],
+            "worker_network": false,
+            "control": false,
+            "control_mode": "dry-run",
+            "control_allow_apps": []
+          },
+          "limits": {
+            "cap_hour_usd": 3,
+            "cap_day_usd": 10,
+            "standby_after_s": 90,
+            "wake_on_voice": true,
+            "memory": true
+          }
+        }
+      ]
+    },
+    "settingsLock": {
+      "title": "settingsLock (part of settings)",
+      "description": "A field fixed by a start flag: the screen shows it read-only with the flag. field is a settingsValues path such as roles.vision.model or access.write_roots. saved is the value settings.json holds for that field, which Jarvis uses when it starts without the flag; absent when the file has none.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "flag": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "saved": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "array"
+          ],
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      },
+      "required": [
+        "field",
+        "flag"
+      ],
+      "examples": [
+        {
+          "field": "roles.vision.model",
+          "flag": "--look-model",
+          "saved": "claude-haiku-5-5"
+        },
+        {
+          "field": "access.control_mode",
+          "flag": "--allow-control",
+          "saved": "drive"
+        }
+      ]
+    },
+    "settingsChoice": {
+      "title": "settingsChoice (part of settings.catalog)",
+      "description": "One provider for one role. available false: this version cannot run the role on this provider (reason says why). other_model: whether a model id outside the catalogue may be typed. package: the pinned pip requirement this choice needs, absent when it needs none. credential_found is presence only, read from the brain's environment, which is set where Jarvis is started (the terminal, or the Keys section of the desktop app); credential_hint names the variable (or the --xai-secret-source function that replaces it). No secret value ever appears.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "voice",
+            "vision",
+            "worker",
+            "control",
+            "summary"
+          ]
+        },
+        "provider": {
+          "enum": [
+            "anthropic",
+            "openai",
+            "gemini",
+            "xai",
+            "openrouter"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "other_model": {
+          "type": "boolean"
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "package_installed": {
+          "type": "boolean"
+        },
+        "credential_found": {
+          "type": "boolean"
+        },
+        "credential_hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "role",
+        "provider",
+        "available",
+        "other_model",
+        "package_installed",
+        "credential_found",
+        "credential_hint"
+      ],
+      "examples": [
+        {
+          "role": "worker",
+          "provider": "openai",
+          "available": true,
+          "other_model": true,
+          "package": "openai==3.42.1",
+          "package_installed": true,
+          "credential_found": false,
+          "credential_hint": "OPENAI_API_KEY"
+        },
+        {
+          "role": "control",
+          "provider": "xai",
+          "available": false,
+          "reason": "xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool call, so control jobs cannot use xAI in this version.",
+          "other_model": false,
+          "package": "openai==3.42.1",
+          "package_installed": true,
+          "credential_found": true,
+          "credential_hint": "XAI_API_KEY"
+        },
+        {
+          "role": "control",
+          "provider": "openrouter",
+          "available": true,
+          "other_model": true,
+          "package": "openai==3.42.1",
+          "package_installed": true,
+          "credential_found": false,
+          "credential_hint": "OPENROUTER_API_KEY"
+        }
+      ]
+    },
+    "settingsModel": {
+      "title": "settingsModel (part of settings.catalog)",
+      "description": "A curated model of one provider for one role. label: a short name (Claude names from the pricing page, otherwise the model id). hint: a few words from the provider's description of the model, absent when there is none. default: the model a provider change selects; exactly one per role and provider. tested: measured on the real model in this role; tested_note narrows what was measured. priced: the cost meter has its list price, or the provider reports the cost of each call (every OpenRouter model); an unpriced model is not counted toward the caps.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "voice",
+            "vision",
+            "worker",
+            "control",
+            "summary"
+          ]
+        },
+        "provider": {
+          "enum": [
+            "anthropic",
+            "openai",
+            "gemini",
+            "xai",
+            "openrouter"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tested": {
+          "type": "boolean"
+        },
+        "priced": {
+          "type": "boolean"
+        },
+        "hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "tested_note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "role",
+        "provider",
+        "id",
+        "label",
+        "default",
+        "tested",
+        "priced"
+      ],
+      "examples": [
+        {
+          "role": "vision",
+          "provider": "anthropic",
+          "id": "claude-haiku-5-5",
+          "label": "Haiku 5.5",
+          "default": true,
+          "tested": true,
+          "priced": true
+        },
+        {
+          "role": "worker",
+          "provider": "anthropic",
+          "id": "claude-sonnet-5-5",
+          "label": "Sonnet 5.5",
+          "default": true,
+          "tested": true,
+          "tested_note": "read jobs only",
+          "priced": true
+        },
+        {
+          "role": "control",
+          "provider": "openai",
+          "id": "gpt-6.1-terra",
+          "label": "gpt-6.1-terra",
+          "hint": "visual reasoning, computer use",
+          "default": true,
+          "tested": false,
+          "priced": true
+        },
+        {
+          "role": "worker",
+          "provider": "openrouter",
+          "id": "anthropic/claude-sonnet-5.5",
+          "label": "anthropic/claude-sonnet-5.5",
+          "default": true,
+          "tested": false,
+          "priced": true
+        }
+      ]
+    },
+    "settingsPreset": {
+      "title": "settingsPreset (part of settings.catalog)",
+      "description": "One click fills every role that no start flag locks. A role absent from roles stays as it is.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "enum": [
+            "recommended",
+            "all_openai",
+            "all_google",
+            "all_xai",
+            "openrouter"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "roles": {
+          "type": "object",
+          "properties": {
+            "voice": {
+              "$ref": "#/$defs/settingsVoice"
+            },
+            "vision": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "worker": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "control": {
+              "$ref": "#/$defs/settingsRole"
+            },
+            "summary": {
+              "$ref": "#/$defs/settingsRole"
+            }
+          },
+          "required": [
+            "voice",
+            "vision",
+            "worker",
+            "summary"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "note",
+        "roles"
+      ],
+      "examples": [
+        {
+          "id": "all_xai",
+          "label": "All xAI",
+          "note": "Everything but control on xAI. Not tested yet. Control stays as it is: xAI cannot run control jobs in this version.",
+          "roles": {
+            "voice": {
+              "provider": "xai",
+              "model": "grok-voice-3.0",
+              "voice": "eve"
+            },
+            "vision": {
+              "provider": "xai",
+              "model": "grok-4.7"
+            },
+            "worker": {
+              "provider": "xai",
+              "model": "grok-4.7"
+            },
+            "summary": {
+              "provider": "xai",
+              "model": "grok-4.7"
+            }
+          }
+        },
+        {
+          "id": "openrouter",
+          "label": "OpenRouter",
+          "note": "The voice stays on OpenAI (OpenRouter has no live voice in Jarvis); one OpenRouter key for everything but the voice. OpenRouter passes your data on to the company that runs each model. Not tested yet.",
+          "roles": {
+            "voice": {
+              "provider": "openai",
+              "model": "gpt-realtime-2.1",
+              "voice": "marin"
+            },
+            "vision": {
+              "provider": "openrouter",
+              "model": "anthropic/claude-haiku-5.5"
+            },
+            "worker": {
+              "provider": "openrouter",
+              "model": "anthropic/claude-sonnet-5.5"
+            },
+            "control": {
+              "provider": "openrouter",
+              "model": "anthropic/claude-sonnet-5.5"
+            },
+            "summary": {
+              "provider": "openrouter",
+              "model": "anthropic/claude-haiku-5.5"
+            }
+          }
+        }
+      ]
+    },
+    "settingsRunning": {
+      "title": "settingsRunning (part of settings)",
+      "description": "What runs now for one role. off: switched off by a setting (control not allowed, memory off). unavailable: chosen but it cannot run here (reason says why). provider is a free string because a voice started with --backend fake shows 'fake'.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "voice",
+            "vision",
+            "worker",
+            "control",
+            "summary"
+          ]
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "off",
+            "unavailable"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "role",
+        "state"
+      ],
+      "examples": [
+        {
+          "role": "voice",
+          "state": "ready",
+          "provider": "openai",
+          "model": "gpt-realtime-2.1"
+        },
+        {
+          "role": "control",
+          "state": "off",
+          "reason": "control jobs are not allowed"
+        },
+        {
+          "role": "summary",
+          "state": "unavailable",
+          "provider": "gemini",
+          "model": "gemini-helium",
+          "reason": "the google-genai package is not installed: pip install google-genai==3.9.0"
+        }
+      ]
+    },
+    "settings": {
+      "title": "settings (brain to client)",
+      "description": "Sent after every welcome, right after the first state message. revision counts the saved versions of settings.json (0: no file yet). values are the values in force: a field locked by a start flag shows the flag's value, except a voice started with --backend fake, which shows the saved voice. catalog lists roles, providers, the choices with their readiness, curated models, voice names, presets and the applications control jobs may be allowed to use. running says what runs now. missing lists the folder entries of values (field paths such as access.write_roots[1]) that no longer exist: they are kept, and that access is off until the folder is back. last_apply is the outcome of the latest settings.apply in this brain process, absent before the first one. Nothing secret is ever sent.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "settings"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "values": {
+          "$ref": "#/$defs/settingsValues"
+        },
+        "locked": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/settingsLock"
+          }
+        },
+        "catalog": {
+          "type": "object",
+          "properties": {
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "voice",
+                      "vision",
+                      "worker",
+                      "control",
+                      "summary"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "short": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "short"
+                ]
+              }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "anthropic",
+                      "openai",
+                      "gemini",
+                      "xai",
+                      "openrouter"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "short": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "short"
+                ]
+              }
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/settingsChoice"
+              }
+            },
+            "models": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/settingsModel"
+              }
+            },
+            "voices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "enum": [
+                      "openai",
+                      "gemini",
+                      "xai"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "default": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id",
+                  "default"
+                ]
+              }
+            },
+            "presets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/settingsPreset"
+              }
+            },
+            "control_apps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ]
+              }
+            }
+          },
+          "required": [
+            "roles",
+            "providers",
+            "choices",
+            "models",
+            "voices",
+            "presets",
+            "control_apps"
+          ]
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/settingsRunning"
+          }
+        },
+        "last_apply": {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "ok",
+            "revision",
+            "message"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "required": [
+        "type",
+        "revision",
+        "file",
+        "values",
+        "locked",
+        "catalog",
+        "running",
+        "missing"
+      ],
+      "examples": [
+        {
+          "type": "settings",
+          "revision": 2,
+          "file": "~/.jarvis/settings.json",
+          "values": {
+            "roles": {
+              "voice": {
+                "provider": "openai",
+                "model": "gpt-realtime-2.1",
+                "voice": "marin"
+              },
+              "vision": {
+                "provider": "anthropic",
+                "model": "claude-haiku-5-5"
+              },
+              "worker": {
+                "provider": "anthropic",
+                "model": "claude-sonnet-5-5"
+              },
+              "control": {
+                "provider": "anthropic",
+                "model": "claude-sonnet-5-5"
+              },
+              "summary": {
+                "provider": "anthropic",
+                "model": "claude-haiku-5-5"
+              }
+            },
+            "language": "en-US",
+            "access": {
+              "read_roots": [
+                "/Users/you"
+              ],
+              "write_roots": [],
+              "worker_network": false,
+              "control": false,
+              "control_mode": "dry-run",
+              "control_allow_apps": []
+            },
+            "limits": {
+              "cap_hour_usd": 3,
+              "cap_day_usd": 10,
+              "standby_after_s": 90,
+              "wake_on_voice": true,
+              "memory": true
+            }
+          },
+          "locked": [
+            {
+              "field": "roles.vision.model",
+              "flag": "--look-model",
+              "saved": "claude-haiku-5-5"
+            }
+          ],
+          "catalog": {
+            "roles": [
+              {
+                "id": "vision",
+                "label": "Zoom (look closely)",
+                "short": "Zoom"
+              }
+            ],
+            "providers": [
+              {
+                "id": "anthropic",
+                "label": "Anthropic (Claude)",
+                "short": "Claude"
+              }
+            ],
+            "choices": [
+              {
+                "role": "vision",
+                "provider": "anthropic",
+                "available": true,
+                "other_model": true,
+                "package": "anthropic==2.3.0",
+                "package_installed": true,
+                "credential_found": true,
+                "credential_hint": "ANTHROPIC_API_KEY"
+              }
+            ],
+            "models": [
+              {
+                "role": "vision",
+                "provider": "anthropic",
+                "id": "claude-haiku-5-5",
+                "label": "Haiku 5.5",
+                "default": true,
+                "tested": true,
+                "priced": true
+              }
+            ],
+            "voices": [
+              {
+                "provider": "openai",
+                "id": "marin",
+                "default": true
+              }
+            ],
+            "presets": [
+              {
+                "id": "recommended",
+                "label": "Recommended",
+                "note": "Claude has no live voice in Jarvis, so the voice is OpenAI; Claude does the rest. This mix needs two keys. Tested on real models: voice, zoom and read jobs. Pick All OpenAI for one key (not tested yet).",
+                "roles": {
+                  "voice": {
+                    "provider": "openai",
+                    "model": "gpt-realtime-2.1",
+                    "voice": "marin"
+                  },
+                  "vision": {
+                    "provider": "anthropic",
+                    "model": "claude-haiku-5-5"
+                  },
+                  "worker": {
+                    "provider": "anthropic",
+                    "model": "claude-sonnet-5-5"
+                  },
+                  "control": {
+                    "provider": "anthropic",
+                    "model": "claude-sonnet-5-5"
+                  },
+                  "summary": {
+                    "provider": "anthropic",
+                    "model": "claude-haiku-5-5"
+                  }
+                }
+              }
+            ],
+            "control_apps": [
+              {
+                "id": "com.apple.Terminal",
+                "name": "Terminal"
+              }
+            ]
+          },
+          "running": [
+            {
+              "role": "voice",
+              "state": "ready",
+              "provider": "openai",
+              "model": "gpt-realtime-2.1"
+            },
+            {
+              "role": "vision",
+              "state": "ready",
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5"
+            },
+            {
+              "role": "worker",
+              "state": "ready",
+              "provider": "anthropic",
+              "model": "claude-sonnet-5-5"
+            },
+            {
+              "role": "control",
+              "state": "off",
+              "reason": "control jobs are not allowed"
+            },
+            {
+              "role": "summary",
+              "state": "ready",
+              "provider": "anthropic",
+              "model": "claude-haiku-5-5"
+            }
+          ],
+          "last_apply": {
+            "ok": true,
+            "revision": 2,
+            "message": "Applied. Jarvis restarted with the new settings."
+          },
+          "missing": []
+        }
+      ]
+    },
+    "settings.apply": {
+      "title": "settings.apply (client to brain)",
+      "description": "The user's Apply click: the whole values object of the screen. base_revision is the revision of the settings message the draft started from. confirmed false asks first: the brain answers settings.result 'confirm' with lines and a confirm_id when the change widens access or ends something; on the user's yes the page sends the same values with confirmed true and that confirm_id. A confirm_id is single-use, expires after 120 s and holds only for the exact values and base_revision it was given for. Refused while a control job runs (error 'control_running').",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "settings.apply"
+        },
+        "base_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "values": {
+          "$ref": "#/$defs/settingsValues"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "confirm_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "base_revision",
+        "values",
+        "confirmed"
+      ],
+      "examples": [
+        {
+          "type": "settings.apply",
+          "base_revision": 2,
+          "confirmed": false,
+          "values": {
+            "roles": {
+              "voice": {
+                "provider": "openai",
+                "model": "gpt-realtime-2.1",
+                "voice": "cedar"
+              },
+              "vision": {
+                "provider": "openai",
+                "model": "gpt-6.1-terra"
+              },
+              "worker": {
+                "provider": "openai",
+                "model": "gpt-6.2-sol"
+              },
+              "control": {
+                "provider": "openai",
+                "model": "gpt-6.1-terra"
+              },
+              "summary": {
+                "provider": "openai",
+                "model": "gpt-6-luna"
+              }
+            },
+            "language": "en-US",
+            "access": {
+              "read_roots": [
+                "/Users/you"
+              ],
+              "write_roots": [
+                "/Users/you/Projects/site"
+              ],
+              "worker_network": false,
+              "control": false,
+              "control_mode": "dry-run",
+              "control_allow_apps": []
+            },
+            "limits": {
+              "cap_hour_usd": 3,
+              "cap_day_usd": 10,
+              "standby_after_s": 90,
+              "wake_on_voice": true,
+              "memory": true
+            }
+          }
+        }
+      ]
+    },
+    "settings.result": {
+      "title": "settings.result (brain to client)",
+      "description": "Answer to settings.apply. invalid: errors name each bad field by its settingsValues path (list entries as access.write_roots[0]; '' for an error of the whole object); nothing changed. Values that do not fit a start flag that the screen does not show (--tool-path, --write-approval, --control-approval) are refused on the field they conflict with, and the message names the flag. busy: reason says what must end first. stale: the settings changed since base_revision. unchanged: the values equal those in force; nothing restarts. confirm: lines are brain-written sentences the user must accept, and confirm_id must come back with the yes; nothing changed yet. restarting: the values were accepted; the brain closes the socket with 1012 and restarts with them (same port and token); the outcome arrives as settings.last_apply after the next welcome, where revision is the new one on success.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "settings.result"
+        },
+        "status": {
+          "enum": [
+            "invalid",
+            "busy",
+            "stale",
+            "unchanged",
+            "confirm",
+            "restarting"
+          ]
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "field",
+              "message"
+            ]
+          }
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "confirm_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "status"
+      ],
+      "examples": [
+        {
+          "type": "settings.result",
+          "status": "invalid",
+          "errors": [
+            {
+              "field": "access.write_roots[0]",
+              "message": "/Users/you/Projects/site does not exist"
+            }
+          ]
+        },
+        {
+          "type": "settings.result",
+          "status": "invalid",
+          "errors": [
+            {
+              "field": "access.control_mode",
+              "message": "control jobs in drive mode ask every time: only the setting each is allowed there; Jarvis was started with --control-approval session"
+            }
+          ]
+        },
+        {
+          "type": "settings.result",
+          "status": "busy",
+          "reason": "A job is running or waiting for your Allow. Stop it or let it finish, then apply."
+        },
+        {
+          "type": "settings.result",
+          "status": "confirm",
+          "lines": [
+            "Jarvis can change files and run commands in /Users/you/Projects/site after you click Allow.",
+            "The current conversation ends. Click Start to talk again."
+          ],
+          "confirm_id": "c-3f9a1b7e20d4"
+        },
+        {
+          "type": "settings.result",
+          "status": "restarting",
+          "revision": 3
+        },
+        {
+          "type": "settings.result",
+          "status": "busy",
+          "reason": "Jarvis is already restarting with new settings."
+        }
+      ]
     }
   }
 }

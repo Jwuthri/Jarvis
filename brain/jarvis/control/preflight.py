@@ -1,8 +1,9 @@
 """The start-up preflight of control jobs: they are offered only when every check passes. Fail closed.
 
 Checks, in order: the brain was started with --allow-control; it runs on macOS; screencapture, sips
-and lsappinfo exist; Screen Recording is already granted to this process; and in drive mode,
-Accessibility too. A dry run posts no input event, so it does not need Accessibility. The permissions
+and lsappinfo exist (and open in background mode); Screen Recording is already granted to this
+process; and in drive and background mode, Accessibility too. A dry run posts no input event, so it
+does not need Accessibility. The permissions
 are read without prompting (CGPreflightScreenCaptureAccess, AXIsProcessTrusted), so the preflight
 never opens a macOS permission dialog: the user grants them in System Settings, then restarts the
 brain.
@@ -18,6 +19,9 @@ from typing import Protocol
 
 from jarvis.control.dry_run import DEFAULT_CONTROL_MODE, MODE_NAMES, ControlMode
 from jarvis.control.macos import SYSTEM_TOOLS, QuartzReader
+
+# Background mode also opens a target app that is not running, with open -g.
+OPEN_TOOL = "/usr/bin/open"
 
 log = logging.getLogger(__name__)
 
@@ -87,12 +91,13 @@ def preflight(*, enabled: bool, mode: ControlMode = DEFAULT_CONTROL_MODE, probe:
         system = probe.system()
         if system != "Darwin":
             return ControlStatus(False, f"control jobs need macOS, this is {system or 'an unknown system'}", mode)
-        missing = [path for path in SYSTEM_TOOLS if not probe.tool_exists(path)]
+        tools = SYSTEM_TOOLS + ((OPEN_TOOL,) if mode == "background" else ())
+        missing = [path for path in tools if not probe.tool_exists(path)]
         if missing:
             return ControlStatus(False, f"missing {', '.join(missing)}", mode)
         if not probe.screen_capture_granted():
             return ControlStatus(False, f"Screen Recording is not granted to this process ({PRIVACY_PANE} > Screen Recording)", mode)
-        if mode == "drive" and not probe.accessibility_granted():
+        if mode in ("drive", "background") and not probe.accessibility_granted():
             return ControlStatus(False, f"Accessibility is not granted to this process ({PRIVACY_PANE} > Accessibility)", mode)
     except (OSError, AttributeError) as exc:
         # OSError: a framework could not be loaded; AttributeError: a function is missing from it.
@@ -100,6 +105,8 @@ def preflight(*, enabled: bool, mode: ControlMode = DEFAULT_CONTROL_MODE, probe:
         return ControlStatus(False, f"the macOS checks could not run ({type(exc).__name__})", mode)
     if mode == "drive":
         return ControlStatus(True, "Screen Recording and Accessibility granted; screencapture, sips and lsappinfo found", mode)
+    if mode == "background":
+        return ControlStatus(True, "Screen Recording and Accessibility granted; screencapture, sips, lsappinfo and open found", mode)
     return ControlStatus(
         True, "Screen Recording granted (a dry run does not need Accessibility); screencapture, sips and lsappinfo found", mode
     )

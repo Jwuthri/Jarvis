@@ -1,16 +1,18 @@
 """Control jobs: the worker sees the screen and uses the mouse and keyboard of this Mac.
 
 - ``preflight``: the start-up checks (--allow-control, macOS, the three system tools, Screen Recording
-  already granted and, in drive mode, Accessibility, read without prompting) and the "control ON/OFF"
-  log line, which names the mode.
-- ``dry_run``: the two modes (dry-run, the default, and drive) and DryRunDriver, which reads the screen
-  through the read side of the real driver alone and posts no input event.
+  already granted and, in background and drive mode, Accessibility, read without prompting) and the
+  "control ON/OFF" log line, which names the mode.
+- ``dry_run``: the three modes (dry-run, the default, background and drive) and DryRunDriver, which reads
+  the screen through the read side of the real driver alone and posts no input event.
 - ``loop``: ControlWorker, Claude's computer use tool behind the worker's model seam, with every guard
   checked by the brain before each input action; ControlStopped and UserTookOver.
 - ``guards``: the deny list of applications, the takeover distance and the limits of a job.
 - ``driver``: the ScreenReader and Driver protocols, the one seam to the screen, the mouse and the keyboard.
 - ``macos``: MacScreen, the read side, and MacDriver, the real driver (Quartz through ctypes; screencapture,
   sips and lsappinfo).
+- ``macos_background``: MacBackgroundDriver, the driver of background mode: one target app, its own window
+  and Jarvis's own cursor. ``target``: that app; ``apps``: installed apps found by name.
 - ``geometry``: the mapping from screenshot pixels to screen points, and image sizes.
 - ``keys``: key names, macOS key codes and the refused combinations.
 

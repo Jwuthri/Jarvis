@@ -1,0 +1,202 @@
+"""The catalogue of the settings screen: roles, providers, curated models, voices, presets and readiness."""
+
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from jarvis import claude_prices, schema
+from jarvis.control.guards import DENIED_APPS
+from jarvis.control.loop import DEFAULT_CONTROL_MODEL
+from jarvis.lifecycle.cost import LIVE_PRICES
+from jarvis.live import gemini_codec
+from jarvis.memory import DEFAULT_SUMMARY_MODEL
+from jarvis.providers import catalog
+from jarvis.tools.look import DEFAULT_LOOK_MODEL
+from jarvis.worker.agent import DEFAULT_WORKER_MODEL
+
+SENTINEL = "sentinel-credential-value-0001"
+BRAIN = Path(__file__).resolve().parents[2] / "brain"
+
+
+def message(**options: object) -> dict:
+    return catalog.catalog_message(voice_platform=None, xai_secret_source=None, **options)  # type: ignore[arg-type]
+
+
+class ModelsTest(unittest.TestCase):
+    def test_exactly_one_default_per_role_and_provider_and_it_is_the_first(self) -> None:
+        models = message()["models"]
+        pairs = {(m["role"], m["provider"]) for m in models}
+        for role, provider in pairs:
+            with self.subTest(role=role, provider=provider):
+                rows = [m for m in models if (m["role"], m["provider"]) == (role, provider)]
+                self.assertEqual([m["default"] for m in rows], [True] + [False] * (len(rows) - 1))
+                self.assertEqual(rows[0]["id"], catalog.default_model(role, provider))
+        self.assertNotIn(("control", "xai"), pairs)
+        with self.assertRaises(KeyError):
+            catalog.default_model("control", "xai")
+
+    def test_the_defaults_are_the_brain_defaults(self) -> None:
+        self.assertEqual(catalog.default_model("vision", "anthropic"), DEFAULT_LOOK_MODEL)
+        self.assertEqual(catalog.default_model("worker", "anthropic"), DEFAULT_WORKER_MODEL)
+        self.assertEqual(catalog.default_model("control", "anthropic"), DEFAULT_CONTROL_MODEL)
+        self.assertEqual(catalog.default_model("summary", "anthropic"), DEFAULT_SUMMARY_MODEL)
+        self.assertEqual(catalog.default_model("voice", "openai"), "gpt-realtime-2.1")
+        self.assertEqual([catalog.default_voice(p) for p in catalog.VOICE_PROVIDERS], ["marin", "Zephyr", "eve"])
+
+    def test_tested_exactly_where_measured(self) -> None:
+        tested = {(m.role, m.provider, m.id, m.tested_note) for m in catalog.MODELS if m.tested}
+        self.assertEqual(tested, {
+            ("voice", "openai", "gpt-realtime-2.1", None),
+            ("vision", "anthropic", "claude-haiku-5-5", None),
+            ("worker", "anthropic", "claude-sonnet-5-5", "read jobs only"),
+        })
+
+    def test_priced_is_the_price_tables_and_every_openrouter_model(self) -> None:
+        for model in message()["models"]:
+            with self.subTest(model=model["id"], role=model["role"]):
+                self.assertEqual(model["priced"], catalog.is_priced(model["role"], model["provider"], model["id"]))
+                if model["provider"] == "openrouter":
+                    self.assertTrue(model["priced"])
+                elif model["role"] == "voice":
+                    self.assertEqual(model["priced"], model["id"] in LIVE_PRICES)
+                else:
+                    self.assertEqual(model["priced"], model["id"] in claude_prices.PRICES)
+        self.assertFalse(catalog.is_priced("voice", "gemini", "gemini-4-live"))  # no price: not counted
+        self.assertTrue(catalog.is_priced("worker", "openrouter", "someone/typed-model"))
+        self.assertFalse(catalog.is_priced("worker", "openai", "typed-model"))
+        self.assertTrue(catalog.is_priced("voice", "openai", "my-voice", {"my-voice": LIVE_PRICES["grok-voice-3.0"]}))
+
+    def test_labels_hints_and_owners(self) -> None:
+        by_key = {(m.role, m.provider, m.id): m for m in catalog.MODELS}
+        self.assertEqual(by_key[("worker", "anthropic", "claude-fable-5-2")].label, "Fable 5.2")
+        self.assertEqual(by_key[("vision", "anthropic", "claude-haiku-5-5")].label, "Haiku 5.5")
+        self.assertEqual(by_key[("worker", "openrouter", "anthropic/claude-sonnet-5.5")].label, "anthropic/claude-sonnet-5.5")
+        self.assertEqual(by_key[("control", "openai", "gpt-6.1-terra")].hint, "visual reasoning, computer use")
+        hints = {m.id: m.hint for m in catalog.MODELS if m.hint is not None}
+        self.assertEqual(hints, {
+            "gpt-6.3-astra": "flagship", "gpt-6.2-sol": "agents at scale", "gpt-6.1-terra": "visual reasoning, computer use",
+            "gpt-6-luna": "most efficient", "gemini-4-carbon": "strongest reasoning", "gemini-4-neon": "frontier, fast",
+            "gemini-4-hydrogen": "everyday agentic work", "gemini-helium": "high volume",
+        })
+        self.assertEqual(catalog.owner_of_model("gpt-6.2-sol"), {"openai"})
+        self.assertEqual(catalog.owner_of_model("openai/gpt-6.2-sol"), {"openrouter"})
+        self.assertEqual(catalog.owner_of_model("my-own-model"), set())
+
+
+class ChoicesTest(unittest.TestCase):
+    def test_every_role_and_provider_pair(self) -> None:
+        choices = {(c["role"], c["provider"]): c for c in message()["choices"]}
+        self.assertEqual(len(choices), 3 + 4 * 5)
+        self.assertNotIn(("voice", "openrouter"), choices)
+        self.assertNotIn(("voice", "anthropic"), choices)
+        unavailable = {pair: c["reason"] for pair, c in choices.items() if not c["available"]}
+        self.assertEqual(unavailable, {("control", "xai"): (
+            "xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool call, "
+            "so control jobs cannot use xAI in this version."
+        )})
+        self.assertTrue(choices[("control", "openrouter")]["available"])
+        self.assertEqual([pair for pair, c in choices.items() if not c["other_model"]], [("voice", "gemini")])
+        self.assertNotIn("package", choices[("voice", "xai")])
+        self.assertEqual(choices[("voice", "openai")]["package"], "openai==3.42.1")
+        self.assertEqual(choices[("vision", "gemini")]["package"], "google-genai==3.9.0")
+        self.assertEqual(choices[("summary", "anthropic")]["package"], "anthropic==2.3.0")
+        for provider in ("xai", "openrouter"):
+            self.assertEqual(choices[("worker", provider)]["package"], "openai==3.42.1")
+
+    def test_presets_in_order(self) -> None:
+        presets = message()["presets"]
+        self.assertEqual([p["id"] for p in presets], ["recommended", "all_openai", "all_google", "all_xai", "openrouter"])
+        curated = {(m.role, m.provider, m.id) for m in catalog.MODELS}
+        for preset in presets:
+            for role, fields in preset["roles"].items():
+                with self.subTest(preset=preset["id"], role=role):
+                    self.assertIn((role, fields["provider"], fields["model"]), curated)
+                    if role == "voice":
+                        self.assertIn(fields["voice"], catalog.VOICES[fields["provider"]])
+        by_id = {p["id"]: p for p in presets}
+        self.assertNotIn("control", by_id["all_xai"]["roles"])
+        self.assertEqual(by_id["openrouter"]["roles"]["voice"], {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"})
+        self.assertEqual({r["provider"] for k, r in by_id["openrouter"]["roles"].items() if k != "voice"}, {"openrouter"})
+
+    def test_a_voice_on_vertex_lists_only_the_live_models_of_that_platform(self) -> None:
+        vertex = catalog.catalog_message(voice_platform="vertex", xai_secret_source=None)
+        gemini_voice = [(m["id"], m["default"]) for m in vertex["models"] if m["role"] == "voice" and m["provider"] == "gemini"]
+        self.assertEqual(gemini_voice, [(gemini_codec.DEFAULT_VERTEX_MODEL, True)])
+        all_google = next(p for p in vertex["presets"] if p["id"] == "all_google")
+        self.assertEqual(all_google["roles"]["voice"]["model"], gemini_codec.DEFAULT_VERTEX_MODEL)
+        # The other models and presets are as on the Developer API.
+        developer = message()
+        self.assertEqual(
+            [m for m in vertex["models"] if not (m["role"] == "voice" and m["provider"] == "gemini")],
+            [m for m in developer["models"] if not (m["role"] == "voice" and m["provider"] == "gemini")],
+        )
+        self.assertEqual(
+            [(m["id"], m["default"]) for m in developer["models"] if m["role"] == "voice" and m["provider"] == "gemini"],
+            [("gemini-live-1", True), ("gemini-4-live", False), ("gemini-3.8-live", False)],
+        )
+
+    def test_roles_providers_voices_apps_and_the_pass_on_sentence(self) -> None:
+        catalog_message = message()
+        self.assertEqual([r["short"] for r in catalog_message["roles"]], ["Voice", "Zoom", "Jobs", "Control", "Memory"])
+        self.assertEqual([p["id"] for p in catalog_message["providers"]], list(catalog.PROVIDERS))
+        self.assertEqual([p.company for p in catalog.PROVIDER_INFO.values()], ["Anthropic", "OpenAI", "Google", "xAI", "OpenRouter"])
+        self.assertEqual([v["id"] for v in catalog_message["voices"] if v["default"]], ["marin", "Zephyr", "eve"])
+        self.assertEqual([a["id"] for a in catalog_message["control_apps"]], list(DENIED_APPS))
+        self.assertEqual(catalog.OPENROUTER_PASS_ON, (
+            "OpenRouter passes what it receives on to the company that runs the chosen model: its maker, or a cloud that "
+            "hosts it, such as Amazon Bedrock, Microsoft Azure or Google."
+        ))
+
+    def test_the_catalog_validates_in_a_settings_message(self) -> None:
+        settings_example = next(e for e in schema.examples("brain") if e["type"] == "settings")
+        schema.validate("brain", {**settings_example, "catalog": message()})
+        schema.validate("brain", {**settings_example, "catalog": catalog.catalog_message(voice_platform="vertex", xai_secret_source="m:f")})
+
+
+class ReadinessTest(unittest.TestCase):
+    def test_credential_presence_from_the_environment_never_its_value(self) -> None:
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": SENTINEL}, clear=True):
+            found = catalog.readiness("worker", "openrouter", voice_platform=None, xai_secret_source=None)
+            missing = catalog.readiness("worker", "openai", voice_platform=None, xai_secret_source=None)
+            whole = message()
+        self.assertTrue(found.credential_found)
+        self.assertEqual(found.credential_hint, "OPENROUTER_API_KEY")
+        self.assertFalse(missing.credential_found)
+        self.assertNotIn(SENTINEL, repr(found) + repr(whole))
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=True):
+            self.assertFalse(catalog.readiness("voice", "openai", voice_platform=None, xai_secret_source=None).credential_found)
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": SENTINEL}, clear=True):
+            ready = catalog.readiness("summary", "gemini", voice_platform=None, xai_secret_source=None)
+        self.assertEqual((ready.credential_found, ready.credential_hint), (True, "GEMINI_API_KEY or GOOGLE_API_KEY"))
+
+    def test_the_voice_choices(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            vertex = catalog.readiness("voice", "gemini", voice_platform="vertex", xai_secret_source=None)
+            source = catalog.readiness("voice", "xai", voice_platform=None, xai_secret_source="mine:mint")
+            plain = catalog.readiness("voice", "xai", voice_platform=None, xai_secret_source=None)
+        self.assertEqual(vertex.credential_hint, "application default credentials and GOOGLE_CLOUD_PROJECT")
+        self.assertEqual((source.credential_found, source.credential_hint, source.package), (True, "your --xai-secret-source function", None))
+        self.assertEqual((plain.credential_found, plain.package, plain.package_installed), (False, None, True))
+
+    def test_packages_are_found_without_importing_them(self) -> None:
+        with mock.patch.object(catalog.importlib.util, "find_spec", return_value=None) as find:
+            self.assertFalse(catalog.readiness("worker", "anthropic", voice_platform=None, xai_secret_source=None).package_installed)
+        find.assert_called_once_with("anthropic")
+        with mock.patch.object(catalog.importlib.util, "find_spec", side_effect=ModuleNotFoundError("No module named 'google'")):
+            self.assertFalse(catalog.readiness("vision", "gemini", voice_platform=None, xai_secret_source=None).package_installed)
+        self.assertEqual(catalog.pip_name("google-genai==3.9.0"), "google-genai")
+
+    def test_the_catalogue_imports_no_registry_settings_or_session(self) -> None:
+        code = (
+            "import sys, jarvis.providers.catalog; "
+            "print(sorted(m for m in ('jarvis.providers.registry', 'jarvis.settings', 'jarvis.session', 'jarvis.supervisor') if m in sys.modules))"
+        )
+        out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(BRAIN)}, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "[]")
+
+
+if __name__ == "__main__":
+    unittest.main()
