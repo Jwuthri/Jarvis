@@ -34,9 +34,10 @@ objc2 = "=0.6.5"
 block2 = "=0.6.2"
 # Window sharing (ScreenCaptureKit and its system picker) and the camera (AVFoundation).
 dispatch2 = "=0.3.1"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSOperation", "NSString", "NSValue"] }
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSResponder", "NSWindow"] }
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSGeometry", "NSOperation", "NSString", "NSValue"] }
+# Jarvis's own cursor: non-activating panels drawn with AppKit views.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSPanel", "NSView", "NSBox", "NSColor", "NSControl", "NSTextField", "NSFont", "NSScreen", "NSGraphics"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "objc2", "objc2-core-video", "CMSampleBuffer", "CMTime"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-screen-capture-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-media", "SCContentSharingPicker", "SCShareableContent", "SCStream"] }

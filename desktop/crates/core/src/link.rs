@@ -45,7 +45,8 @@ pub struct LinkConfig {
 pub enum LinkEvent {
     /// Welcome received: the session is open.
     Open(Box<Welcome>),
-    Message(BrainMessage),
+    /// Boxed: a welcome inside a message makes the type large, and events are moved often.
+    Message(Box<BrainMessage>),
     /// A kind-4 voice frame: PCM16 LE at welcome.audio.out_rate.
     Voice {
         response: u16,
@@ -434,7 +435,7 @@ fn on_text(
             None
         }
         Ok(message) => {
-            let _ = events.send(LinkEvent::Message(message));
+            let _ = events.send(LinkEvent::Message(Box::new(message)));
             None
         }
         Err(ParseError::UnknownType(kind)) => {

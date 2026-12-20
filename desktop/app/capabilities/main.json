@@ -12,7 +12,8 @@
     "allow-remove-key",
     "allow-microphones",
     "allow-set-microphone",
-    "allow-drive-mode",
-    "allow-set-drive-mode"
+    "allow-choices",
+    "allow-set-echo-guard",
+    "allow-set-control-mode"
   ]
 }

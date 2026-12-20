@@ -5,14 +5,17 @@
 export function elements(doc = document) {
   const $ = (id) => doc.getElementById(id);
   return {
-    badge: $('badge'), micLight: $('mic-light'), start: $('start'), mic: $('mic'), share: $('share'), sharingChip: $('sharing-chip'),
+    badge: $('badge'), micLight: $('mic-light'), start: $('start'), mic: $('mic'), echo: $('echo'), interrupt: $('interrupt'),
+    share: $('share'), sharingChip: $('sharing-chip'),
     camera: $('camera'), cameraChip: $('camera-chip'), cost: $('cost'), wake: $('wake'), resume: $('resume'), halt: $('halt'),
     controlBanner: $('control-banner'), notice: $('notice'), noticeText: $('notice-text'), noticeClose: $('notice-close'),
     linkActions: $('link-actions'), linkText: $('link-text'), reconnect: $('reconnect'), restart: $('restart'),
     cards: $('cards'), transcriptPanel: $('transcript-panel'), transcript: $('transcript'), toolStatus: $('tool-status'),
     textForm: $('text-form'), textInput: $('text-input'), textSend: $('text-send'),
-    job: $('job'), jobState: $('job-state'), jobGoal: $('job-goal'), jobAccess: $('job-access'), jobMeta: $('job-meta'),
-    jobNotes: $('job-notes'), jobResult: $('job-result'), jobUndone: $('job-undone'), jobStop: $('job-stop'), jobUndo: $('job-undo'), jobDismiss: $('job-dismiss'), drive: $('drive'),
+    job: $('job'), jobState: $('job-state'), jobGoal: $('job-goal'), jobAccess: $('job-access'), jobApp: $('job-app'), jobMeta: $('job-meta'),
+    jobNotes: $('job-notes'), jobResult: $('job-result'), jobUndone: $('job-undone'), jobStop: $('job-stop'), jobUndo: $('job-undo'), jobDismiss: $('job-dismiss'),
+    control: $('control'), controlBusy: $('control-busy'), controlError: $('control-error'),
+    approvalsPanel: $('approvals-panel'), approvals: $('approvals'),
     memoryToggle: $('memory-toggle'), memory: $('memory'), memoryStatus: $('memory-status'), memoryList: $('memory-list'),
     keysToggle: $('keys-toggle'), keys: $('keys'), keysList: $('keys-list'), keysError: $('keys-error'), keysRestart: $('keys-restart'),
     cameraPanel: $('camera-panel'), cameraPreview: $('camera-preview'), stats: $('stats'),
@@ -85,6 +88,7 @@ export function render(ui, view, cache, handlers, doc = document) {
   show(ui.cameraChip, view.camera.on);
   setText(ui.cameraChip, view.camera.label ?? '');
   show(ui.cameraPanel, view.camera.on);
+  show(ui.interrupt, view.interrupt_visible);
   show(ui.wake, view.wake_visible);
   show(ui.resume, view.resume_visible);
   show(ui.cost, view.cost !== null);
@@ -117,8 +121,14 @@ export function render(ui, view, cache, handlers, doc = document) {
     if (atBottom) panel.scrollTop = panel.scrollHeight;
   }
 
+  // Changing the control choice restarts the brain, which would end a control job.
+  ui.control.disabled = view.control_busy;
+  ui.echo.disabled = view.control_busy;
+  show(ui.controlBusy, view.control_busy);
+
   renderCards(ui, view.cards, cache, handlers, doc);
   renderJob(ui, view.job, cache, doc);
+  renderApprovals(ui, view.approvals, cache, handlers, doc);
   renderMemory(ui, view.memory, cache, handlers, doc);
   renderKeys(ui, view.keys, cache, handlers, doc);
 }
@@ -126,7 +136,7 @@ export function render(ui, view, cache, handlers, doc = document) {
 function renderCards(ui, cards, cache, handlers, doc) {
   show(ui.cards, cards.length > 0);
   // Cards are rebuilt only when one comes or goes; the countdown and the buttons are updated in place.
-  if (changed(cache, 'cardIds', cards.map((c) => [c.id, c.control, c.title, c.question, c.allow_label]))) {
+  if (changed(cache, 'cardIds', cards.map((c) => [c.id, c.control, c.title, c.question, c.allow_label, c.allow_session_label]))) {
     ui.cards.replaceChildren(...cards.map((card) => {
       const element = doc.createElement('div');
       element.className = card.control ? 'confirm-card control' : 'confirm-card';
@@ -151,11 +161,19 @@ function renderCards(ui, cards, cache, handlers, doc) {
       allow.type = 'button';
       allow.className = 'confirm-allow';
       allow.textContent = card.allow_label;
-      deny.addEventListener('click', (event) => handlers.onCard(card.id, false, event));
-      allow.addEventListener('click', (event) => handlers.onCard(card.id, true, event));
+      deny.addEventListener('click', (event) => handlers.onCard(card.id, false, event, null));
+      allow.addEventListener('click', (event) => handlers.onCard(card.id, true, event, null));
       const foot = doc.createElement('div');
       foot.className = 'confirm-foot';
       foot.append(status, deny, allow);
+      if (card.allow_session_label !== null) {
+        const session = doc.createElement('button');
+        session.type = 'button';
+        session.className = 'confirm-allow-session';
+        session.textContent = card.allow_session_label;
+        session.addEventListener('click', (event) => handlers.onCard(card.id, true, event, 'session'));
+        foot.append(session);
+      }
       element.append(question, foot);
       return element;
     }));
@@ -164,6 +182,8 @@ function renderCards(ui, cards, cache, handlers, doc) {
     const element = ui.cards.children[index];
     setText(element.querySelector('.confirm-status'), card.status);
     element.querySelector('.confirm-allow').disabled = !card.allow_enabled;
+    const session = element.querySelector('.confirm-allow-session');
+    if (session !== null) session.disabled = !card.allow_enabled;
     element.querySelector('.confirm-deny').disabled = !card.deny_enabled;
   });
 }
@@ -176,6 +196,8 @@ function renderJob(ui, job, cache, doc) {
   setText(ui.jobGoal, job.goal);
   setText(ui.jobAccess, job.access_text);
   ui.jobAccess.dataset.access = job.access;
+  show(ui.jobApp, job.app_text !== null);
+  setText(ui.jobApp, job.app_text ?? '');
   setText(ui.jobMeta, job.meta);
   if (changed(cache, 'notes', job.notes)) {
     ui.jobNotes.replaceChildren(...job.notes.map((note) => {
@@ -197,6 +219,24 @@ function renderJob(ui, job, cache, doc) {
   show(ui.jobUndone, job.undone_text !== null);
   setText(ui.jobUndone, job.undone_text ?? '');
   show(ui.jobDismiss, job.dismiss);
+}
+
+function renderApprovals(ui, approvals, cache, handlers, doc) {
+  show(ui.approvalsPanel, approvals.length > 0);
+  if (!changed(cache, 'approvals', approvals)) return;
+  ui.approvals.replaceChildren(...approvals.map((approval) => {
+    const element = doc.createElement('li');
+    element.className = 'approval';
+    const text = doc.createElement('span');
+    text.textContent = approval.text;
+    const revoke = doc.createElement('button');
+    revoke.type = 'button';
+    revoke.textContent = approval.revoke.label;
+    revoke.disabled = !approval.revoke.enabled;
+    revoke.addEventListener('click', () => handlers.onRevoke(approval.access));
+    element.append(text, revoke);
+    return element;
+  }));
 }
 
 function renderMemory(ui, memory, cache, handlers, doc) {

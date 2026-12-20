@@ -1,6 +1,6 @@
 // Wiring: the core's view comes in as the "view" event; the user's actions go out through the
 // commands the window may call (act, ready, save_key, remove_key, microphones, set_microphone,
-// drive_mode, set_drive_mode).
+// choices, set_echo_guard, set_control_mode).
 // No state logic lives here.
 import { elements, render } from './view.js';
 
@@ -37,11 +37,14 @@ function ask(text) {
 }
 
 const handlers = {
-  onCard(confirmId, yes, event) {
+  onCard(confirmId, yes, event, remember) {
     // Only the person at the window answers: a click made by a script is not trusted.
     if (!event.isTrusted) return;
     // A button pressed with Enter or Space fires a click with detail 0.
-    act({ action: 'confirm_reply', confirm_id: confirmId, yes, via: event.detail === 0 ? 'key' : 'click' });
+    act({ action: 'confirm_reply', confirm_id: confirmId, yes, via: event.detail === 0 ? 'key' : 'click', remember });
+  },
+  onRevoke(access) {
+    act({ action: 'approval_revoke', access });
   },
   async onMemoryDelete(item) {
     if (await ask(`Delete this memory? Jarvis will no longer be told: "${item.text}"`)) {
@@ -82,13 +85,21 @@ function takesSpace(target) {
 
 function onKey(event) {
   if (event.key === ' ') {
-    // Space wakes Jarvis from standby, unless a field or a button has the focus.
-    if (event.repeat || view?.badge.state !== 'standby' || takesSpace(event.target)) return;
-    event.preventDefault();
-    act({ action: 'wake', reason: 'space' });
+    // Space interrupts Jarvis while it speaks and wakes it from standby, unless a field or a button has
+    // the focus or a dialog is open. Not while a mouse-and-keyboard job waits or runs: the keys Jarvis
+    // types could land in this window.
+    if (event.repeat || ui.ask.open || takesSpace(event.target) || view?.control_busy) return;
+    if (view?.interrupt_visible) {
+      event.preventDefault();
+      act({ action: 'interrupt' });
+    } else if (view?.badge.state === 'standby') {
+      event.preventDefault();
+      act({ action: 'wake', reason: 'space' });
+    }
     return;
   }
   if (event.key !== 'Escape' || event.repeat || ui.ask.open) return;
+  // Esc twice within a second stops everything.
   const now = performance.now();
   if (now - lastEscAt <= ESC_WINDOW_MS) {
     lastEscAt = -Infinity;
@@ -118,7 +129,52 @@ async function refreshMics() {
   ui.mic.value = list.chosen ?? '';
 }
 
+/** Show the saved echo and control choices. */
+async function refreshChoices() {
+  try {
+    const saved = await tauri.core.invoke('choices');
+    ui.echo.value = saved.echo;
+    for (const radio of ui.control.querySelectorAll('input[name="control"]')) radio.checked = radio.value === saved.control;
+  } catch (err) {
+    showControlError(String(err));
+  }
+}
+
+function showControlError(text) {
+  ui.controlError.hidden = text === null;
+  ui.controlError.textContent = text ?? '';
+}
+
+const ECHO_QUESTIONS = {
+  auto: 'Use the speakers and let Jarvis ignore its own echo? You can still talk over it. The brain restarts now, so a running session or job ends.',
+  'half-duplex': 'Use the speakers with no talking over Jarvis? It will not listen while it speaks; use Interrupt or Space to stop it. The brain restarts now, so a running session or job ends.',
+  off: 'Use a headset? Jarvis will not filter its own voice, so do not use the speakers. The brain restarts now, so a running session or job ends.',
+};
+
+const CONTROL_QUESTIONS = {
+  off: 'Stop letting Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends.',
+  background: 'Let Jarvis work in one app at a time in the background, with its own cursor? Each app asks for your Allow first. The brain restarts now, so a running session or job ends.',
+  drive: 'Let Jarvis use your real mouse and keyboard? Every job asks for your Allow first, and moving the mouse stops it. The brain restarts now, so a running session or job ends.',
+};
+
 function wire() {
+  ui.echo.addEventListener('change', async () => {
+    const choice = ui.echo.value;
+    showControlError(null);
+    if (await ask(ECHO_QUESTIONS[choice])) {
+      await tauri.core.invoke('set_echo_guard', { choice }).catch((err) => showControlError(String(err)));
+    }
+    await refreshChoices();
+  });
+  ui.control.addEventListener('change', async (event) => {
+    const choice = event.target.value;
+    showControlError(null);
+    if (await ask(CONTROL_QUESTIONS[choice])) {
+      await tauri.core.invoke('set_control_mode', { choice }).catch((err) => showControlError(String(err)));
+    }
+    await refreshChoices();
+  });
+  ui.interrupt.addEventListener('click', () => act({ action: 'interrupt' }));
   // The list is read again whenever the menu is about to open (pointer over it, or keyboard focus).
   ui.mic.addEventListener('pointerenter', refreshMics);
   ui.mic.addEventListener('focus', refreshMics);
@@ -145,22 +201,6 @@ function wire() {
   });
   ui.jobStop.addEventListener('click', () => act({ action: 'task_stop' }));
   ui.jobDismiss.addEventListener('click', () => act({ action: 'task_dismiss' }));
-  ui.drive.addEventListener('change', async () => {
-    const on = ui.drive.checked;
-    const question = on
-      ? 'Let Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends. Each job still asks for your Allow first.'
-      : 'Stop letting Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends.';
-    if (!(await ask(question))) {
-      ui.drive.checked = !on;
-      return;
-    }
-    try {
-      await tauri.core.invoke('set_drive_mode', { on });
-    } catch (err) {
-      ui.drive.checked = !on;
-      console.error('drive mode not saved:', err);
-    }
-  });
   ui.jobUndo.addEventListener('click', async () => {
     const id = view?.job?.id ?? 'the job';
     const question = `Undo the changes of ${id}? Its folders go back to how they were before the job started. `
@@ -194,7 +234,7 @@ async function main() {
   });
   await tauri.core.invoke('ready');
   await refreshMics();
-  ui.drive.checked = await tauri.core.invoke('drive_mode').catch(() => false);
+  await refreshChoices();
 }
 
 main().catch((err) => console.error('the window could not start:', err));

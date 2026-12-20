@@ -84,7 +84,7 @@ async fn the_real_brain_welcomes_the_app_goes_live_and_halts() {
     next(&mut rx, |e| {
         matches!(
             e,
-            LinkEvent::Message(BrainMessage::State {
+            LinkEvent::Message(message) if matches!(**message, BrainMessage::State {
                 live: LiveState::Listening,
                 ..
             })
@@ -97,7 +97,7 @@ async fn the_real_brain_welcomes_the_app_goes_live_and_halts() {
     next(&mut rx, |e| {
         matches!(
             e,
-            LinkEvent::Message(BrainMessage::State { halted: true, .. })
+            LinkEvent::Message(message) if matches!(**message, BrainMessage::State { halted: true, .. })
         )
     })
     .await;

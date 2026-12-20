@@ -107,25 +107,47 @@ fn set_microphone(
     app.send(CoreEvent::MicChanged)
 }
 
-/// Whether drive mode (Jarvis may use the mouse and keyboard) is on.
-#[tauri::command]
-fn drive_mode(handle: AppHandle) -> Result<bool, String> {
-    let config_dir = handle
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())?;
-    Ok(config::load_drive(&config_dir))
+#[derive(serde::Serialize)]
+struct Choices {
+    echo: config::EchoChoice,
+    control: config::ControlChoice,
 }
 
-/// Save drive mode and restart the brain with it.
+/// The saved echo and control choices.
 #[tauri::command]
-fn set_drive_mode(handle: AppHandle, app: State<'_, App>, on: bool) -> Result<(), String> {
+fn choices(handle: AppHandle) -> Result<Choices, String> {
     let config_dir = handle
         .path()
         .app_config_dir()
         .map_err(|err| err.to_string())?;
-    config::save_drive(&config_dir, on)?;
-    app.send(CoreEvent::User(UserAction::RestartBrain))
+    Ok(Choices {
+        echo: config::load_echo(&config_dir)?,
+        control: config::load_control(&config_dir)?,
+    })
+}
+
+/// Save how Jarvis handles its own echo and restart the brain with it.
+#[tauri::command]
+async fn set_echo_guard(app: State<'_, App>, choice: config::EchoChoice) -> Result<(), String> {
+    let (done, answer) = oneshot::channel();
+    app.send(CoreEvent::SetEcho { choice, done })?;
+    answer
+        .await
+        .map_err(|_| "Jarvis is shutting down.".to_string())?
+}
+
+/// Save whether Jarvis may use the mouse and keyboard and restart the brain with it; refused while a
+/// control job waits or runs.
+#[tauri::command]
+async fn set_control_mode(
+    app: State<'_, App>,
+    choice: config::ControlChoice,
+) -> Result<(), String> {
+    let (done, answer) = oneshot::channel();
+    app.send(CoreEvent::SetControl { choice, done })?;
+    answer
+        .await
+        .map_err(|_| "Jarvis is shutting down.".to_string())?
 }
 
 struct TauriWindow(AppHandle);
@@ -230,7 +252,35 @@ fn setup(
     Ok(())
 }
 
+/// `jarvis --echo-probe [part of a microphone name]`: measure the echo on this computer, print a table
+/// and exit. Plays a test sound; nobody should talk while it runs.
+const ECHO_PROBE_FLAG: &str = "--echo-probe";
+
+/// The probe's microphone, when the command line asks for the probe.
+fn echo_probe_request(args: &[String]) -> Option<Option<String>> {
+    match args {
+        [_, flag, rest @ ..] if flag == ECHO_PROBE_FLAG => {
+            Some((!rest.is_empty()).then(|| rest.join(" ")))
+        }
+        _ => None,
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(mic) = echo_probe_request(&args) {
+        println!(
+            "Measuring the echo: a noise plays four times, about 25 s in all. Please stay quiet."
+        );
+        match platform::audio::echo_probe(mic.as_deref()) {
+            Ok(table) => print!("{table}"),
+            Err(err) => {
+                eprintln!("The echo probe failed: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let (tx, rx) = mpsc::unbounded_channel();
     let setup_tx = tx.clone();
     let app = tauri::Builder::default()
@@ -243,8 +293,9 @@ fn main() {
             remove_key,
             microphones,
             set_microphone,
-            drive_mode,
-            set_drive_mode
+            choices,
+            set_echo_guard,
+            set_control_mode
         ])
         .setup(move |app| setup(app, setup_tx, rx))
         .on_window_event(|window, event| {
@@ -276,7 +327,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
+    use super::{base64, echo_probe_request};
+
+    #[test]
+    fn the_echo_probe_is_asked_for_by_its_flag_with_an_optional_microphone() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(echo_probe_request(&args(&["jarvis"])), None);
+        assert_eq!(
+            echo_probe_request(&args(&["jarvis", "--echo-probe"])),
+            Some(None)
+        );
+        assert_eq!(
+            echo_probe_request(&args(&["jarvis", "--echo-probe", "EMEET", "SmartCam"])),
+            Some(Some("EMEET SmartCam".into()))
+        );
+        assert_eq!(
+            echo_probe_request(&args(&["jarvis", "-psn_0_1234"])),
+            None,
+            "what Finder may pass"
+        );
+    }
 
     #[test]
     fn base64_matches_the_standard_alphabet_and_padding() {

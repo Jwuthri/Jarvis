@@ -20,9 +20,10 @@ use jarvis_protocol::frame::Kind;
 use jarvis_protocol::{BrainMessage, ClientMessage, SnapshotFailReason};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config;
+use crate::config::{self, ControlChoice, EchoChoice};
 use crate::platform::{
     self, AudioPorts, CameraEvent, DEVICE_RATE, FrameSlot, PlatformError, ShareEvent, Sink,
+    VoiceOptions,
 };
 
 /// The mic rates this app can send; the brain picks one.
@@ -37,6 +38,8 @@ const MIC_RING: usize = DEVICE_RATE as usize * 2;
 /// The brain is restarted by itself at most this many times in RESTART_WINDOW; then the user decides.
 const AUTO_RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(300);
+/// Why the echo and control choices are refused while a control job waits or runs.
+const CONTROL_BUSY: &str = "A mouse-and-keyboard job is waiting or running, and changing this restarts the brain, which would end it in the middle of an action. Stop the job first.";
 
 /// Where the core sends what the window shows.
 pub trait Window: Send + 'static {
@@ -74,6 +77,17 @@ pub enum CoreEvent {
     BrainStopped,
     /// The user picked another microphone (saved in the config folder): reopen the device if it runs.
     MicChanged,
+    /// The user picked how Jarvis handles its own echo: save it and restart the brain with it.
+    SetEcho {
+        choice: EchoChoice,
+        done: oneshot::Sender<Result<(), String>>,
+    },
+    /// The user picked whether Jarvis may use the mouse and keyboard: save it and restart the brain,
+    /// unless a control job waits or runs (the restart would end it).
+    SetControl {
+        choice: ControlChoice,
+        done: oneshot::Sender<Result<(), String>>,
+    },
     AudioOpened {
         generation: u64,
         result: Result<Audio, PlatformError>,
@@ -178,6 +192,10 @@ pub struct Core<W: Window> {
     /// The device being opened replaces a running one (another microphone was picked), so the state
     /// model is not told that audio started again.
     audio_swap: bool,
+    /// Jarvis's own cursor, or why this system cannot draw it.
+    overlay: Result<platform::overlay::Overlay, PlatformError>,
+    /// The user was told once that the cursor cannot be drawn here.
+    overlay_told: bool,
 }
 
 impl<W: Window> Core<W> {
@@ -218,6 +236,8 @@ impl<W: Window> Core<W> {
             audio_generation: 0,
             audio_opening: None,
             audio_swap: false,
+            overlay: platform::overlay::Overlay::new(),
+            overlay_told: false,
         }
     }
 
@@ -341,6 +361,30 @@ impl<W: Window> Core<W> {
                     self.open_audio();
                 }
             }
+            CoreEvent::SetEcho { choice, done } => {
+                let result = if self.model.control_busy() {
+                    Err(CONTROL_BUSY.to_string())
+                } else {
+                    self.config_dir()
+                        .and_then(|dir| config::save_echo(&dir, choice))
+                };
+                if result.is_ok() {
+                    self.model.on_user(UserAction::RestartBrain, now);
+                }
+                let _ = done.send(result);
+            }
+            CoreEvent::SetControl { choice, done } => {
+                let result = if self.model.control_busy() {
+                    Err(CONTROL_BUSY.to_string())
+                } else {
+                    self.config_dir()
+                        .and_then(|dir| config::save_control(&dir, choice))
+                };
+                if result.is_ok() {
+                    self.model.on_user(UserAction::RestartBrain, now);
+                }
+                let _ = done.send(result);
+            }
             CoreEvent::AudioOpened { generation, result } => {
                 self.on_audio_opened(generation, result)
             }
@@ -371,7 +415,7 @@ impl<W: Window> Core<W> {
                 self.socket += 1;
                 self.media(MediaEvent::LinkOpen(welcome));
             }
-            LinkEvent::Message(message) => self.on_brain_message(message),
+            LinkEvent::Message(message) => self.on_brain_message(*message),
             LinkEvent::Voice { response, payload } => {
                 let halted = self.model.halted();
                 let note = self
@@ -442,6 +486,13 @@ impl<W: Window> Core<W> {
         self.audio.as_ref().map_or(0, |a| {
             u64::from(a.latency_us.load(Ordering::Relaxed)) / 1000
         })
+    }
+
+    fn config_dir(&self) -> Result<PathBuf, String> {
+        self.dirs
+            .as_ref()
+            .map(|(dir, _)| dir.clone())
+            .map_err(Clone::clone)
     }
 
     fn send(&self, message: &ClientMessage) -> bool {
@@ -607,6 +658,9 @@ impl<W: Window> Core<W> {
         self.stop_audio();
         self.share = None;
         self.camera = None;
+        if let Ok(overlay) = &self.overlay {
+            overlay.hide();
+        }
         if let Some(link) = self.link.take() {
             link.close();
         }
@@ -714,6 +768,20 @@ impl<W: Window> Core<W> {
                 }
             }
             Effect::Reconnect => self.connect(),
+            Effect::ShowCursor(draw) => match &self.overlay {
+                Ok(overlay) => overlay.show(&draw),
+                Err(err) => {
+                    if !std::mem::replace(&mut self.overlay_told, true) {
+                        let text = err.0.clone();
+                        self.media(MediaEvent::SystemLine(text));
+                    }
+                }
+            },
+            Effect::HideCursor => {
+                if let Ok(overlay) = &self.overlay {
+                    overlay.hide();
+                }
+            }
             Effect::RestartBrain => {
                 // The new brain starts once the old one exited (it holds the state folder's lock);
                 // the core keeps serving events meanwhile. A second click while that runs does nothing.
@@ -765,6 +833,21 @@ impl<W: Window> Core<W> {
             .as_ref()
             .ok()
             .and_then(|(config_dir, _)| config::load_mic(config_dir));
+        let agc = match self.config_dir().and_then(|dir| config::load_agc(&dir)) {
+            Ok(agc) => agc,
+            Err(err) => {
+                self.media(MediaEvent::SystemLine(format!(
+                    "{err}. Automatic gain control stays off."
+                )));
+                false
+            }
+        };
+        eprintln!(
+            "voice: automatic gain control {} ({} with \"on\" in the config folder turns it on)",
+            if agc { "on" } else { "off" },
+            config::AGC_FILE
+        );
+        let options = VoiceOptions { agc, bypass: false };
         self.audio_generation += 1;
         let generation = self.audio_generation;
         self.audio_opening = Some(generation);
@@ -783,8 +866,8 @@ impl<W: Window> Core<W> {
                 render_missed,
                 output_latency_us: latency_us.clone(),
             };
-            let result =
-                platform::audio::VoiceDevice::open(ports, mic_uid.as_deref()).map(|device| Audio {
+            let result = platform::audio::VoiceDevice::open(ports, mic_uid.as_deref(), options)
+                .map(|device| Audio {
                     device,
                     mic: consumer,
                     latency_us,

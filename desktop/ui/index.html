@@ -12,6 +12,14 @@
     <span id="mic-light" class="mic-light" title="microphone audio is being sent"></span>
     <button id="start" type="button" disabled>Start</button>
     <label class="mic-pick">Microphone <select id="mic"><option value="">System default</option></select></label>
+    <label class="mic-pick" title="How Jarvis keeps its own voice, coming back through the speakers, from sounding like you. Changing it restarts the brain.">Sound
+      <select id="echo">
+        <option value="auto">Speakers (Jarvis ignores its own echo)</option>
+        <option value="half-duplex">Speakers, no talking over Jarvis</option>
+        <option value="off">Headset</option>
+      </select>
+    </label>
+    <button id="interrupt" type="button" hidden title="Stop Jarvis talking (Space)">Interrupt</button>
     <button id="share" type="button" disabled>Share window</button>
     <span id="sharing-chip" class="chip" hidden></span>
     <button id="camera" type="button" disabled>Camera</button>
@@ -20,7 +28,7 @@
     <span id="cost" class="cost" hidden></span>
     <button id="wake" type="button" hidden>Wake</button>
     <button id="resume" type="button" hidden>Resume</button>
-    <button id="halt" type="button" class="halt" title="Stop everything (Esc twice, or Control+Option+Esc from anywhere)">STOP</button>
+    <button id="halt" type="button" class="halt" title="Stop everything (Esc twice, or Control+Option+Esc from anywhere).">STOP</button>
   </header>
 
   <div id="control-banner" class="banner control" role="alert" hidden></div>
@@ -51,7 +59,7 @@
       <section id="job" class="panel" hidden>
         <h2>Job <span id="job-state" class="job-state"></span></h2>
         <p id="job-goal" class="job-goal"></p>
-        <p><span id="job-access" class="job-access"></span> <span id="job-meta" class="job-meta"></span></p>
+        <p><span id="job-access" class="job-access"></span> <span id="job-app" class="job-app" hidden></span> <span id="job-meta" class="job-meta"></span></p>
         <ol id="job-notes" class="job-notes"></ol>
         <p id="job-result" class="job-result" hidden></p>
         <p id="job-undone" class="job-undone" hidden></p>
@@ -81,10 +89,21 @@
         </div>
       </section>
 
+      <section id="approvals-panel" class="panel" hidden>
+        <h2>Allowed without asking</h2>
+        <ul id="approvals" class="approvals"></ul>
+      </section>
+
       <section class="panel">
         <h2>Mouse and keyboard</h2>
-        <label class="drive-pick"><input id="drive" type="checkbox"> Let Jarvis use the mouse and keyboard</label>
-        <p class="muted">Off by default. When on, Jarvis may ask to drive an app for you; every job still waits for your Allow click, and STOP or moving the mouse stops it. Changing this restarts the brain. It needs <b>Jarvis</b> allowed in System Settings &gt; Privacy &amp; Security &gt; Screen Recording and &gt; Accessibility.</p>
+        <fieldset id="control" class="control-pick">
+          <label><input type="radio" name="control" value="off"> Off: Jarvis only reads</label>
+          <label><input type="radio" name="control" value="background"> In the background: Jarvis works in one app with its own orange cursor; your mouse stays yours</label>
+          <label><input type="radio" name="control" value="drive"> With my mouse: Jarvis moves your real pointer and types</label>
+        </fieldset>
+        <p id="control-busy" class="muted" hidden>Locked while a mouse-and-keyboard job waits or runs: changing this restarts the brain.</p>
+        <p id="control-error" class="error" hidden></p>
+        <p class="muted">Off by default. A job asks for your Allow click first: in the background once per app if you pick "Allow for this session", with your mouse every time. STOP, or moving the mouse during a "with my mouse" job, stops it. Changing this restarts the brain. Both need <b>Jarvis</b> allowed in System Settings &gt; Privacy &amp; Security &gt; Screen Recording and &gt; Accessibility.</p>
       </section>
 
       <section class="panel" id="camera-panel" hidden>

@@ -169,8 +169,8 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 ## Desktop app (macOS)
 
 A desktop app replaces the Chrome page: one window and a menu-bar item. It starts the brain itself,
-so there is no terminal and no URL. It is new and **has not run on a real Mac yet**; the Chrome page
-keeps working. Details, decisions and limits: [`desktop/README.md`](desktop/README.md).
+so there is no terminal and no URL. It is new: its echo, Interrupt, mouse-and-keyboard choices and
+its own cursor **have not run on a real Mac yet**; the Chrome page keeps working. Details, decisions and limits: [`desktop/README.md`](desktop/README.md).
 
 Build it once on your Mac:
 
@@ -201,12 +201,16 @@ Build it once on your Mac:
    **Start**.
 
 Check first, in this order: the badge leaves "starting the brain"; the Keys panel shows your keys;
-Start asks for the microphone; talking over Jarvis stops it (no echo); STOP works. The full list is
+Start asks for the microphone; with **Sound** on "Speakers" Jarvis does not interrupt itself, and
+talking over it, **Interrupt** or Space stops it; STOP works. To measure the echo on your Mac, run
+`desktop/target/release/bundle/macos/Jarvis.app/Contents/MacOS/jarvis --echo-probe` and keep the table
+it prints. The full list is
 in [`desktop/README.md`](desktop/README.md#first-launch-what-to-check).
 
 A locally built app is signed ad hoc, so macOS may ask again for the microphone, the camera and the
-Keychain after each rebuild. For control jobs, grant Screen Recording (and Accessibility for drive
-mode) to **Jarvis**, which starts the brain, not to the terminal (to verify on your Mac).
+Keychain after each rebuild. For **Mouse and keyboard** (in the background or with your mouse), grant
+Screen Recording and Accessibility to **Jarvis**, which starts the brain, not to the terminal (to
+verify on your Mac).
 
 ## Using Jarvis
 

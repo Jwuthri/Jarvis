@@ -103,4 +103,10 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 
 .mic-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9em; }
 .mic-pick select { max-width: 220px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-.drive-pick { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+
+.control-pick { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.control-pick:disabled { opacity: 0.55; }
+.approvals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.approval { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.job-app { font-weight: 600; }
+#interrupt { border-color: #e67300; }

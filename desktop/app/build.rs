@@ -8,8 +8,9 @@ fn main() {
         "remove_key",
         "microphones",
         "set_microphone",
-        "drive_mode",
-        "set_drive_mode",
+        "choices",
+        "set_echo_guard",
+        "set_control_mode",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("tauri build step");
