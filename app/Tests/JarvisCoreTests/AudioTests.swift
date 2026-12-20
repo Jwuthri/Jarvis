@@ -212,14 +212,14 @@ private func silent(_ out: [Float]) -> Bool { out.allSatisfy { $0 == 0 } }
     }
 
     @Test func ringGrowsWithoutLosingSamples() throws {
-        var player = ResponsePlayer(rate: 8000)  // ring of 32000 samples
+        var player = ResponsePlayer(rate: 8000)  // ring of 30 s = 240000 samples
         try player.begin(1)
-        try player.write(1, [Float](repeating: 0.25, count: 50_000))
+        try player.write(1, [Float](repeating: 0.25, count: 300_000))
         try player.end(1)
-        var out = [Float](repeating: 0, count: 50_000)
-        out.withUnsafeMutableBufferPointer { player.render(into: $0.baseAddress!, count: 50_000) }
+        var out = [Float](repeating: 0, count: 300_000)
+        out.withUnsafeMutableBufferPointer { player.render(into: $0.baseAddress!, count: 300_000) }
         #expect(out.allSatisfy { $0 == 0.25 })
-        #expect(player.takeDone().first?.playedMs == 6250)
+        #expect(player.takeDone().first?.playedMs == 37500)
     }
 }
 

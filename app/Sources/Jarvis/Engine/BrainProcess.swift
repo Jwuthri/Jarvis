@@ -32,8 +32,11 @@ final class BrainProcess {
         init(process: Process) { self.process = process }
     }
 
-    /// How long the brain gets after SIGTERM before SIGKILL. It may write a session summary on its way out.
-    static let stopGraceSeconds = 8.0
+    /// How long the brain gets after SIGTERM before SIGKILL: it waits up to 10 s for a session summary
+    /// on its way out.
+    static let stopGraceSeconds = 15.0
+    /// A brain that has not printed its address by then is stopped and the reason shown.
+    static let readyTimeoutSeconds = 45.0
 
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "brain")
     private let onEvent: @MainActor (Event) -> Void
@@ -41,6 +44,9 @@ final class BrainProcess {
     private var stopping = false
     private var restarts = RestartPolicy()
     private var restartWork: DispatchWorkItem?
+    private var readyTimeout: DispatchWorkItem?
+    /// Set on quit: nothing starts a brain any more.
+    private var quitting = false
 
     init(onEvent: @escaping @MainActor (Event) -> Void) {
         self.onEvent = onEvent
@@ -48,7 +54,7 @@ final class BrainProcess {
 
     /// Start the brain unless it runs. A manual start resets the restart count.
     func start(manual: Bool = false) {
-        guard run == nil else { return }
+        guard run == nil, !quitting else { return }
         if manual { restarts.reset() }
         restartWork?.cancel()
         restartWork = nil
@@ -74,7 +80,15 @@ final class BrainProcess {
         child.executableURL = python
         child.arguments = BrainLaunch.arguments(settings)
         child.currentDirectoryURL = repository
-        child.environment = BrainLaunch.environment(inherited: ProcessInfo.processInfo.environment, repository: repository)
+        // Saved provider keys reach the brain only here, as environment variables of the child.
+        let keys = KeyStore.savedValues()
+        for variable in keys.unreadable {
+            log.error("the saved \(variable, privacy: .public) could not be read from the Keychain; the brain starts without it")
+        }
+        child.environment = ProviderKey.environment(
+            inherited: BrainLaunch.environment(inherited: ProcessInfo.processInfo.environment, repository: repository),
+            saved: keys.values
+        )
         let current = Run(process: child)
         child.standardOutput = current.stdout
         child.standardError = current.stderr
@@ -86,7 +100,7 @@ final class BrainProcess {
         current.stderr.fileHandleForReading.readabilityHandler = Self.reader { [weak current] text in
             current?.tail.append(text)
         }
-        child.terminationHandler = { [weak self, weak current] finished in
+        child.terminationHandler = { @Sendable [weak self, weak current] finished in
             let status = finished.terminationStatus
             let signalled = finished.terminationReason == .uncaughtSignal
             DispatchQueue.main.async {
@@ -105,13 +119,23 @@ final class BrainProcess {
             return
         }
         run = current
+        let timeout = DispatchWorkItem { [weak self, weak current] in
+            MainActor.assumeIsolated {
+                guard let self, let current, current === self.run, !current.ready else { return }
+                self.timedOut(current)
+            }
+        }
+        readyTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyTimeoutSeconds, execute: timeout)
         log.info("brain started, backend \(settings.backend, privacy: .public)")
     }
 
     /// Stop the brain: SIGTERM, then SIGKILL after the grace period. Returns once it has exited.
-    func stop() async {
+    func stop(quitting: Bool = false) async {
+        if quitting { self.quitting = true }
         restartWork?.cancel()
         restartWork = nil
+        readyTimeout?.cancel()
         guard let child = run?.process, child.isRunning else { return }
         stopping = true
         child.terminate()
@@ -124,12 +148,15 @@ final class BrainProcess {
             kill(child.processIdentifier, SIGKILL)
             while child.isRunning { try? await Task.sleep(for: .milliseconds(20)) }
         }
-        run = nil
+        // Only this child's run: another caller may have started a new brain meanwhile.
+        if run?.process === child { run = nil }
     }
 
     /// Stop the brain and wait on this thread, for the last moments of the app.
     func stopNow() {
+        quitting = true
         restartWork?.cancel()
+        readyTimeout?.cancel()
         guard let child = run?.process, child.isRunning else { return }
         stopping = true
         child.terminate()
@@ -162,6 +189,7 @@ final class BrainProcess {
             // No stdout line is logged: the address line carries the token.
             if !current.ready, let address = BrainLaunch.address(fromLine: line) {
                 current.ready = true
+                readyTimeout?.cancel()
                 log.info("brain ready on \(address.description, privacy: .public)")
                 onEvent(.ready(address))
             }
@@ -185,12 +213,21 @@ final class BrainProcess {
         }
     }
 
+    private func timedOut(_ current: Run) {
+        log.error("the brain printed no address within \(Self.readyTimeoutSeconds) s; stopping it")
+        stopping = true
+        current.process.terminate()
+        let reason = current.tail.reason.map { ": \($0)" } ?? ""
+        onEvent(.stopped(reason: "The brain did not get ready within \(Int(Self.readyTimeoutSeconds)) s\(reason)"))
+    }
+
     private func finishExit(_ current: Run, status: Int32, signalled: Bool) {
         guard current === run else { return }
         run = nil
-        if stopping { return }
+        readyTimeout?.cancel()
+        if stopping || quitting { return }
         let how = signalled ? "was killed by signal \(status)" : "exited with code \(status)"
-        let detail = current.tail.reason.map { "\(how): \($0)" } ?? how
+        let detail = BrainLaunch.explain(current.tail.reason.map { "\(how): \($0)" } ?? how)
         log.error("brain \(how, privacy: .public)")
         guard let delay = restarts.restartDelay(now: Date().timeIntervalSince1970, wasReady: current.ready) else {
             onEvent(.stopped(reason: detail))

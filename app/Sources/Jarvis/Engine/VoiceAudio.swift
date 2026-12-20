@@ -29,6 +29,10 @@ final class VoiceAudio {
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "audio")
     private var engine: AVAudioEngine?
     private var configurationObserver: NSObjectProtocol?
+    private var pendingRebuild: DispatchWorkItem?
+    /// A rebuild failed once and is to be tried again.
+    private var wanted = false
+    static let rebuildDelay = 0.3
     /// Called when the engine could not be restarted after a device change.
     var onFailure: (@MainActor (String) -> Void)?
 
@@ -54,6 +58,9 @@ final class VoiceAudio {
     }
 
     func stop() {
+        pendingRebuild?.cancel()
+        pendingRebuild = nil
+        wanted = false
         hub.stopTicks()
         teardown()
         hub.playerLost()
@@ -71,24 +78,7 @@ final class VoiceAudio {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { throw Failure.noInput }
         log.info("microphone: \(inputFormat.sampleRate) Hz, \(inputFormat.channelCount) channels")
 
-        let hub = self.hub
-        let inputRate = inputFormat.sampleRate
-        let sink = AVAudioSinkNode { _, frameCount, bufferList in
-            // The first channel only: with voice processing it carries the processed voice.
-            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferList))
-            guard let first = buffers.first, let data = first.mData else { return noErr }
-            let channels = Int(max(1, first.mNumberChannels))
-            let samples = data.assumingMemoryBound(to: Float.self)
-            if channels == 1 {
-                hub.capture(UnsafeBufferPointer(start: samples, count: Int(frameCount)), sampleRate: inputRate)
-            } else {
-                // Interleaved: take every channels-th sample. Rare; the copy stays on the stack's budget.
-                var mono = [Float](repeating: 0, count: Int(frameCount))
-                for i in 0..<Int(frameCount) { mono[i] = samples[i * channels] }
-                mono.withUnsafeBufferPointer { hub.capture($0, sampleRate: inputRate) }
-            }
-            return noErr
-        }
+        let sink = Self.sinkNode(hub: hub, sampleRate: inputFormat.sampleRate)
         engine.attach(sink)
         engine.connect(input, to: sink, format: inputFormat)
 
@@ -96,13 +86,7 @@ final class VoiceAudio {
         guard let voiceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(outRate), channels: 1, interleaved: false) else {
             throw Failure.badFormat(outRate)
         }
-        let source = AVAudioSourceNode(format: voiceFormat) { isSilence, _, frameCount, bufferList in
-            let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
-            guard let first = buffers.first, let data = first.mData else { return noErr }
-            hub.render(into: data.assumingMemoryBound(to: Float.self), count: Int(frameCount))
-            isSilence.pointee = false
-            return noErr
-        }
+        let source = Self.sourceNode(hub: hub, format: voiceFormat)
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: voiceFormat)
 
@@ -113,24 +97,79 @@ final class VoiceAudio {
         hub.playerStarted(latencyMs: latencyMs)
         log.info("voice: \(outRate) Hz, output latency \(latencyMs) ms")
 
-        // A new device (headphones, a display's speakers) stops the engine: rebuild it, after telling the
-        // brain where playback stopped.
+        // A new device (headphones, a display's speakers) stops the engine. The engine must not be stopped
+        // or freed inside this notification (AVAudioEngine.h), and the device may still be switching, so
+        // the rebuild runs a moment later, once for a burst of notifications.
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rebuild() }
+            MainActor.assumeIsolated { self?.scheduleRebuild() }
         }
     }
 
-    private func rebuild() {
+    private func scheduleRebuild() {
+        pendingRebuild?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.rebuild(retry: true) } }
+        pendingRebuild = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rebuildDelay, execute: work)
+    }
+
+    private func rebuild(retry: Bool) {
+        pendingRebuild = nil
+        guard engine != nil else { return }  // stopped meanwhile
         log.info("audio device changed; rebuilding the engine")
         hub.playerLost()
         teardown()
         do {
             try build()
+        } catch where retry {
+            log.error("rebuilding audio failed (\(error.localizedDescription, privacy: .public)); trying once more")
+            // build() failed before it kept an engine, so mark one as wanted for the retry.
+            wanted = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.rebuildDelay) { [weak self] in
+                MainActor.assumeIsolated { self?.retryBuild() }
+            }
         } catch {
             hub.stopTicks()
             onFailure?("Audio stopped after a device change: \(error.localizedDescription)")
+        }
+    }
+
+    private func retryBuild() {
+        guard wanted, engine == nil else { return }
+        wanted = false
+        do {
+            try build()
+        } catch {
+            hub.stopTicks()
+            onFailure?("Audio stopped after a device change: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Audio-thread blocks
+
+    // Built outside the main actor on purpose: a block created on the main actor would carry its
+    // isolation, and Swift 6 would stop the app when the audio thread calls it.
+
+    /// Copies the first channel of every input buffer to the hub.
+    private nonisolated static func sinkNode(hub: MediaHub, sampleRate: Double) -> AVAudioSinkNode {
+        AVAudioSinkNode { @Sendable _, frameCount, bufferList in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferList))
+            guard let first = buffers.first, let data = first.mData else { return noErr }
+            // With several channels in one buffer they are interleaved: take every n-th sample.
+            hub.capture(data.assumingMemoryBound(to: Float.self), frames: Int(frameCount), stride: Int(max(1, first.mNumberChannels)), sampleRate: sampleRate)
+            return noErr
+        }
+    }
+
+    /// Fills every output buffer from the hub's player.
+    private nonisolated static func sourceNode(hub: MediaHub, format: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { @Sendable isSilence, _, frameCount, bufferList in
+            let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
+            guard let first = buffers.first, let data = first.mData else { return noErr }
+            hub.render(into: data.assumingMemoryBound(to: Float.self), count: Int(frameCount))
+            isSilence.pointee = false
+            return noErr
         }
     }
 

@@ -44,6 +44,9 @@ public final class SessionModel {
     public static let taskNotesMax = 5
     public static let toolNoticeSeconds = 4.0
     public static let confirmArmSeconds = 1.0
+    /// Protocol limits (text.text, question.reply.text), counted in Unicode scalars as the brain does.
+    public static let textMaxCharacters = 4000
+    public static let answerMaxCharacters = 2000
     /// Brain states in which mic audio is uploaded. In standby the brain only listens for the user's
     /// voice to wake; in connecting it keeps the audio of a voice wake for the new connection.
     static let uploadStates: Set<String> = ["connecting", "listening", "hearing", "thinking", "speaking", "standby"]
@@ -156,6 +159,8 @@ public final class SessionModel {
     private func onWelcome(_ welcome: Welcome) {
         clearNotice()
         linkEpoch += 1
+        // STOP pressed while the socket was down never reached the brain: send it now.
+        if haltRequested && !welcome.sync.halted { _ = effects?.send(.halt(Reason(reason: "stop while disconnected"))) }
         self.welcome = welcome
         brainHalted = welcome.sync.halted
         // The voice path resets its response numbers itself, before any audio of a new session arrives.
@@ -400,6 +405,10 @@ public final class SessionModel {
 
     public func answerQuestion(_ id: String, text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.unicodeScalars.count <= Self.answerMaxCharacters else {
+            showNotice("The answer is too long: at most \(Self.answerMaxCharacters) characters.")
+            return
+        }
         guard !text.isEmpty, let index = questions.firstIndex(where: { $0.id == id }), !questions[index].answered else { return }
         guard send(.questionReply(QuestionReply(questionId: id, text: text, via: "typed")), failure: "your answer was not sent") else { return }
         questions[index].answered = true
@@ -540,6 +549,10 @@ public final class SessionModel {
     public func sendText(_ raw: String) -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
+        guard text.unicodeScalars.count <= Self.textMaxCharacters else {
+            showNotice("The text is too long: at most \(Self.textMaxCharacters) characters.")
+            return false
+        }
         if halted {
             showNotice("Jarvis is stopped: it does not listen, watch or read. Press Resume, then send again.")
             return false
@@ -609,7 +622,8 @@ public final class SessionModel {
 
     private func releaseShare() {
         guard share != .off else { return }
-        if share.isOn { effects?.closeShare() }
+        // Also while the picker is open: closing it ends the pick.
+        effects?.closeShare()
         share = .off
         shareSize = nil
         effects?.dropFrames(.screen)
@@ -657,7 +671,7 @@ public final class SessionModel {
 
     private func releaseCamera() {
         guard camera != .off else { return }
-        if camera.isOn { effects?.closeCamera() }
+        effects?.closeCamera()
         camera = .off
         effects?.dropFrames(.camera)
     }

@@ -69,6 +69,18 @@ public enum BrainLaunch {
         return environment
     }
 
+    /// The reason a brain stopped, with what to do for the causes a user can fix.
+    public static func explain(_ reason: String) -> String {
+        if reason.contains("another Jarvis brain uses the state folder") {
+            return reason + " An earlier brain is probably still running (left over after Jarvis crashed or was "
+                + "force-quit). Quit it with: pkill -f \"jarvis serve\", then click Restart brain."
+        }
+        if reason.contains("No module named") {
+            return reason + " The Python environment lacks a package: run .venv/bin/pip install -r requirements.txt in the repository."
+        }
+        return reason
+    }
+
     /// The brain's address from its start-up line "Open http://localhost:PORT/#t=TOKEN", or nil for any
     /// other line.
     public static func address(fromLine line: String) -> BrainAddress? {

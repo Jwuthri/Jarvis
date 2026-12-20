@@ -36,6 +36,10 @@ if [ -z "$BINARY" ]; then
 fi
 [ -x "$BINARY" ] || { echo "no executable at $BINARY" >&2; exit 1; }
 [ -f "$REPO/brain/jarvis/__main__.py" ] || { echo "$REPO does not hold the brain" >&2; exit 1; }
+if [ ! -x "$REPO/.venv/bin/python" ]; then
+  echo "warning: $REPO has no .venv yet; the app cannot start the brain until you create it:" >&2
+  echo "  python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" >&2
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"

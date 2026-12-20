@@ -43,19 +43,28 @@ struct MenuBarLabel: View {
     }
 }
 
-/// The place for the settings screen (provider and model per role, access, limits). Until it exists, the
-/// brain is configured with defaults values, as the README explains.
-struct SettingsPlaceholderView: View {
+/// The settings window: the provider keys now, and the place for the settings screen (provider and model
+/// per role, access, limits). Until that exists the brain's other options come from defaults values, as
+/// the README explains.
+struct SettingsView: View {
+    let keys: KeysModel
+    let controller: AppController
+
     var body: some View {
         let settings = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
-        Form {
-            LabeledContent("Voice provider (backend)", value: settings.backend)
-            LabeledContent("Repository", value: settings.repository ?? "found next to the app")
-            LabeledContent("Extra brain options", value: settings.extraArguments.isEmpty ? "none" : settings.extraArguments.joined(separator: " "))
-            Text("Settings will be edited here. For now: defaults write \(BrainSettings.defaultsDomain) \(BrainSettings.backendKey) fake, then restart Jarvis.")
+        VStack(alignment: .leading, spacing: 16) {
+            KeysView(keys: keys, controller: controller)
+            Divider()
+            Form {
+                LabeledContent("Voice provider (backend)", value: settings.backend)
+                LabeledContent("Repository", value: settings.repository ?? "found next to the app")
+                LabeledContent("Extra brain options", value: settings.extraArguments.isEmpty ? "none" : settings.extraArguments.joined(separator: " "))
+            }
+            Text("Providers and models will be chosen here. For now: defaults write \(BrainSettings.defaultsDomain) \(BrainSettings.backendKey) fake, then restart Jarvis.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding()
-        .frame(width: 480)
+        .frame(width: 720)
+        .onAppear { keys.refresh() }
     }
 }

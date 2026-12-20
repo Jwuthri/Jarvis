@@ -20,7 +20,7 @@ struct JarvisApp: App {
         }
 
         Settings {
-            SettingsPlaceholderView()
+            SettingsView(keys: delegate.keys, controller: delegate.controller)
         }
     }
 }
@@ -29,6 +29,7 @@ struct JarvisApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = AppController()
     let ui = UIState()
+    let keys = KeysModel()
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {

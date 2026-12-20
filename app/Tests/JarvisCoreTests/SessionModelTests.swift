@@ -301,6 +301,27 @@ private final class Harness {
         #expect(!h.m.haltRequested)
     }
 
+    @Test func stopWhileDisconnectedReachesTheBrainOnReconnect() {
+        let h = Harness()
+        h.open()
+        h.m.socketLost()
+        h.effects.connected = false
+        h.m.halt(reason: "stop button")
+        #expect(h.m.notice?.contains("could not reach the brain") == true)
+        h.effects.connected = true
+        h.open(welcome(resumed: true))
+        #expect(h.effects.sent.contains(.halt(Reason(reason: "stop while disconnected"))))
+        #expect(h.m.halted)
+    }
+
+    @Test func tooLongTextIsNotSent() async {
+        let h = Harness()
+        await h.live()
+        #expect(!h.m.sendText(String(repeating: "a", count: 4001)))
+        #expect(h.m.notice?.contains("at most 4000") == true)
+        #expect(h.m.sendText(String(repeating: "é", count: 4000)))
+    }
+
     @Test func haltedWelcomeShowsNoCards() {
         let h = Harness()
         h.open(welcome(halted: true, confirms: #"[{"confirm_id":"c-12","job_id":"job-3","action":"worker.write","detail":"x","question":"?","tier":"click","expires_ms":21000}]"#))

@@ -4,9 +4,10 @@ import os
 import ScreenCaptureKit
 
 /// One shared window, chosen by the user in the system's own picker, which offers single windows only
-/// (never a whole screen). Frames arrive already scaled to at most 1024 px on the long edge and at most
-/// 5 per second; the media hub decides which to send. Snapshots for look_closely are taken on request at
-/// native resolution. Pictures stay in memory and are never written to disk or a log.
+/// (never a whole screen). The stream delivers the window at native resolution (long edge at most
+/// 3072 px) and at most 5 frames per second; the media hub keeps the newest frame, scales the frames it
+/// sends to 1024 px, and a look_closely snapshot is that newest frame, as in the web page. Pictures stay
+/// in memory and are never written to disk or a log.
 @MainActor
 final class WindowShare: NSObject {
     enum Failure: LocalizedError {
@@ -74,32 +75,33 @@ final class WindowShare: NSObject {
     }
 
     func close() {
+        if let picking {
+            self.picking = nil
+            picking.resume(returning: nil)
+        }
         let stream = self.stream
         self.stream = nil
         filter = nil
         endPicker()
         guard let stream else { return }
-        stream.stopCapture { [log] error in
+        stream.stopCapture { @Sendable [log] error in
             if let error { log.error("stopping the window stream: \(error.localizedDescription, privacy: .public)") }
         }
     }
 
-    /// The window now, at native resolution (long edge at most 3072 px), encoded for look_closely.
+    /// The window's newest frame at native resolution (long edge at most 3072 px), encoded for look_closely.
     func snapshot() async throws -> Data {
-        guard let filter else { throw Capture.SnapshotError.wrongFormat(expected: .png) }
-        let native = Self.pixelSize(filter)
-        let size = Capture.scaledSize(width: native.width, height: native.height, longEdge: Capture.snapshotLongEdge)
-        let configuration = SCStreamConfiguration()
-        configuration.width = size.width
-        configuration.height = size.height
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        guard stream != nil, let frame = hub.latestScreenFrame() else { throw SnapshotUnavailable() }
+        let buffer = Unchecked(value: frame)
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try ImageCoding.snapshot(image) })
+                continuation.resume(with: Result { try ImageCoding.snapshot(try ImageCoding.cgImage(buffer.value)) })
             }
         }
+    }
+
+    struct SnapshotUnavailable: LocalizedError {
+        var errorDescription: String? { "the shared window has not sent a picture yet" }
     }
 
     // MARK: - Private
@@ -108,10 +110,16 @@ final class WindowShare: NSObject {
         let native = Self.pixelSize(chosen)
         let stream = SCStream(filter: chosen, configuration: Self.configuration(for: native), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
-        try await stream.startCapture()
+        // Before the capture starts: a still window sends one frame and then nothing until it changes.
+        hub.setSharing(true)
+        do {
+            try await stream.startCapture()
+        } catch {
+            hub.setSharing(false)
+            throw error
+        }
         self.stream = stream
         filter = chosen
-        hub.setSharing(true)
         log.info("sharing a window of \(native.width)x\(native.height) px")
         return ShareInfo(label: Self.label(chosen), width: native.width, height: native.height)
     }
@@ -124,13 +132,14 @@ final class WindowShare: NSObject {
     }
 
     private static func configuration(for native: (width: Int, height: Int)) -> SCStreamConfiguration {
-        let size = Capture.scaledSize(width: native.width, height: native.height)
+        let size = Capture.scaledSize(width: native.width, height: native.height, longEdge: Capture.snapshotLongEdge)
         let configuration = SCStreamConfiguration()
         configuration.width = size.width
         configuration.height = size.height
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: captureMaxFps)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.queueDepth = 3
+        // The hub keeps one frame and the encoder may hold another: leave the stream room.
+        configuration.queueDepth = 5
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         // The frame size is set from the window at start; a resized window is scaled into it.
@@ -190,7 +199,9 @@ extension WindowShare: SCContentSharingPickerObserver {
 
 extension WindowShare: SCStreamDelegate, SCStreamOutput {
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let message = error.localizedDescription
+        let nsError = error as NSError
+        // Stopped by the user from the system's own control: not an error.
+        let message = nsError.domain == SCStreamErrorDomain && nsError.code == SCStreamError.Code.userStopped.rawValue ? nil : error.localizedDescription
         let id = ObjectIdentifier(stream)
         MainActor.assumeIsolatedOrHop {
             guard id == self.stream.map(ObjectIdentifier.init) else { return }
@@ -202,7 +213,8 @@ extension WindowShare: SCStreamDelegate, SCStreamOutput {
         guard type == .screen, sampleBuffer.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let info = attachments.first,
-              let rawStatus = info[.status] as? Int, SCFrameStatus(rawValue: rawStatus) == .complete,
+              let rawStatus = info[.status] as? Int, let status = SCFrameStatus(rawValue: rawStatus),
+              status == .complete || status == .started,
               let pixelBuffer = sampleBuffer.imageBuffer
         else { return }
         hub.screenFrame(pixelBuffer)

@@ -62,6 +62,11 @@ struct HeaderBar: View {
             if model.showsWake { Button("Wake") { model.wake(reason: "click") } }
             Button(model.memory.open ? "Hide memory" : "Memory") { model.toggleMemory() }
             Spacer()
+            if case .stopped = model.brainProcess {
+                Button("Restart brain") { controller.restartBrain() }
+            } else if case .failed = model.link {
+                Button("Reconnect") { controller.reconnect() }
+            }
             if model.showsResume {
                 Button("Resume") {
                     if model.brainLive == "capped" { ui.askCap = true } else { model.resume() }
@@ -121,11 +126,6 @@ struct NoticeBanner: View {
         HStack(alignment: .top) {
             Text(text).textSelection(.enabled)
             Spacer()
-            if case .stopped = model.brainProcess {
-                Button("Restart brain") { controller.restartBrain() }
-            } else if case .failed = model.link {
-                Button("Reconnect") { controller.reconnect() }
-            }
             Button("Dismiss") { model.clearNotice() }
         }
         .padding(10).background(Color.orange.opacity(0.15))
@@ -164,10 +164,11 @@ struct ConfirmCardView: View {
                 // cannot answer the card.
                 Button("Deny") { model.answerConfirm(card.id, yes: false, via: "click") }
                     .disabled(card.answer != nil || !model.connected)
+                    .focusable(false)
                 Button(card.allowLabel) { model.answerConfirm(card.id, yes: true, via: "click") }
                     .disabled(card.answer != nil || !model.connected || now < card.armedAt)
+                    .focusable(false)
             }
-            .focusable(false)
         }
         .padding(10)
         .background((card.isControl ? Color.red : Color.blue).opacity(0.1), in: RoundedRectangle(cornerRadius: 8))

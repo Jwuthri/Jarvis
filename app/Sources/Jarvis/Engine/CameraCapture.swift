@@ -105,6 +105,8 @@ final class CameraCapture: NSObject {
         }
         do {
             try device.lockForConfiguration()
+            // The longest frame duration first, so the shortest never exceeds it (AVFoundation raises then).
+            device.activeVideoMaxFrameDuration = fiveFps
             device.activeVideoMinFrameDuration = fiveFps
             device.unlockForConfiguration()
         } catch {

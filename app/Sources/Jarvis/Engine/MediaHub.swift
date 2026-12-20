@@ -55,7 +55,12 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
 
     /// The microphone stream between the audio input thread and the I/O tick.
     private struct Mic {
-        var samples: [Float] = []
+        static let limit = 96_000
+        var samples: [Float] = {
+            var samples: [Float] = []
+            samples.reserveCapacity(2 * limit)
+            return samples
+        }()
         var sampleRate: Double = 0
         var lastLightAt = 0.0
         var level: Float = 0
@@ -166,9 +171,14 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     /// flushed where it stopped.
     func playerLost() {
         let reports = voice.with { voice -> [Playback] in
+            // Responses that finished in the last moments are done, not flushed.
+            let done = voice.player?.takeDone() ?? []
+            for record in done { voice.router.done(record.response) }
+            if let position = voice.player?.position { voice.router.lastPlaying = position }
             voice.running = false
             voice.player = nil
-            return voice.router.playerLost(latencyMs: voice.latencyMs)
+            let finished = done.map { Playback(response: $0.response, playedMs: $0.playedMs, state: "done", underruns: $0.underruns) }
+            return finished + voice.router.playerLost(latencyMs: voice.latencyMs)
         }
         reports.forEach(callbacks.playback)
     }
@@ -184,16 +194,18 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         }
     }
 
-    /// Called on the audio thread with each input buffer (the first channel). Copies and returns.
-    func capture(_ samples: UnsafeBufferPointer<Float>, sampleRate: Double) {
+    /// Called on the audio thread with each input buffer: copies every `stride`-th sample (the first
+    /// channel) and returns. The buffer has room for 2 s at 48 kHz, so this does not allocate.
+    func capture(_ samples: UnsafePointer<Float>, frames: Int, stride: Int, sampleRate: Double) {
         mic.with { mic in
             if mic.sampleRate != sampleRate {
                 mic.samples.removeAll(keepingCapacity: true)
                 mic.sampleRate = sampleRate
             }
-            // About 1 s at 48 kHz without growing; the tick drains it every 10 ms.
-            if mic.samples.count + samples.count > 96_000 { mic.samples.removeFirst(mic.samples.count + samples.count - 96_000) }
-            mic.samples.append(contentsOf: samples)
+            // The tick drains it every 10 ms; a stalled tick loses the oldest audio, never blocks.
+            let overflow = mic.samples.count + frames - Mic.limit
+            if overflow > 0 { mic.samples.removeFirst(min(overflow, mic.samples.count)) }
+            for i in 0..<frames { mic.samples.append(samples[i * stride]) }
         }
     }
 
@@ -238,7 +250,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     func enqueueSnapshot(id: UInt16, image: Data) { send.with { $0.sender.enqueueSnapshot(id: id, image: image) } }
     func forceScreenFrame() { send.with { $0.frameGate.force() } }
 
-    /// Sharing started or stopped. A new share starts with a forced frame and frame id 0.
+    /// Sharing started or stopped. A new share starts with a forced frame.
     func setSharing(_ on: Bool) {
         send.with { state in
             state.sharing = on
@@ -259,8 +271,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         }
     }
 
-    /// The newest frame of the shared window (BGRA, already at frame size), from the capture queue.
+    /// The newest frame of the shared window (BGRA, native size), from the capture queue.
     func screenFrame(_ buffer: CVPixelBuffer) { send.with { if $0.sharing { $0.screen = buffer } } }
+
+    /// The newest frame of the shared window, for a snapshot.
+    func latestScreenFrame() -> CVPixelBuffer? { send.with { $0.sharing ? $0.screen : nil } }
 
     /// The newest camera frame (BGRA, any size), from the capture queue.
     func cameraFrame(_ buffer: CVPixelBuffer) { send.with { if $0.cameraOn { $0.camera = buffer } } }
@@ -268,9 +283,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     // MARK: - The tick (I/O queue)
 
     private func tick() {
+        // Copy out, then empty in place: the buffer stays unique, so the input thread never reallocates it.
         let (samples, sampleRate) = mic.with { mic -> ([Float], Double) in
-            defer { mic.samples.removeAll(keepingCapacity: true) }
-            return (mic.samples, mic.sampleRate)
+            let copy = Array(mic.samples)
+            mic.samples.removeAll(keepingCapacity: true)
+            return (copy, mic.sampleRate)
         }
         let inRate = send.with { $0.inRate }
         var chunks: [Data] = []
@@ -281,19 +298,16 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             }
             chunks = converter?.convert(samples) ?? []
         }
-        let link = link.with { $0 }
-        if let link, link.isWelcomed {
-            if chunks.isEmpty {
-                sendTick(link: link, mic: nil)
-            } else {
-                for chunk in chunks { sendTick(link: link, mic: chunk) }
-            }
+        // One scheduler tick per 20 ms mic chunk, as the protocol's sender model says: audio first, then
+        // at most 2 image pieces.
+        if let link = link.with({ $0 }), link.isWelcomed {
+            for chunk in chunks { sendTick(link: link, mic: chunk) }
         }
         reportFinished()
         pollFrames()
     }
 
-    private func sendTick(link: BrainLink, mic chunk: Data?) {
+    private func sendTick(link: BrainLink, mic chunk: Data) {
         let buffered = link.bufferedBytes
         let messages = send.with { state -> [Data] in
             let upload = state.gate.upload ? chunk : nil
@@ -302,7 +316,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         }
         guard !messages.isEmpty else { return }
         link.send(frames: messages)
-        if chunk != nil && send.with({ $0.gate.upload }) {
+        if send.with({ $0.gate.upload }) {
             let now = Date().timeIntervalSince1970
             let light = mic.with { mic -> Bool in
                 guard now - mic.lastLightAt >= 0.1 else { return false }
@@ -315,12 +329,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
 
     private func reportFinished() {
         let (done, stats) = voice.with { voice -> ([PlaybackRecord], (Int, Int)?) in
-            guard var player = voice.player else { return ([], nil) }
-            let done = player.takeDone()
-            voice.player = player
+            guard voice.player != nil else { return ([], nil) }
+            let done = voice.player!.takeDone()
             for record in done { voice.router.done(record.response) }
-            voice.router.lastPlaying = player.position
-            return (done, (player.underruns, player.bufferedMs))
+            voice.router.lastPlaying = voice.player!.position
+            return (done, (voice.player!.underruns, voice.player!.bufferedMs))
         }
         for record in done {
             callbacks.playback(Playback(response: record.response, playedMs: record.playedMs, state: "done", underruns: record.underruns))

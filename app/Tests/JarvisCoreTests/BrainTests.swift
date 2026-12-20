@@ -80,6 +80,13 @@ import Testing
         #expect(policy.restartDelay(now: 71, wasReady: true) == 1)
     }
 
+    @Test func explainsFixableReasons() {
+        let busy = BrainLaunch.explain("exited with code 1: ERROR jarvis: the brain cannot start: another Jarvis brain uses the state folder /x")
+        #expect(busy.contains("pkill -f \"jarvis serve\""))
+        #expect(BrainLaunch.explain("exited with code 1: ModuleNotFoundError: No module named 'websockets'").contains("pip install -r requirements.txt"))
+        #expect(BrainLaunch.explain("was killed by signal 9") == "was killed by signal 9")
+    }
+
     @Test func logTail() {
         var tail = LogTail(capacity: 2)
         tail.append("a\nb ERROR boom\nc")
@@ -134,5 +141,38 @@ import Testing
         for code in [4400, 4401, 4409] {
             if case .retry = policy.afterClose(code: code, reason: "", now: 0) { Issue.record("\(code) must fail") }
         }
+    }
+}
+
+@Suite struct ProviderKeyTests {
+    private let openai = ProviderKey.all.first { $0.id == "openai" }!
+    private let gemini = ProviderKey.all.first { $0.id == "gemini" }!
+
+    @Test func variablesThePackagesRead() {
+        #expect(ProviderKey.all.map(\.variable) == ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"])
+        #expect(Set(ProviderKey.all.map(\.id)).count == 5)
+    }
+
+    @Test func status() {
+        #expect(openai.status(saved: true, environment: [:]) == .saved)
+        #expect(openai.status(saved: false, environment: ["OPENAI_API_KEY": "x"]) == .fromEnvironment)
+        #expect(openai.status(saved: false, environment: ["OPENAI_API_KEY": ""]) == .missing)
+        #expect(gemini.status(saved: false, environment: ["GOOGLE_API_KEY": "x"]) == .fromEnvironment)
+        #expect(openai.status(saved: true, environment: ["OPENAI_API_KEY": "x"]) == .saved)
+    }
+
+    @Test func savedKeysGoIntoTheBrainEnvironment() {
+        let environment = ProviderKey.environment(
+            inherited: ["PATH": "/usr/bin", "OPENAI_API_KEY": "from-shell", "XAI_API_KEY": "kept"],
+            saved: ["OPENAI_API_KEY": "from-keychain", "ANTHROPIC_API_KEY": "", "UNRELATED": "ignored"]
+        )
+        #expect(environment == ["PATH": "/usr/bin", "OPENAI_API_KEY": "from-keychain", "XAI_API_KEY": "kept"])
+    }
+
+    @Test func entryIsCleanedWithoutQuotingIt() throws {
+        #expect(try ProviderKey.cleaned("  abc-123\n") == "abc-123")
+        #expect(throws: ProviderKey.EntryProblem.empty) { try ProviderKey.cleaned(" \n") }
+        #expect(throws: ProviderKey.EntryProblem.hasWhitespace) { try ProviderKey.cleaned("abc 123") }
+        #expect(throws: ProviderKey.EntryProblem.tooLong) { try ProviderKey.cleaned(String(repeating: "a", count: 5000)) }
     }
 }

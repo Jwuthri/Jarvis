@@ -21,6 +21,7 @@ The only things that leave the machine are the calls to the model providers you 
 - [What works](#what-works)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
+- [Mac app (native)](#mac-app-native)
 - [Using Jarvis](#using-jarvis)
 - [Jobs: read, write, control](#jobs-read-write-control)
 - [Voice providers](#voice-providers)
@@ -159,6 +160,87 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 | Click **Share window**, pick one window, ask "what is on my screen?" | It describes the window |
 | Ask for a small number or a line of code on that window | It says "one moment" and reads it exactly |
 | Ask "find where the port is set in the Jarvis project" | "On it", then the answer a few seconds later |
+
+## Mac app (native)
+
+`app/` holds a native macOS app, `Jarvis.app`, that replaces the Chrome page. It starts the brain by
+itself, so there is no terminal and no URL. The web page stays and keeps working.
+
+> **Status: never launched yet.** The app builds with the Command Line Tools, and its logic (protocol,
+> audio accounting, pacing, the screen model) has unit tests. Nothing that needs a microphone, a window
+> or a permission has run yet. Use the checklist below on the first launch.
+
+| | |
+|---|---|
+| Needs | macOS 14 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed), and the `.venv` from [Quick start](#quick-start) |
+| What it is | Swift 6, SwiftUI and AppKit, Apple frameworks only: AVAudioEngine with voice processing (echo cancellation), ScreenCaptureKit, AVFoundation for the camera. No web view, no third-party package |
+| Size | About 2 MB, one process plus the brain. While no session runs it has no audio or capture thread, only a ping every 5 s |
+
+**Build and test**
+
+```bash
+swift test --package-path app
+```
+
+```bash
+app/scripts/build-app.sh
+```
+
+The script builds in release mode, writes `app/build/Jarvis.app`, records the repository's folder in
+it (so the app finds the brain and `.venv`), and signs it ad hoc.
+
+**Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
+**Jarvis > Settings** (⌘,) and save each key you need in the **Keys** section: OpenAI for the voice,
+Anthropic for zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
+environment variable when the app starts it, and never shown again. A key already set in the environment
+Jarvis was started with also works ("from the environment"). After a change, click **Restart the brain**.
+Because the app is signed ad hoc, macOS may ask once after each rebuild whether Jarvis may read its own
+Keychain items: choose Always Allow.
+
+Start it from the Finder or with `open app/build/Jarvis.app`. To try it without any account, use the
+`fake` backend first:
+
+```bash
+defaults write dev.jarvis.app JarvisBackend fake
+```
+
+Until the settings screen exists, the app reads these values (`defaults delete dev.jarvis.app KEY` undoes one):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `JarvisBackend` | `openai` | `--backend` of the brain |
+| `JarvisBrainArguments` | none | More brain options, for example `defaults write dev.jarvis.app JarvisBrainArguments -array --write-root /path/to/project` |
+| `JarvisRepository` | the folder it was built in | Where the repository is, if you move the app |
+
+**First launch: check in this order**
+
+| # | Do | Expect | If not |
+|---|---|---|---|
+| 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; Console.app, subsystem `dev.jarvis.app`, has the details |
+| 2 | Click **Start** | macOS asks for the microphone once; the state goes to `listening` | Allow Jarvis in System Settings > Privacy & Security > Microphone |
+| 3 | Speak, with the speakers on | A tone answers; the green dot blinks while audio is sent | If the tone comes back as your own speech, echo cancellation is not working: report it |
+| 4 | Talk over the tone | It stops at once | |
+| 5 | Click **STOP**, then **Resume**; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
+| 6 | Click **Share window** | The system picker offers single windows only; the chip says `SHARING` | |
+| 7 | Click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
+| 8 | Quit Jarvis (⌘Q) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
+| 9 | Save the OpenAI and Anthropic keys (Settings > Keys), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The orange notice or Console.app says which key is missing |
+
+**Permissions and the ad-hoc signature.** Without a developer identity the app is signed ad hoc.
+macOS records privacy permissions against that signature, which changes with every build, so it may ask
+again for the microphone or camera after a rebuild. If a permission is switched on but does not work,
+remove Jarvis from that list in System Settings, and open it again.
+
+The brain runs as a child of the app, so for control jobs macOS asks about **Jarvis**, not your
+terminal: give Screen Recording (dry run and drive) and Accessibility (drive) to Jarvis. This is how
+macOS treats a process an app starts, but it is **to verify on your Mac**: if a control job reports a
+missing permission although Jarvis has it, look for a Python entry in the same lists.
+
+Window sharing itself should need no Screen Recording permission: the system picker asks for consent
+each time, and the zoom snapshot is the newest frame of that same stream (to verify on your Mac).
+
+If Jarvis crashed or was force-quit, its brain may still run and hold the state folder; the next start
+then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Restart brain**.
 
 ## Using Jarvis
 
@@ -464,6 +546,7 @@ brain/jarvis/
   memory.py                  facts and session summaries
 protocol/jarvis.v1.json      every message between page and brain
 web/                         the Chrome page (plain JavaScript)
+app/                         the native Mac app (Swift package; app/scripts/build-app.sh)
 scripts/jarvis-local.sh      start script
 tests/                       unit, integration and live scripts
 ```

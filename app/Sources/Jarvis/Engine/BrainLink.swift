@@ -48,7 +48,9 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
     private let queue = DispatchQueue(label: "jarvis.link", qos: .userInteractive)
     private let state = Locked(State())
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "link")
-    private lazy var session: URLSession = {
+    private var session: URLSession!
+
+    private static func makeSession(delegate: BrainLink, queue: DispatchQueue) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         // A local brain: never through a proxy, no cookies or cache.
         configuration.connectionProxyDictionary = [:]
@@ -58,14 +60,21 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
         let operations = OperationQueue()
         operations.underlyingQueue = queue
         operations.maxConcurrentOperationCount = 1
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: operations)
-    }()
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: operations)
+    }
 
-    init(address: BrainAddress, voice: any Voice, handlers: Handlers) {
+    /// `sessionId` resumes an existing brain session (Reconnect to the same brain).
+    init(address: BrainAddress, sessionId: String?, voice: any Voice, handlers: Handlers) {
         self.address = address
         self.voice = voice
         self.handlers = handlers
+        super.init()
+        state.with { $0.sessionId = sessionId }
+        session = Self.makeSession(delegate: self, queue: queue)
     }
+
+    /// The brain session to resume after a reconnect.
+    var sessionId: String? { state.with { $0.sessionId } }
 
     var isWelcomed: Bool { state.with { $0.welcomed } }
     var bufferedBytes: Int { state.with { $0.buffered } }
@@ -161,7 +170,9 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
                 self.handle(message, from: task)
                 self.receive(on: task)
             case .failure:
-                self.lost(task)
+                // The task's completion (didCompleteWithError) comes after the close frame was read, so it
+                // knows the close code; this is only a fallback if it never comes.
+                self.queue.asyncAfter(deadline: .now() + 1) { self.lost(task) }
             }
         }
     }
@@ -174,7 +185,9 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
             do {
                 decoded = try MessageCoding.decode(text)
             } catch {
-                log.error("the brain sent a message this client cannot read: \(error.localizedDescription, privacy: .public)")
+                log.error("the brain sent a message this client cannot read: \(String(describing: error), privacy: .public)")
+                // Without a welcome nothing works; say so instead of waiting forever.
+                if text.contains("\"type\":\"welcome\"") { fail("The brain's welcome could not be read: \(error)") }
                 return
             }
             route(decoded)
@@ -245,6 +258,17 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
         case nil:
             break
         }
+    }
+
+    /// Give up on this brain: the welcome cannot be read.
+    private func fail(_ message: String) {
+        let task = state.with { state -> URLSessionWebSocketTask? in
+            state.failed = true
+            state.welcomed = false
+            return state.task
+        }
+        task?.cancel(with: .protocolError, reason: nil)
+        onMain { $0.status(.failed(message), nil) }
     }
 
     private func transmit(_ message: URLSessionWebSocketTask.Message, bytes: Int, needsWelcome: Bool) -> Bool {

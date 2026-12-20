@@ -22,6 +22,7 @@ final class AppController: SessionEffects {
     private var keyMonitor: Any?
     private var lastEscape = 0.0
     private var micLightOff: DispatchWorkItem?
+    private var restarting = false
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "app")
 
     init() {
@@ -85,7 +86,7 @@ final class AppController: SessionEffects {
         hotKey.unregister()
         if model.liveRequested { await model.stop() }
         closeLink()
-        await brain.stop()
+        await brain.stop(quitting: true)
     }
 
     /// The last resort when the app is terminated without the orderly path.
@@ -96,10 +97,13 @@ final class AppController: SessionEffects {
 
     /// Start the brain again after it stopped (the user's click).
     func restartBrain() {
+        guard !restarting else { return }
+        restarting = true
         Task {
             closeLink()
             await brain.stop()
             brain.start(manual: true)
+            restarting = false
         }
     }
 
@@ -109,7 +113,8 @@ final class AppController: SessionEffects {
             restartBrain()
             return
         }
-        connect(to: address)
+        // The same brain: resume its session rather than end it.
+        connect(to: address, sessionId: links.with { $0?.sessionId })
     }
 
     // MARK: - Brain and link
@@ -121,7 +126,7 @@ final class AppController: SessionEffects {
         case .ready(let address):
             self.address = address
             model.brainProcessChanged(.running)
-            connect(to: address)
+            connect(to: address, sessionId: nil)
         case .restarting(let delay, let reason):
             dropLink()
             model.brainProcessChanged(.restarting(inSeconds: delay, reason: reason))
@@ -133,9 +138,9 @@ final class AppController: SessionEffects {
         }
     }
 
-    private func connect(to address: BrainAddress) {
+    private func connect(to address: BrainAddress, sessionId: String?) {
         closeLink()
-        let link = BrainLink(address: address, voice: hub, handlers: BrainLink.Handlers(
+        let link = BrainLink(address: address, sessionId: sessionId, voice: hub, handlers: BrainLink.Handlers(
             status: { [weak self] status, welcome in self?.model.linkChanged(status, welcome: welcome) },
             message: { [weak self] message in self?.model.receive(message) },
             lost: { [weak self] in self?.model.socketLost() },

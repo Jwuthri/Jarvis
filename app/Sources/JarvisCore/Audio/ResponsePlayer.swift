@@ -70,7 +70,8 @@ public struct ResponsePlayer: Sendable {
         precondition(rate >= 8000 && rate <= 192_000, "rate \(rate) is outside 8000...192000 Hz")
         self.rate = rate
         prebufferSamples = (prebufferMs * rate + 500) / 1000
-        ring = Ring(capacity: rate * 4)
+        // 30 s: the brain streams faster than real time, and growing the ring under the render lock clicks.
+        ring = Ring(capacity: rate * 30)
         segments.reserveCapacity(8)
         pendingDone.reserveCapacity(Self.doneCapacity)
     }
