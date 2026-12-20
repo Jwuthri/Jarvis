@@ -58,32 +58,17 @@ jobs:
             ~/.cargo/bin/cargo-tauri
             desktop/target
           key: macos-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
-      - name: Lock file (crates published in the last 7 days pinned to the previous release)
-        run: |
-          cargo update -p autocfg@1.5.2 --precise 1.5.1
-          cargo update -p block-buffer@0.12.3 --precise 0.12.2
-          cargo update -p brotli@9.1.6 --precise 9.1.5
-          cargo update -p cc@1.15.0 --precise 1.14.0
-          cargo update -p ctor@1.0.15 --precise 1.0.14
-          cargo update -p erased-serde@0.4.12 --precise 0.4.11
-          cargo update -p field-offset@0.3.7 --precise 0.3.6
-          cargo update -p link-section@0.19.5 --precise 0.19.4
-          cargo update -p muda@0.22.3 --precise 0.22.2
-          cargo update -p rustc-hash@2.1.5 --precise 2.1.4
-          cargo update -p smallvec@1.16.7 --precise 1.16.6
-          cargo update -p toml_edit@0.25.22+spec-1.1.0 --precise 0.25.21+spec-1.1.0
-          cargo update -p tracing@0.1.45 --precise 0.1.44
-          cargo update -p version-compare@0.2.2 --precise 0.2.1
-          cargo update -p zlib-rs@0.6.10 --precise 0.6.9
+      - name: Locked dependencies (desktop/Cargo.lock, every crate at least 7 days old when chosen)
+        run: cargo fetch --locked
       - name: Format (the differences become a patch; the job fails on them at the end)
         run: |
           cargo fmt --all
           git diff -- . > ../fmt.patch
           git checkout -- .
       - name: Tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Tests against the real brain (fake backend, 127.0.0.1)
-        run: cargo test -p jarvis-core --test real_brain --no-fail-fast -- --ignored --test-threads=1
+        run: cargo test -p jarvis-core --test real_brain --locked --no-fail-fast -- --ignored --test-threads=1
       - name: Tauri command-line tool
         run: command -v cargo-tauri || cargo install tauri-cli --version "=${TAURI_CLI_VERSION}" --locked
       - name: Bundle the app
@@ -101,16 +86,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Cargo.lock
-          path: desktop/Cargo.lock
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
           name: fmt.patch
           path: fmt.patch
       - name: Lint
         if: always()
-        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
       - name: Formatting is clean
         if: always()
         run: test ! -s ../fmt.patch
@@ -142,12 +122,12 @@ jobs:
             ~/.cargo/git
             desktop/target
           key: linux-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
-      - name: Lock file (made once, then committed)
-        run: test -f Cargo.lock || cargo generate-lockfile
+      - name: Locked dependencies
+        run: cargo fetch --locked
       - name: Tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Tests against the real brain (fake backend, 127.0.0.1)
-        run: cargo test -p jarvis-core --test real_brain --no-fail-fast -- --ignored --test-threads=1
+        run: cargo test -p jarvis-core --test real_brain --locked --no-fail-fast -- --ignored --test-threads=1
 
   windows:
     name: Windows (build, test)
@@ -164,10 +144,9 @@ jobs:
             ~/.cargo/git
             desktop/target
           key: windows-cargo-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/rust-toolchain.toml') }}
-      - name: Lock file (made once, then committed)
-        shell: bash
-        run: test -f Cargo.lock || cargo generate-lockfile
+      - name: Locked dependencies
+        run: cargo fetch --locked
       # The brain itself does not run on Windows yet (it uses Unix signal handlers), so the tests
       # against the real brain are not run here.
       - name: Tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
