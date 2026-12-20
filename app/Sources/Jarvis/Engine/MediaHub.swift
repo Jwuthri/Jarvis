@@ -69,8 +69,6 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     let voice = Locked(Voice())
     private let send = Locked(Send())
     private let mic = Locked(Mic())
-    /// Shared by the output thread (what played) and the input thread (what may pass).
-    private let echo = Locked(EchoGate(thresholdDb: (UserDefaults.standard.object(forKey: "echoGateDb") as? NSNumber)?.floatValue ?? EchoGate.defaultThresholdDb))
     private let queue = DispatchQueue(label: "jarvis.io", qos: .userInteractive)
     private let encoder = DispatchQueue(label: "jarvis.encode", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
@@ -194,19 +192,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
                 voice.player!.render(into: out, count: count)
             }
         }
-        var audible = false
-        for i in 0..<count where abs(out[i]) > 1e-4 { audible = true; break }
-        let now = ProcessInfo.processInfo.systemUptime
-        echo.with { $0.played(audible: audible, at: now) }
     }
 
     /// Called on the audio thread with each input buffer: copies every `stride`-th sample (the first
     /// channel) and returns. The buffer has room for 2 s at 48 kHz, so this does not allocate.
     func capture(_ samples: UnsafePointer<Float>, frames: Int, stride: Int, sampleRate: Double) {
-        let level = EchoGate.levelDb(samples, frames: frames, stride: stride)
-        let now = ProcessInfo.processInfo.systemUptime
-        // Muted blocks become silence, not gaps, so the brain's timing and speech detection stay right.
-        let passes = echo.with { $0.passes(levelDb: level, at: now) }
         mic.with { mic in
             if mic.sampleRate != sampleRate {
                 mic.samples.removeAll(keepingCapacity: true)
@@ -215,11 +205,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             // The tick drains it every 10 ms; a stalled tick loses the oldest audio, never blocks.
             let overflow = mic.samples.count + frames - Mic.limit
             if overflow > 0 { mic.samples.removeFirst(min(overflow, mic.samples.count)) }
-            if passes {
-                for i in 0..<frames { mic.samples.append(samples[i * stride]) }
-            } else {
-                mic.samples.append(contentsOf: repeatElement(0, count: frames))
-            }
+            for i in 0..<frames { mic.samples.append(samples[i * stride]) }
         }
     }
 

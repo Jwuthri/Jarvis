@@ -2,8 +2,9 @@ import AVFoundation
 import JarvisCore
 import os
 
-/// Microphone and voice through one AVAudioEngine with Apple's voice processing (echo cancellation,
-/// noise suppression, gain control) on its input, so Jarvis does not hear itself.
+/// Microphone and voice through one AVAudioEngine with Apple's voice processing (echo cancellation and
+/// noise suppression) on its input, so Jarvis hears as little of itself as the canceller allows. What it
+/// leaves, the brain's echo guard handles.
 ///
 /// The input goes to a sink node that copies the first channel to the media hub; the voice comes from a
 /// source node at the brain's output rate, which the engine converts to the device rate. Both blocks run
@@ -76,6 +77,12 @@ final class VoiceAudio {
         // Voice processing must be on before the engine starts; it also applies to the output, which is
         // how the echo canceller knows what Jarvis is saying.
         try logged("enabling voice processing") { try input.setVoiceProcessingEnabled(true) }
+        // Set after voice processing is on (the property reads false before). Gain control raises the
+        // echo the canceller leaves while nobody talks and makes its level wander, which the brain's echo
+        // guard then takes for speech; so it is off unless the user turns it on.
+        let agc = VoiceSettings.agcEnabled(defaults: UserDefaults.standard.dictionaryRepresentation())
+        input.isVoiceProcessingAGCEnabled = agc
+        log.info("voice processing on, automatic gain control \(agc ? "on" : "off", privacy: .public) (\(VoiceSettings.agcKey, privacy: .public))")
         // Other apps' audio is lowered as little as the voice processor allows.
         input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         let inputFormat = input.outputFormat(forBus: 0)
