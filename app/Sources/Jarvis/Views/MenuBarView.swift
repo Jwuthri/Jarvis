@@ -1,0 +1,61 @@
+import JarvisCore
+import SwiftUI
+
+/// The menu-bar item: the state at a glance, and the actions that matter from any app.
+struct MenuBarView: View {
+    let controller: AppController
+    let model: SessionModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(Display.badge(model.stateLabel))
+        Divider()
+        Button(model.liveRequested ? "End session" : "Start") {
+            Task { model.liveRequested ? await model.stop() : await model.start() }
+        }
+        .disabled(model.starting || (!model.liveRequested && !model.connected))
+        Button("STOP (\(StopHotKey.description))") { model.halt(reason: "menu bar") }
+        if model.showsResume, model.brainLive != "capped" { Button("Resume") { model.resume() } }
+        Divider()
+        Button("Show Jarvis") {
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+        Button("Quit Jarvis") { NSApp.terminate(nil) }
+    }
+}
+
+struct MenuBarLabel: View {
+    let model: SessionModel
+
+    var body: some View {
+        Image(systemName: symbol)
+    }
+
+    private var symbol: String {
+        switch model.stateLabel {
+        case "halted": "stop.circle"
+        case "listening", "hearing": "waveform.circle.fill"
+        case "speaking", "thinking": "waveform.circle"
+        case "offline": "exclamationmark.circle"
+        default: "circle.dashed"
+        }
+    }
+}
+
+/// The place for the settings screen (provider and model per role, access, limits). Until it exists, the
+/// brain is configured with defaults values, as the README explains.
+struct SettingsPlaceholderView: View {
+    var body: some View {
+        let settings = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
+        Form {
+            LabeledContent("Voice provider (backend)", value: settings.backend)
+            LabeledContent("Repository", value: settings.repository ?? "found next to the app")
+            LabeledContent("Extra brain options", value: settings.extraArguments.isEmpty ? "none" : settings.extraArguments.joined(separator: " "))
+            Text("Settings will be edited here. For now: defaults write \(BrainSettings.defaultsDomain) \(BrainSettings.backendKey) fake, then restart Jarvis.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding()
+        .frame(width: 480)
+    }
+}

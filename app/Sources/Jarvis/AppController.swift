@@ -1,0 +1,251 @@
+import AppKit
+import JarvisCore
+import os
+
+/// Wires the platform parts (brain process, socket, audio, window, camera, shortcut) to the session
+/// model. The model holds the logic; this class only carries out what it asks.
+@MainActor
+final class AppController: SessionEffects {
+    let model = SessionModel(effects: nil)
+    /// The camera session, for the preview.
+    var cameraSession: AVCaptureSessionBox { AVCaptureSessionBox(session: camera.session) }
+
+    private let links = Locked<BrainLink?>(nil)
+    private var hub: MediaHub!
+    private var brain: BrainProcess!
+    private var audio: VoiceAudio!
+    private var share: WindowShare!
+    private var camera: CameraCapture!
+    private var hotKey: StopHotKey!
+    private var address: BrainAddress?
+    private var ticker: Timer?
+    private var keyMonitor: Any?
+    private var lastEscape = 0.0
+    private var micLightOff: DispatchWorkItem?
+    private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "app")
+
+    init() {
+        let links = self.links
+        let owner = Owner()
+        hub = MediaHub(callbacks: MediaHub.Callbacks(
+            playback: { playback in links.with { $0 }?.send(.playback(playback)) },
+            stats: { underruns, bufferedMs in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    owner.controller?.model.stats.underruns = underruns
+                    owner.controller?.model.stats.bufferedMs = bufferedMs
+                } }
+            },
+            frameQueued: { kind in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    if kind == .screen { owner.controller?.model.stats.screenFrames += 1 } else { owner.controller?.model.stats.cameraFrames += 1 }
+                } }
+            },
+            micActive: {
+                DispatchQueue.main.async { MainActor.assumeIsolated { owner.controller?.pulseMicLight() } }
+            },
+            frameFailed: { kind, message in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    if kind == .screen { owner.controller?.model.shareFailed(message) } else { owner.controller?.model.cameraFailed(message) }
+                } }
+            }
+        ))
+        owner.controller = self
+        brain = BrainProcess { [weak self] event in self?.brainEvent(event) }
+        audio = VoiceAudio(hub: hub)
+        audio.onFailure = { [weak self] message in
+            guard let self else { return }
+            self.model.showNotice(message)
+            Task { await self.model.stop() }
+        }
+        share = WindowShare(hub: hub)
+        share.onEnded = { [weak self] error in
+            guard let self else { return }
+            if let error { self.model.shareFailed(error) } else { self.model.stopSharing() }
+        }
+        camera = CameraCapture(hub: hub)
+        camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
+        hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
+        model.attach(self)
+    }
+
+    // MARK: - App life
+
+    func launch() {
+        hotKey.register()
+        installKeyMonitor()
+        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.tick() }
+        }
+        brain.start(manual: true)
+    }
+
+    /// Quit: end the live run, close the socket and the devices, stop the brain.
+    func shutdown() async {
+        ticker?.invalidate()
+        hotKey.unregister()
+        if model.liveRequested { await model.stop() }
+        closeLink()
+        await brain.stop()
+    }
+
+    /// The last resort when the app is terminated without the orderly path.
+    func shutdownNow() {
+        closeLink()
+        brain.stopNow()
+    }
+
+    /// Start the brain again after it stopped (the user's click).
+    func restartBrain() {
+        Task {
+            closeLink()
+            await brain.stop()
+            brain.start(manual: true)
+        }
+    }
+
+    /// Open a new socket to the running brain after the link gave up (the user's click).
+    func reconnect() {
+        guard let address else {
+            restartBrain()
+            return
+        }
+        connect(to: address)
+    }
+
+    // MARK: - Brain and link
+
+    private func brainEvent(_ event: BrainProcess.Event) {
+        switch event {
+        case .starting:
+            model.brainProcessChanged(.starting)
+        case .ready(let address):
+            self.address = address
+            model.brainProcessChanged(.running)
+            connect(to: address)
+        case .restarting(let delay, let reason):
+            dropLink()
+            model.brainProcessChanged(.restarting(inSeconds: delay, reason: reason))
+            model.linkChanged(.connecting)
+        case .stopped(let reason):
+            dropLink()
+            model.brainProcessChanged(.stopped(reason))
+            model.linkChanged(.failed("The brain is not running: \(reason)"))
+        }
+    }
+
+    private func connect(to address: BrainAddress) {
+        closeLink()
+        let link = BrainLink(address: address, voice: hub, handlers: BrainLink.Handlers(
+            status: { [weak self] status, welcome in self?.model.linkChanged(status, welcome: welcome) },
+            message: { [weak self] message in self?.model.receive(message) },
+            lost: { [weak self] in self?.model.socketLost() },
+            rtt: { [weak self] ms in self?.model.stats.rttMs = ms }
+        ))
+        links.with { $0 = link }
+        hub.link.with { $0 = link }
+        link.start()
+    }
+
+    /// The brain went away: forget the socket and tell the model.
+    private func dropLink() {
+        address = nil
+        guard links.with({ $0 }) != nil else { return }
+        closeLink()
+        model.socketLost()
+    }
+
+    private func closeLink() {
+        let old = links.with { link -> BrainLink? in
+            defer { link = nil }
+            return link
+        }
+        hub.link.with { $0 = nil }
+        old?.close()
+    }
+
+    // MARK: - SessionEffects
+
+    func send(_ message: ClientMessage) -> Bool { links.with { $0 }?.send(message) ?? false }
+    func silenceVoice() { hub.silence() }
+    func gateChanged(_ gate: LiveGate) { hub.gateChanged(gate) }
+    func paceChanged(_ pace: CapturePace) { hub.paceChanged(pace) }
+    func dropFrames(_ kind: FrameKind) { hub.dropFrames(kind) }
+    func dropSnapshot(id: UInt16) -> Bool { hub.dropSnapshot(id: id) }
+    func dropSnapshots() -> [UInt16] { hub.dropSnapshots() }
+    func enqueueSnapshot(id: UInt16, image: Data) { hub.enqueueSnapshot(id: id, image: image) }
+    func forceScreenFrame() { hub.forceScreenFrame() }
+
+    func takeSnapshot(id: UInt16, ticket: SnapshotTicket) {
+        Task {
+            let result: Result<Data, Error>
+            do {
+                result = .success(try await share.snapshot())
+            } catch {
+                log.error("snapshot \(id) failed: \(error.localizedDescription, privacy: .public)")
+                result = .failure(error)
+            }
+            model.snapshotTaken(id: id, ticket: ticket, result: result)
+        }
+    }
+
+    func startAudio() async throws { try await audio.start() }
+    func stopAudio() async { audio.stop() }
+    func openShare() async throws -> ShareInfo? { try await share.open() }
+    func closeShare() { share.close() }
+    func openCamera() async throws -> String { try await camera.open() }
+    func closeCamera() { camera.close() }
+
+    // MARK: - Keys and lights
+
+    /// Esc twice within a second is STOP; Space wakes Jarvis from standby unless a text field has the focus.
+    /// A local monitor sees only keys typed into Jarvis's own windows.
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            let isRepeat = event.isARepeat
+            let consumed = MainActor.assumeIsolated { self?.handleKey(keyCode, isRepeat: isRepeat) ?? false }
+            return consumed ? nil : event
+        }
+    }
+
+    /// True when the key was used and must not reach the window.
+    private func handleKey(_ keyCode: UInt16, isRepeat: Bool) -> Bool {
+        guard !isRepeat else { return false }
+        switch keyCode {
+        case 53:  // Escape
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastEscape <= 1 {
+                lastEscape = 0
+                model.halt(reason: "escape twice")
+            } else {
+                lastEscape = now
+            }
+            return false
+        case 49 where model.showsWake && !(NSApp.keyWindow?.firstResponder is NSText):  // Space
+            model.wake(reason: "space")
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func pulseMicLight() {
+        model.micActive = true
+        micLightOff?.cancel()
+        let off = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.model.micActive = false } }
+        micLightOff = off
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: off)
+    }
+}
+
+import AVFoundation
+
+/// A weak reference to the controller that the media callbacks carry; read only on the main thread.
+private final class Owner: @unchecked Sendable {
+    weak var controller: AppController?
+}
+
+/// The camera session handed to the preview view.
+struct AVCaptureSessionBox {
+    let session: AVCaptureSession?
+}

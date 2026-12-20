@@ -7,8 +7,6 @@ import Observation
 public protocol SessionEffects: AnyObject {
     /// Send one message on the welcomed socket; false when there is none.
     func send(_ message: ClientMessage) -> Bool
-    /// A new brain session: the player forgets every response.
-    func resetVoice()
     /// Silence the player now without telling the brain (STOP, a lost socket).
     func silenceVoice()
     func gateChanged(_ gate: LiveGate)
@@ -141,7 +139,6 @@ public final class SessionModel {
 
     public func brainProcessChanged(_ status: BrainProcessStatus) {
         brainProcess = status
-        if case .stopped(let reason) = status { showNotice("The brain stopped: \(reason)") }
     }
 
     public func linkChanged(_ status: LinkStatus, welcome newWelcome: Welcome? = nil) {
@@ -161,11 +158,8 @@ public final class SessionModel {
         linkEpoch += 1
         self.welcome = welcome
         brainHalted = welcome.sync.halted
-        if !welcome.resumed {
-            // A new brain session numbers responses and transcript turns from the start again.
-            effects?.resetVoice()
-            usage = nil
-        }
+        // The voice path resets its response numbers itself, before any audio of a new session arrives.
+        if !welcome.resumed { usage = nil }
         transcriptSession = welcome.sessionId
         setPace(welcome.sync.pace)
         // A job outlives the voice session and the socket, so the panel is redrawn from the brain's state.
@@ -516,6 +510,8 @@ public final class SessionModel {
     public func halt(reason: String) {
         let sent = effects?.send(.halt(Reason(reason: reason))) ?? false
         haltRequested = true
+        // The gate first, so no newer response can begin between the silence and the gate.
+        updateGate()
         effects?.silenceVoice()
         // Frames pause while stopped; the window stays shared and the camera on until the user ends them.
         effects?.dropFrames(.screen)

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Build Jarvis.app: a release build of the Swift package, the app bundle with its Info.plist, and an
+# ad-hoc code signature. The bundle is written to app/build/Jarvis.app and records the repository's
+# folder, so the app finds the brain and its Python environment.
+#
+#   app/scripts/build-app.sh                  build and bundle
+#   app/scripts/build-app.sh --binary PATH    bundle an executable that is already built
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$APP_DIR/.." && pwd)"
+OUT="$APP_DIR/build/Jarvis.app"
+BINARY=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --binary)
+      [ $# -ge 2 ] || { echo "--binary needs a path" >&2; exit 2; }
+      BINARY="$2"
+      shift 2
+      ;;
+    -h|--help)
+      sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1 (see --help)" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ -z "$BINARY" ]; then
+  swift build --package-path "$APP_DIR" --configuration release --product Jarvis
+  BINARY="$(swift build --package-path "$APP_DIR" --configuration release --show-bin-path)/Jarvis"
+fi
+[ -x "$BINARY" ] || { echo "no executable at $BINARY" >&2; exit 1; }
+[ -f "$REPO/brain/jarvis/__main__.py" ] || { echo "$REPO does not hold the brain" >&2; exit 1; }
+
+rm -rf "$OUT"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
+cp "$BINARY" "$OUT/Contents/MacOS/Jarvis"
+cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
+plutil -insert JarvisRepository -string "$REPO" "$OUT/Contents/Info.plist"
+plutil -lint "$OUT/Contents/Info.plist" >/dev/null
+
+# Ad-hoc signature: no developer identity. macOS ties privacy permissions to this signature, which
+# changes with every build, so it may ask again for the microphone after a rebuild.
+codesign --force --sign - --timestamp=none "$OUT"
+codesign --verify --strict "$OUT"
+
+echo "Built $OUT ($(du -sh "$OUT" | cut -f1))"
+echo "Start it with: open \"$OUT\""

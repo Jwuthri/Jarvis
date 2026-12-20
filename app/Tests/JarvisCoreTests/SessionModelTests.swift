@@ -19,7 +19,6 @@ final class RecordingEffects: SessionEffects {
         sent.append(message)
         return true
     }
-    func resetVoice() { calls.append("resetVoice") }
     func silenceVoice() { calls.append("silenceVoice") }
     func gateChanged(_ gate: LiveGate) { gates.append(gate) }
     func paceChanged(_ pace: CapturePace) { calls.append("pace \(pace.screenFps)") }
@@ -87,7 +86,6 @@ private final class Harness {
         let h = Harness()
         h.open()
         #expect(h.m.connected)
-        #expect(h.effects.calls.contains("resetVoice"))
         #expect(h.effects.sent == [.mediaState(MediaState(mic: "muted", screen: "off", camera: "off"))])
         #expect(h.m.pace.screenFps == 1)
         #expect(h.m.stateLabel == "off")
@@ -96,7 +94,6 @@ private final class Harness {
     @Test func resumedWelcomeKeepsVoiceAndStopsAnEndedLiveRun() {
         let h = Harness()
         h.open(welcome(resumed: true))
-        #expect(!h.effects.calls.contains("resetVoice"))
         #expect(h.effects.sentTypes() == ["live.stop", "media.state"])
     }
 
