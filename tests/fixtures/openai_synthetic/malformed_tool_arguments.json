@@ -1,0 +1,64 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "A tool call whose arguments are cut-off JSON, then one whose arguments are a JSON list.",
+ "events": [
+  {
+   "type": "response.created",
+   "event_id": "event_syn0013",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_m",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.function_call_arguments.done",
+   "event_id": "event_syn0014",
+   "response_id": "resp_syn_m",
+   "item_id": "item_syn_call_call_syn_bad",
+   "output_index": 1,
+   "call_id": "call_syn_bad",
+   "name": "get_weather",
+   "arguments": "{\"city\": \"Par"
+  },
+  {
+   "type": "response.function_call_arguments.done",
+   "event_id": "event_syn0015",
+   "response_id": "resp_syn_m",
+   "item_id": "item_syn_call_call_syn_list",
+   "output_index": 1,
+   "call_id": "call_syn_list",
+   "name": "get_weather",
+   "arguments": "[\"Paris\"]"
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0016",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_m",
+    "status": "completed",
+    "status_details": null,
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  }
+ ]
+}

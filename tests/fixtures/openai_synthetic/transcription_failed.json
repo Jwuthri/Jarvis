@@ -1,0 +1,24 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "Input transcription that fails after a partial delta.",
+ "events": [
+  {
+   "type": "conversation.item.input_audio_transcription.delta",
+   "event_id": "event_syn0030",
+   "item_id": "item_syn_u",
+   "content_index": 0,
+   "delta": "What"
+  },
+  {
+   "type": "conversation.item.input_audio_transcription.failed",
+   "event_id": "event_syn0031",
+   "item_id": "item_syn_u",
+   "content_index": 0,
+   "error": {
+    "type": "transcription_error",
+    "code": "audio_unintelligible",
+    "message": "The audio could not be transcribed."
+   }
+  }
+ ]
+}

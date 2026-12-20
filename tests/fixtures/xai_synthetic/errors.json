@@ -1,0 +1,25 @@
+{
+ "source": "synthetic from the xAI documentation of 2026-12-19, never recorded from the real service",
+ "description": "The reference's error example (a response.cancel with no running response) and an invalid configuration error.",
+ "events": [
+  {
+   "event_id": "event_err01",
+   "type": "error",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "invalid_request_error",
+    "message": "Cancellation failed: no active response found"
+   }
+  },
+  {
+   "event_id": "event_err02",
+   "type": "error",
+   "error": {
+    "type": "invalid_request_error",
+    "code": "invalid_value",
+    "message": "Invalid voice: 'marin'",
+    "param": "session.voice"
+   }
+  }
+ ]
+}

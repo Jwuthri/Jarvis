@@ -17,18 +17,8 @@ node_modules/
 .vscode/
 .idea/
 
-# Output of tests that call real providers (may hold transcripts)
+# Output of the live smoke scripts (may hold transcripts)
 tests/live/results/
 
 # Third-party clone kept for reading only
 reference/
-
-# Kept on the development machine only: notes, harnesses and scripts tied to one private test setup
-docs/design.md
-docs/freefall-analysis.md
-tests/devbox/
-tests/live/*-checks.md
-tests/live/landlock_probe.py
-scripts/devbox-sync.sh
-scripts/jarvis-devbox.sh
-scripts/tunnel.sh

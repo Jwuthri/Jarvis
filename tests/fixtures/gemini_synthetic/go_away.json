@@ -1,0 +1,25 @@
+{
+ "source": "synthetic: written from the Gemini Live API documentation on 2026-12-19, never recorded from the service",
+ "description": "The server announces the end of the connection; handles while busy are not resumable.",
+ "messages": [
+  {
+   "setupComplete": {}
+  },
+  {
+   "sessionResumptionUpdate": {
+    "resumable": false
+   }
+  },
+  {
+   "sessionResumptionUpdate": {
+    "newHandle": "handle-go-away-2",
+    "resumable": true
+   }
+  },
+  {
+   "goAway": {
+    "timeLeft": "50s"
+   }
+  }
+ ]
+}

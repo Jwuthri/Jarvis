@@ -1,0 +1,838 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jarvis:protocol:jarvis.v1",
+  "title": "Jarvis client-brain protocol, major version 1",
+  "description": "Single source of truth for the JSON text messages on ws://<host>:<port>/v1/session. Every message is an object whose 'type' selects one definition in $defs. Receivers ignore unknown fields, so no definition forbids additional properties. A minor version only adds optional fields. Integers are JSON integers (no fraction part). Times called t_us are the sender's monotonic clock in microseconds. JSON 'response' fields carry the response number modulo 2**16, the same value as the stream field of its kind-4 frames, compared modularly. Binary media frames are described under x-binary. The validator in brain/jarvis/schema.py supports only the keywords used here.",
+  "x-binary": {
+    "description": "Every binary WebSocket message is one frame: a 16-byte big-endian header then the payload. seq counts per kind per sender from 0 and wraps at 2**32, so gaps show loss. t_us is the sender's monotonic clock in microseconds (u64; use BigInt in JS). Flag bits other than FIRST and LAST are reserved: senders keep them 0, receivers ignore them.",
+    "header": {
+      "struct": ">BBHIQ",
+      "size": 16,
+      "byte_order": "big-endian",
+      "fields": [
+        {"name": "kind", "type": "u8", "offset": 0},
+        {"name": "flags", "type": "u8", "offset": 1},
+        {"name": "stream", "type": "u16", "offset": 2},
+        {"name": "seq", "type": "u32", "offset": 4},
+        {"name": "t_us", "type": "u64", "offset": 8}
+      ]
+    },
+    "flags": {"FIRST": 1, "LAST": 2},
+    "kinds": {
+      "1": {"name": "mic", "direction": "client", "payload": "PCM16 LE mono at welcome.audio.in_rate, 20 ms per frame", "stream": "0", "flags": "none"},
+      "2": {"name": "screen", "direction": "client", "payload": "piece of one screen JPEG", "stream": "frame id", "flags": "FIRST on the first piece, LAST on the last piece"},
+      "3": {"name": "camera", "direction": "client", "payload": "piece of one camera JPEG (long edge at most 1024 px), sent only while media.state.camera is on and at most capture.pace.camera_fps frames per second", "stream": "frame id", "flags": "FIRST on the first piece, LAST on the last piece"},
+      "4": {"name": "voice", "direction": "brain", "payload": "PCM16 LE mono at welcome.audio.out_rate", "stream": "response number modulo 2**16 (modular compare)", "flags": "none"},
+      "5": {"name": "snapshot", "direction": "client", "payload": "piece of one snapshot image for snapshot.request: the current frame of the shared track at native resolution, scaled down first if its long edge is above 3072 px, encoded PNG, or JPEG quality 0.9 if the PNG is over 4 MiB. Pieces are at most 8 KB including the 16-byte header, go through the audio-priority sender (at most 2 image pieces per 20 ms tick, about 800 KB/s), and go before frame pieces. The brain accepts at most limits.max_bytes and checks the PNG or JPEG magic bytes. It waits limits.first_piece_s from snapshot.request for the first piece (this covers encoding), then limits.transfer_s more for the last one, so the client must not send an image it cannot upload within limits.transfer_s; it answers snapshot.failed instead. snapshot.cancel{id} means the brain stopped waiting: the client drops the rest of that snapshot.", "stream": "snapshot id from snapshot.request", "flags": "FIRST on the first piece, LAST on the last piece (both on a one-piece snapshot)", "limits": {"max_bytes": 12582912, "first_piece_s": 4, "transfer_s": 8}}
+    },
+    "examples": [
+      {"name": "voice chunk of response 7", "kind": 4, "flags": 0, "stream": 7, "seq": 12, "t_us": "5000000", "payload_hex": "00007fff", "frame_hex": "040000070000000c00000000004c4b4000007fff"},
+      {"name": "first piece of snapshot 9", "kind": 5, "flags": 1, "stream": 9, "seq": 0, "t_us": "123456789", "payload_hex": "89504e470d0a1a0a", "frame_hex": "050100090000000000000000075bcd1589504e470d0a1a0a"}
+    ]
+  },
+  "$defs": {
+    "clientMessage": {
+      "title": "Any client to brain message",
+      "oneOf": [
+        {"$ref": "#/$defs/hello"},
+        {"$ref": "#/$defs/live.start"},
+        {"$ref": "#/$defs/live.stop"},
+        {"$ref": "#/$defs/text"},
+        {"$ref": "#/$defs/media.state"},
+        {"$ref": "#/$defs/playback"},
+        {"$ref": "#/$defs/confirm.reply"},
+        {"$ref": "#/$defs/question.reply"},
+        {"$ref": "#/$defs/task.steer"},
+        {"$ref": "#/$defs/task.stop"},
+        {"$ref": "#/$defs/task.undo"},
+        {"$ref": "#/$defs/memory.list"},
+        {"$ref": "#/$defs/memory.delete"},
+        {"$ref": "#/$defs/halt"},
+        {"$ref": "#/$defs/resume"},
+        {"$ref": "#/$defs/wake"},
+        {"$ref": "#/$defs/ping"},
+        {"$ref": "#/$defs/client.result"},
+        {"$ref": "#/$defs/snapshot.failed"}
+      ],
+      "examples": [{"type": "ping", "t_us": 1500000}]
+    },
+    "brainMessage": {
+      "title": "Any brain to client message",
+      "oneOf": [
+        {"$ref": "#/$defs/welcome"},
+        {"$ref": "#/$defs/state"},
+        {"$ref": "#/$defs/transcript"},
+        {"$ref": "#/$defs/audio.begin"},
+        {"$ref": "#/$defs/audio.flush"},
+        {"$ref": "#/$defs/audio.end"},
+        {"$ref": "#/$defs/capture.pace"},
+        {"$ref": "#/$defs/snapshot.request"},
+        {"$ref": "#/$defs/snapshot.cancel"},
+        {"$ref": "#/$defs/tool"},
+        {"$ref": "#/$defs/task"},
+        {"$ref": "#/$defs/confirm.request"},
+        {"$ref": "#/$defs/confirm.closed"},
+        {"$ref": "#/$defs/question"},
+        {"$ref": "#/$defs/question.closed"},
+        {"$ref": "#/$defs/memory.added"},
+        {"$ref": "#/$defs/memory.items"},
+        {"$ref": "#/$defs/usage"},
+        {"$ref": "#/$defs/error"},
+        {"$ref": "#/$defs/pong"},
+        {"$ref": "#/$defs/client.call"}
+      ],
+      "examples": [{"type": "pong", "t_us": 1500000}]
+    },
+
+    "id": {
+      "title": "Identifier",
+      "description": "Opaque string id (session, job, confirm, question, memory, tool call).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "examples": ["job-3"]
+    },
+    "responseNumber": {
+      "title": "Response number",
+      "description": "The brain's response number modulo 2**16, equal to the stream field of the response's kind-4 frames. It keeps increasing for the whole brain session (welcome.session_id), across live.stop/live.start and provider reconnects, and restarts only with a new session (welcome.resumed false). Newer is decided by modular (serial number) comparison.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "examples": [7]
+    },
+    "monotonicMicros": {
+      "title": "Monotonic time in microseconds",
+      "description": "Sender's monotonic clock in microseconds. Capped at 2**53 - 1 so that JavaScript numbers represent it exactly.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "examples": [1500000]
+    },
+    "sampleRate": {
+      "title": "Audio sample rate in Hz",
+      "type": "integer",
+      "minimum": 8000,
+      "maximum": 48000,
+      "examples": [24000]
+    },
+    "reason": {
+      "title": "Optional free-text reason",
+      "type": "string",
+      "maxLength": 200,
+      "examples": ["stop button"]
+    },
+    "capturePace": {
+      "title": "Frame pacing values",
+      "description": "Highest frame rates the brain accepts per source, and the heartbeat period for unchanged frames. With the screen and the camera both on they share the provider's rate: two thirds to the screen, one third to the camera. When a source's rate goes from 0 to above 0 the client sends that source's current frame at once.",
+      "type": "object",
+      "properties": {
+        "screen_fps": {"type": "number", "minimum": 0, "maximum": 30},
+        "camera_fps": {"type": "number", "minimum": 0, "maximum": 30},
+        "heartbeat_s": {"type": "number", "minimum": 1}
+      },
+      "required": ["screen_fps", "camera_fps", "heartbeat_s"],
+      "examples": [{"screen_fps": 1.0, "camera_fps": 0, "heartbeat_s": 30}]
+    },
+    "pendingConfirm": {
+      "title": "A confirmation still open, as listed in welcome.sync",
+      "description": "Same fields as confirm.request without 'type'; expires_ms is the time left.",
+      "type": "object",
+      "properties": {
+        "confirm_id": {"$ref": "#/$defs/id"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "action": {"type": "string", "minLength": 1},
+        "detail": {"type": "string"},
+        "question": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["voice", "click"]},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      },
+      "required": ["confirm_id", "action", "detail", "question", "tier", "expires_ms"],
+      "examples": [{"confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 21000}]
+    },
+    "pendingQuestion": {
+      "title": "A worker question still open, as listed in welcome.sync",
+      "description": "Same fields as the question message without 'type'; expires_ms is the time left.",
+      "type": "object",
+      "properties": {
+        "question_id": {"$ref": "#/$defs/id"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      },
+      "required": ["question_id", "job_id", "text", "expires_ms"],
+      "examples": [{"question_id": "q-4", "job_id": "job-3", "text": "Which branch should I compare against?", "expires_ms": 18000}]
+    },
+    "jobSummary": {
+      "title": "The current or last job, as listed in welcome.sync",
+      "description": "Enough to redraw the job panel after a reconnect. state waiting is a write or control job waiting for the user's click on Allow. access is 'read', 'write' or 'control' (absent means 'read'); a control job sees the screen and uses the mouse and keyboard of the user's Mac and never offers undo. goal is cut to 120 characters; notes are the newest 5 task notes, oldest first, each at most 120 characters; summary is set when state is done (at most 600 characters), reason when it is failed or stopped ('not allowed' for a write or control job the user did not allow, 'you moved the mouse' for a control job the user took over); cost_usd is the list-price estimate so far; undo is true while the job's write folders can still be restored with task.undo, and absent otherwise; dry_run is true for a control job of a brain that runs control jobs as a dry run (it sees the screen and only shows what it would do: nothing is clicked or typed), and absent otherwise.",
+      "type": "object",
+      "properties": {
+        "job_id": {"$ref": "#/$defs/id"},
+        "state": {"enum": ["running", "waiting", "done", "failed", "stopped"]},
+        "access": {"enum": ["read", "write", "control"]},
+        "elapsed_s": {"type": "number", "minimum": 0},
+        "goal": {"type": "string", "maxLength": 120},
+        "notes": {"type": "array", "items": {"type": "string", "maxLength": 120}},
+        "summary": {"type": "string", "maxLength": 600},
+        "reason": {"type": "string"},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "undo": {"type": "boolean"},
+        "dry_run": {"type": "boolean"}
+      },
+      "required": ["job_id", "state", "elapsed_s"],
+      "examples": [
+        {"job_id": "job-3", "state": "running", "elapsed_s": 42.5, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["search \"pacing\" in code/jarvis"], "cost_usd": 0.04},
+        {"job_id": "job-3", "state": "done", "elapsed_s": 61.0, "goal": "find where the frame pacing is decided in the jarvis project", "notes": ["read brain/jarvis/lifecycle/frames.py lines 1-400"], "summary": "Frame pacing is decided by the Pacer class in brain/jarvis/lifecycle/frames.py.", "cost_usd": 0.06},
+        {"job_id": "job-4", "state": "failed", "elapsed_s": 3.2, "goal": "summarise the notes folder", "notes": [], "reason": "the worker model could not be reached", "cost_usd": 0},
+        {"job_id": "job-5", "state": "done", "access": "write", "elapsed_s": 95.0, "goal": "fix the failing test in the parser project", "notes": ["run: make test"], "summary": "I fixed the off-by-one in parser.py and make test now passes.", "cost_usd": 0.31, "undo": true},
+        {"job_id": "job-6", "state": "stopped", "access": "write", "elapsed_s": 60.0, "goal": "delete the build folder", "notes": [], "reason": "not allowed", "cost_usd": 0},
+        {"job_id": "job-8", "state": "running", "access": "control", "dry_run": true, "elapsed_s": 14.0, "goal": "open the calendar and add lunch on Friday", "notes": ["would click at 512, 300"], "cost_usd": 0.02}
+      ]
+    },
+    "memoryItem": {
+      "title": "One stored memory fact",
+      "type": "object",
+      "properties": {
+        "memory_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 200},
+        "source": {"enum": ["user_speech", "conductor", "worker_proposal"]},
+        "created": {"type": "string", "description": "UTC time in ISO 8601, for example 2026-12-18T21:04:05Z.", "minLength": 1}
+      },
+      "required": ["memory_id", "text", "source", "created"],
+      "examples": [{"memory_id": "m-1", "text": "Prefers metric units.", "source": "user_speech", "created": "2026-12-18T21:04:05Z"}]
+    },
+    "welcome.sync": {
+      "title": "Session state for rebuilding the client UI",
+      "description": "Sent inside welcome. After a reconnect the client rebuilds every card and panel from it. A socket drop does not deny a pending confirm; it times out at its own expires_ms.",
+      "type": "object",
+      "properties": {
+        "confirms": {"type": "array", "items": {"$ref": "#/$defs/pendingConfirm"}},
+        "questions": {"type": "array", "items": {"$ref": "#/$defs/pendingQuestion"}},
+        "jobs": {"type": "array", "description": "The running job, or else the last one; empty before the first job of this brain process.", "items": {"$ref": "#/$defs/jobSummary"}},
+        "halted": {"type": "boolean"},
+        "pace": {"$ref": "#/$defs/capturePace"}
+      },
+      "required": ["confirms", "questions", "jobs", "halted", "pace"],
+      "examples": [
+        {"confirms": [], "questions": [], "jobs": [], "halted": false, "pace": {"screen_fps": 1.0, "camera_fps": 0, "heartbeat_s": 30}},
+        {
+          "confirms": [{"confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 21000}],
+          "questions": [{"question_id": "q-4", "job_id": "job-3", "text": "Which branch should I compare against?", "expires_ms": 18000}],
+          "jobs": [{"job_id": "job-3", "state": "waiting", "elapsed_s": 42.5}],
+          "halted": false,
+          "pace": {"screen_fps": 0.67, "camera_fps": 0.33, "heartbeat_s": 30}
+        }
+      ]
+    },
+
+    "hello": {
+      "title": "hello (client to brain)",
+      "description": "First message on the socket, within 2 s of opening it. v is the client's protocol major version: the brain answers a v other than 1 with error{code:'protocol_version'} and close 4400, so the schema accepts any positive v. A bad or missing token closes with 4401. session_id is set when the client reconnects to an existing session. client.tools lists client-executed tools (empty for the web client). mic_rates lists the mic rates the client can send; the brain picks welcome.audio.in_rate from them.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "hello"},
+        "v": {"type": "integer", "minimum": 1},
+        "token": {"type": "string", "minLength": 1, "maxLength": 256},
+        "session_id": {"$ref": "#/$defs/id"},
+        "client": {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["web", "mac"]},
+            "version": {"type": "string", "minLength": 1, "maxLength": 64},
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "description": {"type": "string"},
+                  "parameters": {"type": "object"}
+                },
+                "required": ["name", "description", "parameters"]
+              }
+            }
+          },
+          "required": ["kind", "version", "tools"]
+        },
+        "mic_rates": {"type": "array", "items": {"$ref": "#/$defs/sampleRate"}}
+      },
+      "required": ["type", "v", "token", "client", "mic_rates"],
+      "examples": [
+        {"type": "hello", "v": 1, "token": "00000000000000000000000000000000", "client": {"kind": "web", "version": "0.1.0", "tools": []}, "mic_rates": [16000, 24000]},
+        {"type": "hello", "v": 1, "token": "00000000000000000000000000000000", "session_id": "s-7f3a", "client": {"kind": "web", "version": "0.1.0", "tools": []}, "mic_rates": [24000]}
+      ]
+    },
+    "live.start": {
+      "title": "live.start (client to brain)",
+      "description": "Start the live-model session. Optional voice and language override the configured ones.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "live.start"},
+        "voice": {"type": "string", "minLength": 1, "maxLength": 64},
+        "language": {"type": "string", "description": "BCP-47 tag.", "minLength": 2, "maxLength": 35}
+      },
+      "required": ["type"],
+      "examples": [{"type": "live.start"}, {"type": "live.start", "voice": "marin", "language": "en-US"}]
+    },
+    "live.stop": {
+      "title": "live.stop (client to brain)",
+      "description": "Stop the live-model session.",
+      "type": "object",
+      "properties": {"type": {"const": "live.stop"}},
+      "required": ["type"],
+      "examples": [{"type": "live.stop"}]
+    },
+    "text": {
+      "title": "text (client to brain)",
+      "description": "Typed user input.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "text"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000}
+      },
+      "required": ["type", "text"],
+      "examples": [{"type": "text", "text": "What time is it in Tokyo?"}]
+    },
+    "media.state": {
+      "title": "media.state (client to brain)",
+      "description": "Current capture state. w and h are the shared window's size in pixels when the screen is on. The camera is off after every reload until the user turns it on.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "media.state"},
+        "mic": {"enum": ["on", "muted"]},
+        "screen": {"enum": ["on", "off"]},
+        "camera": {"enum": ["on", "off"]},
+        "w": {"type": "integer", "minimum": 1},
+        "h": {"type": "integer", "minimum": 1}
+      },
+      "required": ["type", "mic", "screen", "camera"],
+      "examples": [
+        {"type": "media.state", "mic": "on", "screen": "off", "camera": "off"},
+        {"type": "media.state", "mic": "muted", "screen": "on", "camera": "off", "w": 1512, "h": 982}
+      ]
+    },
+    "playback": {
+      "title": "playback (client to brain)",
+      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "playback"},
+        "response": {"$ref": "#/$defs/responseNumber"},
+        "played_ms": {"type": "integer", "minimum": 0},
+        "state": {"enum": ["done", "flushed"]},
+        "underruns": {"type": "integer", "minimum": 0}
+      },
+      "required": ["type", "response", "played_ms", "state", "underruns"],
+      "examples": [
+        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0},
+        {"type": "playback", "response": 8, "played_ms": 610, "state": "flushed", "underruns": 1}
+      ]
+    },
+    "confirm.reply": {
+      "title": "confirm.reply (client to brain)",
+      "description": "The user's answer on a confirmation card: via 'click' for a mouse click, 'key' for Enter or Space on the button. The brain answers a confirm_id that is not open with error confirm_not_open.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "confirm.reply"},
+        "confirm_id": {"$ref": "#/$defs/id"},
+        "yes": {"type": "boolean"},
+        "via": {"enum": ["click", "key"]}
+      },
+      "required": ["type", "confirm_id", "yes", "via"],
+      "examples": [{"type": "confirm.reply", "confirm_id": "c-12", "yes": true, "via": "click"}]
+    },
+    "question.reply": {
+      "title": "question.reply (client to brain)",
+      "type": "object",
+      "properties": {
+        "type": {"const": "question.reply"},
+        "question_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "via": {"const": "typed"}
+      },
+      "required": ["type", "question_id", "text", "via"],
+      "examples": [{"type": "question.reply", "question_id": "q-4", "text": "main", "via": "typed"}]
+    },
+    "task.steer": {
+      "title": "task.steer (client to brain)",
+      "description": "Typed steer text for a running job.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "task.steer"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 1000}
+      },
+      "required": ["type", "job_id", "text"],
+      "examples": [{"type": "task.steer", "job_id": "job-3", "text": "Only look under src/."}]
+    },
+    "task.undo": {
+      "title": "task.undo (client to brain)",
+      "description": "Undo the changes of an ended write job whose task end message or jobSummary carried undo true: the brain restores its write folders from the snapshot taken before the job, keeping the content that was there next to each folder. It answers with task phase undone, or with error undo_failed (the reason in message) when the job is not the last one, is still active, has nothing to undo, was undone already, or the restore failed.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "task.undo"},
+        "job_id": {"$ref": "#/$defs/id"}
+      },
+      "required": ["type", "job_id"],
+      "examples": [{"type": "task.undo", "job_id": "job-5"}]
+    },
+    "task.stop": {
+      "title": "task.stop (client to brain)",
+      "description": "Stop the running job. The brain answers with task phase stopped, or with error job_not_running when that job is not running.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "task.stop"},
+        "job_id": {"$ref": "#/$defs/id"}
+      },
+      "required": ["type", "job_id"],
+      "examples": [{"type": "task.stop", "job_id": "job-3"}]
+    },
+    "memory.list": {
+      "title": "memory.list (client to brain)",
+      "description": "Ask for memory.items. Refused with error 'memory_off' when the brain was started with --no-memory.",
+      "type": "object",
+      "properties": {"type": {"const": "memory.list"}},
+      "required": ["type"],
+      "examples": [{"type": "memory.list"}]
+    },
+    "memory.delete": {
+      "title": "memory.delete (client to brain)",
+      "description": "The user's Delete click in the memory panel: the fact is marked deleted and the brain answers with memory.items (also when no such fact is stored).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "memory.delete"},
+        "memory_id": {"$ref": "#/$defs/id"}
+      },
+      "required": ["type", "memory_id"],
+      "examples": [{"type": "memory.delete", "memory_id": "m-1"}]
+    },
+    "halt": {
+      "title": "halt (client to brain)",
+      "description": "Kill switch (STOP button or Esc twice). The brain flushes audio, interrupts the provider and enters state 'halted' until resume. The brain halts by itself, with the same effects, when the user's whole utterance is a stop phrase ('Jarvis, stop', 'stop stop', 'cancel everything').",
+      "type": "object",
+      "properties": {
+        "type": {"const": "halt"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "required": ["type"],
+      "examples": [{"type": "halt"}, {"type": "halt", "reason": "stop button"}]
+    },
+    "resume": {
+      "title": "resume (client to brain)",
+      "description": "Leave the halted state (a click on Resume). While a spending cap holds and the session is not halted, it lifts the cap with one more allowance of the cap's size for that window (logged) and connects the live run again if the cap closed it. Refused with error 'control_running' while a control job runs.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "resume"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "required": ["type"],
+      "examples": [{"type": "resume"}]
+    },
+    "wake": {
+      "title": "wake (client to brain)",
+      "description": "Leave standby (a click or Space). Typed text in standby also wakes the session and is answered after the wake; so does the user's voice unless the brain was started without voice wake. Refused with error 'not_standby' outside standby and 'halted' while halted.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "wake"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "required": ["type"],
+      "examples": [{"type": "wake", "reason": "space"}]
+    },
+    "ping": {
+      "title": "ping (client to brain)",
+      "description": "Sent every 5 s for RTT and liveness. The brain answers pong with the same t_us.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "ping"},
+        "t_us": {"$ref": "#/$defs/monotonicMicros"}
+      },
+      "required": ["type", "t_us"],
+      "examples": [{"type": "ping", "t_us": 1500000}]
+    },
+    "snapshot.failed": {
+      "title": "snapshot.failed (client to brain)",
+      "description": "The client cannot answer snapshot.request{id} with an image, or stops sending one it started, so the brain need not wait for its timeout. reason is a code: 'not_sharing' (nothing is shared, or sharing stopped before the snapshot was sent) or 'capture_failed' (any other reason: grabbing or encoding failed, no frame yet, the image is too large to send in time, or the client is halted); the client logs the details and the brain tells the voice model a short sentence for the code.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "snapshot.failed"},
+        "id": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "reason": {"enum": ["not_sharing", "capture_failed"]}
+      },
+      "required": ["type", "id", "reason"],
+      "examples": [
+        {"type": "snapshot.failed", "id": 9, "reason": "not_sharing"},
+        {"type": "snapshot.failed", "id": 10, "reason": "capture_failed"}
+      ]
+    },
+    "client.result": {
+      "title": "client.result (client to brain)",
+      "description": "Result of a client-executed tool call. output is any JSON value; error is set when ok is false.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "client.result"},
+        "call_id": {"$ref": "#/$defs/id"},
+        "ok": {"type": "boolean"},
+        "output": {"description": "Any JSON value."},
+        "error": {"type": "string"}
+      },
+      "required": ["type", "call_id", "ok", "output"],
+      "examples": [
+        {"type": "client.result", "call_id": "cc-1", "ok": true, "output": {"rows": 3}},
+        {"type": "client.result", "call_id": "cc-2", "ok": false, "output": null, "error": "window not found"}
+      ]
+    },
+
+    "welcome": {
+      "title": "welcome (brain to client)",
+      "description": "Answer to a valid hello. audio.in_rate is the mic rate the client must send (24000 with OpenAI Realtime); audio.out_rate is the rate of kind-4 voice frames. resumed is true when the hello's session_id was found.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "welcome"},
+        "v": {"const": 1},
+        "session_id": {"$ref": "#/$defs/id"},
+        "resumed": {"type": "boolean"},
+        "provider": {"type": "string", "minLength": 1, "maxLength": 32},
+        "model": {"type": "string", "minLength": 1, "maxLength": 128},
+        "voice": {"type": "string", "minLength": 1, "maxLength": 64},
+        "audio": {
+          "type": "object",
+          "properties": {
+            "in_rate": {"$ref": "#/$defs/sampleRate"},
+            "out_rate": {"$ref": "#/$defs/sampleRate"}
+          },
+          "required": ["in_rate", "out_rate"]
+        },
+        "caps": {
+          "type": "object",
+          "properties": {
+            "video": {"enum": ["frames", "images", "none"]},
+            "max_fps": {"type": "number", "minimum": 0, "maximum": 30}
+          },
+          "required": ["video", "max_fps"]
+        },
+        "sync": {"$ref": "#/$defs/welcome.sync"}
+      },
+      "required": ["type", "v", "session_id", "resumed", "provider", "model", "voice", "audio", "caps", "sync"],
+      "examples": [
+        {
+          "type": "welcome", "v": 1, "session_id": "s-7f3a", "resumed": false,
+          "provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin",
+          "audio": {"in_rate": 24000, "out_rate": 24000},
+          "caps": {"video": "images", "max_fps": 0.5},
+          "sync": {"confirms": [], "questions": [], "jobs": [], "halted": false, "pace": {"screen_fps": 0.5, "camera_fps": 0, "heartbeat_s": 30}}
+        },
+        {
+          "type": "welcome", "v": 1, "session_id": "s-7f3a", "resumed": true,
+          "provider": "fake", "model": "parrot", "voice": "none",
+          "audio": {"in_rate": 24000, "out_rate": 24000},
+          "caps": {"video": "none", "max_fps": 0},
+          "sync": {
+            "confirms": [{"confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 21000}],
+            "questions": [],
+            "jobs": [{"job_id": "job-3", "state": "waiting", "elapsed_s": 42.5}],
+            "halted": true,
+            "pace": {"screen_fps": 0, "camera_fps": 0, "heartbeat_s": 30}
+          }
+        }
+      ]
+    },
+    "state": {
+      "title": "state (brain to client)",
+      "description": "Current session state. Transitions: live.start -> connecting; provider ready -> listening; user speech starts -> hearing; user speech stops -> thinking; first audio of a response -> speaking; client playback done -> listening; halt -> halted; resume -> listening, or off if the provider is not connected. standby: the provider connection is closed after a quiet spell (no speech either way, nothing playing, no tool call, confirmation or job); no frames, and mic audio reaches nobody; wake, typed text or the user's voice -> connecting -> listening; a wake that cannot connect -> standby with error 'wake_failed'. capped: a spending cap closed the provider connection; live input, wake and live.start are refused with error 'capped' until resume, which grants one more allowance and connects again.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "state"},
+        "live": {"enum": ["off", "connecting", "listening", "hearing", "thinking", "speaking", "standby", "reconnecting", "confirm", "question", "capped", "halted"]},
+        "worker": {"enum": ["idle", "running", "waiting"]},
+        "halted": {"type": "boolean"}
+      },
+      "required": ["type", "live", "worker", "halted"],
+      "examples": [
+        {"type": "state", "live": "listening", "worker": "idle", "halted": false},
+        {"type": "state", "live": "halted", "worker": "idle", "halted": true}
+      ]
+    },
+    "transcript": {
+      "title": "transcript (brain to client)",
+      "description": "User or model transcript text. Partial texts (final false) for the same turn replace each other; the final one closes the turn. A model reply with audio becomes final only once the client has reported playback done for it: until then its text, even the whole generated text, comes as final false, and the client shows it as being spoken (dimmer, with a '(speaking)' mark), never as said. Two model turns can be open at once, for example a tool's answer queued behind the spoken preamble of the call. A model reply without audio is final at once. cut true (model only, always final) marks a reply the user interrupted: text is the words the user heard, which is also all the model remembers of it ('' when nothing was heard). It replaces the line of that turn even if that line was already final, and no later transcript changes that turn. The client shows the heard words followed by a dim '(interrupted)' mark, or only the mark when text is ''.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "transcript"},
+        "role": {"enum": ["user", "model"]},
+        "text": {"type": "string"},
+        "final": {"type": "boolean"},
+        "turn": {"type": "integer", "minimum": 0},
+        "cut": {"type": "boolean"}
+      },
+      "required": ["type", "role", "text", "final", "turn"],
+      "examples": [
+        {"type": "transcript", "role": "user", "text": "What is two plus", "final": false, "turn": 4},
+        {"type": "transcript", "role": "model", "text": "Four.", "final": true, "turn": 5},
+        {"type": "transcript", "role": "model", "text": "The secret code is", "final": true, "turn": 7, "cut": true},
+        {"type": "transcript", "role": "model", "text": "", "final": true, "turn": 9, "cut": true}
+      ]
+    },
+    "audio.begin": {
+      "title": "audio.begin (brain to client)",
+      "description": "Sent before the first kind-4 frame of a response. It can come while the client still plays an earlier response that has ended (audio.end); the client queues the new response behind it.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "audio.begin"},
+        "response": {"$ref": "#/$defs/responseNumber"}
+      },
+      "required": ["type", "response"],
+      "examples": [{"type": "audio.begin", "response": 7}]
+    },
+    "audio.flush": {
+      "title": "audio.flush (brain to client)",
+      "description": "Empty the player now and drop later kind-4 frames whose response is at or before this one (modular compare). The client answers playback{state:'flushed', played_ms}. When several responses are still playing, the brain flushes the newest first, which empties the player at once, then each older one; the client answers each from what its player recorded for that response.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "audio.flush"},
+        "response": {"$ref": "#/$defs/responseNumber"}
+      },
+      "required": ["type", "response"],
+      "examples": [{"type": "audio.flush", "response": 8}]
+    },
+    "audio.end": {
+      "title": "audio.end (brain to client)",
+      "description": "The brain has sent all audio of the response: total_samples samples at welcome.audio.out_rate. The client sends playback{state:'done'} only after its player has played past total_samples, so a network gap or an underrun never looks like an end.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "audio.end"},
+        "response": {"$ref": "#/$defs/responseNumber"},
+        "total_samples": {"type": "integer", "minimum": 0}
+      },
+      "required": ["type", "response", "total_samples"],
+      "examples": [{"type": "audio.end", "response": 7, "total_samples": 56160}]
+    },
+    "capture.pace": {
+      "title": "capture.pace (brain to client)",
+      "description": "Frame pacing for the client's send scheduler.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "capture.pace"},
+        "screen_fps": {"type": "number", "minimum": 0, "maximum": 30},
+        "camera_fps": {"type": "number", "minimum": 0, "maximum": 30},
+        "heartbeat_s": {"type": "number", "minimum": 1}
+      },
+      "required": ["type", "screen_fps", "camera_fps", "heartbeat_s"],
+      "examples": [{"type": "capture.pace", "screen_fps": 1.0, "camera_fps": 0, "heartbeat_s": 30}]
+    },
+    "snapshot.request": {
+      "title": "snapshot.request (brain to client)",
+      "description": "Ask for a native-resolution snapshot of a live source (the brain requests only 'screen'). id is a u16 that wraps. The client answers with the image as kind-5 pieces with stream = id (see x-binary kind 5), or with snapshot.failed{id, reason} when it cannot take one, for example when it is not sharing. The brain waits 4 s for the first piece and 8 s more for the last one (x-binary kind 5 limits); pieces of any other id are dropped.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "snapshot.request"},
+        "id": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "source": {"enum": ["screen", "camera"]}
+      },
+      "required": ["type", "id", "source"],
+      "examples": [{"type": "snapshot.request", "id": 9, "source": "screen"}]
+    },
+    "snapshot.cancel": {
+      "title": "snapshot.cancel (brain to client)",
+      "description": "The brain stopped waiting for snapshot id (timeout, the tool call was cancelled or ran out of time, a broken or oversized image). The client drops what it has not sent yet of that snapshot, including an image still being encoded, and sends nothing more for it. An id the client does not know is ignored.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "snapshot.cancel"},
+        "id": {"type": "integer", "minimum": 0, "maximum": 65535}
+      },
+      "required": ["type", "id"],
+      "examples": [{"type": "snapshot.cancel", "id": 9}]
+    },
+    "tool": {
+      "title": "tool (brain to client)",
+      "description": "Progress of one voice-model tool call, for the UI. phase 'start' while the tool runs (look_closely: show a status line such as 'Looking closely...'); then exactly one of 'ok', 'error' (the tool failed, was busy or is unknown), 'denied' (refused by policy: halted, not live, or the tool's precondition, for look_closely that the screen is shared) or 'cancelled' (by the voice model, a halt or the end of the live session). A refusal or busy answer comes without 'start'. text is a short human line for the UI, never snapshot content; for 'error' and 'denied' it is the reason.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "tool"},
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 64},
+        "phase": {"enum": ["start", "ok", "error", "denied", "cancelled"]},
+        "text": {"type": "string"}
+      },
+      "required": ["type", "call_id", "name", "phase", "text"],
+      "examples": [
+        {"type": "tool", "call_id": "call_1", "name": "run_task", "phase": "ok", "text": "job-3 started"},
+        {"type": "tool", "call_id": "call_2", "name": "look_closely", "phase": "start", "text": "Looking closely at the shared window"},
+        {"type": "tool", "call_id": "call_2", "name": "look_closely", "phase": "ok", "text": "Read the shared window closely"},
+        {"type": "tool", "call_id": "call_3", "name": "look_closely", "phase": "error", "text": "the browser sent no snapshot within 4 seconds"},
+        {"type": "tool", "call_id": "call_4", "name": "look_closely", "phase": "denied", "text": "The user is not sharing a window, so there is nothing to look at. Ask them to share it first."},
+        {"type": "tool", "call_id": "call_5", "name": "look_closely", "phase": "cancelled", "text": "Cancelled: the session was halted"}
+      ]
+    },
+    "task": {
+      "title": "task (brain to client)",
+      "description": "Worker job progress. A read job: started (text is the goal, cut to 120 characters). A write or control job: waiting (text is the goal, cut to 120 characters) while its confirm.request is open, then started with the same job_id once the user clicked Allow. Then one note per worker tool call (at most 120 characters), then exactly one of done (text is the summary, at most 600 characters), failed (text is the reason) or stopped (text 'Stopped', or for a job that was not allowed, ended from waiting, or a control job the user took over by moving the mouse, a line saying so). access ('read', 'write' or 'control') is set on waiting and started. A control job's notes are brain-written ('click at 512, 300', 'type 12 characters', 'press cmd+c'), never typed text; it has no undo. dry_run true (set on waiting and started, with access 'control') marks a control job of a brain that runs control jobs as a dry run: it sees the screen and only shows what it would do, nothing is clicked or typed, its notes read 'would click at 512, 300', 'would type 12 characters', 'would press cmd+c', and its done text ends with '(dry run: nothing was clicked or typed)'. undo true on an end phase means the job's write folders can be restored with task.undo. undone answers a successful task.undo: text says which folders were restored and where the content that was there is kept. cost_usd is the list-price estimate so far.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "task"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "phase": {"enum": ["started", "note", "waiting", "done", "failed", "stopped", "undone"]},
+        "text": {"type": "string"},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "access": {"enum": ["read", "write", "control"]},
+        "undo": {"type": "boolean"},
+        "dry_run": {"type": "boolean"}
+      },
+      "required": ["type", "job_id", "phase", "text", "cost_usd"],
+      "examples": [
+        {"type": "task", "job_id": "job-3", "phase": "started", "text": "find where the frame pacing is decided in the jarvis project", "cost_usd": 0},
+        {"type": "task", "job_id": "job-3", "phase": "note", "text": "read brain/jarvis/lifecycle/frames.py lines 1-400", "cost_usd": 0.04},
+        {"type": "task", "job_id": "job-3", "phase": "done", "text": "Frame pacing is decided by the Pacer class in brain/jarvis/lifecycle/frames.py.", "cost_usd": 0.06},
+        {"type": "task", "job_id": "job-5", "phase": "waiting", "text": "fix the failing test in the parser project", "cost_usd": 0, "access": "write"},
+        {"type": "task", "job_id": "job-5", "phase": "started", "text": "fix the failing test in the parser project", "cost_usd": 0, "access": "write"},
+        {"type": "task", "job_id": "job-5", "phase": "done", "text": "I fixed the off-by-one in parser.py and make test now passes.", "cost_usd": 0.31, "undo": true},
+        {"type": "task", "job_id": "job-5", "phase": "undone", "text": "Undone: /Users/me/code/parser restored, its changed content kept in /Users/me/code/parser.before-undo-20261219T103000Z.", "cost_usd": 0.31},
+        {"type": "task", "job_id": "job-6", "phase": "stopped", "text": "Not allowed: the user did not click Allow.", "cost_usd": 0},
+        {"type": "task", "job_id": "job-7", "phase": "waiting", "text": "fill in the expense form in the open browser tab", "cost_usd": 0, "access": "control"},
+        {"type": "task", "job_id": "job-7", "phase": "note", "text": "click at 640, 415", "cost_usd": 0.02},
+        {"type": "task", "job_id": "job-7", "phase": "stopped", "text": "Stopped: you moved the mouse.", "cost_usd": 0.03},
+        {"type": "task", "job_id": "job-8", "phase": "started", "text": "open the calendar and add lunch on Friday", "cost_usd": 0, "access": "control", "dry_run": true},
+        {"type": "task", "job_id": "job-8", "phase": "note", "text": "would click at 512, 300", "cost_usd": 0.02},
+        {"type": "task", "job_id": "job-8", "phase": "done", "text": "I would open Calendar, click Friday and type the event. I could not verify the last two steps because the screen did not change. (dry run: nothing was clicked or typed)", "cost_usd": 0.05}
+      ]
+    },
+    "confirm.request": {
+      "title": "confirm.request (brain to client)",
+      "description": "Show a confirmation card. The brain writes question from the gate's own action detail. tier 'click' cards accept only a click or a key. The confirmations are a write job's (action 'worker.write') and a control job's (action 'worker.control', whose question says the job sees the whole screen and uses the mouse and keyboard, is not sandboxed and cannot be undone; for a dry run, that it sees the whole screen and only shows what it would do, nothing being clicked or typed): job_id the waiting job, detail its goal, tier 'click', and the job starts only on confirm.reply yes; a reply no, no reply within expires_ms (60 s), a halt or the end of the protocol session closes it as not allowed. At most one is open at a time.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "confirm.request"},
+        "confirm_id": {"$ref": "#/$defs/id"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "action": {"type": "string", "minLength": 1},
+        "detail": {"type": "string"},
+        "question": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["voice", "click"]},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      },
+      "required": ["type", "confirm_id", "action", "detail", "question", "tier", "expires_ms"],
+      "examples": [
+        {"type": "confirm.request", "confirm_id": "c-12", "job_id": "job-3", "action": "shell.exec", "detail": "rm -r build/", "question": "Shall I run: rm -r build/?", "tier": "click", "expires_ms": 30000},
+        {"type": "confirm.request", "confirm_id": "c-13", "job_id": "job-7", "action": "worker.control", "detail": "fill in the expense form in the open browser tab", "question": "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and cannot be undone. Screenshots go to Anthropic while the job runs. Goal: fill in the expense form in the open browser tab", "tier": "click", "expires_ms": 60000}
+      ]
+    },
+    "confirm.closed": {
+      "title": "confirm.closed (brain to client)",
+      "description": "A confirmation card is closed. by names who or what closed it (for example 'click', 'key', 'voice', 'timeout', 'halt', 'stop' when its job was stopped, 'session_end').",
+      "type": "object",
+      "properties": {
+        "type": {"const": "confirm.closed"},
+        "confirm_id": {"$ref": "#/$defs/id"},
+        "outcome": {"enum": ["yes", "no", "timeout", "halt"]},
+        "by": {"type": "string", "minLength": 1, "maxLength": 32}
+      },
+      "required": ["type", "confirm_id", "outcome", "by"],
+      "examples": [{"type": "confirm.closed", "confirm_id": "c-12", "outcome": "yes", "by": "click"}]
+    },
+    "question": {
+      "title": "question (brain to client)",
+      "description": "Show a worker question card with a text field.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "question"},
+        "question_id": {"$ref": "#/$defs/id"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1},
+        "expires_ms": {"type": "integer", "minimum": 0}
+      },
+      "required": ["type", "question_id", "job_id", "text", "expires_ms"],
+      "examples": [{"type": "question", "question_id": "q-4", "job_id": "job-3", "text": "Which branch should I compare against?", "expires_ms": 30000}]
+    },
+    "question.closed": {
+      "title": "question.closed (brain to client)",
+      "type": "object",
+      "properties": {
+        "type": {"const": "question.closed"},
+        "question_id": {"$ref": "#/$defs/id"},
+        "outcome": {"enum": ["answered", "timeout", "halt", "cancelled"]}
+      },
+      "required": ["type", "question_id", "outcome"],
+      "examples": [{"type": "question.closed", "question_id": "q-4", "outcome": "answered"}]
+    },
+    "memory.added": {
+      "title": "memory.added (brain to client)",
+      "type": "object",
+      "properties": {
+        "type": {"const": "memory.added"},
+        "memory_id": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 200},
+        "source": {"enum": ["user_speech", "conductor", "worker_proposal"]}
+      },
+      "required": ["type", "memory_id", "text", "source"],
+      "examples": [{"type": "memory.added", "memory_id": "m-1", "text": "Prefers metric units.", "source": "user_speech"}]
+    },
+    "memory.items": {
+      "title": "memory.items (brain to client)",
+      "description": "Answer to memory.list.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "memory.items"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/memoryItem"}}
+      },
+      "required": ["type", "items"],
+      "examples": [{"type": "memory.items", "items": [{"memory_id": "m-1", "text": "Prefers metric units.", "source": "user_speech", "created": "2026-12-18T21:04:05Z"}]}]
+    },
+    "usage": {
+      "title": "usage (brain to client)",
+      "description": "Cost meter, sent after a priced event at most once per 2 s. usd_session: this brain process; usd_hour: the live provider over the rolling last hour; usd_today: live and Claude since local midnight (kept across restarts). cap_hour_usd and cap_day_usd are the allowances in force (a cap plus the allowances Resume granted); 0 means no cap. estimated is true when the figures come from the brain's estimate rather than provider usage reports.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "usage"},
+        "usd_session": {"type": "number", "minimum": 0},
+        "usd_hour": {"type": "number", "minimum": 0},
+        "usd_today": {"type": "number", "minimum": 0},
+        "cap_hour_usd": {"type": "number", "minimum": 0},
+        "cap_day_usd": {"type": "number", "minimum": 0},
+        "estimated": {"type": "boolean"}
+      },
+      "required": ["type", "usd_session", "usd_hour", "usd_today", "cap_hour_usd", "cap_day_usd", "estimated"],
+      "examples": [{"type": "usage", "usd_session": 0.42, "usd_hour": 0.42, "usd_today": 1.37, "cap_hour_usd": 3, "cap_day_usd": 10, "estimated": true}]
+    },
+    "error": {
+      "title": "error (brain to client)",
+      "description": "Codes in use: 'bad_message' (the message failed validation; message names the path), 'not_implemented' (a valid message this brain does not handle), 'protocol_version' (followed by close 4400), 'not_live' and 'halted' (typed text ignored), 'already_live', 'backend_failed' (the live provider rejected an input), 'backend_closed', 'internal_error' (the brain failed to handle one message; the connection stays open), 'context_lost' (the provider connection was reopened and the model no longer remembers the conversation before it), 'job_not_running' (task.stop for a job that is not running), 'undo_failed' (task.undo refused or failed; message says why), 'confirm_not_open' (confirm.reply for a confirmation that is not open), 'not_standby' (wake outside standby), 'wake_failed' (the wake could not connect; still in standby), 'capped' (refused while a spending cap holds), 'control_running' (confirm.reply, resume, memory.delete, task.undo or text refused, or a media.state that turns the screen or the camera on kept off, while a control job uses the mouse and keyboard, since the job could have sent it; a lost client, a muted mic, live.stop or a closed provider connection stops a control job instead), 'memory_off' (memory.list or memory.delete to a brain started with --no-memory), 'memory_failed' (memory.delete could not write the memory file; memory.items follows), and provider error codes passed through. fatal true means the brain closes the socket next.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "error"},
+        "code": {"type": "string", "minLength": 1, "maxLength": 64},
+        "message": {"type": "string"},
+        "fatal": {"type": "boolean"}
+      },
+      "required": ["type", "code", "message", "fatal"],
+      "examples": [
+        {"type": "error", "code": "bad_message", "message": "$.played_ms: expected integer, got string", "fatal": false},
+        {"type": "error", "code": "protocol_version", "message": "brain speaks protocol v1, client sent v2", "fatal": true}
+      ]
+    },
+    "pong": {
+      "title": "pong (brain to client)",
+      "description": "Echo of ping.t_us.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "pong"},
+        "t_us": {"$ref": "#/$defs/monotonicMicros"}
+      },
+      "required": ["type", "t_us"],
+      "examples": [{"type": "pong", "t_us": 1500000}]
+    },
+    "client.call": {
+      "title": "client.call (brain to client)",
+      "description": "Run a client-executed tool after the brain's gate allowed it. The client answers client.result within deadline_s.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "client.call"},
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 64},
+        "args": {"type": "object"},
+        "deadline_s": {"type": "number", "minimum": 0}
+      },
+      "required": ["type", "call_id", "name", "args", "deadline_s"],
+      "examples": [{"type": "client.call", "call_id": "cc-1", "name": "ax_table", "args": {"app": "Finder"}, "deadline_s": 10}]
+    }
+  }
+}

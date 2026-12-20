@@ -1,0 +1,181 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "An audio response, a tool-only response with no audio, then another audio response.",
+ "events": [
+  {
+   "type": "response.created",
+   "event_id": "event_syn0001",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_a",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.output_audio_transcript.delta",
+   "event_id": "event_syn0002",
+   "response_id": "resp_syn_a",
+   "item_id": "item_syn_a",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": "Hello"
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0003",
+   "response_id": "resp_syn_a",
+   "item_id": "item_syn_a",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 4800
+   }
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0004",
+   "response_id": "resp_syn_a",
+   "item_id": "item_syn_a",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 2400
+   }
+  },
+  {
+   "type": "response.output_audio_transcript.done",
+   "event_id": "event_syn0005",
+   "response_id": "resp_syn_a",
+   "item_id": "item_syn_a",
+   "output_index": 0,
+   "content_index": 0,
+   "transcript": "Hello there."
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0006",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_a",
+    "status": "completed",
+    "status_details": null,
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  },
+  {
+   "type": "response.created",
+   "event_id": "event_syn0007",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_b",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.function_call_arguments.done",
+   "event_id": "event_syn0008",
+   "response_id": "resp_syn_b",
+   "item_id": "item_syn_call_call_syn_1",
+   "output_index": 1,
+   "call_id": "call_syn_1",
+   "name": "get_weather",
+   "arguments": "{\"city\":\"Paris\"}"
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0009",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_b",
+    "status": "completed",
+    "status_details": null,
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  },
+  {
+   "type": "response.created",
+   "event_id": "event_syn0010",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_c",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0011",
+   "response_id": "resp_syn_c",
+   "item_id": "item_syn_c",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 9600
+   }
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0012",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_c",
+    "status": "completed",
+    "status_details": null,
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,62 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "A response that failed after some audio.",
+ "events": [
+  {
+   "type": "response.created",
+   "event_id": "event_syn0020",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_f",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.output_audio.delta",
+   "event_id": "event_syn0021",
+   "response_id": "resp_syn_f",
+   "item_id": "item_syn_f",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": {
+    "_audio_bytes": 4800
+   }
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0022",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_f",
+    "status": "failed",
+    "status_details": {
+     "type": "failed",
+     "error": {
+      "type": "server_error",
+      "code": "server_error",
+      "message": "The server had an error."
+     }
+    },
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  }
+ ]
+}

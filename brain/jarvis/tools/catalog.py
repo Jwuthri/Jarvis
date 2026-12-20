@@ -1,0 +1,43 @@
+"""``voice_tools``: the registry of every tool the voice model is offered."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from jarvis.memory import MemoryStore
+from jarvis.tools.look import VisionClient, look_closely_tool
+from jarvis.tools.memory import OnAdded, remember_tool
+from jarvis.tools.registry import Tool, ToolRegistry
+from jarvis.tools.snapshot import SnapshotBroker
+from jarvis.tools.tasks import task_tools
+from jarvis.worker.jobs import JobManager
+
+
+def voice_tools(
+    snapshots: SnapshotBroker,
+    vision: VisionClient | None,
+    jobs: JobManager | None,
+    user_inputs: Callable[[], int],
+    *,
+    capped: Callable[[], bool],
+    memory: MemoryStore | None = None,
+    on_remembered: OnAdded | None = None,
+) -> ToolRegistry:
+    """The registry of every tool the voice model may call.
+
+    A tool that cannot work is not offered at all: measured with look_closely missing, the model
+    promised to zoom in without having a tool. So look_closely needs a vision client, the
+    task tools need a job manager, which exists only when the worker is installed, and remember needs
+    the memory store, which exists unless the brain was started with --no-memory. ``capped`` tells
+    whether a spending cap holds (run_task is refused then); ``on_remembered`` runs after a fact is stored.
+    """
+    tools: list[Tool] = []
+    if vision is not None:
+        tools.append(look_closely_tool(snapshots, vision))
+    if jobs is not None:
+        tools.extend(task_tools(jobs, user_inputs, capped))
+    if memory is not None:
+        if on_remembered is None:
+            raise ValueError("the remember tool needs on_remembered")
+        tools.append(remember_tool(memory, on_remembered))
+    return ToolRegistry(tools)

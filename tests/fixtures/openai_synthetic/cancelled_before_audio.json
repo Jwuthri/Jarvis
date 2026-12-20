@@ -1,0 +1,56 @@
+{
+ "source": "synthetic from documentation, replace with a real recording",
+ "description": "A response cancelled before it produced audio: no Interrupted, no ResponseDone, then Idle.",
+ "events": [
+  {
+   "type": "response.created",
+   "event_id": "event_syn0017",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_x",
+    "status": "in_progress",
+    "status_details": null,
+    "output": [],
+    "usage": null
+   }
+  },
+  {
+   "type": "response.output_audio_transcript.delta",
+   "event_id": "event_syn0018",
+   "response_id": "resp_syn_x",
+   "item_id": "item_syn_x",
+   "output_index": 0,
+   "content_index": 0,
+   "delta": "Well"
+  },
+  {
+   "type": "response.done",
+   "event_id": "event_syn0019",
+   "response": {
+    "object": "realtime.response",
+    "id": "resp_syn_x",
+    "status": "cancelled",
+    "status_details": {
+     "type": "cancelled",
+     "reason": "turn_detected"
+    },
+    "output": [],
+    "usage": {
+     "total_tokens": 100,
+     "input_tokens": 60,
+     "output_tokens": 40,
+     "input_token_details": {
+      "text_tokens": 30,
+      "audio_tokens": 30,
+      "image_tokens": 0,
+      "cached_tokens": 0
+     },
+     "output_token_details": {
+      "text_tokens": 10,
+      "audio_tokens": 30
+     }
+    }
+   }
+  }
+ ]
+}

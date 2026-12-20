@@ -1,0 +1,76 @@
+{
+ "source": "synthetic from the xAI documentation of 2026-12-19, never recorded from the real service",
+ "description": "A response that makes one function call and no audio, as in the reference's examples. No conversation.item.added is sent for the call or its output: xAI documents that echo only for messages.",
+ "events": [
+  {
+   "event_id": "event_x101",
+   "type": "response.created",
+   "response": {
+    "id": "resp_x2",
+    "object": "realtime.response",
+    "status": "in_progress",
+    "output": [],
+    "metadata": null
+   }
+  },
+  {
+   "event_id": "event_x102",
+   "type": "response.output_item.added",
+   "response_id": "resp_x2",
+   "output_index": 0,
+   "item": {
+    "id": "fc_x1",
+    "object": "realtime.item",
+    "type": "function_call",
+    "status": "in_progress",
+    "call_id": "call_x1",
+    "name": "get_weather",
+    "arguments": ""
+   }
+  },
+  {
+   "event_id": "event_x103",
+   "type": "response.function_call_arguments.delta",
+   "response_id": "resp_x2",
+   "item_id": "fc_x1",
+   "output_index": 0,
+   "call_id": "call_x1",
+   "delta": "{\"city\":"
+  },
+  {
+   "event_id": "event_x104",
+   "type": "response.function_call_arguments.done",
+   "response_id": "resp_x2",
+   "item_id": "fc_x1",
+   "output_index": 0,
+   "call_id": "call_x1",
+   "name": "get_weather",
+   "arguments": "{\"city\": \"Paris\"}"
+  },
+  {
+   "event_id": "event_x105",
+   "type": "response.output_item.done",
+   "response_id": "resp_x2",
+   "output_index": 0,
+   "item": {
+    "id": "fc_x1",
+    "object": "realtime.item",
+    "type": "function_call",
+    "status": "completed",
+    "call_id": "call_x1",
+    "name": "get_weather",
+    "arguments": "{\"city\": \"Paris\"}"
+   }
+  },
+  {
+   "event_id": "event_x106",
+   "type": "response.done",
+   "response": {
+    "id": "resp_x2",
+    "object": "realtime.response",
+    "status": "completed",
+    "metadata": null
+   }
+  }
+ ]
+}
