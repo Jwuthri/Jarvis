@@ -33,10 +33,12 @@
       <button id="share-button" type="button" disabled>Share window</button>
       <button id="camera-button" type="button" disabled>Camera</button>
       <button id="memory-button" type="button">Memory</button>
+      <button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
       <button id="halt-button" type="button" class="halt" title="Stop everything (Esc twice)">STOP</button>
       <button id="wake-button" type="button" class="resume" title="Wake Jarvis (Space)" hidden>Wake</button>
       <button id="resume-button" type="button" class="resume" hidden>Resume</button>
     </section>
+    <p id="roles-line" class="roles-line"></p>
 
     <section id="memory-panel" class="memory-panel" aria-label="Memory" hidden>
       <div class="memory-head">
@@ -47,6 +49,29 @@
     </section>
 
     <section id="confirm-list" class="confirm-list" aria-label="Waiting for your answer" aria-live="assertive" hidden></section>
+
+    <section id="settings-panel" class="settings-panel" aria-labelledby="settings-title" hidden>
+      <div class="settings-head">
+        <h2 id="settings-title" class="settings-title" tabindex="-1">Settings</h2>
+        <span id="settings-file" class="settings-file"></span>
+      </div>
+      <div id="settings-presets" class="settings-presets" role="group" aria-label="Quick setup"></div>
+      <p id="settings-preset-note" class="settings-note"></p>
+      <div id="settings-keys" class="settings-keys"></div>
+      <fieldset id="settings-roles" class="settings-section"><legend>Who does what</legend></fieldset>
+      <details id="settings-more" class="settings-more">
+        <summary>Access and limits</summary>
+        <fieldset id="settings-access" class="settings-section"><legend>What Jarvis may touch</legend></fieldset>
+        <fieldset id="settings-limits" class="settings-section"><legend>Language and limits</legend></fieldset>
+      </details>
+      <p id="settings-problems" class="settings-problems" role="alert" hidden></p>
+      <div class="settings-actions">
+        <p id="settings-apply-note" class="settings-note"></p>
+        <button id="settings-cancel" type="button">Cancel</button>
+        <button id="settings-apply" type="button" class="primary">Apply</button>
+      </div>
+      <p id="settings-status" class="settings-status" role="status" aria-live="polite"></p>
+    </section>
 
     <section class="transcript-panel" aria-label="Transcript">
       <ol id="transcript" class="transcript" aria-live="polite"></ol>

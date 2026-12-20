@@ -88,6 +88,7 @@ body {
 .badge[data-state="offline"] { color: #f1b5b3; border-color: #5c2a2a; }
 .badge[data-state="standby"] { color: var(--muted); border-style: dashed; text-transform: none; }
 .badge[data-state="capped"] { color: var(--warn); border-color: var(--warn); }
+.badge[data-state="restarting"] { color: var(--warn); border-style: dashed; }
 
 .cost-meter {
   font-size: 0.8rem;
@@ -157,6 +158,7 @@ main {
 
 .controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
 }
 
@@ -180,7 +182,9 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -520,4 +524,298 @@ button.memory-delete {
 
 [hidden] {
   display: none !important;
+}
+
+/* What runs now for each role, under the controls. */
+.roles-line {
+  margin: -0.5rem 0 0;
+  padding: 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.roles-line:empty {
+  display: none;
+}
+
+.settings-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 0.6rem 1rem;
+  font-size: 0.9rem;
+}
+
+.settings-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.settings-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.settings-title:focus {
+  outline: none;
+}
+
+.settings-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-file,
+.settings-note,
+.lock-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.settings-note,
+.lock-note {
+  margin: 0.25rem 0 0;
+}
+
+.settings-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+button.settings-preset,
+button.root-remove,
+button.root-add {
+  padding: 0.2rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+button.settings-preset[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.settings-keys {
+  margin-top: 0.6rem;
+}
+
+.settings-keys-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.key-line {
+  margin: 0.15rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.key-line[data-level="ok"] { color: var(--model); }
+.key-line[data-level="warn"] { color: var(--warn); }
+
+.settings-section {
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.settings-section legend,
+.settings-apps legend {
+  padding: 0 0.3rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.settings-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* One role per row: provider, model (and the voice name), then its chip. */
+.settings-role {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+  align-items: start;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.settings-role:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.settings-role .chip {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.settings-field > label,
+.settings-list-label,
+.settings-add > label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.settings-check,
+.settings-radio {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.settings-check > label,
+.settings-radio > label {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.settings-check > .settings-note,
+.settings-check > .lock-note,
+.settings-check > .field-error {
+  flex-basis: 100%;
+}
+
+.settings-panel select,
+.settings-panel input[type="text"],
+.settings-panel input[type="number"] {
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.settings-panel select:disabled,
+.settings-panel input:disabled {
+  opacity: 0.45;
+}
+
+.settings-panel [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.field-error {
+  margin: 0.2rem 0 0;
+  color: #f1b5b3;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.chip {
+  padding: 0.05rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.chip[data-level="ok"] { color: var(--model); border-color: #3d5639; }
+.chip[data-level="warn"] { color: var(--warn); border-color: #5b4a25; }
+
+.settings-more {
+  margin-top: 0.75rem;
+}
+
+.settings-more > summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.settings-roots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-roots li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+}
+
+.root-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-roots .field-error {
+  flex-basis: 100%;
+}
+
+.settings-add {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.2rem 0.5rem;
+  align-items: center;
+}
+
+.settings-add > label {
+  grid-column: 1 / -1;
+}
+
+.settings-apps {
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
+.settings-problems {
+  margin: 0.75rem 0 0;
+  color: #f1b5b3;
+  overflow-wrap: anywhere;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.settings-actions .settings-note {
+  flex: 1;
+  margin: 0;
+}
+
+.settings-status {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-status:empty {
+  display: none;
+}
+
+@media (max-width: 40rem) {
+  .settings-role {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

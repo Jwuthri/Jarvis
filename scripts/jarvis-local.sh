@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Run the brain on this computer with the OpenAI live model; the browser runs here too.
+# Run the brain on this computer; choose the providers in the page (Settings). The browser runs here too.
 # The brain binds 127.0.0.1 only and prints "Open http://localhost:PORT/#t=TOKEN": open that URL in Chrome.
 # Ctrl-C stops it. Extra arguments go to "jarvis serve", for example --write-root ~/code/project.
-# Credentials: the openai and anthropic packages find their own (for example OPENAI_API_KEY and
-# ANTHROPIC_API_KEY in your shell); this script never reads, sets or prints them.
+# Credentials: each provider's key comes from your shell (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY, XAI_API_KEY, OPENROUTER_API_KEY); this script never reads, sets or prints them.
 # Usage: scripts/jarvis-local.sh [PORT] [serve options...]   (PORT default 8791)
 set -euo pipefail
 
@@ -44,4 +43,4 @@ if (( port < 1 || port > 65535 )); then
 fi
 
 cd "$root"
-PYTHONPATH="$root/brain" exec "$python" -m jarvis serve --backend openai --port "$port" "$@"
+PYTHONPATH="$root/brain" exec "$python" -m jarvis serve --port "$port" "$@"

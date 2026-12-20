@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import copy
 import dataclasses
 import json
 import logging
@@ -11,12 +12,35 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from jarvis import schema
+from jarvis import schema, settings
+from jarvis import session as session_module
 from jarvis.lifecycle.frames import Pacer, RateGate
 from jarvis.live import openai_realtime as rt
 from jarvis.live.fake import FakeBackend, load_script, tone
 from jarvis.live.base import BackendClosedError, Closed, SpeechStopped, ToolCall, Transcript
-from jarvis.session import HALTED_CALL_REASON, SCREEN_OFF_NOTICE, SCREEN_ON_NOTICE, LatencyReservoir, Session, now_us
+from jarvis.memory import MemoryStore
+from jarvis.providers.catalog import OPENROUTER_PASS_ON
+from jarvis.session import (
+    HALTED_CALL_REASON,
+    SCREEN_OFF_NOTICE,
+    SCREEN_OFF_NOTICE_BLIND,
+    SCREEN_ON_NOTICE,
+    SCREEN_ON_NOTICE_BLIND,
+    SCREEN_ON_NOTICE_BLIND_NO_LOOK,
+    SETTINGS_BUSY_CAPPED,
+    SETTINGS_BUSY_CONFIRM,
+    SETTINGS_BUSY_JOB,
+    SETTINGS_BUSY_TOOL,
+    SETTINGS_BUSY_UNDO,
+    SETTINGS_ENDS_CONVERSATION,
+    SETTINGS_ENDS_UNDO,
+    SETTINGS_RESTARTING,
+    LatencyReservoir,
+    Session,
+    SettingsCheck,
+    now_us,
+)
+from jarvis.tools.registry import ToolRunner
 from jarvis.tools.look import SNAPSHOT_NOTE, VisionError, look_closely_tool
 from jarvis.tools.registry import HALTED_REASON
 from jarvis.tools.tasks import (
@@ -3630,6 +3654,262 @@ class TaskNoticeWithOpenAITest(SessionTestCase):
         provider.last.push({"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 2600, "item_id": "u2"})
         await until(lambda: self.notices_sent())
         self.assertEqual(len(self.notices_sent()), 1)
+
+
+
+SETTINGS_MESSAGE = next(e for e in schema.examples("brain") if e["type"] == "settings")
+SETTINGS_VALUES = next(e for e in schema.examples("client") if e["type"] == "settings.apply")["values"]
+
+
+class FakeSettings:
+    """The settings port: answers every check with ``answer`` and records checks and applies."""
+
+    def __init__(self, answer: SettingsCheck | None = None) -> None:
+        self.answer = answer if answer is not None else SettingsCheck(pending=object())
+        self.restarting = False
+        self.checks: list[dict[str, Any]] = []
+        self.applied: list[SettingsCheck] = []
+
+    def message(self) -> dict[str, Any]:
+        return copy.deepcopy(SETTINGS_MESSAGE)
+
+    def check(self, values: Any, base_revision: int, *, confirmed: bool, confirm_id: str | None, extra_lines: tuple[str, ...]) -> SettingsCheck:
+        self.checks.append({"values": values, "base_revision": base_revision, "confirmed": confirmed, "confirm_id": confirm_id, "extra_lines": extra_lines})
+        return self.answer
+
+    def apply(self, check: SettingsCheck) -> None:
+        if self.restarting:
+            raise RuntimeError("a restart is already pending")
+        self.restarting = True
+        self.applied.append(check)
+
+
+def apply_message(**fields: Any) -> dict[str, Any]:
+    return {"type": "settings.apply", "base_revision": 2, "confirmed": False, "values": SETTINGS_VALUES, **fields}
+
+
+class SettingsFieldTest(unittest.TestCase):
+    def test_every_settings_field_can_be_named_by_a_schema_error(self) -> None:
+        for field in settings.FIELDS:
+            self.assertEqual(session_module._settings_field({"type": "settings.apply"}, f"$.values.{field}"), field)
+        self.assertEqual(session_module._settings_field({"type": "settings.apply"}, "$.values.access.write_roots[3]"), "access.write_roots[3]")
+        for path in ("$.values.roles.voice", "$.values", "$.base_revision", "$.values.roles.vision.voice"):
+            self.assertIsNone(session_module._settings_field({"type": "settings.apply"}, path))
+        self.assertIsNone(session_module._settings_field({"type": "ping"}, "$.values.language"))
+
+
+class SettingsApplyTest(SessionTestCase):
+    def settings_session(self, *, worker: Any = None) -> FakeSettings:
+        self.port = FakeSettings()
+        self.make_session(script=[{"at_ms": 0, "event": "Ready", "session_id": "p1"}], options={"settings": self.port}, worker=worker)
+        return self.port
+
+    def results(self, link: MemoryLink) -> list[dict[str, Any]]:
+        return link.messages("settings.result")
+
+    async def test_the_settings_message_follows_the_first_state_of_every_welcome(self) -> None:
+        self.settings_session()
+        link = await self.attach()
+        self.assertEqual([m["type"] for m in link.messages()], ["welcome", "state", "settings"])
+        again = await self.attach(session_id=self.session.session_id)
+        self.assertEqual([m["type"] for m in again.messages()][:3], ["welcome", "state", "settings"])
+
+    async def test_without_a_settings_service_apply_is_not_implemented(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        await self.text(link, apply_message())
+        self.assertEqual(link.errors(), ["not_implemented"])
+
+    async def test_the_answers_of_the_check(self) -> None:
+        cases = [
+            (SettingsCheck(errors=(("access.write_roots[0]", "/Users/you/site does not exist"),)),
+             {"status": "invalid", "errors": [{"field": "access.write_roots[0]", "message": "/Users/you/site does not exist"}]}),
+            (SettingsCheck(stale_reason="The settings changed since this page loaded them. Your edits are kept: check them and apply again."),
+             {"status": "stale", "reason": "The settings changed since this page loaded them. Your edits are kept: check them and apply again."}),
+            (SettingsCheck(unchanged=True), {"status": "unchanged"}),
+            (SettingsCheck(confirm_lines=("Commands that Jarvis runs can use the internet.",), confirm_id="c-0123456789ab"),
+             {"status": "confirm", "lines": ["Commands that Jarvis runs can use the internet."], "confirm_id": "c-0123456789ab"}),
+        ]
+        port = self.settings_session()
+        link = await self.attach()
+        for answer, expected in cases:
+            with self.subTest(status=expected["status"]):
+                port.answer = answer
+                await self.text(link, apply_message())
+                self.assertEqual(self.results(link)[-1], {"type": "settings.result", **expected})
+        self.assertEqual(port.applied, [])
+        self.assertEqual(port.checks[0], {"values": SETTINGS_VALUES, "base_revision": 2, "confirmed": False, "confirm_id": None, "extra_lines": ()})
+
+    async def test_a_value_the_protocol_refuses_is_a_field_error(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        cases = [
+            (("roles", "vision", "model"), "", "roles.vision.model", "must have at least 1 characters"),
+            (("language",), "", "language", "must have at least 2 characters"),
+            (("limits", "cap_hour_usd"), -1, "limits.cap_hour_usd", "must be >= 0"),
+            (("access", "read_roots"), [""], "access.read_roots[0]", "must have at least 1 characters"),
+        ]
+        for keys, value, field, reason in cases:
+            with self.subTest(field=field):
+                values = copy.deepcopy(SETTINGS_VALUES)
+                node = values
+                for key in keys[:-1]:
+                    node = node[key]
+                node[keys[-1]] = value
+                await self.text(link, apply_message(values=values))
+                self.assertEqual(self.results(link)[-1], {"type": "settings.result", "status": "invalid", "errors": [{"field": field, "message": reason}]})
+        self.assertEqual((port.checks, link.errors()), ([], []))
+        # Anything else of the message is still a bad message.
+        await self.text(link, apply_message(base_revision=-1))
+        self.assertEqual(link.errors(), ["bad_message"])
+
+    async def test_a_ready_check_commits_once_and_everything_after_it_is_dropped(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        await self.text(link, apply_message(confirmed=True, confirm_id="c-0123456789ab"))
+        self.assertEqual(self.results(link), [{"type": "settings.result", "status": "restarting", "revision": 3}])
+        self.assertEqual(len(port.applied), 1)
+        self.assertEqual(port.checks[-1]["confirm_id"], "c-0123456789ab")
+        sent = len(link.items)
+        await self.text(link, {"type": "live.start"})
+        await self.text(link, {"type": "ping", "t_us": 1})
+        await self.session.handle_binary(link, encode_frame(Kind.MIC, silence(20), seq=0, t_us=0))
+        await asyncio.sleep(0.02)
+        self.assertEqual(len(link.items), sent)
+        self.assertEqual(self.backends[-1].config, None)  # no connection was opened
+        await self.text(link, apply_message())  # a second Apply is told why
+        self.assertEqual(self.results(link)[-1], {"type": "settings.result", "status": "busy", "reason": SETTINGS_RESTARTING})
+        self.assertEqual((len(port.applied), len(port.checks)), (1, 1))
+
+    async def test_two_applies_back_to_back_restart_once(self) -> None:
+        port = self.settings_session()
+        link = await self.attach()
+        await asyncio.gather(self.text(link, apply_message()), self.text(link, apply_message()))
+        self.assertEqual([r["status"] for r in self.results(link)], ["restarting", "busy"])
+        self.assertEqual(self.results(link)[1]["reason"], SETTINGS_RESTARTING)
+        self.assertEqual(len(port.applied), 1)
+
+    async def test_busy_reasons_in_order(self) -> None:
+        worker = FakeWorker()
+        worker.hold = asyncio.Event()
+        port = self.settings_session(worker=worker)
+        link = await self.attach()
+
+        async def busy() -> str:
+            await self.text(link, apply_message())
+            result = self.results(link)[-1]
+            self.assertEqual(result["status"], "busy")
+            return result["reason"]
+
+        jobs = self.session._jobs
+        jobs.start("find the frame pacing")
+        await link.wait_for(lambda m: is_type("task")(m) and m["phase"] == "started")
+        port.restarting = True
+        self.assertEqual(await busy(), SETTINGS_RESTARTING)
+        port.restarting = False
+        self.assertEqual(await busy(), SETTINGS_BUSY_JOB)
+        worker.hold.set()
+        await link.wait_for(lambda m: is_type("task")(m) and m["phase"] == "done")
+        jobs._undoing = True
+        self.assertEqual(await busy(), SETTINGS_BUSY_UNDO)
+        jobs._undoing = False
+        self.session._confirm = mock.Mock()
+        self.assertEqual(await busy(), SETTINGS_BUSY_CONFIRM)
+        self.session._confirm = None
+        self.session._capped = True
+        self.assertEqual(await busy(), SETTINGS_BUSY_CAPPED)
+        self.session._capped = False
+        with mock.patch.object(ToolRunner, "busy", new_callable=mock.PropertyMock, return_value=True):
+            self.assertEqual(await busy(), SETTINGS_BUSY_TOOL)
+        self.assertEqual((port.checks, port.applied), ([], []))
+
+    async def test_the_session_lines_of_the_confirmation(self) -> None:
+        port = self.settings_session(worker=FakeWorker(WRITE_SCOPE))
+        port.answer = SettingsCheck(unchanged=True)
+        link = await self.attach()
+        await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], ())
+        await self.start_live(link)
+        await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], (SETTINGS_ENDS_CONVERSATION,))
+        with mock.patch.object(type(self.session._jobs), "snapshot", return_value=mock.Mock(undo=True)):
+            await self.text(link, apply_message())
+        self.assertEqual(port.checks[-1]["extra_lines"], (SETTINGS_ENDS_CONVERSATION, SETTINGS_ENDS_UNDO))
+
+    async def test_the_voice_cannot_start_when_it_is_unavailable(self) -> None:
+        self.make_session(options={"voice_unavailable": "the openai package is not installed: pip install openai==3.42.1"})
+        link = await self.attach()
+        await self.text(link, {"type": "live.start"})
+        (error,) = link.messages("error")
+        self.assertEqual((error["code"], error["message"]), (
+            "voice_unavailable", "Voice is unavailable: the openai package is not installed: pip install openai==3.42.1",
+        ))
+        self.assertIsNone(self.backends[-1].config)
+
+    async def test_a_cap_and_a_halt_carried_over_from_the_session_before(self) -> None:
+        self.make_session(options={"capped": True, "halted": True})
+        self.assertTrue(self.session.capped and self.session.halted)
+        link = await self.attach()
+        welcome, state = link.items[:2]
+        self.assertTrue(welcome["sync"]["halted"])
+        self.assertEqual((state["live"], state["halted"]), ("halted", True))
+        await self.text(link, {"type": "live.start"})
+        self.assertEqual(link.errors(), ["capped"])
+
+    async def test_close_is_idempotent_and_uses_the_code_given(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        await asyncio.gather(self.session.close(code=1012, reason="restarting with new settings"), self.session.close())
+        self.assertEqual(link.closed, (1012, "restarting with new settings"))
+        await self.text(link, {"type": "ping", "t_us": 1})  # the session is gone: nothing more is sent
+
+
+class ProviderTextsTest(SessionTestCase):
+    async def test_the_control_consent_names_the_company(self) -> None:
+        for company in ("Anthropic", "OpenAI", "Google"):
+            with self.subTest(company=company):
+                self.make_session(options={"control_company": company})
+                self.assertTrue(self.session.control_question(dry_run=False).endswith(f"Screenshots go to {company} while the job runs."))
+                self.assertIn("This is a dry run", self.session.control_question(dry_run=True))
+                await self.session.close()
+        self.make_session(options={"control_company": "OpenRouter"})
+        for dry_run in (False, True):
+            question = self.session.control_question(dry_run=dry_run)
+            self.assertIn("Screenshots go to OpenRouter while the job runs. ", question)
+            self.assertTrue(question.endswith(OPENROUTER_PASS_ON))
+
+    async def test_no_voice_tool_changes_settings(self) -> None:
+        self.make_session(worker=FakeWorker(WRITE_SCOPE), options={"memory": MemoryStore(Path(tempfile.mkdtemp()))})
+        names = [tool["name"] for tool in self.session._tools.declarations()]
+        self.assertIn("run_task", names)
+        self.assertFalse([name for name in names if "setting" in name.lower()])
+
+    async def test_a_voice_that_takes_no_images_is_told_about_the_shared_window_in_words(self) -> None:
+        for vision, on_notice in ((FakeVision(), SCREEN_ON_NOTICE_BLIND), (None, SCREEN_ON_NOTICE_BLIND_NO_LOOK)):
+            with self.subTest(look_closely=vision is not None):
+                self.backends = []
+                blind: list[FakeBackend] = []
+
+                def factory() -> FakeBackend:
+                    backend = FakeBackend(script=load_script(write_script([{"at_ms": 0, "event": "Ready", "session_id": "p1"}])))
+                    backend.caps = dataclasses.replace(backend.caps, video="none", max_fps=0.0)
+                    blind.append(backend)
+                    return backend
+
+                session = Session(
+                    backend_factory=factory, provider="xai", model="grok-voice-3.0", voice="eve", language="en-US",
+                    instructions="test", vision=vision,
+                )
+                link = MemoryLink()
+                await session.attach(link, HELLO)
+                await session.handle_text(link, json.dumps({"type": "live.start"}))
+                await link.wait_state("listening")
+                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 800, "h": 600}))
+                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "off", "camera": "off"}))
+                self.assertEqual([text for text, kind in blind[-1].texts if kind == "context"], [on_notice, SCREEN_OFF_NOTICE_BLIND])
+                await session.close()
+                self.assertEqual(link.invalid, [])
+        self.make_session()
 
 
 if __name__ == "__main__":

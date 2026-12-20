@@ -2,8 +2,9 @@
 voice tools, worker jobs, the click-only confirmation of write and control jobs, the spoken stop phrase, standby
 and wake, the replay of heard turns to a new provider conversation, memory, and the cost meter with its caps.
 
-One Session lives for the whole brain process. It talks to the client through a ClientLink, so its
-logic runs and is tested without a socket; server.py adapts a WebSocket connection to ClientLink.
+One Session lives until the brain process ends or settings are applied from the settings screen (the
+supervisor then builds a new one). It talks to the client through a ClientLink, so its logic runs and
+is tested without a socket; server.py adapts a WebSocket connection to ClientLink.
 
 A "session" in the protocol sense (welcome.session_id) starts when a client attaches without a
 resumable session_id and ends when it is replaced, when the client stays away longer than the grace
@@ -28,6 +29,12 @@ refused, and so is a media.state that turns the screen or the camera on: the job
 page in the browser. A control job runs only while the user can stop it in every way the page promises:
 when the client goes away, the mic is muted or the provider connection closes (the spoken stop phrase
 can no longer be heard), a running or waiting control job is stopped.
+
+Settings (``settings``, the supervisor): every welcome is followed by the "settings" message. A
+settings.apply is refused while anything is in flight (a job, an undo, a confirmation, a cap, a tool
+call, another restart); otherwise it is checked, confirmed when it widens access, and committed in one
+step without an await: from the commit on the session drops every client message, backend tool call
+and connect, answers "restarting", and the supervisor closes it with 1012 and builds the next one.
 """
 
 from __future__ import annotations
@@ -38,10 +45,11 @@ import json
 import logging
 import math
 import random
+import re
 import secrets
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -103,6 +111,7 @@ from jarvis.memory import (
     added_message,
     summarize_run,
 )
+from jarvis.providers.catalog import OPENROUTER_PASS_ON
 from jarvis.tools.catalog import voice_tools
 from jarvis.tools.look import VisionClient, cap_answer
 from jarvis.tools.registry import (
@@ -154,7 +163,8 @@ PLAYBACK_START_MARGIN_MS = 80
 NOT_IMPLEMENTED = frozenset({"question.reply", "task.steer", "client.result"})
 # Refused while a control job runs: the job sees the screen and uses the mouse and keyboard, so it could
 # click Allow, Resume, Undo or a memory Delete in Jarvis's own page, or type to the voice model as the user.
-CONTROL_BLOCKED = frozenset({"confirm.reply", "resume", "memory.delete", "task.undo", "text"})
+# Nor may it change the settings.
+CONTROL_BLOCKED = frozenset({"confirm.reply", "resume", "memory.delete", "task.undo", "text", "settings.apply"})
 CONTROL_BUSY = "a control job is using the mouse and keyboard; stop it first"
 # A dry run posts nothing, so the refusal must not say the mouse and keyboard are in use.
 CONTROL_BUSY_DRY_RUN = "a control job is looking at the screen (a dry run: nothing is clicked or typed); stop it first"
@@ -162,15 +172,17 @@ CONTROL_BUSY_DRY_RUN = "a control job is looking at the screen (a dry run: nothi
 CONFIRM_TIMEOUT_S = 60.0
 CONFIRM_ACTION = "worker.write"
 CONTROL_CONFIRM_ACTION = "worker.control"
+# {provider}: the company of the control model's provider.
 CONTROL_QUESTION = (
     "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and "
-    "cannot be undone. Screenshots go to Anthropic while the job runs."
+    "cannot be undone. Screenshots go to {provider} while the job runs."
 )
 # A dry run still asks: the screenshots leave the machine.
 CONTROL_DRY_RUN_QUESTION = (
     "Allow Jarvis to see your whole screen and show what it would do with the mouse and keyboard? This is a dry "
-    "run: nothing is clicked or typed. Screenshots go to Anthropic while the job runs."
+    "run: nothing is clicked or typed. Screenshots go to {provider} while the job runs."
 )
+OPENROUTER_COMPANY = "OpenRouter"
 # Connected time of a live model billed per minute is charged this often while connected, so its caps act in time.
 BILLING_TICK_S = 10.0
 # At shutdown the brain waits this long for session summaries still being written.
@@ -200,6 +212,11 @@ CAMERA_OFF_NOTICE = (
     "The user turned off their camera. You can no longer see through it. If asked what it shows, say that "
     "you cannot see it now. Do not present anything you saw through it earlier as the current view."
 )
+# A voice model that takes no images never sees the shared window itself: these lines replace the screen
+# notices, told when the user starts and stops sharing.
+SCREEN_ON_NOTICE_BLIND = "The user is now sharing a window. You cannot see it yourself; call look_closely when they ask about it."
+SCREEN_ON_NOTICE_BLIND_NO_LOOK = "The user is now sharing a window, but you cannot see it. If they ask about it, say so."
+SCREEN_OFF_NOTICE_BLIND = "The user stopped sharing their window."
 ON_NOTICE: dict[FrameSource, str] = {"screen": SCREEN_ON_NOTICE, "camera": CAMERA_ON_NOTICE}
 OFF_NOTICE: dict[FrameSource, str] = {"screen": SCREEN_OFF_NOTICE, "camera": CAMERA_OFF_NOTICE}
 # Recorded before an image whose source differs from the image before it, so the model can tell a
@@ -212,6 +229,36 @@ STANDBY_AFTER_S = 90.0  # quiet time before the provider connection is closed; 0
 VOICE_HALT_REASON = "voice"  # the halt reason of the spoken stop phrase
 # Errors of the backend after which the provider conversation no longer holds the earlier turns.
 CONTEXT_LOST_CODES = frozenset({"context_lost", "resume_failed"})
+# Why a settings.apply is refused, in the order the session checks.
+SETTINGS_RESTARTING = "Jarvis is already restarting with new settings."
+SETTINGS_BUSY_JOB = "A job is running or waiting for your Allow. Stop it or let it finish, then apply."
+SETTINGS_BUSY_UNDO = "An undo is running. Wait until it ends, then apply."
+SETTINGS_BUSY_CONFIRM = "Jarvis is waiting for your answer on the screen. Answer it first, then apply."
+SETTINGS_BUSY_CAPPED = "A spending cap is reached. Click Resume first, then apply."
+SETTINGS_BUSY_TOOL = "Jarvis is using a tool right now. Try again in a moment."
+# The session's own lines of the confirmation of an Apply.
+SETTINGS_ENDS_CONVERSATION = "The current conversation ends. Click Start to talk again."
+SETTINGS_ENDS_UNDO = (
+    "The Undo button of the last job goes away. You can still undo it from a terminal: python -m jarvis undo --list"
+)
+
+# The field paths of settingsValues (protocol/jarvis.v1.json), as a schema error of a settings.apply names them
+# after "$.values.". Only these become field errors: no other text of the message is echoed as a field.
+_SETTINGS_FIELD = re.compile(
+    r"roles\.(?:voice\.(?:provider|model|voice)|(?:vision|worker|control|summary)\.(?:provider|model))"
+    r"|language"
+    r"|access\.(?:(?:read_roots|write_roots|control_allow_apps)(?:\[\d+\])?|worker_network|control|control_mode)"
+    r"|limits\.(?:cap_hour_usd|cap_day_usd|standby_after_s|wake_on_voice|memory)"
+)
+
+
+def _settings_field(message: Any, path: str) -> str | None:
+    """The settings field a schema error of a settings.apply is about, or None for any other error."""
+    prefix = "$.values."
+    if not (isinstance(message, dict) and message.get("type") == "settings.apply" and path.startswith(prefix)):
+        return None
+    field = path[len(prefix):]
+    return field if _SETTINGS_FIELD.fullmatch(field) else None
 
 
 def now_us() -> int:
@@ -221,6 +268,40 @@ def now_us() -> int:
 
 class LinkClosed(Exception):
     """The client connection is gone; raised by ClientLink methods instead of transport errors."""
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsCheck:
+    """The settings port's answer to a settings.apply, in this order of precedence: errors, stale,
+    unchanged, a confirmation to ask, or ready (``pending`` holds the checked settings for ``apply``)."""
+
+    errors: tuple[tuple[str, str], ...] = ()  # (field path, message)
+    stale_reason: str | None = None  # set: answer "stale" with this reason
+    unchanged: bool = False
+    confirm_lines: tuple[str, ...] = ()  # non-empty: answer "confirm" with these lines and confirm_id
+    confirm_id: str | None = None
+    pending: object = None  # the validated new settings, handed back to apply()
+
+
+class SettingsPort(Protocol):
+    """The settings service of the brain (the supervisor)."""
+
+    @property
+    def restarting(self) -> bool:
+        """From an apply until the next session serves, or the brain stops."""
+        ...
+
+    def message(self) -> dict[str, Any]:
+        """The "settings" message."""
+        ...
+
+    def check(
+        self, values: Any, base_revision: int, *, confirmed: bool, confirm_id: str | None, extra_lines: tuple[str, ...],
+    ) -> SettingsCheck: ...
+
+    def apply(self, check: SettingsCheck) -> None:
+        """Start the restart with the settings of a ready check; synchronous. RuntimeError when one is pending."""
+        ...
 
 
 class ClientLink(Protocol):
@@ -423,6 +504,12 @@ class Session:
         memory: MemoryStore | None = None,
         summary_model: SummaryModel | None = None,
         meter: CostMeter | None = None,
+        settings: SettingsPort | None = None,
+        control_company: str = "Anthropic",
+        job_numbers: Iterator[int] | None = None,
+        capped: bool = False,
+        halted: bool = False,
+        voice_unavailable: str | None = None,
     ) -> None:
         """``worker`` runs the jobs of run_task; without it the task tools are not offered. ``control``
         runs control jobs (it needs ``worker``). ``clock`` times the user's last input, the jobs, the
@@ -433,6 +520,10 @@ class Session:
         ``memory``: facts and summaries (None: --no-memory, nothing is read, written or injected).
         ``summary_model`` summarises the heard turns of a provider connection that closed (needs ``memory``).
         ``meter`` prices every model call and holds the spending caps (None: nothing is counted or capped).
+        ``settings`` serves the settings screen (None: settings.apply is not implemented). ``control_company``
+        receives the screenshots of control jobs. ``job_numbers`` numbers jobs (from the brain process, so
+        ids never repeat across sessions). ``capped`` and ``halted`` carry a cap reached and a STOP over from
+        the session before. ``voice_unavailable``: why the voice cannot run here (live.start is refused).
         """
         if standby_after_s < 0:
             raise ValueError(f"standby_after_s must be >= 0, got {standby_after_s}")
@@ -457,14 +548,22 @@ class Session:
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
         self._meter = meter
+        self._settings = settings
+        self._control_company = control_company
+        self._voice_unavailable = voice_unavailable
+        self._has_look = vision is not None
+        # Set by the commit of a settings.apply and by close(): from then on nothing new starts.
+        self._closing = False
+        self._close_task: asyncio.Task[None] | None = None
         self._usage_timer: asyncio.TimerHandle | None = None
         self._billed_at: float | None = None  # connected time of a per-minute live model is charged up to here
         self._billing_timer: asyncio.TimerHandle | None = None
         self._job_charged: tuple[str, float] = ("", 0.0)  # the job whose cost was charged, and how much of it
         self._unpriced_claude: set[str] = set()
         self._standby_timer: asyncio.TimerHandle | None = None
-        # A spending cap holds for the brain process, across protocol sessions, until the user lifts it.
-        self._capped = False
+        # A spending cap holds for the brain process, across protocol sessions and settings restarts, until
+        # the user lifts it.
+        self._capped = capped or (meter is not None and bool(meter.capped))
         self._cap_resumes_live = False  # the live run was on when the cap closed it, so Resume connects again
         # 80 % warnings that came while the voice model could not be told, by window: told at the next
         # Ready or resume (the meter warns once per allowance, so a lost one would never come again).
@@ -493,12 +592,14 @@ class Session:
         self._sleep = sleep
         self._confirm: _Confirm | None = None
         self._confirms = 0  # confirmations opened by this brain process, for their ids
-        # One manager for the brain process: a job outlives the protocol session and the live run.
+        # One manager per Session object (a Session lives until the next Apply); job numbers come from a counter of the
+        # brain process, so ids stay unique in the audit log and the undo store. A job outlives the protocol
+        # session and the live run.
         self._jobs = (
             None if worker is None
             else JobManager(
                 worker, on_task=self._on_task_event, on_finished=self._on_job_finished, consent=self._ask_to_allow,
-                control=control, clock=clock,
+                control=control, clock=clock, job_numbers=job_numbers,
             )
         )
         # Finished user utterances and typed texts, for the brain process: task_status reads it to tell
@@ -510,7 +611,7 @@ class Session:
         self._tools = ToolRunner(
             voice_tools(
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
-                capped=lambda: self._capped, memory=memory, on_remembered=self._on_remembered,
+                capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered,
             ),
             view=self._tool_view,
             send_result=self._deliver_tool_result,
@@ -519,6 +620,7 @@ class Session:
             on_idle=self._tools_idle,
         )
         self._reset_session_state()
+        self._halted = halted
 
     # Public API used by the server.
 
@@ -527,18 +629,30 @@ class Session:
         return self._session_id
 
     @property
+    def capped(self) -> bool:
+        return self._capped
+
+    def _cap_holds(self) -> bool:
+        """Whether a spending cap holds: this session's, or the meter's (the meter outlives a settings restart)."""
+        return self._capped or (self._meter is not None and bool(self._meter.capped))
+
+    @property
+    def halted(self) -> bool:
+        return self._halted
+
+    @property
     def live(self) -> str:
         if self._halted:
             return "halted"
         return "capped" if self._capped else self._live
 
     def charge_claude(self, model: str, usage: ClaudeUsage) -> None:
-        """Price one Claude response (look_closely calls it for every vision call) into the meter."""
+        """Price one response of a model other than the voice (look_closely calls it for every vision call) into the meter."""
         cost = estimate_cost(model, usage)
         if cost is None:
             if model not in self._unpriced_claude:
                 self._unpriced_claude.add(model)
-                log.warning("Claude model %s has no price: its calls are not counted", model)
+                log.warning("model %s has no price: its calls are not counted", model)
             return
         if cost > 0:
             self._charge(lambda meter: meter.add_claude_usd(cost))
@@ -599,6 +713,8 @@ class Session:
         )
         self._welcomed = True
         await self._send_state(force=True)
+        if self._settings is not None:
+            await self._send(self._settings.message())
         if resumed:
             # A line can change while no client is attached: a reply is cut once nobody hears it. A
             # copy is walked, since backend events can add lines while a send waits.
@@ -625,6 +741,9 @@ class Session:
     async def handle_text(self, link: ClientLink, raw: str) -> None:
         if link is not self._link:
             return
+        if self._closing:
+            await self._while_closing(raw)
+            return
         try:
             message = json.loads(raw)
         except json.JSONDecodeError as exc:
@@ -633,7 +752,12 @@ class Session:
         try:
             schema.validate("client", message)
         except schema.SchemaError as exc:
-            await self._send_error("bad_message", str(exc))
+            field = _settings_field(message, exc.path)
+            if field is not None and self._settings is not None:
+                # A value the protocol refuses is a field error of the settings screen, marked there.
+                await self._send({"type": "settings.result", "status": "invalid", "errors": [{"field": field, "message": exc.reason}]})
+            else:
+                await self._send_error("bad_message", str(exc))
             return
         kind = message["type"]
         if kind in NOT_IMPLEMENTED:
@@ -651,9 +775,92 @@ class Session:
         assert self._jobs is not None  # only asked while a control job runs
         return CONTROL_BUSY_DRY_RUN if self._jobs.control_dry_run else CONTROL_BUSY
 
+    def control_question(self, *, dry_run: bool) -> str:
+        """The question of a control job's confirmation card, naming the company that gets the screenshots."""
+        question = (CONTROL_DRY_RUN_QUESTION if dry_run else CONTROL_QUESTION).format(provider=self._control_company)
+        return f"{question} {OPENROUTER_PASS_ON}" if self._control_company == OPENROUTER_COMPANY else question
+
+    async def _while_closing(self, raw: str) -> None:
+        """A client message after the commit of a settings.apply (or during the shutdown): dropped, except
+        another settings.apply, which is told a restart is already under way."""
+        try:
+            message = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if isinstance(message, dict) and message.get("type") == "settings.apply":
+            await self._send({"type": "settings.result", "status": "busy", "reason": SETTINGS_RESTARTING})
+        else:
+            log.debug("client message dropped: the session is closing")
+
+    # Settings.
+
+    def _settings_busy(self, port: SettingsPort) -> str | None:
+        """Why settings cannot be applied now, or None. Nothing may be in flight: the restart ends this session."""
+        jobs = self._jobs
+        if port.restarting or self._closing:
+            return SETTINGS_RESTARTING
+        if jobs is not None and (jobs.running_job_id is not None or jobs.waiting_job_id is not None):
+            return SETTINGS_BUSY_JOB
+        if jobs is not None and jobs.undoing:
+            return SETTINGS_BUSY_UNDO
+        if self._confirm is not None:
+            return SETTINGS_BUSY_CONFIRM
+        if self._cap_holds():
+            return SETTINGS_BUSY_CAPPED
+        if self._tools.busy:
+            return SETTINGS_BUSY_TOOL
+        return None
+
+    def _settings_lines(self) -> tuple[str, ...]:
+        """The session's own lines of the confirmation: what the restart ends."""
+        lines = []
+        if self._backend_task is not None or self._live == "standby":
+            lines.append(SETTINGS_ENDS_CONVERSATION)
+        snapshot = None if self._jobs is None else self._jobs.snapshot()
+        if snapshot is not None and snapshot.undo:
+            lines.append(SETTINGS_ENDS_UNDO)
+        return tuple(lines)
+
+    async def _on_settings_apply(self, message: dict[str, Any]) -> None:
+        """The user's Apply click. From the busy check to the commit nothing is awaited, so no job, tool or
+        connection can start in between; after the commit the session takes no new work."""
+        port = self._settings
+        if port is None:
+            await self._send_error("not_implemented", "settings.apply is not implemented in this brain")
+            return
+        busy = self._settings_busy(port)
+        if busy is not None:
+            await self._send({"type": "settings.result", "status": "busy", "reason": busy})
+            return
+        check = port.check(
+            message["values"], message["base_revision"], confirmed=message["confirmed"],
+            confirm_id=message.get("confirm_id"), extra_lines=self._settings_lines(),
+        )
+        if check.errors:
+            errors = [{"field": field, "message": text} for field, text in check.errors]
+            await self._send({"type": "settings.result", "status": "invalid", "errors": errors})
+            return
+        if check.stale_reason is not None:
+            await self._send({"type": "settings.result", "status": "stale", "reason": check.stale_reason})
+            return
+        if check.unchanged:
+            await self._send({"type": "settings.result", "status": "unchanged"})
+            return
+        if check.confirm_lines:
+            assert check.confirm_id is not None
+            await self._send({
+                "type": "settings.result", "status": "confirm", "lines": list(check.confirm_lines), "confirm_id": check.confirm_id,
+            })
+            return
+        # The commit.
+        self._closing = True
+        port.apply(check)
+        log.info("settings accepted: the brain restarts with them")
+        await self._send({"type": "settings.result", "status": "restarting", "revision": message["base_revision"] + 1})
+
     async def handle_binary(self, link: ClientLink, data: bytes) -> None:
         received_us = now_us()
-        if link is not self._link:
+        if link is not self._link or self._closing:
             return
         try:
             frame = decode_frame(data)
@@ -705,14 +912,24 @@ class Session:
             return
         self.metrics.mic_to_backend.add((now_us() - received_us) / 1000)
 
-    async def close(self) -> None:
-        """Brain shutdown: end the session, close the client link and stop every task."""
+    async def close(self, *, code: int = 1001, reason: str = "brain shutting down") -> None:
+        """End the session, close the client link with ``code`` and stop every task: at the brain's shutdown,
+        or (1012) before the supervisor builds the session of new settings. Every call waits for the one close."""
+        if self._close_task is None:
+            self._closing = True
+            self._close_task = asyncio.get_running_loop().create_task(self._close(code, reason), name="session-close")
+        await asyncio.shield(self._close_task)
+
+    async def _close(self, code: int, reason: str) -> None:
         link, self._link = self._link, None
+        # Nothing more reaches the client, so it is told at once: after an Apply it reconnects to the next
+        # session while this one still ends its work.
+        link_closed = None if link is None else asyncio.get_running_loop().create_task(self._close_link(link, code, reason))
         if self._grace_task is not None:
             self._grace_task.cancel()
         async with self._lifecycle:
             if self._session_id is not None:
-                await self._end_session("brain shutting down")
+                await self._end_session(reason)
             else:
                 await self._stop_backend()
         # Before the timers are cancelled: the job's end updates the state, which can arm them.
@@ -728,8 +945,8 @@ class Session:
             _, pending = await asyncio.wait(self._summary_tasks, timeout=SUMMARY_SHUTDOWN_WAIT_S)
             if pending:
                 log.warning("%d session summaries lost: the brain shut down before they were written", len(pending))
-        if link is not None:
-            await self._close_link(link, 1001, "brain shutting down")
+        if link_closed is not None:
+            await link_closed
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -775,6 +992,7 @@ class Session:
                 stopped.append(feed)
         if stopped:
             await self._sources_stopped(stopped)
+        await self._tell_blind_screen()
         await self._update_pace()
 
     async def _on_memory_list(self, message: dict[str, Any]) -> None:
@@ -803,7 +1021,13 @@ class Session:
         await self._send(added_message(fact))
 
     async def _on_live_start(self, message: dict[str, Any]) -> None:
-        if self._capped:
+        if self._voice_unavailable is not None:
+            await self._send_error("voice_unavailable", f"Voice is unavailable: {self._voice_unavailable}")
+            return
+        if self._cap_holds():
+            if not self._capped:
+                # Reached by the session of the previous settings while it closed: shown now, so Resume lifts it.
+                await self._enter_capped("a cap reached while the previous settings closed", stop_job=False)
             await self._send_error("capped", "live.start ignored: the spending cap was reached; click Resume to go on")
             return
         if self._live == "standby":
@@ -822,6 +1046,8 @@ class Session:
 
     async def _connect(self) -> None:
         """Open a provider connection on the current backend in a task; its Ready makes the session listen."""
+        if self._closing:
+            return
         instructions = self._instructions
         block = "" if self._memory is None else self._memory.instructions_block()
         if block:
@@ -1054,7 +1280,8 @@ class Session:
         for feed in self._feeds.values():
             if feed.off_notice_due and self._connected:
                 feed.off_notice_due = False
-                await self._tell(OFF_NOTICE[feed.source])
+                await self._tell(self._off_notice(feed.source))
+        await self._tell_blind_screen()
         await self._tell_cost_warnings()
 
     async def _lift_cap(self) -> None:
@@ -1154,6 +1381,7 @@ class Session:
                     await self._replay()
                 if self._wake is not None:
                     await self._finish_wake(self._wake)
+                await self._tell_blind_screen()
                 await self._tell_cost_warnings()
                 self._live = "listening"
                 await self._send_state()
@@ -1192,6 +1420,9 @@ class Session:
                 tokens = event.tokens_by_modality
                 self._charge(lambda meter: meter.add_live_tokens(tokens))
             case ToolCall():
+                if self._closing:
+                    log.info("tool call %s not run: the session is closing", event.name)
+                    return
                 self._tools.call(event.call_id, event.name, event.args)
                 self._arm_standby()
             case ToolCancel():
@@ -1555,7 +1786,7 @@ class Session:
                 # Nothing about a source is told while halted; the images are gone, the line follows at resume.
                 feed.off_notice_due = True
                 continue
-            await self._tell(OFF_NOTICE[feed.source])
+            await self._tell(self._off_notice(feed.source))
 
     def _new_conversation_sources(self) -> None:
         """A new provider conversation has not been told about the screen or the camera, and its first image needs no label."""
@@ -1580,7 +1811,19 @@ class Session:
             return
         for feed in due:
             feed.off_notice_due = False
-            await self._tell(OFF_NOTICE[feed.source])
+            await self._tell(self._off_notice(feed.source))
+
+    def _off_notice(self, source: FrameSource) -> str:
+        return SCREEN_OFF_NOTICE_BLIND if source == "screen" and self._backend.caps.video == "none" else OFF_NOTICE[source]
+
+    async def _tell_blind_screen(self) -> None:
+        """A voice model that takes no images never gets an image of the shared window: it is told in words
+        that a window is shared (once per provider conversation, never while halted)."""
+        feed = self._feeds["screen"]
+        if self._backend.caps.video != "none" or not feed.on or feed.notice == "on" or not self._connected or self._halted:
+            return
+        feed.notice = "on"
+        await self._tell(SCREEN_ON_NOTICE_BLIND if self._has_look else SCREEN_ON_NOTICE_BLIND_NO_LOOK)
 
     async def _tell(self, text: str) -> None:
         """Record a line for the model as context; it never starts a response by itself."""
@@ -2239,7 +2482,7 @@ class Session:
         # brain's words out of view nor make them read differently.
         goal = quotable(snapshot.goal)
         if snapshot.access == "control":
-            asked = CONTROL_DRY_RUN_QUESTION if snapshot.dry_run else CONTROL_QUESTION
+            asked = self.control_question(dry_run=snapshot.dry_run)
             action, question = CONTROL_CONFIRM_ACTION, f"{asked} Goal: {goal}"
         else:
             scope = self._jobs.write_scope

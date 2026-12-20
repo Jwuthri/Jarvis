@@ -141,7 +141,8 @@ class UnpricedWarningTest(unittest.TestCase):
         self.assertNotIn("\n", line)
         self.assertIn("live model some-live-model is unpriced", line)
         self.assertIn("hour cap is off", line)
-        self.assertIn("Claude model(s) claude-new unpriced", line)
+        self.assertIn("; model(s) claude-new unpriced", line)
+        self.assertNotIn("Claude", line)
 
 
 class CapsTest(unittest.TestCase):
@@ -231,6 +232,29 @@ class CostMeterTest(unittest.TestCase):
         self.assertEqual((DEFAULT_CAP_HOUR_USD, DEFAULT_CAP_DAY_USD), (3.0, 10.0))
         meter = self.meter()
         self.assertEqual((meter.caps.cap_hour_usd, meter.caps.cap_day_usd), (3.0, 10.0))
+
+    def test_reconfigure_keeps_the_totals_the_hour_the_grants_and_a_cap_reached(self) -> None:
+        meter = self.meter(cap_hour_usd=1.0, cap_day_usd=10.0)
+        events = meter.add_live_tokens({"audio_out": 20_000})  # $1.28: the hour cap
+        self.assertEqual([(e.kind, e.window) for e in events], [("capped", "hour")])
+        meter.add_claude_usd(0.25)
+        meter.reconfigure("gemini-live-1", LIVE_PRICES["gemini-live-1"], cap_hour_usd=5.0, cap_day_usd=20.0)
+        self.assertEqual(meter.capped, frozenset({"hour"}))  # a cap reached stays until Resume
+        self.assertEqual((meter.live_model, meter.live_price), ("gemini-live-1", LIVE_PRICES["gemini-live-1"]))
+        reading = meter.reading()
+        self.assertAlmostEqual(reading.session_usd, 1.53)
+        self.assertAlmostEqual(reading.hour_usd, 1.28)
+        self.assertEqual((reading.cap_hour_usd, reading.cap_day_usd), (5.0, 20.0))
+        self.assertEqual(meter.resume(), ())  # $1.28 of $5.00: no grant needed any more
+        self.assertEqual(meter.capped, frozenset())
+
+    def test_reconfigure_to_an_unpriced_voice_turns_the_hour_cap_off(self) -> None:
+        meter = self.meter()
+        meter.reconfigure("my-voice", None, cap_hour_usd=3.0, cap_day_usd=10.0)
+        self.assertEqual((meter.caps.cap_hour_usd, meter.caps.cap_day_usd), (0.0, 10.0))
+        self.assertEqual(meter.add_live_tokens({"audio_out": 100_000}), [])
+        with self.assertRaisesRegex(ValueError, "cap_day_usd must be a number of at least 0"):
+            meter.reconfigure("gpt-realtime-2.1", LIVE_PRICES["gpt-realtime-2.1"], cap_hour_usd=3.0, cap_day_usd=-1.0)
 
     def test_session_hour_and_today(self) -> None:
         meter = self.meter()

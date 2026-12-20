@@ -1,0 +1,624 @@
+"""The supervisor: it builds the brain's parts from the settings in force, and rebuilds the session in the
+same process when the settings screen applies new settings.
+
+Some parts live as long as the process and are kept across an Apply: the audit log, the cost meter
+(``reconfigure`` keeps its totals, grants and a cap reached), the memory store, and the counter that
+numbers jobs, so a job id and its undo snapshot never repeat. Everything else is built again: the voice
+backend, the model of each role, the worker and its sandbox self-test, the control runner, the
+instructions and the Session.
+
+An Apply (``check``, then ``apply``) closes the old session with 1012 while the server holds new
+clients, builds the new one, saves settings.json, and hands the new session to the server. When the new
+settings cannot start, the previous ones are built again and nothing is saved; when even those cannot
+start, or the restart takes longer than RESTART_DEADLINE_S, ``fatal`` is set and the brain stops.
+
+A provider problem never stops a build: the role is "unavailable" with a short reason, shown on the
+screen, and the session runs without it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import hashlib
+import importlib
+import inspect
+import itertools
+import json
+import logging
+import secrets
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from jarvis import settings
+from jarvis.claude_prices import Usage
+from jarvis.config import Config, config_from, voice_instructions
+from jarvis.control.dry_run import DryRunDriver
+from jarvis.control.guards import deny_list
+from jarvis.control.loop import ControlWorker
+from jarvis.control.preflight import ControlStatus, preflight
+from jarvis.lifecycle.cost import CostMeter, unpriced_warning
+from jarvis.live.base import LiveBackend
+from jarvis.live.fake import FakeBackend, load_script
+from jarvis.live.openai_realtime import ProviderConnectError
+from jarvis.memory import MemoryStore, SummaryModel
+from jarvis.providers import catalog, registry
+from jarvis.providers.registry import RoleUnavailable
+from jarvis.session import Session, SettingsCheck
+from jarvis.settings import Resolved, StartOptions
+from jarvis.wire import CloseCode
+from jarvis.worker import undo
+from jarvis.worker.agent import AgentWorker, WorkerModel, WriteKit
+from jarvis.worker.audit import AuditLog
+from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
+from jarvis.worker.sandbox import prepare_write_access
+
+if TYPE_CHECKING:
+    from jarvis.server import BrainServer
+
+log = logging.getLogger("jarvis")
+
+RESTART_DEADLINE_S = 120.0
+CLOSE_DEADLINE_S = 30.0
+CONFIRM_TTL_S = 120.0
+CONFIRMS_KEPT = 8
+REASON_MAX_CHARS = 200
+RESTART_REASON = "restarting with new settings"
+APPLIED = "Applied. Jarvis restarted with the new settings."
+NOT_APPLIED = "The new settings could not start ({reason}). Jarvis is back on the previous settings; nothing was saved."
+XAI_KEY_MISSING = (
+    "XAI_API_KEY is not set and no --xai-secret-source was given. Set XAI_API_KEY where Jarvis is started: in the "
+    "terminal, or in the Keys section of the desktop app. Then restart Jarvis."
+)
+CONTROL_NOT_ALLOWED = "control jobs are not allowed"
+MEMORY_OFF = "memory is off"
+SecretSource = Callable[[], Awaitable[str]]
+
+
+# The parts of one build.
+
+
+def load_secret_source(spec: str) -> SecretSource:
+    """The user's async function named by ``module:function`` (--xai-secret-source). It returns a fresh
+    xAI realtime client secret; how it finds the user's key is its own business, never the brain's."""
+    module_name, colon, name = spec.partition(":")
+    if not (module_name and colon and name):
+        raise ValueError(f"--xai-secret-source must be module:function, got {spec!r}")
+    source = getattr(importlib.import_module(module_name), name)
+    if not inspect.iscoroutinefunction(source):
+        raise TypeError(f"{spec} must be an async function that returns a client secret")
+    return source
+
+
+def _refusing_source(reason: str) -> SecretSource:
+    """A secret source for a voice that cannot run: it never returns a secret."""
+
+    async def refuse() -> str:
+        raise ProviderConnectError(reason)
+
+    return refuse
+
+
+def xai_secret(config: Config) -> tuple[SecretSource, str | None]:
+    """Where the xAI voice gets its realtime client secret, and why it cannot (None: it can).
+
+    Without --xai-secret-source the brain mints the secret from XAI_API_KEY (providers/xai_secret.py).
+    """
+    spec = config.xai_secret_source
+    if spec is None:
+        source = importlib.import_module("jarvis.providers.xai_secret").mint_client_secret
+        found = catalog.readiness("voice", "xai", voice_platform=None, xai_secret_source=None).credential_found
+        return source, None if found else XAI_KEY_MISSING
+    try:
+        return load_secret_source(spec), None
+    except Exception as exc:  # the user's module can raise anything while it is imported
+        log.warning("the --xai-secret-source function %s cannot be used (%s)", spec, type(exc).__name__)
+        why = "it is not an async function" if isinstance(exc, TypeError) else "it cannot be imported"
+        reason = settings.cap_message(f"the --xai-secret-source function {spec} cannot be used: {why}")
+        return _refusing_source(reason), reason
+
+
+def backend_factory(config: Config, *, xai_source: SecretSource | None = None) -> Callable[[], LiveBackend]:
+    """A factory for fresh backend instances (``xai_source``: the secret source of an xAI voice). A
+    provider's adapter is imported only when it is selected."""
+    if config.backend == "openai":
+        from jarvis.live.openai_realtime import OpenAIRealtimeBackend
+
+        turn_detection, transcription_model = config.turn_detection, config.transcription_model
+        assert turn_detection is not None and transcription_model is not None  # Config checks this for openai
+        noise_reduction = config.noise_reduction
+        return lambda: OpenAIRealtimeBackend(
+            turn_detection=turn_detection, transcription_model=transcription_model, noise_reduction=noise_reduction
+        )
+    if config.backend == "gemini":
+        from jarvis.live.gemini_live import GeminiLiveBackend  # the google package is imported at connect
+
+        model, platform, vad, resolution = config.model, config.gemini_platform, config.gemini_vad, config.gemini_media_resolution
+        assert platform is not None and vad is not None  # Config checks this for gemini
+        return lambda: GeminiLiveBackend(model=model, platform=platform, vad=vad, media_resolution=resolution)
+    if config.backend == "xai":
+        from jarvis.live.xai_realtime import XaiRealtimeBackend, XaiRealtimeTransport
+
+        effort = config.xai_reasoning_effort
+        if xai_source is None or effort is None:
+            raise ValueError("an xai voice needs its secret source and reasoning effort")
+        xai_transport = XaiRealtimeTransport.factory(xai_source)
+        xai_transcription = config.transcription_model
+        return lambda: XaiRealtimeBackend(xai_transport, transcription_model=xai_transcription, reasoning_effort=effort)
+    if config.fake_script is not None:
+        steps = load_script(config.fake_script)
+        return lambda: FakeBackend(script=steps)
+    return FakeBackend
+
+
+def voice_parts(config: Config) -> tuple[Callable[[], LiveBackend], str | None]:
+    """The voice backend factory, and why the voice cannot run here (None: it can). A voice that cannot run
+    still gets a factory, for its audio rates and capabilities; the session refuses live.start."""
+    if config.backend == "xai":
+        source, reason = xai_secret(config)
+        return backend_factory(config, xai_source=source), reason
+    reason = None
+    if config.backend != "fake":
+        ready = catalog.readiness("voice", config.backend, voice_platform=config.gemini_platform, xai_secret_source=None)
+        if not ready.package_installed and ready.package is not None:
+            reason = f"the {catalog.pip_name(ready.package)} package is not installed: pip install {ready.package}"
+    return backend_factory(config), reason
+
+
+def write_kit(config: Config) -> tuple[WriteKit | None, str | None]:
+    """Write access for the worker, or None with the reason it is off. Logs exactly one line with the write
+    roots, the sandbox mechanism and the self-test result (see prepare_write_access). Blocking: the
+    self-test runs sandboxed commands, about 3 s on macOS.
+
+    Write access is on only when a write root is configured and the sandbox self-test passed; it
+    never falls back to running commands without the sandbox.
+    """
+    try:
+        access = prepare_write_access(list(config.write_roots), list(config.tool_paths), network=config.worker_network)
+    except ValueError as exc:  # a write root or tool path vanished since it was checked
+        log.warning("write access OFF: %s", exc)
+        return None, str(exc)
+    if access.sandbox is None:
+        return None, access.reason
+    policy = WritePolicy(list(config.write_roots), Path.home(), protected=write_protected(config.state_dir))
+    return WriteKit(policy, access.sandbox, undo.UndoStore(config.state_dir)), None
+
+
+def _entry(role: str, state: str, provider: str | None = None, model: str | None = None, reason: str | None = None) -> dict[str, Any]:
+    """One entry of settings.running."""
+    entry: dict[str, Any] = {"role": role, "state": state}
+    if provider is not None:
+        entry["provider"] = provider
+    if model is not None:
+        entry["model"] = model
+    if reason is not None:
+        entry["reason"] = settings.cap_message(reason)
+    return entry
+
+
+def task_worker(config: Config, audit: AuditLog, missing_read: Sequence[str] = ()) -> tuple[AgentWorker | None, dict[str, Any]]:
+    """The worker behind run_task and its settings.running entry; None with one clear log line when it
+    cannot work here (the voice model is then not offered the task tools). ``missing_read``: the read
+    folders of the settings that no longer exist. Blocking when write roots are configured (the sandbox
+    self-test)."""
+    provider, model_id = config.worker_provider, config.worker_model
+    off = "; write access is off" if config.write_roots else ""
+    if not config.read_roots:
+        reason = f"none of the read folders exists: {', '.join(settings.short_path(path) for path in missing_read)}"
+        log.warning("the worker is unavailable: %s; the voice model is not offered run_task, task_status or stop_task", reason)
+        return None, _entry("worker", "unavailable", provider, model_id, reason)
+    try:
+        model = registry.worker_model(provider, model_id)
+    except RoleUnavailable as exc:
+        log.warning(
+            "the worker is unavailable: %s; the voice model is not offered run_task, task_status or stop_task%s", exc.reason, off,
+        )
+        return None, _entry("worker", "unavailable", provider, model_id, exc.reason)
+    policy = ReadPolicy(list(config.read_roots), Path.home())
+    log.info("worker: %s model %s, readable roots %s", provider, model_id, ", ".join(str(root) for root in policy.roots))
+    kit, write_off = write_kit(config)
+    reason = None if write_off is None or not config.write_roots else f"write access is off: {write_off}"
+    return AgentWorker(model, policy, audit, write=kit), _entry("worker", "ready", provider, model_id, reason)
+
+
+def control_status(config: Config, *, worker: bool) -> ControlStatus:
+    """Whether control jobs are offered: the control provider's own package and the preflight (fail closed);
+    control jobs also need the worker."""
+    if config.allow_control:
+        if not worker:
+            return ControlStatus(False, "control jobs need the worker, which is unavailable", config.control_mode)
+        reason = registry.unavailable_reason("control", config.control_provider)
+        if reason is not None:
+            return ControlStatus(False, reason, config.control_mode)
+    return preflight(enabled=config.allow_control, mode=config.control_mode)
+
+
+def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> ControlWorker:
+    """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
+
+    A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
+    can post an input event.
+    """
+    # Imported here: the real driver loads macOS frameworks when it is built.
+    from jarvis.control.macos import MacDriver, MacScreen
+
+    driver = DryRunDriver(MacScreen()) if config.control_mode == "dry-run" else MacDriver()
+    return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps))
+
+
+def failure_reason(exc: BaseException) -> str:
+    """The text of an exception that may reach the page: a role's reason as it is, an OSError's strerror only
+    (never a file name), otherwise the exception's type. Never text that looks like a key."""
+    if isinstance(exc, RoleUnavailable):
+        text = exc.reason
+    elif isinstance(exc, OSError):
+        text = exc.strerror or type(exc).__name__
+    else:
+        text = f"an unexpected error ({type(exc).__name__}); see the terminal where Jarvis runs"
+    if settings.looks_like_key(text):
+        text = settings.key_message()
+    return text[:REASON_MAX_CHARS]
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    """Settings that passed ``check``: the values in force after the restart, what the file gets, and the record."""
+
+    values: dict[str, Any]
+    to_save: dict[str, Any]
+    missing: tuple[str, ...]
+    changed: tuple[str, ...]
+    widening: tuple[str, ...]
+
+
+def _digest(base_revision: int, values: Any) -> str:
+    return hashlib.sha256(json.dumps([base_revision, values], sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+class Supervisor:
+    """Owns the brain's parts for the whole process and rebuilds the session when settings are applied."""
+
+    def __init__(
+        self, *, start: StartOptions, resolved: Resolved, file_sha: str | None, audit: AuditLog, meter: CostMeter,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._start = start
+        self._resolved = resolved
+        self._file_sha = file_sha
+        self._audit = audit
+        self._meter = meter
+        self._clock = clock
+        self.job_numbers: Iterator[int] = itertools.count(1)
+        self.fatal = asyncio.Event()
+        self.fatal_reason: str | None = None
+        self._server: BrainServer | None = None
+        self._memory: MemoryStore | None = None
+        self._running: list[dict[str, Any]] = []
+        self._last_apply: dict[str, Any] | None = None
+        self._confirms: OrderedDict[str, tuple[str, float]] = OrderedDict()
+        self._restarting = False
+        self._restart_task: asyncio.Task[None] | None = None
+        self._unswapped: Session | None = None  # built by a restart and not yet handed to the server
+
+    # Building.
+
+    async def build(self, resolved: Resolved, *, capped: bool = False, halted: bool = False) -> Session:
+        """A Session for ``resolved``. A provider problem makes its role unavailable; raises only on a bug or
+        an OSError (the memory store, the undo store)."""
+        start = self._start
+        config = config_from(start, resolved)
+        built: list[Session] = []
+
+        def on_look_usage(model: str, usage: Usage) -> None:
+            # look_closely runs only once the session below serves a client.
+            built[0].charge_claude(model, usage)
+
+        new_backend, voice_reason = voice_parts(config)
+        sees = new_backend().caps.video != "none"
+        running = [
+            _entry("voice", "ready", config.backend, config.model) if voice_reason is None
+            else _entry("voice", "unavailable", config.backend, config.model, voice_reason)
+        ]
+        if voice_reason is not None:
+            log.warning("the voice is unavailable: %s", voice_reason)
+        vision = None
+        try:
+            vision = registry.vision_client(config.look_provider, config.look_model, on_usage=on_look_usage)
+            running.append(_entry("vision", "ready", config.look_provider, config.look_model))
+            log.info("look_closely: %s model %s", config.look_provider, config.look_model)
+        except RoleUnavailable as exc:
+            log.warning("look_closely is unavailable: %s; the voice model is not offered the tool", exc.reason)
+            running.append(_entry("vision", "unavailable", config.look_provider, config.look_model, exc.reason))
+        missing_read = [
+            path for field, path in zip(resolved.missing, settings.missing_folders(resolved.values, resolved.missing))
+            if field.startswith("access.read_roots")
+        ]
+        worker, worker_entry = await asyncio.to_thread(task_worker, config, self._audit, missing_read)
+        running.append(worker_entry)
+        control, control_entry = self._control(config, worker)
+        running.append(control_entry)
+        memory, summary_model, summary_entry = self._memory_parts(config)
+        running.append(summary_entry)
+        self._reconfigure_meter(config, vision=vision is not None, worker=worker is not None,
+                                control=control is not None, summary=summary_model is not None)
+        session = Session(
+            backend_factory=new_backend,
+            provider=config.backend,
+            model=config.model,
+            voice=config.voice,
+            language=config.language,
+            instructions=voice_instructions(
+                look_closely=vision is not None, tasks=worker is not None,
+                write=worker is not None and worker.write_scope is not None,
+                control=control is not None, control_dry_run=control is not None and control.dry_run,
+                memory=memory is not None, camera=sees, sees_screen=sees,
+            ),
+            client_grace_s=config.client_grace_s,
+            vision=vision,
+            worker=worker,
+            control=control,
+            standby_after_s=config.standby_after_s,
+            wake_on_voice=config.wake_on_voice,
+            echo_gate_dbfs=config.echo_gate_dbfs,
+            memory=memory,
+            summary_model=summary_model,
+            meter=self._meter,
+            settings=self,
+            control_company=catalog.PROVIDER_INFO[config.control_provider].company,  # type: ignore[index]
+            job_numbers=self.job_numbers,
+            capped=capped,
+            halted=halted,
+            voice_unavailable=voice_reason,
+        )
+        built.append(session)
+        self._running = running
+        return session
+
+    def _control(self, config: Config, worker: AgentWorker | None) -> tuple[ControlWorker | None, dict[str, Any]]:
+        status = control_status(config, worker=worker is not None)
+        log.info(status.log_line())
+        provider, model_id = config.control_provider, config.control_model
+        if not config.allow_control:
+            return None, _entry("control", "off", reason=CONTROL_NOT_ALLOWED)
+        if not status.on:
+            return None, _entry("control", "unavailable", provider, model_id, status.reason)
+        assert worker is not None  # control_status refuses control without the worker
+        return control_worker(config, self._audit, registry.control_model(provider, model_id)), _entry("control", "ready", provider, model_id)
+
+    def _memory_parts(self, config: Config) -> tuple[MemoryStore | None, SummaryModel | None, dict[str, Any]]:
+        if not config.memory:
+            log.info("memory is off: nothing is remembered, read or added to the instructions")
+            return None, None, _entry("summary", "off", reason=MEMORY_OFF)
+        if self._memory is None:
+            self._memory = MemoryStore(config.state_dir)  # one store for the process: MemoryStoreError stops the brain
+        store = self._memory
+        provider, model_id = config.summary_provider, config.summary_model
+        try:
+            summary = registry.summary_model(provider, model_id)
+        except RoleUnavailable as exc:
+            log.warning("session summaries are off: %s; facts are still remembered", exc.reason)
+            return store, None, _entry("summary", "unavailable", provider, model_id, exc.reason)
+        log.info("memory: %d facts and %d summaries in %s; summaries by %s %s", len(store.facts()), len(store.summaries()), store.folder, provider, model_id)
+        return store, summary, _entry("summary", "ready", provider, model_id)
+
+    def _reconfigure_meter(self, config: Config, *, vision: bool, worker: bool, control: bool, summary: bool) -> None:
+        """The meter gets the voice model and the caps of this build, with one line about unpriced models."""
+        in_use = [
+            model for provider, model, on in (
+                (config.look_provider, config.look_model, vision), (config.worker_provider, config.worker_model, worker),
+                (config.control_provider, config.control_model, control), (config.summary_provider, config.summary_model, summary),
+            )
+            if on and provider != "openrouter"  # OpenRouter reports the cost of each call
+        ]
+        warning = unpriced_warning(config.model, config.live_prices, in_use)
+        if warning is not None:
+            log.warning("cost meter: %s", warning)
+        log.info("cost caps: hour $%g, day $%g (0 means no cap)", config.cap_hour_usd, config.cap_day_usd)
+        log.info("echo gate: mic below %g dBFS is silenced while Jarvis speaks", config.echo_gate_dbfs)
+        self._meter.reconfigure(
+            config.model, config.live_prices.get(config.model), cap_hour_usd=config.cap_hour_usd, cap_day_usd=config.cap_day_usd,
+        )
+
+    def attach(self, server: BrainServer) -> None:
+        self._server = server
+
+    async def stop(self) -> None:
+        """Cancel a pending restart and wait for it (it closes a session it built and did not hand over)."""
+        task = self._restart_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    # The settings port of the Session.
+
+    @property
+    def restarting(self) -> bool:
+        return self._restarting
+
+    def message(self) -> dict[str, Any]:
+        """The "settings" message."""
+        resolved, start = self._resolved, self._start
+        message: dict[str, Any] = {
+            "type": "settings",
+            "revision": resolved.revision,
+            "file": settings.display_path(settings.settings_path(start.state_dir)),
+            "values": copy.deepcopy(resolved.values),
+            "locked": copy.deepcopy(list(resolved.locks)),
+            "catalog": catalog.catalog_message(
+                voice_platform=start.gemini_platform, xai_secret_source=start.xai_secret_source, live_prices=start.live_prices,
+            ),
+            "running": copy.deepcopy(self._running),
+            "missing": list(resolved.missing),
+        }
+        if self._last_apply is not None:
+            message["last_apply"] = dict(self._last_apply)
+        return message
+
+    def check(
+        self, values: Any, base_revision: int, *, confirmed: bool, confirm_id: str | None, extra_lines: tuple[str, ...],
+    ) -> SettingsCheck:
+        """The answer to a settings.apply: errors, stale, unchanged, a confirmation to ask, or ready (``pending``)."""
+        resolved, start = self._resolved, self._start
+        kept = frozenset(settings.missing_folders(resolved.values, resolved.missing))
+        errors, missing = settings.validate(values, start, kept_missing=kept)
+        if errors:
+            return SettingsCheck(errors=tuple((error.field, error.message) for error in errors))
+        normal = settings.normalize(values)
+        locked = tuple(
+            (lock["field"], f"set at start by {lock['flag']}; restart Jarvis without it to change this here")
+            for lock in resolved.locks
+            if settings.get_field(normal, lock["field"]) != settings.get_field(resolved.values, lock["field"])
+        )
+        if locked:
+            return SettingsCheck(errors=locked)
+        base = resolved.file_values if resolved.file_values is not None else settings.default_values(start.home)
+        to_save = settings.values_for_file(normal, base, resolved.locks)
+        unsaveable = self._unsaveable(to_save)
+        if unsaveable:
+            return SettingsCheck(errors=unsaveable)
+        if len(settings.encode_file(to_save, resolved.revision + 1)) > settings.MAX_FILE_BYTES:
+            return SettingsCheck(errors=(("", "these settings are too large to save (over 64 KiB)"),))
+        if base_revision != resolved.revision:
+            return SettingsCheck(stale_reason=settings.STALE_REVISION)
+        try:
+            on_disk = settings.file_sha(start.state_dir)
+        except OSError as exc:
+            log.warning("settings.json cannot be read to check it (%s)", exc.strerror or type(exc).__name__)
+            return SettingsCheck(stale_reason=settings.STALE_FILE)
+        if on_disk != self._file_sha:
+            return SettingsCheck(stale_reason=settings.STALE_FILE)
+        if normal == resolved.values:
+            return SettingsCheck(unchanged=True)
+        widening = settings.widening_lines(resolved.values, normal, start.live_prices)
+        lines = (*widening, *extra_lines)
+        digest = _digest(base_revision, values)
+        if lines and not self._take_confirm(confirmed, confirm_id, digest):
+            return SettingsCheck(confirm_lines=lines, confirm_id=self._new_confirm(digest))
+        return SettingsCheck(pending=_Pending(
+            values=normal, to_save=to_save, missing=tuple(missing),
+            changed=tuple(settings.changed_fields(resolved.values, normal)), widening=tuple(widening),
+        ))
+
+    def _unsaveable(self, to_save: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        """Errors when the file Apply would write could not be loaded at the next start. That happens when a
+        start flag locks a role's model or voice and the role's provider changes: the file keeps its own
+        model or voice, which may not belong to the new provider. The error goes on the provider."""
+        errors, _ = settings.validate(to_save, self._start, kept_missing=settings.path_entries(to_save), stored=True)
+        out: dict[str, str] = {}
+        for error in errors:
+            role = error.field.split(".")[1] if error.field.startswith("roles.") else None
+            lock = next((lock for lock in self._resolved.locks if role is not None and lock["field"].startswith(f"roles.{role}.")), None)
+            if lock is None:
+                out.setdefault(error.field, error.message)
+            else:
+                out.setdefault(f"roles.{role}.provider", f"set at start by {lock['flag']}; restart Jarvis without it to change this here")
+        return tuple(out.items())
+
+    def _take_confirm(self, confirmed: bool, confirm_id: str | None, digest: str) -> bool:
+        """Whether this is the user's yes to a confirmation of exactly these values; a match is used up."""
+        now = self._clock()
+        for entry_id, (_, expires) in list(self._confirms.items()):
+            if expires <= now:
+                del self._confirms[entry_id]
+        if not confirmed or confirm_id is None:
+            return False
+        entry = self._confirms.get(confirm_id)
+        if entry is None or entry[0] != digest:
+            return False
+        del self._confirms[confirm_id]
+        return True
+
+    def _new_confirm(self, digest: str) -> str:
+        confirm_id = "c-" + secrets.token_hex(6)
+        self._confirms[confirm_id] = (digest, self._clock() + CONFIRM_TTL_S)
+        while len(self._confirms) > CONFIRMS_KEPT:
+            self._confirms.popitem(last=False)
+        return confirm_id
+
+    def apply(self, check: SettingsCheck) -> None:
+        """Start the restart with the settings of a ready ``check``. Synchronous: new clients are held at once."""
+        if self._restarting:
+            raise RuntimeError("a restart with new settings is already pending")
+        if self._server is None or not isinstance(check.pending, _Pending):
+            raise RuntimeError("apply needs the server and a check that passed")
+        self._restarting = True
+        self._server.hold()
+        self._restart_task = asyncio.get_running_loop().create_task(self._restart(check.pending), name="settings-restart")
+
+    # The restart.
+
+    async def _restart(self, pending: _Pending) -> None:
+        server = self._server
+        assert server is not None  # apply() checked it
+        try:
+            async with asyncio.timeout(RESTART_DEADLINE_S):
+                session = await self._rebuild(server.session, pending)
+            server.swap_session(session)
+            self._unswapped = None
+            self._restarting = False
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # the deadline included: the brain cannot serve any more
+            log.error("the brain could not restart: %s", type(exc).__name__, exc_info=exc)
+            self.fatal_reason = (
+                f"the restart took longer than {RESTART_DEADLINE_S:g} s" if isinstance(exc, TimeoutError) else failure_reason(exc)
+            )
+            self._restarting = False
+            self.fatal.set()
+        finally:
+            await self._close_unswapped()
+
+    async def _rebuild(self, old: Session, pending: _Pending) -> Session:
+        halted = old.halted
+        try:
+            await asyncio.wait_for(asyncio.shield(old.close(code=CloseCode.SERVICE_RESTART, reason=RESTART_REASON)), CLOSE_DEADLINE_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("the old session did not close cleanly; the restart goes on")
+        # Read after the close: its last billed seconds and its summary can reach a cap.
+        capped = old.capped or bool(self._meter.capped)
+        previous = self._resolved
+        new = Resolved(
+            values=pending.values, file_values=pending.to_save, revision=previous.revision + 1,
+            locks=tuple(settings.with_saved(((lock["field"], lock["flag"]) for lock in previous.locks), pending.to_save)),
+            missing=pending.missing,
+            access_source="settings.json" if previous.access_source == "defaults" else previous.access_source,
+        )
+        try:
+            session = await self._build_unswapped(new, capped=capped, halted=halted)
+            sha = settings.save_file(self._start.state_dir, pending.to_save, new.revision)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("the new settings could not start; the previous settings are built again")
+            await self._close_unswapped()
+            self._last_apply = {"ok": False, "revision": previous.revision, "message": NOT_APPLIED.format(reason=failure_reason(exc))}
+            return await self._build_unswapped(previous, capped=capped, halted=halted)
+        self._file_sha = sha
+        self._resolved = new
+        self._last_apply = {"ok": True, "revision": new.revision, "message": APPLIED}
+        log.info("settings revision %d applied: changed %s", new.revision, ", ".join(pending.changed))
+        try:
+            self._audit.settings_applied(new.revision, list(pending.changed), list(pending.widening))
+        except OSError as exc:
+            log.error("the audit log could not record the applied settings (%s)", exc.strerror or type(exc).__name__)
+        return session
+
+    async def _build_unswapped(self, resolved: Resolved, *, capped: bool, halted: bool) -> Session:
+        session = await self.build(resolved, capped=capped, halted=halted)
+        self._unswapped = session
+        return session
+
+    async def _close_unswapped(self) -> None:
+        session, self._unswapped = self._unswapped, None
+        if session is None:
+            return
+        try:
+            await session.close()
+        except Exception:
+            log.exception("a session built for the restart failed to close")

@@ -1,7 +1,7 @@
 """JobManager: one worker job at a time, its notes, its client messages, its last result and its undo.
 
-Ids are "job-1", "job-2", ... per manager, and the brain holds one manager, so per brain process. A
-job runs in its own asyncio task: it outlives the voice session and a client reconnect, and its last
+Ids are "job-1", "job-2", ... from a counter of the brain process (``job_numbers``), shared by every
+manager the process builds, so an id never repeats within the process. A job runs in its own asyncio task: it outlives the voice session and a client reconnect, and its last
 result is kept for task_status. ``stop()`` lets the job announce itself, cancels its task once and
 waits for it; a file tool running at that moment stops at its next file, a command at once.
 
@@ -30,9 +30,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import itertools
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -191,9 +192,11 @@ class JobManager:
         consent: Consent | None = None,
         control: ControlRunner | None = None,
         clock: Callable[[], float] = time.monotonic,
+        job_numbers: Iterator[int] | None = None,
     ) -> None:
         """``control`` runs control jobs; without it only read (and write) jobs can start. ``consent`` asks
-        the user to allow a write or control job; it is required when either can run."""
+        the user to allow a write or control job; it is required when either can run. ``job_numbers``
+        gives the job numbers (None: a counter of this manager's own, from 1)."""
         if (worker.write_scope is not None or control is not None) and consent is None:
             raise ValueError("write and control jobs need a consent callback")
         self._worker = worker
@@ -202,7 +205,7 @@ class JobManager:
         self._on_finished = on_finished
         self._consent = consent
         self._clock = clock
-        self._count = 0
+        self._job_numbers = itertools.count(1) if job_numbers is None else job_numbers
         self._job: _Job | None = None  # the active job, or the last one
         self._undoing = False
 
@@ -226,6 +229,11 @@ class JobManager:
         """Whether a control job is running now (not waiting for Allow): it may be using the mouse and keyboard."""
         job = self._job
         return job is not None and job.access == "control" and job.state == "running"
+
+    @property
+    def undoing(self) -> bool:
+        """Whether the changes of the last job are being undone now."""
+        return self._undoing
 
     @property
     def running_job_id(self) -> str | None:
@@ -262,9 +270,8 @@ class JobManager:
             # no longer show the job whose undo is about to finish.
             assert job is not None
             raise UndoRunning(job.id)
-        self._count += 1
         job = _Job(
-            f"job-{self._count}", goal.strip(), access, self._clock(), dry_run=access == "control" and self.control_dry_run,
+            f"job-{next(self._job_numbers)}", goal.strip(), access, self._clock(), dry_run=access == "control" and self.control_dry_run,
             state="waiting" if access in CONSENT_ACCESS else "running",
         )
         self._job = job

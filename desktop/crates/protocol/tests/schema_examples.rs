@@ -13,7 +13,8 @@ fn schema() -> Value {
     serde_json::from_str(SCHEMA).expect("the protocol document is JSON")
 }
 
-/// The names of the message definitions listed under clientMessage or brainMessage.
+/// The names of the message definitions listed under clientMessage or brainMessage, less the settings
+/// family: this app has no settings screen, so it neither reads nor sends those messages.
 fn message_defs(schema: &Value, root: &str) -> Vec<String> {
     schema["$defs"][root]["oneOf"]
         .as_array()
@@ -26,6 +27,7 @@ fn message_defs(schema: &Value, root: &str) -> Vec<String> {
                 .trim_start_matches("#/$defs/")
                 .to_string()
         })
+        .filter(|def| def != "settings" && !def.starts_with("settings."))
         .collect()
 }
 

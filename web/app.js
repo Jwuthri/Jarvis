@@ -1,11 +1,12 @@
 // Page wiring: audio graph, connection, voice routing, screen sharing and snapshots, the camera,
-// transcript, tool status, confirmation cards, the background job panel, the memory panel, the cost
-// meter, standby and wake, typed text, STOP. The client holds no policy: it captures, plays, shows and
-// forwards. All decisions are the brain's.
+// transcript, tool status, confirmation cards, the background job panel, the memory panel, the settings
+// panel and the roles line, the cost meter, standby and wake, typed text, STOP. The client holds no
+// policy: it captures, plays, shows and forwards. All decisions are the brain's.
 import { Camera, CameraRefused } from './camera.js';
 import { ScreenShare, ShareRefused, SnapshotFailed } from './capture.js';
 import { Kind, U16_MAX, responseNewer } from './framing.js';
 import { Sender } from './sender.js';
+import { SettingsPanel, rolesLine } from './settings.js';
 import { Connection } from './ws.js';
 
 const CLIENT_VERSION = '0.1.0';
@@ -46,8 +47,18 @@ const CONTROL_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to control this Ma
 const DRY_RUN_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run' });
 // The error codes with which the brain refuses memory.list or memory.delete without a memory.items answer.
 const MEMORY_REFUSED_CODES = new Set(['memory_off', 'control_running']);
+// The error codes with which the brain refuses a settings.apply without a settings.result: a control job
+// runs, the message failed validation, or this brain has no settings service.
+const SETTINGS_REFUSED_CODES = new Set(['control_running', 'bad_message', 'not_implemented']);
+// The close code with which the brain ends the socket to restart with new settings; the page reconnects.
+export const CLOSE_SERVICE_RESTART = 1012;
+// The halt re-sent to a brain that restarted while this page was stopped.
+export const HALT_AFTER_RESTART_REASON = 'STOP was pressed before the brain restarted';
+export const BLIND_CAMERA_NOTICE = 'This voice model cannot see images: the camera is on, but Jarvis does not see it.';
 // The error code with which the brain refuses or fails a task.undo.
 export const UNDO_FAILED_CODE = 'undo_failed';
+// The error code with which the brain refuses live.start when the chosen voice cannot run (the message says why).
+export const VOICE_UNAVAILABLE_CODE = 'voice_unavailable';
 // A confirmation card's Allow button stays disabled this long after the card appears, so a click meant for
 // something else on the page cannot land on it.
 export const CONFIRM_ARM_MS = 1000;
@@ -668,9 +679,9 @@ function undoOffered(job, undo) {
   return true;
 }
 
-/** Whether a key event's target uses Space itself: a text field, a list, a button or editable content. */
+/** Whether a key event's target uses Space itself: a text field, a list, a button, a summary or editable content. */
 function takesSpace(target) {
-  return ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target?.tagName) || target?.isContentEditable === true;
+  return ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'SUMMARY'].includes(target?.tagName) || target?.isContentEditable === true;
 }
 
 function cardButton(className, label) {
@@ -697,6 +708,8 @@ export class App {
     this.haltRequested = false;
     this.needsAudioRestart = false;
     this.link = 'connecting';
+    // The close code of the socket the connection is reconnecting from, or null.
+    this.closeCode = null;
     this.brain = { live: 'off', halted: false };
     // The brain's frame pacing (capture.pace or welcome.sync.pace). Until a welcome, no frames.
     this.pace = { screen_fps: 0, camera_fps: 0, heartbeat_s: 30 };
@@ -743,6 +756,13 @@ export class App {
       send: (message) => this.conn.sendJson(message),
       notify: (text) => this.showNotice(text),
     });
+    this.settings = new SettingsPanel(ui, {
+      isConnected: () => this.link === 'open',
+      isLive: () => this.liveRequested,
+      send: (message) => this.conn.sendJson(message),
+      onRestarting: () => this.onSettingsRestarting(),
+      notify: (text) => this.showSystemLine(text),
+    });
     this.conn = new Connection({
       url,
       token,
@@ -769,6 +789,9 @@ export class App {
     this.ui.resumeButton.addEventListener('click', () => this.onResumeClick());
     this.ui.wakeButton.addEventListener('click', () => this.wake('click'));
     this.ui.memoryButton.addEventListener('click', () => this.memory.toggle());
+    this.ui.settingsButton.addEventListener('click', () => this.settings.toggle());
+    this.ui.settingsCancel.addEventListener('click', () => this.settings.cancel());
+    this.ui.settingsApply.addEventListener('click', () => this.settings.apply());
     this.ui.taskStop.addEventListener('click', () => this.stopJob());
     this.ui.taskUndo.addEventListener('click', () => this.undoJob());
     this.ui.textForm.addEventListener('submit', (event) => {
@@ -791,12 +814,14 @@ export class App {
 
   onLinkStatus(status, detail) {
     this.link = status;
+    this.closeCode = status === 'reconnecting' ? detail?.code ?? null : null;
     if (status === 'open') this.onWelcome(detail);
     else if (status === 'failed') {
       // The connection is gone for good, so nothing could receive the window or the camera: stop both.
       this.releaseShare();
       this.releaseCamera();
       this.showNotice(detail);
+      this.settings.onLinkFailed();
     }
     this.render();
   }
@@ -804,6 +829,9 @@ export class App {
   onWelcome(welcome) {
     this.clearNotice();
     this.brain = { live: this.brain.live, halted: welcome.sync.halted };
+    // A new brain session (an Apply restart, or a brain started again) knows nothing of a STOP pressed on this
+    // page, so it is told first.
+    if (!welcome.resumed && this.haltRequested) this.conn.sendJson({ type: 'halt', reason: HALT_AFTER_RESTART_REASON });
     if (!welcome.resumed) {
       // A new brain session numbers its responses from 1 again.
       this.latestBegun = null;
@@ -822,6 +850,9 @@ export class App {
     // A page stopped with STOP shows no card: a confirmation the brain still holds then times out as not allowed.
     this.confirms.sync(this.halted ? [] : welcome.sync.confirms);
     this.memory.onWelcome();
+    this.settings.onWelcome();
+    // The voice may have changed with an Apply restart; the brain sends a voice without vision no frames.
+    if (welcome.caps.video === 'none' && this.camera !== null) this.showNotice(BLIND_CAMERA_NOTICE);
     // Frames queued for the old socket were dropped, so the brain may lack the current view.
     this.share?.forceFrame();
     // End session may have been clicked while the socket was down, so its live.stop never arrived.
@@ -829,7 +860,7 @@ export class App {
     // Media states sent while the socket was down were lost, and a new brain session knows nothing of
     // this page's mic, screen and camera, so the brain is told on every welcome, before going live.
     this.sendMediaState();
-    if (this.liveRequested && !welcome.resumed) this.conn.sendJson({ type: 'live.start' });
+    if (this.liveRequested && !welcome.resumed && !this.halted) this.conn.sendJson({ type: 'live.start' });
   }
 
   onSocketLost() {
@@ -848,6 +879,15 @@ export class App {
     // The answer to a task.undo may have been lost with the socket; the next welcome says whether undo is still offered.
     this.tasks.stopUndoing();
     this.memory.onSocketLost();
+    this.settings.onSocketLost();
+  }
+
+  /**
+   * The brain accepted new settings and restarts: the conversation ends there, so the page ends its live
+   * session too (mic, window, camera). The user clicks Start again after the restart.
+   */
+  onSettingsRestarting() {
+    if (this.liveRequested) this.stop();
   }
 
   onJson(message) {
@@ -908,10 +948,23 @@ export class App {
         this.usage = message;
         this.renderCost();
         break;
+      case 'settings':
+        this.settings.onSettings(message);
+        this.render();
+        break;
+      case 'settings.result':
+        this.settings.onResult(message);
+        break;
       case 'error':
         if (message.code === UNDO_FAILED_CODE) this.tasks.stopUndoing();
         if (MEMORY_REFUSED_CODES.has(message.code)) this.memory.onRefused(message.message);
+        if (SETTINGS_REFUSED_CODES.has(message.code)) this.settings.onRefused(message.message);
         this.showSystemLine(`brain error ${message.code}: ${message.message}`);
+        if (message.code === VOICE_UNAVAILABLE_CODE && this.liveRequested) {
+          // The live run cannot start: the mic is released, and a reconnect does not ask again.
+          this.stop();
+          this.showNotice(message.message);
+        }
         if (message.fatal) this.showNotice(`The brain reported a fatal error (${message.code}): ${message.message}`);
         break;
       default:
@@ -1142,7 +1195,7 @@ export class App {
     }
     // The brain sends no frames to a voice model without vision; the user should not think it sees.
     if (this.conn.welcome?.caps.video === 'none') {
-      this.showNotice('This voice model cannot see images: the camera is on, but Jarvis does not see it.');
+      this.showNotice(BLIND_CAMERA_NOTICE);
     } else {
       this.clearNotice();
     }
@@ -1525,7 +1578,8 @@ export class App {
 
   render() {
     const connected = this.link === 'open';
-    const label = connected ? (this.halted ? 'halted' : this.brain.live) : this.link === 'failed' ? 'offline' : this.link;
+    const restarting = this.link === 'reconnecting' && this.closeCode === CLOSE_SERVICE_RESTART;
+    const label = connected ? (this.halted ? 'halted' : this.brain.live) : this.link === 'failed' ? 'offline' : restarting ? 'restarting' : this.link;
     this.ui.badge.textContent = BADGE_TEXT[label] ?? label;
     this.ui.badge.dataset.state = label;
     this.ui.startButton.textContent = this.liveRequested ? 'End session' : this.starting ? 'Starting...' : 'Start';
@@ -1549,6 +1603,9 @@ export class App {
     this.tasks.render();
     this.confirms.render();
     this.memory.render();
+    this.settings.render();
+    const settings = this.settings.current;
+    setText(this.ui.rolesLine, settings === null ? '' : rolesLine(settings));
     this.renderCost();
     this.renderStats();
   }

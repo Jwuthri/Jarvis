@@ -44,6 +44,7 @@ class CloseCode(IntEnum):
     BAD_TOKEN = 4401  # bad or missing token, or no hello within 2 s
     BAD_ORIGIN = 4403  # Host or Origin is not a loopback origin
     TAKEN_OVER = 4409  # another client took over the session
+    SERVICE_RESTART = 1012  # the brain restarts with new settings; the client reconnects (not fatal)
 
 
 class WireError(ValueError):

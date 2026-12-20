@@ -1,0 +1,908 @@
+"""The settings of the settings screen: their defaults, the file ``settings.json``, their checks, and the
+start flags that fix some of them.
+
+The values (``default_values`` shows their shape) are the provider and model of each role, the voice
+name, the language, what Jarvis may touch (``access``) and the limits. They come, per field, from a
+start flag when one was given, else from ``<state dir>/settings.json`` when it exists, else from the
+defaults. The six access fields are one unit: when any access flag is given, every access field comes
+from the flags and the defaults, never from the file. A field a flag sets is locked: the screen shows it
+read-only, and a flag value is never written to the file.
+
+The file is written only by the brain, after a successful Apply (folder 0700, file 0600, written to a
+temporary file and renamed). It holds model ids, voice names, paths, numbers and booleans, never a
+secret. At start it is read without following a symbolic link, from a regular file of this user that no
+one else can write, of at most 64 KiB, and every field is checked; any problem stops the brain with
+one line that names the entry. A folder of the file that no longer exists is the one exception: it is
+kept, listed as missing, and its access is off until it is back.
+
+``validate`` is the one check of a whole values object, at start (flags and the whole file) and at
+Apply. Text that looks like an API key is refused in every text field, and no message repeats it.
+"""
+
+from __future__ import annotations
+
+import copy
+import errno
+import hashlib
+import json
+import math
+import os
+import re
+import stat
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from jarvis.control.guards import DENIED_APPS
+from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS
+from jarvis.lifecycle.cost import DEFAULT_CAP_DAY_USD, DEFAULT_CAP_HOUR_USD, LIVE_PRICES, LivePrice
+from jarvis.live import gemini_codec
+from jarvis.providers import catalog
+from jarvis.session import STANDBY_AFTER_S
+from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
+
+SETTINGS_FILE = "settings.json"
+SETTINGS_VERSION = 1
+MAX_FILE_BYTES = 65536
+MAX_LIST = 32
+MAX_PATH_CHARS = 4096
+MAX_APP_CHARS = 255
+SHORT_PATH_CHARS = 120
+MESSAGE_MAX_CHARS = 300
+DEFAULT_LANGUAGE = "en-US"
+CONTROL_MODES = ("dry-run", "drive")
+LIMITS_MAX = {"cap_hour_usd": 1000.0, "cap_day_usd": 10000.0, "standby_after_s": 86400.0}
+
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
+VOICE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}")
+_KEY_PREFIXES = ("sk-", "sk-ant-", "xai-", "AIza")
+_KEY_RUN = re.compile(r"[A-Za-z0-9_]{32,}")
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,30}")
+GENERIC_KEY_ENV = "the key's environment variable"
+KEY_MESSAGE = (
+    "This looks like an API key. Keys are never entered here. Set {env} where Jarvis is started: in the "
+    "terminal, or in the Keys section of the desktop app."
+)
+STALE_REVISION = "The settings changed since this page loaded them. Your edits are kept: check them and apply again."
+STALE_FILE = "settings.json was changed outside Jarvis. Restart Jarvis to load it, then apply again."
+_ADVICE_ENTRY = "Fix or remove that entry, or delete the file (Jarvis then starts with the defaults)."
+_ADVICE_FILE = "Fix it, or delete the file (Jarvis then starts with the defaults)."
+
+ROLE_KEYS: Mapping[str, tuple[str, ...]] = {
+    role: ("provider", "model", "voice") if role == "voice" else ("provider", "model") for role in catalog.ROLES
+}
+ACCESS_KEYS = ("read_roots", "write_roots", "worker_network", "control", "control_mode", "control_allow_apps")
+LIMIT_KEYS = ("cap_hour_usd", "cap_day_usd", "standby_after_s", "wake_on_voice", "memory")
+TOP_KEYS = ("roles", "language", "access", "limits")
+# Every field a flag can set, as a path into the values.
+FIELDS: tuple[str, ...] = (
+    *(f"roles.{role}.{key}" for role in catalog.ROLES for key in ROLE_KEYS[role]),
+    "language",
+    *(f"access.{key}" for key in ACCESS_KEYS),
+    *(f"limits.{key}" for key in LIMIT_KEYS),
+)
+
+# Flags (option string, argparse dest) that set one field, in the order their locks are listed.
+ROLE_PROVIDER_FLAGS = (
+    ("vision", "--look-provider", "look_provider"), ("worker", "--worker-provider", "worker_provider"),
+    ("control", "--control-provider", "control_provider"), ("summary", "--summary-provider", "summary_provider"),
+)
+VALUE_FLAGS: tuple[tuple[str, str, str], ...] = (
+    ("--model", "model", "roles.voice.model"),
+    ("--voice", "voice", "roles.voice.voice"),
+    ("--look-provider", "look_provider", "roles.vision.provider"),
+    ("--look-model", "look_model", "roles.vision.model"),
+    ("--worker-provider", "worker_provider", "roles.worker.provider"),
+    ("--worker-model", "worker_model", "roles.worker.model"),
+    ("--control-provider", "control_provider", "roles.control.provider"),
+    ("--control-model", "control_model", "roles.control.model"),
+    ("--summary-provider", "summary_provider", "roles.summary.provider"),
+    ("--summary-model", "summary_model", "roles.summary.model"),
+    ("--language", "language", "language"),
+    ("--cap-hour-usd", "cap_hour_usd", "limits.cap_hour_usd"),
+    ("--cap-day-usd", "cap_day_usd", "limits.cap_day_usd"),
+    ("--standby-after-s", "standby_after_s", "limits.standby_after_s"),
+    ("--no-wake-on-voice", "wake_on_voice", "limits.wake_on_voice"),
+    ("--no-memory", "memory", "limits.memory"),
+)
+# The flags that tune one voice provider: each locks the voice provider.
+VOICE_TUNING_FLAGS = (
+    ("--turn-detection", "turn_detection"), ("--vad-silence-ms", "vad_silence_ms"), ("--vad-eagerness", "vad_eagerness"),
+    ("--vad-threshold", "vad_threshold"), ("--noise-reduction", "noise_reduction"),
+    ("--transcription-model", "transcription_model"), ("--gemini-platform", "gemini_platform"),
+    ("--gemini-start-sensitivity", "gemini_start_sensitivity"), ("--gemini-end-sensitivity", "gemini_end_sensitivity"),
+    ("--gemini-media-resolution", "gemini_media_resolution"), ("--xai-reasoning-effort", "xai_reasoning_effort"),
+    ("--xai-secret-source", "xai_secret_source"),
+)
+# The access flags, in the order that picks the one named as the reason of the access lock.
+ACCESS_FLAGS = (
+    ("--read-root", "read_roots"), ("--write-root", "write_roots"), ("--worker-network", "worker_network"),
+    ("--allow-control", "allow_control"), ("--control-mode", "control_mode"), ("--control-allow-app", "control_allow_apps"),
+)
+
+
+class SettingsFileError(Exception):
+    """settings.json cannot be used; the message is the whole reason, naming the file and the entry."""
+
+
+@dataclass(frozen=True, slots=True)
+class FieldError:
+    field: str  # a path into the values, such as access.write_roots[1]; "" for the whole object
+    message: str  # never repeats text that looks like a key
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StartOptions:
+    """What Jarvis was started with that the settings screen never changes."""
+
+    home: Path
+    state_dir: Path
+    audit_dir: Path
+    web_root: Path
+    port: int
+    client_grace_s: float
+    live_prices: Mapping[str, LivePrice]
+    fake: bool  # --backend fake: the voice is the fake backend whatever the settings say
+    fake_script: Path | None
+    tool_paths: tuple[Path, ...]
+    echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS  # mic frames below this are silenced while Jarvis speaks
+    # The voice tuning flags, as given (None: not given).
+    turn_detection: str | None = None
+    vad_silence_ms: int | None = None
+    vad_eagerness: str | None = None
+    vad_threshold: float | None = None
+    noise_reduction: str | None = None
+    transcription_model: str | None = None
+    gemini_platform: str | None = None
+    gemini_start_sensitivity: str | None = None
+    gemini_end_sensitivity: str | None = None
+    gemini_media_resolution: str | None = None
+    xai_reasoning_effort: str | None = None
+    xai_secret_source: str | None = None
+
+    @property
+    def platform(self) -> gemini_codec.Platform:
+        """The Google service of a Gemini voice."""
+        return "vertex" if self.gemini_platform == "vertex" else "developer"
+
+
+@dataclass(frozen=True, slots=True)
+class Resolved:
+    """The settings in force: ``values`` (normalised; a locked field holds its flag's value), the file's own
+    values (None when there is no file), its revision (0: no file), the locks and the missing folders."""
+
+    values: dict[str, Any]
+    file_values: dict[str, Any] | None
+    revision: int
+    locks: tuple[dict[str, Any], ...]  # the settings.locked entries
+    missing: tuple[str, ...]  # field paths of folders that no longer exist
+    access_source: str  # where the access fields come from, for the start-up line
+
+
+# Texts.
+
+
+def looks_like_key(text: str) -> bool:
+    """Whether ``text`` looks like an API key: a known key prefix, or a run of at least 32 letters, digits
+    and underscores. The run rule does not apply to a path (text that starts with / or ~)."""
+    if text.startswith(_KEY_PREFIXES):
+        return True
+    return not text.startswith(("/", "~")) and _KEY_RUN.search(text) is not None
+
+
+def key_message(env: str = GENERIC_KEY_ENV) -> str:
+    return KEY_MESSAGE.format(env=env)
+
+
+def short_path(path: str) -> str:
+    """``path`` cut to at most 120 characters, keeping its end after a leading ellipsis."""
+    return path if len(path) <= SHORT_PATH_CHARS else "…" + path[-(SHORT_PATH_CHARS - 1):]
+
+
+def display_path(path: Path) -> str:
+    """``path`` with the home folder written as ~."""
+    home = str(Path.home())
+    text = str(path)
+    if text == home or text.startswith(home + os.sep):
+        return "~" + text[len(home):]
+    return text
+
+
+def cap_message(text: str, limit: int = MESSAGE_MAX_CHARS) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _article(company: str) -> str:
+    return f"an {company}" if company[0].lower() in "aeiox" else f"a {company}"
+
+
+def _company(provider: str) -> str:
+    return catalog.PROVIDER_INFO[provider].company  # type: ignore[index]
+
+
+# Paths into the values.
+
+
+_STEP = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+
+
+def _steps(path: str) -> list[str | int]:
+    return [name if name else int(index) for name, index in _STEP.findall(path)]
+
+
+def get_field(values: Any, path: str) -> Any:
+    """The value at ``path`` (such as access.read_roots[0]); KeyError, IndexError or TypeError when absent."""
+    for step in _steps(path):
+        values = values[step]
+    return values
+
+
+def set_field(values: dict[str, Any], path: str, value: Any) -> None:
+    *parents, last = _steps(path)
+    for step in parents:
+        values = values[step]  # type: ignore[index]
+    values[last] = value  # type: ignore[index]
+
+
+def leaf_of(path: str) -> str:
+    """The field of FIELDS that ``path`` is in (access.read_roots[2] -> access.read_roots), or ``path``."""
+    for field in FIELDS:
+        if path == field or path.startswith(field + "["):
+            return field
+    return path
+
+
+def changed_fields(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """The fields of FIELDS whose values differ."""
+    return [field for field in FIELDS if get_field(old, field) != get_field(new, field)]
+
+
+def path_entries(values: Any) -> frozenset[str]:
+    """Every folder of ``values`` (read and write roots), normalised; values not yet checked may hold anything."""
+    try:
+        lists = [values["access"][key] for key in ("read_roots", "write_roots")]
+    except (KeyError, TypeError):
+        return frozenset()
+    return frozenset(
+        _normal_path(path) for entries in lists if isinstance(entries, list) for path in entries if isinstance(path, str) and path
+    )
+
+
+# Defaults and the start flags.
+
+
+def default_values(home: Path) -> dict[str, Any]:
+    roles: dict[str, Any] = {
+        "voice": {"provider": "openai", "model": catalog.default_model("voice", "openai"), "voice": catalog.default_voice("openai")},
+    }
+    for role in catalog.CHAT_ROLES:
+        roles[role] = {"provider": "anthropic", "model": catalog.default_model(role, "anthropic")}
+    return {
+        "roles": roles,
+        "language": DEFAULT_LANGUAGE,
+        "access": {
+            "read_roots": [os.path.realpath(home)], "write_roots": [], "worker_network": False, "control": False,
+            "control_mode": "dry-run", "control_allow_apps": [],
+        },
+        "limits": {
+            "cap_hour_usd": DEFAULT_CAP_HOUR_USD, "cap_day_usd": DEFAULT_CAP_DAY_USD, "standby_after_s": STANDBY_AFTER_S,
+            "wake_on_voice": True, "memory": True,
+        },
+    }
+
+
+def voice_default_model(provider: str, start: StartOptions) -> str:
+    """The voice model a provider change selects: on Vertex AI, its own default Gemini model."""
+    if provider == "gemini" and start.platform == "vertex":
+        return gemini_codec.DEFAULT_VERTEX_MODEL
+    return catalog.default_model("voice", provider)
+
+
+def _given(args: Any, dest: str) -> bool:
+    return getattr(args, dest) is not None
+
+
+def first_access_flag(args: Any) -> str | None:
+    return next((flag for flag, dest in ACCESS_FLAGS if _given(args, dest)), None)
+
+
+def flag_locks(args: Any) -> list[tuple[str, str]]:
+    """(field, flag) for every field a start flag fixes; the first flag wins when two fix one field."""
+    locks: dict[str, str] = {}
+    if args.backend is not None:
+        locks.setdefault("roles.voice.provider", "--backend")
+        if args.backend == "fake":
+            locks.setdefault("roles.voice.model", "--backend")
+            locks.setdefault("roles.voice.voice", "--backend")
+    for flag, dest, field in VALUE_FLAGS[:2]:
+        if _given(args, dest):
+            locks.setdefault(field, flag)
+    for flag, dest in VOICE_TUNING_FLAGS:
+        if _given(args, dest):
+            locks.setdefault("roles.voice.provider", flag)
+    for flag, dest, field in VALUE_FLAGS[2:]:
+        if _given(args, dest):
+            locks.setdefault(field, flag)
+    access_flag = first_access_flag(args)
+    if access_flag is not None:
+        for key in ACCESS_KEYS:
+            locks.setdefault(f"access.{key}", access_flag)
+    return list(locks.items())
+
+
+def with_saved(locks: Iterable[tuple[str, str]], file_values: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The settings.locked entries: each lock with ``saved``, the file's value of its field (when there is a file)."""
+    entries = []
+    for field, flag in locks:
+        entry: dict[str, Any] = {"field": field, "flag": flag}
+        if file_values is not None:
+            entry["saved"] = copy.deepcopy(get_field(file_values, field))
+        entries.append(entry)
+    return entries
+
+
+def locks_from_args(args: Any, file_values: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The settings.locked entries of these start arguments, with the file's values as ``saved``."""
+    return with_saved(flag_locks(args), file_values)
+
+
+def apply_flags(args: Any, start: StartOptions, file_values: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str]]:
+    """The values with every start flag applied over the file (or the defaults when there is none), and the
+    source of each field of FIELDS: its flag, "file" or "default".
+
+    A provider flag that changes a role's provider also selects that provider's default model (and voice),
+    unless a model flag gives one: the file's model belongs to the file's provider.
+    """
+    base = file_values if file_values is not None else default_values(start.home)
+    values = copy.deepcopy(base)
+    origin = "file" if file_values is not None else "default"
+    sources = dict.fromkeys(FIELDS, origin)
+
+    def set_provider(role: str, provider: str, flag: str) -> None:
+        current = values["roles"][role]
+        if current["provider"] != provider and (role, provider) not in catalog.UNAVAILABLE:
+            current["model"] = voice_default_model(provider, start) if role == "voice" else catalog.default_model(role, provider)
+            sources[f"roles.{role}.model"] = "default"
+            if role == "voice":
+                current["voice"] = catalog.default_voice(provider)
+                sources["roles.voice.voice"] = "default"
+        current["provider"] = provider
+        sources[f"roles.{role}.provider"] = flag
+
+    if args.backend is not None and args.backend != "fake":
+        set_provider("voice", args.backend, "--backend")
+    for role, flag, dest in ROLE_PROVIDER_FLAGS:
+        if _given(args, dest):
+            set_provider(role, getattr(args, dest), flag)
+    for flag, dest, field in VALUE_FLAGS:
+        if _given(args, dest) and not field.endswith(".provider"):
+            set_field(values, field, getattr(args, dest))
+            sources[field] = flag
+    access_flag = first_access_flag(args)
+    if access_flag is not None:
+        defaults = default_values(start.home)["access"]
+        values["access"] = {
+            "read_roots": _flag_paths(args.read_roots) if args.read_roots else defaults["read_roots"],
+            "write_roots": _flag_paths(args.write_roots or []),
+            "worker_network": bool(args.worker_network),
+            "control": bool(args.allow_control),
+            "control_mode": args.control_mode or defaults["control_mode"],
+            "control_allow_apps": list(args.control_allow_apps or []),
+        }
+        for key in ACCESS_KEYS:
+            sources[f"access.{key}"] = access_flag
+    return values, sources
+
+
+def _flag_paths(paths: Sequence[Path]) -> list[str]:
+    """Folders given on the command line, made absolute (a relative one is read from the current folder); a
+    folder given twice, also through a link, counts once."""
+    folders: list[str] = []
+    for path in paths:
+        folder = os.path.abspath(os.path.expanduser(path))
+        if os.path.realpath(folder) not in (os.path.realpath(seen) for seen in folders):
+            folders.append(folder)
+    return folders
+
+
+def access_source(args: Any, file_values: Mapping[str, Any] | None) -> str:
+    flag = first_access_flag(args)
+    if flag is not None:
+        return f"start flags ({flag})"
+    return "settings.json" if file_values is not None else "defaults"
+
+
+def access_line(source: str, access: Mapping[str, Any]) -> str:
+    """The start-up line that names the access in force and where it comes from."""
+    control = "off" if not access["control"] else ("dry run" if access["control_mode"] == "dry-run" else "drive")
+    return (
+        f"access from {source}: read {', '.join(access['read_roots'])}; write {', '.join(access['write_roots']) or 'none'}; "
+        f"network {'on' if access['worker_network'] else 'off'}; control {control}; "
+        f"apps {', '.join(access['control_allow_apps']) or 'none'}"
+    )
+
+
+def values_for_file(values: dict[str, Any], base: dict[str, Any], locks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """What Apply writes to the file: ``values`` with each locked field kept at its ``base`` value (the file's,
+    or the default). A role whose provider is locked to another provider than ``base``'s is kept whole, so
+    a model is never saved under a provider it does not belong to."""
+    saved = copy.deepcopy(values)
+    for lock in locks:
+        set_field(saved, lock["field"], copy.deepcopy(get_field(base, lock["field"])))
+    for role in catalog.ROLES:
+        if saved["roles"][role]["provider"] != values["roles"][role]["provider"]:
+            saved["roles"][role] = copy.deepcopy(base["roles"][role])
+    return saved
+
+
+# Validation.
+
+
+def _safe_name(key: Any) -> str:
+    return key if isinstance(key, str) and _FIELD_NAME.fullmatch(key) and not looks_like_key(key) else "(unnamed)"
+
+
+def _join(path: str, key: Any) -> str:
+    return f"{path}.{_safe_name(key)}" if path else _safe_name(key)
+
+
+class _Check:
+    def __init__(self, start: StartOptions, kept_missing: frozenset[str], stored: bool) -> None:
+        self.start = start
+        self.kept_missing = kept_missing
+        self.stored = stored
+        self.errors: list[FieldError] = []
+        self.missing: list[str] = []
+
+    def error(self, field: str, message: str) -> None:
+        self.errors.append(FieldError(field, cap_message(message)))
+
+    def obj(self, value: Any, path: str, keys: Sequence[str]) -> dict[str, Any] | None:
+        if not isinstance(value, dict):
+            self.error(path, "must be an object")
+            return None
+        for key in value:
+            if key not in keys:
+                self.error(_join(path, key), "unknown field")
+        present = True
+        for key in keys:
+            if key not in value:
+                self.error(_join(path, key), "this field is missing")
+                present = False
+        return value if present else None
+
+    def text(self, value: Any, path: str, pattern: re.Pattern[str], what: str, env: str) -> str | None:
+        if not isinstance(value, str):
+            self.error(path, "must be text")
+            return None
+        if looks_like_key(value):
+            self.error(path, key_message(env))
+            return None
+        if not pattern.fullmatch(value):
+            self.error(path, f"is not {what}")
+            return None
+        return value
+
+    def boolean(self, value: Any, path: str) -> bool | None:
+        if not isinstance(value, bool):
+            self.error(path, "must be true or false")
+            return None
+        return value
+
+    def number(self, value: Any, path: str, maximum: float) -> None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= maximum:
+            self.error(path, f"must be a number from 0 to {maximum:g}")
+
+    def items(self, value: Any, path: str, minimum: int) -> list[Any] | None:
+        if not isinstance(value, list):
+            self.error(path, "must be a list")
+            return None
+        if len(value) > MAX_LIST:
+            self.error(path, f"must have at most {MAX_LIST} entries")
+            return None
+        if len(value) < minimum:
+            self.error(path, "needs at least one folder")
+            return None
+        return value
+
+    # The parts.
+
+    def roles(self, value: Any) -> None:
+        roles = self.obj(value, "roles", catalog.ROLES)
+        if roles is None:
+            return
+        for role in catalog.ROLES:
+            self.role(role, roles[role])
+
+    def role(self, role: str, value: Any) -> None:
+        path = f"roles.{role}"
+        fields = self.obj(value, path, ROLE_KEYS[role])
+        if fields is None:
+            return
+        allowed = catalog.providers_for(role)
+        provider = fields["provider"]
+        known = isinstance(provider, str) and provider in allowed
+        if not known:
+            self.error(f"{path}.provider", f"must be one of {', '.join(allowed)}")
+        elif (role, provider) in catalog.UNAVAILABLE:
+            self.error(f"{path}.provider", catalog.UNAVAILABLE[(role, provider)])  # type: ignore[index]
+        env = catalog.PROVIDER_INFO[provider].credential_hint if known else GENERIC_KEY_ENV
+        model = self.text(fields["model"], f"{path}.model", MODEL_ID, "a model id (letters, digits and . _ : / @ -, at most 128)", env)
+        if model is not None and known:
+            owners = catalog.owner_of_model(model)
+            if owners and provider not in owners:
+                owner = next(p for p in catalog.PROVIDERS if p in owners)
+                self.error(f"{path}.model", f"{model} is {_article(_company(owner))} model; choose {_article(_company(provider))} model")
+            elif role == "voice" and provider == "gemini":
+                try:
+                    gemini_codec.profile(model, self.start.platform)
+                except ValueError as exc:
+                    # A stored Live model of another Google platform is checked against the start's platform
+                    # only when it is in force.
+                    if not (self.stored and model in gemini_codec.MODELS):
+                        self.error(f"{path}.model", str(exc))
+        if role == "voice":
+            voice = self.text(fields["voice"], f"{path}.voice", VOICE_NAME, "a voice name (letters, digits and . _ -, at most 64)", env)
+            if voice is not None and known:
+                owners = catalog.owner_of_voice(voice)
+                if owners and provider not in owners:
+                    owner = next(p for p in catalog.VOICE_PROVIDERS if p in owners)
+                    self.error(f"{path}.voice", f"{voice} is {_article(_company(owner))} voice; choose {_article(_company(provider))} voice")
+
+    def access(self, value: Any) -> None:
+        access = self.obj(value, "access", ACCESS_KEYS)
+        if access is None:
+            return
+        self.folders(access["read_roots"], "access.read_roots", write=False)
+        write_roots = self.folders(access["write_roots"], "access.write_roots", write=True)
+        network = self.boolean(access["worker_network"], "access.worker_network")
+        control = self.boolean(access["control"], "access.control")
+        mode = access["control_mode"]
+        if mode not in CONTROL_MODES:
+            self.error("access.control_mode", f"must be one of {', '.join(CONTROL_MODES)}")
+        elif mode == "drive" and control is False:
+            self.error("access.control_mode", "drive needs control jobs to be allowed")
+        apps = self.apps(access["control_allow_apps"])
+        if apps and control is False:
+            self.error("access.control_allow_apps", "apps can be allowed only with control jobs allowed")
+        if write_roots is not None and not write_roots:
+            if network:
+                self.error("access.worker_network", "commands may use the internet only with a folder Jarvis may change")
+            if self.start.tool_paths and not self.stored:
+                self.error("access.write_roots", "needs a folder Jarvis may change: Jarvis was started with --tool-path")
+
+    def folders(self, value: Any, path: str, *, write: bool) -> list[str] | None:
+        entries = self.items(value, path, 0 if write else 1)
+        if entries is None:
+            return None
+        accepted: list[Path] = []
+        for index, entry in enumerate(entries):
+            field = f"{path}[{index}]"
+            if not isinstance(entry, str) or not 1 <= len(entry) <= MAX_PATH_CHARS:
+                self.error(field, f"must be a folder path of 1 to {MAX_PATH_CHARS} characters")
+                continue
+            if looks_like_key(entry):
+                self.error(field, key_message())
+                continue
+            expanded = os.path.expanduser(entry)
+            if not os.path.isabs(expanded):
+                self.error(field, f"{short_path(entry)} is not an absolute path")
+                continue
+            normal = os.path.realpath(expanded)
+            if not os.path.lexists(expanded):
+                if normal in self.kept_missing:
+                    self.missing.append(field)
+                else:
+                    self.error(field, f"{short_path(entry)} does not exist")
+                continue
+            if normal in (str(root) for root in accepted):
+                self.error(field, f"{short_path(entry)} is listed twice")
+                continue
+            try:
+                if write:
+                    protected = write_protected(self.start.state_dir)
+                    WritePolicy([Path(expanded)], self.start.home, protected=protected)
+                    WritePolicy([*accepted, Path(normal)], self.start.home, protected=protected)  # no two overlap
+                else:
+                    ReadPolicy([Path(expanded)], self.start.home)
+            except ValueError as exc:
+                shown = str(Path(expanded))
+                self.error(field, str(exc).replace(shown, short_path(shown)).replace(normal, short_path(normal)))
+                continue
+            accepted.append(Path(normal))
+        return entries
+
+    def apps(self, value: Any) -> list[Any] | None:
+        apps = self.items(value, "access.control_allow_apps", 0)
+        if apps is None:
+            return None
+        seen: set[str] = set()
+        for index, app in enumerate(apps):
+            field = f"access.control_allow_apps[{index}]"
+            if not isinstance(app, str) or not 1 <= len(app) <= MAX_APP_CHARS:
+                self.error(field, f"must be an application id of 1 to {MAX_APP_CHARS} characters")
+            elif looks_like_key(app):
+                self.error(field, key_message())
+            elif app not in DENIED_APPS:
+                self.error(field, f"{app} is not on the control deny list")
+            elif app in seen:
+                self.error(field, f"{app} is listed twice")
+            else:
+                seen.add(app)
+        return apps
+
+    def limits(self, value: Any) -> None:
+        limits = self.obj(value, "limits", LIMIT_KEYS)
+        if limits is None:
+            return
+        for key, maximum in LIMITS_MAX.items():
+            self.number(limits[key], f"limits.{key}", maximum)
+        self.boolean(limits["wake_on_voice"], "limits.wake_on_voice")
+        self.boolean(limits["memory"], "limits.memory")
+
+
+def validate(
+    values: Any, start: StartOptions, *, kept_missing: frozenset[str] = frozenset(), stored: bool = False,
+) -> tuple[list[FieldError], list[str]]:
+    """The errors of a whole values object, and the field paths of its folders that no longer exist.
+
+    A folder that does not exist is an error, unless its normalised path is in ``kept_missing``: then
+    it is listed as missing. Unknown and missing fields are errors at every level. ``stored``: the values
+    as settings.json holds them, apart from this start; the rules that depend only on start flags
+    (--tool-path needs a write folder, the Gemini Live model's platform) are left to the values in force.
+    """
+    check = _Check(start, kept_missing, stored)
+    top = check.obj(values, "", TOP_KEYS)
+    if top is not None:
+        check.roles(top["roles"])
+        check.text(top["language"], "language", LANGUAGE, "a BCP-47 language tag such as en-US", GENERIC_KEY_ENV)
+        check.access(top["access"])
+        check.limits(top["limits"])
+    return check.errors, check.missing
+
+
+def _normal_path(path: str) -> str:
+    return os.path.realpath(os.path.expanduser(path))
+
+
+def normalize(values: dict[str, Any]) -> dict[str, Any]:
+    """A valid values object in the form the brain keeps: folders absolute and resolved, numbers as floats."""
+    normal = copy.deepcopy(values)
+    access = normal["access"]
+    for key in ("read_roots", "write_roots"):
+        access[key] = [_normal_path(path) for path in access[key]]
+    limits = normal["limits"]
+    for key in LIMITS_MAX:
+        limits[key] = float(limits[key])
+    return normal
+
+
+def missing_folders(values: Mapping[str, Any], missing: Iterable[str]) -> list[str]:
+    """The folders at the ``missing`` field paths."""
+    return [get_field(values, field) for field in missing]
+
+
+# The confirmation lines.
+
+
+def _priced(role: str, fields: Mapping[str, str], live_prices: Mapping[str, LivePrice]) -> bool:
+    return catalog.is_priced(role, fields["provider"], fields["model"], live_prices)
+
+
+def widening_lines(old: dict[str, Any], new: dict[str, Any], live_prices: Mapping[str, LivePrice] = LIVE_PRICES) -> list[str]:
+    """The sentences the user must accept before ``new`` replaces ``old``: each widening of access, each new
+    company that receives data, each cap raised or removed, each model that leaves the caps. Empty when
+    the change only narrows."""
+    lines: list[str] = []
+    to_openrouter = False
+
+    def goes_to(company: str) -> str:
+        nonlocal to_openrouter
+        to_openrouter = to_openrouter or company == _company("openrouter")
+        return company
+
+    def company(values: Mapping[str, Any], role: str) -> str:
+        return _company(values["roles"][role]["provider"])
+
+    old_access, new_access = old["access"], new["access"]
+    for path in new_access["write_roots"]:
+        if path not in old_access["write_roots"]:
+            lines.append(f"Jarvis can change files and run commands in {short_path(path)} after you click Allow.")
+    for path in new_access["read_roots"]:
+        if path not in old_access["read_roots"]:
+            lines.append(f"Jarvis can read files in {short_path(path)}. What it reads goes to {goes_to(company(new, 'worker'))}.")
+    memory_on = new["limits"]["memory"] and not old["limits"]["memory"]
+    moves = (
+        ("voice", "What you say, and the window or camera images the voice takes, now go to {new} instead of {old}.", True),
+        ("worker", "Files Jarvis reads in jobs now go to {new} instead of {old}.", True),
+        ("vision", "Images of a shared window that you ask about now go to {new} instead of {old}.", True),
+        ("summary", "Conversation summaries now go to {new} instead of {old}.", new["limits"]["memory"] and not memory_on),
+    )
+    for role, text, applies in moves:
+        if applies and company(old, role) != company(new, role):
+            lines.append(text.format(new=goes_to(company(new, role)), old=company(old, role)))
+    if memory_on:
+        lines.append(f"Conversation summaries go to {goes_to(company(new, 'summary'))}.")
+    if new_access["worker_network"] and not old_access["worker_network"]:
+        lines.append("Commands that Jarvis runs can use the internet.")
+    control_company = company(new, "control")
+    if new_access["control"] and not old_access["control"]:
+        if new_access["control_mode"] == "drive":
+            lines.append(
+                "Jarvis can see your whole screen and use the mouse and keyboard of this Mac during a control job. "
+                f"Screenshots go to {goes_to(control_company)}."
+            )
+        else:
+            lines.append(f"Jarvis can see your whole screen during a control job. Screenshots go to {goes_to(control_company)}.")
+    elif new_access["control"] and old_access["control"]:
+        if old_access["control_mode"] == "dry-run" and new_access["control_mode"] == "drive":
+            lines.append("Control jobs will really click and type, not only show what they would do.")
+        if company(old, "control") != control_company:
+            lines.append(f"Screenshots of control jobs now go to {goes_to(control_company)} instead of {company(old, 'control')}.")
+    for app in new_access["control_allow_apps"]:
+        if app not in old_access["control_allow_apps"]:
+            lines.append(f"Control jobs can use {DENIED_APPS[app]} ({app}).")
+    for key, window in (("cap_hour_usd", "per hour"), ("cap_day_usd", "per day")):
+        before, after = old["limits"][key], new["limits"][key]
+        if before > 0 and after == 0:
+            lines.append(f"The spending cap {window} goes from ${before:.2f} to no limit.")
+        elif before > 0 and after > before:
+            lines.append(f"The spending cap {window} goes from ${before:.2f} to ${after:.2f}.")
+    old_voice, new_voice = old["roles"]["voice"], new["roles"]["voice"]
+    if new["limits"]["cap_hour_usd"] > 0 and _priced("voice", old_voice, live_prices) and not _priced("voice", new_voice, live_prices):
+        lines.append(f"The hourly spending cap is off while the voice model {new_voice['model']} has no price.")
+    for role in catalog.CHAT_ROLES:
+        if (role == "summary" and not new["limits"]["memory"]) or (role == "control" and not new_access["control"]):
+            continue
+        before, after = old["roles"][role], new["roles"][role]
+        if _priced(role, before, live_prices) and not _priced(role, after, live_prices):
+            label = catalog.ROLE_INFO[role].label  # type: ignore[index]
+            lines.append(f"Calls to {after['model']} ({label}) are not counted in the spending caps.")
+    if to_openrouter:
+        lines.append(catalog.OPENROUTER_PASS_ON)
+    return lines
+
+
+# The file.
+
+
+def settings_path(state_dir: Path) -> Path:
+    return state_dir.expanduser() / SETTINGS_FILE
+
+
+def _file_error(path: Path, reason: str) -> SettingsFileError:
+    return SettingsFileError(f"the settings file {display_path(path)} is invalid: {reason}. {_ADVICE_FILE}")
+
+
+def field_error_message(path: Path, error: FieldError, file_values: Any) -> str:
+    """The start-up message for a field of the file that fails its check, naming the JSON entry."""
+    entry = f"values.{error.field}" if error.field else "values"
+    try:
+        value = get_field(file_values, error.field) if error.field else None
+    except (KeyError, IndexError, TypeError):
+        value = None
+    shown = ""
+    if isinstance(value, str) and not looks_like_key(value):
+        shown = f' ("{short_path(value)}")'
+    elif isinstance(value, (bool, int, float)):
+        shown = f" ({json.dumps(value)})"
+    return f"the settings file {display_path(path)} is invalid: {entry}{shown}: {error.message.rstrip('.')}. {_ADVICE_ENTRY}"
+
+
+def _open_file(path: Path) -> int | None:
+    """An open descriptor of the file, without following a link and without waiting on a pipe; None when absent."""
+    try:
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise _file_error(path, "it is a symbolic link") from None
+        raise _file_error(path, f"it cannot be opened ({exc.strerror or type(exc).__name__})") from None
+
+
+def _read_checked(fd: int, path: Path) -> bytes:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise _file_error(path, "it is not a regular file")
+    if info.st_uid != os.getuid():
+        raise _file_error(path, "it belongs to another user")
+    if info.st_mode & 0o022:
+        raise _file_error(path, "it is writable by other users")
+    if info.st_size > MAX_FILE_BYTES:
+        raise _file_error(path, "it is larger than 64 KiB")
+    folder = os.stat(path.parent)
+    if folder.st_uid != os.getuid():
+        raise _file_error(path, f"the folder {display_path(path.parent)} belongs to another user")
+    if folder.st_mode & 0o022:
+        raise _file_error(path, f"the folder {display_path(path.parent)} is writable by other users")
+    chunks: list[bytes] = []
+    size = 0
+    while size <= MAX_FILE_BYTES:
+        chunk = os.read(fd, MAX_FILE_BYTES + 1 - size)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > MAX_FILE_BYTES:
+        raise _file_error(path, "it is larger than 64 KiB")
+    return b"".join(chunks)
+
+
+def load_file(state_dir: Path) -> tuple[dict[str, Any] | None, int, str | None]:
+    """The file's values (not yet checked: see ``validate``), its revision and the sha256 of its bytes;
+    (None, 0, None) when there is no file. Raises SettingsFileError."""
+    path = settings_path(state_dir)
+    fd = _open_file(path)
+    if fd is None:
+        return None, 0, None
+    try:
+        data = _read_checked(fd, path)
+    finally:
+        os.close(fd)
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise _file_error(path, "it is not UTF-8 text") from None
+    except json.JSONDecodeError as exc:
+        raise _file_error(path, f"it is not valid JSON (line {exc.lineno}, column {exc.colno})") from None
+    if not isinstance(document, dict):
+        raise _file_error(path, "it must hold one JSON object")
+    for key in document:
+        if key not in ("version", "revision", "values"):
+            raise _file_error(path, f"{_safe_name(key)}: unknown field")
+    for key in ("version", "revision", "values"):
+        if key not in document:
+            raise _file_error(path, f"{key}: this field is missing")
+    version, revision = document["version"], document["revision"]
+    if isinstance(version, bool) or version != SETTINGS_VERSION:
+        raise _file_error(path, f"version: must be {SETTINGS_VERSION}")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise _file_error(path, "revision: must be a whole number of at least 0")
+    return document["values"], revision, hashlib.sha256(data).hexdigest()
+
+
+def file_sha(state_dir: Path) -> str | None:
+    """The sha256 of the file's bytes as they are now, or None when there is no file. Raises OSError."""
+    path = settings_path(state_dir)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    digest = hashlib.sha256()
+    try:
+        while chunk := os.read(fd, 65536):
+            digest.update(chunk)
+    finally:
+        os.close(fd)
+    return digest.hexdigest()
+
+
+def encode_file(values: dict[str, Any], revision: int) -> bytes:
+    return (json.dumps({"version": SETTINGS_VERSION, "revision": revision, "values": values}, indent=2) + "\n").encode("utf-8")
+
+
+def save_file(state_dir: Path, values: dict[str, Any], revision: int) -> str:
+    """Replace the file at once (a private temporary file, then a rename); returns the sha256 of the bytes written."""
+    folder = state_dir.expanduser()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)  # mkdir's mode is reduced by the umask and ignored for an existing folder
+    data = encode_file(values, revision)
+    temporary = folder / f".{SETTINGS_FILE}.{os.getpid()}.tmp"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, folder / SETTINGS_FILE)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return hashlib.sha256(data).hexdigest()
