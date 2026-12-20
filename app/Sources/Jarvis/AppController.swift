@@ -17,6 +17,7 @@ final class AppController: SessionEffects {
     private var share: WindowShare!
     private var camera: CameraCapture!
     private var hotKey: StopHotKey!
+    private let overlay = CursorOverlay()
     private var address: BrainAddress?
     private var ticker: Timer?
     private var keyMonitor: Any?
@@ -72,6 +73,7 @@ final class AppController: SessionEffects {
     // MARK: - App life
 
     func launch() {
+        Self.migrateSettings(UserDefaults.standard)
         hotKey.register()
         installKeyMonitor()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -83,6 +85,7 @@ final class AppController: SessionEffects {
     /// Quit: end the live run, close the socket and the devices, stop the brain.
     func shutdown() async {
         ticker?.invalidate()
+        overlay.hide()
         hotKey.unregister()
         if model.liveRequested { await model.stop() }
         closeLink()
@@ -93,6 +96,13 @@ final class AppController: SessionEffects {
     func shutdownNow() {
         closeLink()
         brain.stopNow()
+    }
+
+    /// The old on/off switch for the mouse and keyboard becomes the control choice, once.
+    private static func migrateSettings(_ defaults: UserDefaults) {
+        guard let control = BrainSettings.migratedControl(defaults: defaults.dictionaryRepresentation()) else { return }
+        defaults.set(control.rawValue, forKey: BrainSettings.controlKey)
+        defaults.removeObject(forKey: BrainSettings.legacyDriveControlKey)
     }
 
     /// Start the brain again after it stopped (the user's click).
@@ -199,11 +209,13 @@ final class AppController: SessionEffects {
     func closeShare() { share.close() }
     func openCamera() async throws -> String { try await camera.open() }
     func closeCamera() { camera.close() }
+    func cursorChanged(_ cursor: JarvisCursor?) { overlay.show(cursor) }
 
     // MARK: - Keys and lights
 
-    /// Esc twice within a second is STOP; Space wakes Jarvis from standby unless a text field has the focus.
-    /// A local monitor sees only keys typed into Jarvis's own windows.
+    /// Esc cuts the reply Jarvis is speaking; Esc twice within a second is STOP. Space wakes Jarvis from
+    /// standby unless a text field has the focus. A local monitor sees only keys typed into Jarvis's own
+    /// windows.
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
@@ -222,10 +234,12 @@ final class AppController: SessionEffects {
             if now - lastEscape <= 1 {
                 lastEscape = 0
                 model.halt(reason: "escape twice")
-            } else {
-                lastEscape = now
+                return false
             }
-            return false
+            lastEscape = now
+            guard model.canInterrupt else { return false }
+            model.interrupt()
+            return true
         case 49 where model.showsWake && !(NSApp.keyWindow?.firstResponder is NSText):  // Space
             model.wake(reason: "space")
             return true

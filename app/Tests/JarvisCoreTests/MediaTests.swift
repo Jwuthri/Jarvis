@@ -190,3 +190,29 @@ private func check(_ gate: inout FrameGate, _ now: Double) -> Bool { gate.wantsT
         #expect(sender.queuedPieces == 1)
     }
 }
+
+@Suite struct ScreenGeometryTests {
+    /// The main display 1512 x 982 points; a second display of 1920 x 1080 to its left (tops aligned) and
+    /// a third above it. Their frames in the protocol's points (top-left origin, y down) and in AppKit's
+    /// (bottom-left origin, y up), as macOS reports them.
+    @Test func protocolPointsLandOnTheRightDisplay() {
+        let mainHeight = 982.0
+        let left = ScreenGeometry.appKitRect(x: -1920, y: 0, width: 1920, height: 1080, mainDisplayHeight: mainHeight)
+        #expect(left == CGRect(x: -1920, y: -98, width: 1920, height: 1080))
+        let above = ScreenGeometry.appKitRect(x: -200, y: -1080, width: 1920, height: 1080, mainDisplayHeight: mainHeight)
+        #expect(above == CGRect(x: -200, y: 982, width: 1920, height: 1080))
+        #expect(ScreenGeometry.appKitRect(x: 0, y: 0, width: 1512, height: 982, mainDisplayHeight: mainHeight) == CGRect(x: 0, y: 0, width: 1512, height: 982))
+
+        #expect(ScreenGeometry.appKitPoint(x: 0, y: 0, mainDisplayHeight: mainHeight) == CGPoint(x: 0, y: 982))
+        let onLeft = ScreenGeometry.appKitPoint(x: -960, y: 540, mainDisplayHeight: mainHeight)
+        #expect(onLeft == CGPoint(x: -960, y: 442) && left.contains(onLeft))
+        let onAbove = ScreenGeometry.appKitPoint(x: 760, y: -540, mainDisplayHeight: mainHeight)
+        #expect(onAbove == CGPoint(x: 760, y: 1522) && above.contains(onAbove))
+    }
+
+    @Test func pointerTipSitsAtThePanelsTopLeftCorner() {
+        let frame = ScreenGeometry.pointerFrame(tip: CGPoint(x: 100, y: 500), size: CGSize(width: 340, height: 48), inset: 2)
+        #expect(frame == CGRect(x: 98, y: 454, width: 340, height: 48))
+        #expect(frame.minX + 2 == 100 && frame.maxY - 2 == 500)
+    }
+}

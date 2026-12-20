@@ -35,9 +35,12 @@ public struct PendingConfirm: Codable, Sendable, Equatable {
     public var question: String
     public var tier: String
     public var expiresMs: Int
+    /// The answers besides Deny: absent for one Allow button, ["once", "session"] for "Allow once" and
+    /// "Allow for this session".
+    public var options: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case confirmId = "confirm_id", jobId = "job_id", action, detail, question, tier, expiresMs = "expires_ms"
+        case confirmId = "confirm_id", jobId = "job_id", action, detail, question, tier, expiresMs = "expires_ms", options
     }
 }
 
@@ -64,10 +67,28 @@ public struct JobSummary: Codable, Sendable, Equatable {
     public var costUsd: Double?
     public var undo: Bool?
     public var dryRun: Bool?
+    /// The one app a control job of a brain in background mode works in.
+    public var app: String?
 
     enum CodingKeys: String, CodingKey {
         case jobId = "job_id", state, access, elapsedS = "elapsed_s", goal, notes, summary, reason
-        case costUsd = "cost_usd", undo, dryRun = "dry_run"
+        case costUsd = "cost_usd", undo, dryRun = "dry_run", app
+    }
+}
+
+/// One approval in force: a permission given with "Allow for this session" (until "brain_stop"), or the
+/// brain's approval setting "never" (until "setting"). text says what it covers.
+public struct Approval: Codable, Sendable, Equatable {
+    public var access: String
+    public var until: String
+    public var text: String
+    public var app: String?
+
+    public init(access: String, until: String, text: String, app: String? = nil) {
+        self.access = access
+        self.until = until
+        self.text = text
+        self.app = app
     }
 }
 
@@ -90,6 +111,7 @@ public struct WelcomeSync: Codable, Sendable, Equatable {
     public var jobs: [JobSummary]
     public var halted: Bool
     public var pace: CapturePace
+    public var approvals: [Approval]?
 }
 
 public struct AudioRates: Codable, Sendable, Equatable {
@@ -207,9 +229,20 @@ public struct ConfirmReply: Codable, Sendable, Equatable {
     public var confirmId: String
     public var yes: Bool
     public var via: String
+    /// "session": the "Allow for this session" button (only with yes, on a card that offers it).
+    public var remember: String?
 
     enum CodingKeys: String, CodingKey {
-        case confirmId = "confirm_id", yes, via
+        case confirmId = "confirm_id", yes, via, remember
+    }
+}
+
+/// Take approvals back: of one access level ("write" or "control"), or of both when access is nil.
+public struct ApprovalRevoke: Codable, Sendable, Equatable {
+    public var access: String?
+
+    public init(access: String?) {
+        self.access = access
     }
 }
 
@@ -321,6 +354,9 @@ public enum ClientMessage: Sendable, Equatable {
     case taskSteer(JobText)
     case taskStop(JobRef)
     case taskUndo(JobRef)
+    /// Stop the reply being spoken now, as a spoken interruption does; not a halt.
+    case interrupt
+    case approvalRevoke(ApprovalRevoke)
     case memoryList
     case memoryDelete(MemoryRef)
     case halt(Reason)
@@ -332,9 +368,12 @@ public enum ClientMessage: Sendable, Equatable {
 
     public static let allTypes: Set<String> = [
         "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
-        "task.steer", "task.stop", "task.undo", "memory.list", "memory.delete", "halt", "resume", "wake", "ping",
-        "client.result", "snapshot.failed",
+        "task.steer", "task.stop", "task.undo", "interrupt", "approval.revoke", "memory.list", "memory.delete", "halt",
+        "resume", "wake", "ping", "client.result", "snapshot.failed",
     ]
+
+    /// Schema messages this client never sends: the settings screen's (not built yet).
+    public static let unsentTypes: Set<String> = ["settings.apply"]
 
     public var type: String {
         switch self {
@@ -349,6 +388,8 @@ public enum ClientMessage: Sendable, Equatable {
         case .taskSteer: "task.steer"
         case .taskStop: "task.stop"
         case .taskUndo: "task.undo"
+        case .interrupt: "interrupt"
+        case .approvalRevoke: "approval.revoke"
         case .memoryList: "memory.list"
         case .memoryDelete: "memory.delete"
         case .halt: "halt"
@@ -434,9 +475,49 @@ public struct TaskProgress: Codable, Sendable, Equatable {
     public var access: String?
     public var undo: Bool?
     public var dryRun: Bool?
+    /// The one app a control job of a brain in background mode works in (on waiting and started).
+    public var app: String?
+    /// How a started write or control job was allowed: "click", "session" or "setting".
+    public var approval: String?
 
     enum CodingKeys: String, CodingKey {
-        case jobId = "job_id", phase, text, costUsd = "cost_usd", access, undo, dryRun = "dry_run"
+        case jobId = "job_id", phase, text, costUsd = "cost_usd", access, undo, dryRun = "dry_run", app, approval
+    }
+}
+
+public struct Approvals: Codable, Sendable, Equatable {
+    public var approvals: [Approval]
+}
+
+/// Where a control job acts, so the app can draw Jarvis's own cursor. x and y are global points with the
+/// origin at the top-left corner of the main display, y down.
+public struct CursorEvent: Codable, Sendable, Equatable {
+    public var jobId: String
+    public var phase: String
+    public var mode: String
+    public var x: Double
+    public var y: Double
+    public var label: String
+    public var outcome: String?
+    public var window: CursorWindow?
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id", phase, mode, x, y, label, outcome, window
+    }
+}
+
+/// The target app's front window of a background control job, its bounds in the same global points.
+public struct CursorWindow: Codable, Sendable, Equatable {
+    public var id: Int
+    public var app: String
+    public var bundleId: String
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+
+    enum CodingKeys: String, CodingKey {
+        case id, app, bundleId = "bundle_id", x, y, w, h
     }
 }
 
@@ -529,6 +610,8 @@ public enum BrainMessage: Sendable, Equatable {
     case task(TaskProgress)
     case confirmRequest(PendingConfirm)
     case confirmClosed(ConfirmClosed)
+    case approvals(Approvals)
+    case cursor(CursorEvent)
     case question(PendingQuestion)
     case questionClosed(QuestionClosed)
     case memoryAdded(MemoryAdded)
@@ -541,9 +624,12 @@ public enum BrainMessage: Sendable, Equatable {
 
     public static let allTypes: Set<String> = [
         "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
-        "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "question",
-        "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
+        "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals",
+        "cursor", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
     ]
+
+    /// Schema messages this client leaves alone (they decode as `unknown`): the settings screen's.
+    public static let ignoredTypes: Set<String> = ["settings", "settings.result"]
 }
 
 // MARK: - Coding
@@ -580,6 +666,8 @@ extension ClientMessage: Codable {
         case "task.steer": self = .taskSteer(try JobText(from: decoder))
         case "task.stop": self = .taskStop(try JobRef(from: decoder))
         case "task.undo": self = .taskUndo(try JobRef(from: decoder))
+        case "interrupt": self = .interrupt
+        case "approval.revoke": self = .approvalRevoke(try ApprovalRevoke(from: decoder))
         case "memory.list": self = .memoryList
         case "memory.delete": self = .memoryDelete(try MemoryRef(from: decoder))
         case "halt": self = .halt(try Reason(from: decoder))
@@ -597,7 +685,7 @@ extension ClientMessage: Codable {
         let body: (any Encodable)? = switch self {
         case .hello(let m): m
         case .liveStart(let m): m
-        case .liveStop, .memoryList: nil
+        case .liveStop, .memoryList, .interrupt: nil
         case .text(let m): m
         case .mediaState(let m): m
         case .playback(let m): m
@@ -605,6 +693,7 @@ extension ClientMessage: Codable {
         case .questionReply(let m): m
         case .taskSteer(let m): m
         case .taskStop(let m), .taskUndo(let m): m
+        case .approvalRevoke(let m): m
         case .memoryDelete(let m): m
         case .halt(let m), .resume(let m), .wake(let m): m
         case .ping(let m): m
@@ -632,6 +721,8 @@ extension BrainMessage: Codable {
         case "task": self = .task(try TaskProgress(from: decoder))
         case "confirm.request": self = .confirmRequest(try PendingConfirm(from: decoder))
         case "confirm.closed": self = .confirmClosed(try ConfirmClosed(from: decoder))
+        case "approvals": self = .approvals(try Approvals(from: decoder))
+        case "cursor": self = .cursor(try CursorEvent(from: decoder))
         case "question": self = .question(try PendingQuestion(from: decoder))
         case "question.closed": self = .questionClosed(try QuestionClosed(from: decoder))
         case "memory.added": self = .memoryAdded(try MemoryAdded(from: decoder))
@@ -659,6 +750,8 @@ extension BrainMessage: Codable {
         case .task(let m): ("task", m)
         case .confirmRequest(let m): ("confirm.request", m)
         case .confirmClosed(let m): ("confirm.closed", m)
+        case .approvals(let m): ("approvals", m)
+        case .cursor(let m): ("cursor", m)
         case .question(let m): ("question", m)
         case .questionClosed(let m): ("question.closed", m)
         case .memoryAdded(let m): ("memory.added", m)

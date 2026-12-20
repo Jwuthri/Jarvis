@@ -53,7 +53,8 @@ public enum BrainLaunch {
     /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
     public static func arguments(_ settings: BrainSettings) -> [String] {
         ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
-            + (settings.driveControl ? ["--allow-control", "--control-mode", "drive"] : [])
+            + settings.control.arguments
+            + settings.echo.arguments
             + settings.extraArguments
     }
 
@@ -116,36 +117,100 @@ public struct BrainAddress: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// What the brain is started with. Until the settings screen exists these come from the app's defaults
-/// (`defaults write <domain> <key> <value>`).
+/// (`defaults write <domain> <key> <value>`); the control and echo choices are set in Settings.
 public struct BrainSettings: Sendable, Equatable {
     public static let defaultsDomain = "dev.jarvis.app"
     public static let repositoryKey = "JarvisRepository"
     public static let backendKey = "JarvisBackend"
     public static let extraArgumentsKey = "JarvisBrainArguments"
-    /// "Let Jarvis use the mouse and keyboard": off unless the user turns it on in Settings.
-    public static let driveControlKey = "JarvisDriveControl"
+    public static let controlKey = "JarvisControl"
+    public static let echoKey = "JarvisEchoGuard"
+    /// The switch "Let Jarvis use the mouse and keyboard" of earlier versions (true meant drive).
+    public static let legacyDriveControlKey = "JarvisDriveControl"
 
     public var repository: String?
     public var backend: String
     public var extraArguments: [String]
-    public var driveControl: Bool
+    public var control: ControlChoice
+    public var echo: EchoChoice
 
-    public init(repository: String?, backend: String, extraArguments: [String], driveControl: Bool = false) {
+    public init(repository: String?, backend: String, extraArguments: [String], control: ControlChoice = .off, echo: EchoChoice = .speakers) {
         self.repository = repository
         self.backend = backend
         self.extraArguments = extraArguments
-        self.driveControl = driveControl
+        self.control = control
+        self.echo = echo
     }
 
     /// Read the settings: the user's defaults first, then the repository folder the build script wrote
-    /// into Info.plist, then openai as the backend (the web page's start script uses it too).
+    /// into Info.plist, then openai as the backend (the web page's start script uses it too). A control
+    /// or echo value this version does not know reads as the safest choice (control off, speakers).
     public static func load(defaults: [String: Any], infoPlist: [String: Any]) -> BrainSettings {
         let repository = (defaults[repositoryKey] as? String) ?? (infoPlist[repositoryKey] as? String)
         let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "openai"
         let extra = defaults[extraArgumentsKey] as? [String] ?? []
-        let drive = defaults[driveControlKey] as? Bool ?? false
-        return BrainSettings(repository: repository, backend: backend, extraArguments: extra, driveControl: drive)
+        let control = (defaults[controlKey] as? String).flatMap(ControlChoice.init(rawValue:)) ?? .off
+        let echo = (defaults[echoKey] as? String).flatMap(EchoChoice.init(rawValue:)) ?? .speakers
+        return BrainSettings(repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo)
     }
+
+    /// The control choice to write when the defaults still hold only the old switch, else nil. The app
+    /// writes it and removes the old key once, at launch.
+    public static func migratedControl(defaults: [String: Any]) -> ControlChoice? {
+        guard defaults[controlKey] == nil, let drive = defaults[legacyDriveControlKey] as? Bool else { return nil }
+        return drive ? .drive : .off
+    }
+}
+
+/// How Jarvis may use this Mac's apps.
+public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
+    /// No mouse-and-keyboard jobs, whatever the brain's settings file says.
+    case off
+    /// One app at a time with Jarvis's own cursor; the user's mouse and keyboard stay free. The first job
+    /// in each app asks, with "Allow for this session" on the card.
+    case background
+    /// The real mouse and keyboard, while the user watches. Every job asks.
+    case drive
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .background: "In the background (own cursor, your mouse stays free)"
+        case .drive: "With my mouse and keyboard"
+        }
+    }
+
+    public var arguments: [String] {
+        switch self {
+        case .off: ["--no-control"]
+        case .background: ["--allow-control", "--control-mode", "background", "--control-approval", "session"]
+        case .drive: ["--allow-control", "--control-mode", "drive"]
+        }
+    }
+}
+
+/// Where Jarvis's voice plays, which decides how the brain keeps Jarvis's own echo from interrupting it.
+public enum EchoChoice: String, Sendable, CaseIterable, Identifiable {
+    /// The brain compares the microphone with the voice it sent and ignores sound that is only echo.
+    case speakers = "auto"
+    /// The brain does not listen while Jarvis talks.
+    case speakersNoTalkingOver = "half-duplex"
+    /// No echo to handle.
+    case headset = "off"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .speakers: "Speakers (Jarvis ignores its own echo)"
+        case .speakersNoTalkingOver: "Speakers, no talking over Jarvis"
+        case .headset: "Headset"
+        }
+    }
+
+    public var arguments: [String] { ["--echo-guard", rawValue] }
 }
 
 /// When a brain that died is started again. A brain that never printed its address failed at start-up

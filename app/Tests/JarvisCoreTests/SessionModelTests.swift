@@ -44,17 +44,23 @@ final class RecordingEffects: SessionEffects {
     func closeShare() { calls.append("closeShare") }
     func openCamera() async throws -> String { "FaceTime HD Camera" }
     func closeCamera() { calls.append("closeCamera") }
+    var cursors: [JarvisCursor?] = []
+    func cursorChanged(_ cursor: JarvisCursor?) { cursors.append(cursor) }
 
     func sentTypes() -> [String] { sent.map(\.type) }
 }
 
 private func decode(_ json: String) -> BrainMessage { try! MessageCoding.decode(json) }
 
-private func welcome(session: String = "s-1", resumed: Bool = false, halted: Bool = false, jobs: String = "[]", confirms: String = "[]", video: String = "images") -> Welcome {
+private func welcome(
+    session: String = "s-1", resumed: Bool = false, halted: Bool = false, jobs: String = "[]", confirms: String = "[]", video: String = "images",
+    approvals: String? = nil
+) -> Welcome {
+    let approvalsField = approvals.map { #","approvals":\#($0)"# } ?? ""
     let json = """
     {"type":"welcome","v":1,"session_id":"\(session)","resumed":\(resumed),"provider":"fake","model":"parrot","voice":"none",
      "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"\(video)","max_fps":1},
-     "sync":{"confirms":\(confirms),"questions":[],"jobs":\(jobs),"halted":\(halted),"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
+     "sync":{"confirms":\(confirms),"questions":[],"jobs":\(jobs),"halted":\(halted),"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}\(approvalsField)}}
     """
     guard case .welcome(let w) = decode(json) else { fatalError("bad welcome fixture") }
     return w
@@ -516,5 +522,128 @@ private final class Harness {
         let day = Usage(usdSession: 0, usdHour: 1, usdToday: 10, capHourUsd: 3, capDayUsd: 10, estimated: true)
         #expect(Display.capQuestion(day).contains("daily cost limit of $10.00"))
         #expect(Display.capQuestion(nil).hasPrefix("Jarvis stopped at a cost limit."))
+    }
+}
+
+/// Seeing and steering what a control job does: the app it works in, the cards, the approvals, Jarvis's
+/// own cursor, and Interrupt.
+@MainActor
+@Suite struct ControlAndInterruptTests {
+    private let backgroundWaiting = #"{"type":"task","job_id":"job-9","phase":"waiting","text":"add milk","cost_usd":0,"access":"control","app":"Notes"}"#
+    private let backgroundCard = #"""
+    {"type":"confirm.request","confirm_id":"c-14","job_id":"job-9","action":"worker.control","detail":"add milk","question":"Allow Jarvis to work in Notes?","tier":"click","expires_ms":60000,"options":["once","session"]}
+    """#
+    private let backgroundStarted = #"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#
+    private let cursorBegin = #"""
+    {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":812.0,"y":344.0,"label":"click at 512, 300","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
+    """#
+
+    @Test func backgroundCardOffersAllowForThisSession() {
+        let h = Harness()
+        h.open()
+        h.receive(backgroundWaiting)
+        #expect(h.m.job?.stateText == "Waiting for your OK in Notes")
+        h.receive(backgroundCard)
+        let card = h.m.confirms[0]
+        #expect(card.offersSession && card.allowLabel == "Allow once")
+        #expect(card.title == "Jarvis asks to work in Notes with its own cursor")
+        h.clock += 1
+        h.m.answerConfirm("c-14", yes: true, via: "click", forSession: true)
+        #expect(h.effects.sent.last == .confirmReply(ConfirmReply(confirmId: "c-14", yes: true, via: "click", remember: "session")))
+        #expect(h.m.confirms[0].status(now: h.clock) == "Allowed for this session: starting...")
+        h.receive(backgroundStarted)
+        #expect(h.m.job?.stateText == "Working in Notes" && h.m.job?.app == "Notes" && h.m.job?.approvalText == nil)
+    }
+
+    @Test func allowForTheSessionNeedsTheCardToOfferIt() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-7","job_id":"job-7","action":"worker.control","detail":"g","question":"Allow?","tier":"click","expires_ms":60000}"#)
+        h.clock += 1
+        h.m.answerConfirm("c-7", yes: true, via: "click", forSession: true)
+        h.m.answerConfirm("c-7", yes: false, via: "click", forSession: true)
+        #expect(!h.effects.sentTypes().contains("confirm.reply"))
+        #expect(h.m.confirms[0].allowLabel == "Allow control" && !h.m.confirms[0].offersSession)
+    }
+
+    @Test func jobAllowedWithoutAClickSaysHow() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-10","phase":"started","text":"g","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)
+        #expect(h.m.job?.approvalText == "allowed for this session")
+        h.open(welcome(resumed: true, jobs: #"[{"job_id":"job-10","state":"running","elapsed_s":3,"access":"control","app":"Notes"}]"#))
+        #expect(h.m.job?.app == "Notes" && h.m.job?.approval == "session", "a reconnect keeps what the summary lacks")
+    }
+
+    @Test func approvalsAreShownAndTakenBack() {
+        let h = Harness()
+        h.open(welcome(approvals: #"[{"access":"control","until":"brain_stop","text":"work in Notes in the background with its own cursor","app":"Notes"}]"#))
+        #expect(h.m.approvals == [Approval(access: "control", until: "brain_stop", text: "work in Notes in the background with its own cursor", app: "Notes")])
+        h.m.revokeApprovals(access: "control")
+        #expect(h.effects.sent.last == .approvalRevoke(ApprovalRevoke(access: "control")))
+        h.receive(#"{"type":"approvals","approvals":[]}"#)
+        #expect(h.m.approvals.isEmpty)
+        h.receive(#"{"type":"approvals","approvals":[{"access":"write","until":"setting","text":"change files in /work"}]}"#)
+        h.open(welcome(session: "s-2"))
+        #expect(h.m.approvals.isEmpty, "a welcome without the list means none")
+    }
+
+    @Test func cursorFollowsTheRunningControlJobAndEndsWithIt() throws {
+        let h = Harness()
+        h.open()
+        h.receive(backgroundStarted)
+        h.receive(cursorBegin)
+        let begun = try #require(h.m.cursor)
+        #expect(begun.x == 812 && begun.y == 344 && begun.mode == "background" && begun.text == "click at 512, 300")
+        #expect(begun.window?.app == "Notes" && begun.window?.w == 900 && begun.outcome == nil)
+        #expect(h.effects.cursors.last == begun)
+        h.receive(#"{"type":"cursor","job_id":"job-9","phase":"end","mode":"background","x":812.0,"y":344.0,"label":"click at 512, 300","outcome":"refused"}"#)
+        #expect(h.m.cursor?.text == "click at 512, 300 (refused)")
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"done","text":"added","cost_usd":0.1}"#)
+        #expect(h.m.cursor == nil && h.effects.cursors.last == .some(nil))
+        let drawn = h.effects.cursors.count
+        h.receive(cursorBegin)
+        #expect(h.m.cursor == nil && h.effects.cursors.count == drawn, "a late cursor of an ended job draws nothing")
+    }
+
+    @Test func cursorOnlyForTheRunningControlJob() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"g","cost_usd":0,"access":"read"}"#)
+        h.receive(cursorBegin)
+        #expect(h.m.cursor == nil)
+        h.receive(backgroundWaiting)
+        h.receive(cursorBegin)
+        #expect(h.m.cursor == nil, "not before the user allowed the job")
+        #expect(h.effects.cursors.isEmpty)
+    }
+
+    @Test func cursorHidesWhenTheSocketGoesOrStopIsPressed() {
+        let h = Harness()
+        h.open()
+        h.receive(backgroundStarted)
+        h.receive(cursorBegin)
+        h.m.socketLost()
+        #expect(h.m.cursor == nil)
+        h.open(welcome(resumed: true, jobs: #"[{"job_id":"job-9","state":"running","elapsed_s":3,"access":"control","app":"Notes"}]"#))
+        h.receive(cursorBegin)
+        #expect(h.m.cursor != nil)
+        h.m.halt(reason: "stop button")
+        #expect(h.m.cursor == nil && h.effects.cursors.last == .some(nil))
+    }
+
+    @Test func interruptOnlyWhileJarvisSpeaks() async {
+        let h = Harness()
+        await h.live()
+        #expect(!h.m.canInterrupt)
+        h.m.interrupt()
+        #expect(!h.effects.sentTypes().contains("interrupt"))
+        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
+        #expect(h.m.canInterrupt)
+        h.m.interrupt()
+        #expect(h.effects.sent.last == .interrupt)
+        #expect(!h.effects.calls.contains("silenceVoice"), "the brain's audio.flush silences the voice, with the played time right")
+        h.m.halt(reason: "stop button")
+        #expect(!h.m.canInterrupt)
     }
 }

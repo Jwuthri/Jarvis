@@ -16,6 +16,7 @@ struct MainView: View {
             Divider()
             if let notice = model.notice { NoticeBanner(text: notice, model: model, controller: controller) }
             if let banner = model.controlBanner { Banner(text: banner, tint: .red) }
+            if !model.approvals.isEmpty { ApprovalsBar(model: model) }
             if !model.confirms.isEmpty || !model.questions.isEmpty { CardsView(model: model, ui: ui) }
             TranscriptView(model: model)
             ToolStatusLine(model: model)
@@ -72,6 +73,10 @@ struct HeaderBar: View {
                     if model.brainLive == "capped" { ui.askCap = true } else { model.resume() }
                 }
             }
+            if model.canInterrupt {
+                Button("Interrupt") { model.interrupt() }
+                    .help("Cuts what Jarvis is saying, as talking over it does. Also Esc.")
+            }
             Button("STOP") { model.halt(reason: "stop button") }
                 .tint(.red).buttonStyle(.borderedProminent)
                 .help("Stops speech, tools and jobs. Also Esc twice, or \(StopHotKey.description) from any app.")
@@ -114,6 +119,26 @@ struct Banner: View {
     let tint: Color
     var body: some View {
         Text(text).frame(maxWidth: .infinity, alignment: .leading).padding(10).background(tint.opacity(0.15))
+    }
+}
+
+/// The approvals in force, each with a way to take it back.
+struct ApprovalsBar: View {
+    let model: SessionModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(model.approvals.enumerated()), id: \.offset) { _, approval in
+                HStack {
+                    Text(approval.until == "setting" ? "Allowed without asking (setting): \(approval.text)" : "Allowed for this session: \(approval.text)")
+                        .font(.callout)
+                    Spacer()
+                    Button("Take back") { model.revokeApprovals(access: approval.access) }
+                        .disabled(!model.connected)
+                }
+            }
+        }
+        .padding(10).background(Color.purple.opacity(0.12))
     }
 }
 
@@ -168,6 +193,11 @@ struct ConfirmCardView: View {
                 Button(card.allowLabel) { model.answerConfirm(card.id, yes: true, via: "click") }
                     .disabled(card.answer != nil || !model.connected || now < card.armedAt)
                     .focusable(false)
+                if card.offersSession {
+                    Button("Allow for this session") { model.answerConfirm(card.id, yes: true, via: "click", forSession: true) }
+                        .disabled(card.answer != nil || !model.connected || now < card.armedAt)
+                        .focusable(false)
+                }
             }
         }
         .padding(10)
@@ -260,6 +290,10 @@ struct JobPanel: View {
                     Text(job.stateText).font(.headline)
                     Text(job.accessText).font(.caption).padding(.horizontal, 6)
                         .background(Color.secondary.opacity(0.15), in: Capsule())
+                    if let approval = job.approvalText {
+                        Text(approval).font(.caption).padding(.horizontal, 6)
+                            .background(Color.purple.opacity(0.15), in: Capsule())
+                    }
                     Spacer()
                     Text(meta(now: context.date.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary)
                 }

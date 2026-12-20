@@ -27,6 +27,8 @@ public protocol SessionEffects: AnyObject {
     /// Open the camera; returns its name.
     func openCamera() async throws -> String
     func closeCamera()
+    /// Draw Jarvis's own cursor where a control job acts, or hide it (nil).
+    func cursorChanged(_ cursor: JarvisCursor?)
 }
 
 /// Which socket and which share a snapshot was asked for, so its image is sent only if both still stand.
@@ -73,6 +75,10 @@ public final class SessionModel {
     public private(set) var job: JobView?
     public private(set) var confirms: [ConfirmCard] = []
     public private(set) var questions: [QuestionCard] = []
+    /// The approvals in force, each shown with a way to take it back.
+    public private(set) var approvals: [Approval] = []
+    /// Jarvis's own cursor while a control job acts.
+    public private(set) var cursor: JarvisCursor?
     public private(set) var memory = MemoryPanelState()
     public private(set) var notice: String?
     public var stats = LinkStats()
@@ -117,6 +123,8 @@ public final class SessionModel {
     public var canType: Bool { connected && liveRequested }
     public var showsResume: Bool { halted || (connected && brainLive == "capped") }
     public var showsWake: Bool { stateLabel == "standby" }
+    /// Jarvis is speaking a reply that Interrupt can cut.
+    public var canInterrupt: Bool { connected && !halted && brainLive == "speaking" }
     public var runningJobId: String? { job?.state == .running ? job?.id : nil }
     public var undoJobId: String? {
         guard let job, job.isEnded, job.undo, !job.undoing else { return nil }
@@ -173,6 +181,9 @@ public final class SessionModel {
         confirms = []
         if !halted { welcome.sync.confirms.forEach(openConfirm) }
         questions = welcome.sync.questions.compactMap(questionCard)
+        approvals = welcome.sync.approvals ?? []
+        // A control job sends its next action's cursor; the last one is not part of the session state.
+        setCursor(nil)
         memory.deleting = []
         if memory.open { refreshMemory() }
         // Frames queued for the old socket were dropped, so the brain may lack the current view.
@@ -197,6 +208,8 @@ public final class SessionModel {
         // A tool's final phase may have been lost with the socket.
         runningTools = []
         micActive = false
+        // The brain stops a control job when its client goes.
+        setCursor(nil)
         if job?.undoing == true { job?.undoing = false }
         memory.loading = false
         memory.deleting = []
@@ -234,6 +247,10 @@ public final class SessionModel {
             if !halted { openConfirm(request) }
         case .confirmClosed(let closed):
             confirms.removeAll { $0.id == closed.confirmId }
+        case .approvals(let list):
+            approvals = list.approvals
+        case .cursor(let event):
+            onCursor(event)
         case .question(let question):
             if let card = questionCard(question) {
                 questions.removeAll { $0.id == card.id }
@@ -324,8 +341,8 @@ public final class SessionModel {
             if task.phase == "waiting", job?.id == task.jobId { return }  // already shown
             job = JobView(
                 id: task.jobId, state: task.phase == "waiting" ? .waiting : .running, access: task.access ?? "read",
-                dryRun: task.dryRun == true, goal: task.text, notes: [], result: nil, costUsd: task.costUsd,
-                startedAt: now(), elapsedS: 0
+                dryRun: task.dryRun == true, app: task.app, approval: task.approval, goal: task.text, notes: [], result: nil,
+                costUsd: task.costUsd, startedAt: now(), elapsedS: 0
             )
         case "note", "done", "failed", "stopped", "undone":
             guard var current = job, current.id == task.jobId else { return }
@@ -348,6 +365,8 @@ public final class SessionModel {
                 current.elapsedS = max(0, now() - current.startedAt)
                 current.stopping = false
                 current.undo = Self.undoOffered(access: current.access, undo: task.undo)
+                // The cursor of a job ends with the job.
+                if cursor?.jobId == current.id { setCursor(nil) }
             }
             job = current
         default:
@@ -371,12 +390,29 @@ public final class SessionModel {
         let access = entry.access ?? "read"
         job = JobView(
             id: entry.jobId, state: state, access: access, dryRun: entry.dryRun == true,
-            goal: entry.goal ?? known?.goal ?? "",
+            app: entry.app ?? known?.app, approval: known?.approval, goal: entry.goal ?? known?.goal ?? "",
             notes: Array((entry.notes ?? known?.notes ?? []).suffix(Self.taskNotesMax)),
             result: result, costUsd: entry.costUsd ?? known?.costUsd,
             startedAt: now() - entry.elapsedS, elapsedS: entry.elapsedS,
             undo: Self.undoOffered(access: access, undo: entry.undo), undoneText: known?.undoneText
         )
+    }
+
+    // MARK: Jarvis's cursor
+
+    private func onCursor(_ event: CursorEvent) {
+        // Only for the control job that runs now: a late message of an ended job draws nothing.
+        guard let job, job.id == event.jobId, job.isControl, job.state == .running else { return }
+        setCursor(JarvisCursor(
+            jobId: event.jobId, mode: event.mode, x: event.x, y: event.y, label: event.label,
+            outcome: event.phase == "end" ? event.outcome ?? "done" : nil, window: event.window
+        ))
+    }
+
+    private func setCursor(_ new: JarvisCursor?) {
+        guard new != cursor else { return }
+        cursor = new
+        effects?.cursorChanged(new)
     }
 
     /// Only when the brain says so, and never for a control job, which cannot be undone.
@@ -388,10 +424,11 @@ public final class SessionModel {
         confirms.removeAll { $0.id == request.confirmId }
         guard request.expiresMs > 0 else { return }
         let t = now()
-        let dryRun = job.map { $0.id == request.jobId && $0.isControl && $0.dryRun } ?? false
+        let sameJob = job.flatMap { $0.id == request.jobId && $0.isControl ? $0 : nil }
         confirms.append(ConfirmCard(
             id: request.confirmId, jobId: request.jobId, action: request.action, question: request.question,
-            deadline: t + Double(request.expiresMs) / 1000, armedAt: t + Self.confirmArmSeconds, dryRun: dryRun
+            deadline: t + Double(request.expiresMs) / 1000, armedAt: t + Self.confirmArmSeconds,
+            dryRun: sameJob?.dryRun ?? false, app: sameJob?.app, offersSession: request.options?.contains("session") == true
         ))
     }
 
@@ -401,11 +438,20 @@ public final class SessionModel {
     }
 
     /// A person's click (or Enter/Space, via "key") on Allow or Deny. Nothing else can answer a card.
-    public func answerConfirm(_ id: String, yes: Bool, via: String) {
+    /// forSession is the "Allow for this session" button, only on a card that offers it.
+    public func answerConfirm(_ id: String, yes: Bool, via: String, forSession: Bool = false) {
         guard let index = confirms.firstIndex(where: { $0.id == id }), confirms[index].answer == nil else { return }
         if yes && now() < confirms[index].armedAt { return }
-        guard send(.confirmReply(ConfirmReply(confirmId: id, yes: yes, via: via)), failure: "your answer was not sent") else { return }
-        confirms[index].answer = yes ? .yes : .no
+        if forSession && !(yes && confirms[index].offersSession) { return }
+        let reply = ConfirmReply(confirmId: id, yes: yes, via: via, remember: forSession ? "session" : nil)
+        guard send(.confirmReply(reply), failure: "your answer was not sent") else { return }
+        confirms[index].answer = yes ? .yes(session: forSession) : .no
+    }
+
+    /// Take back the approvals of one access level ("write" or "control"); the brain answers with the
+    /// new list.
+    public func revokeApprovals(access: String) {
+        _ = send(.approvalRevoke(ApprovalRevoke(access: access)), failure: "the approval was not taken back")
     }
 
     public func answerQuestion(_ id: String, text: String) {
@@ -531,8 +577,9 @@ public final class SessionModel {
         effects?.dropFrames(.screen)
         effects?.dropFrames(.camera)
         abandonSnapshots("capture_failed")
-        // The brain closes every open confirmation on halt as not allowed.
+        // The brain closes every open confirmation on halt as not allowed, and stops the job.
         confirms = []
+        setCursor(nil)
         if !sent { showNotice("Not connected to the brain: STOP silenced Jarvis here but could not reach the brain.") }
         updateGate()
     }
@@ -543,6 +590,13 @@ public final class SessionModel {
         _ = effects?.send(.resume(Reason()))
         clearNotice()
         updateGate()
+    }
+
+    /// Cut the reply Jarvis is speaking, as talking over it does. The brain flushes the voice, so the
+    /// played time it is told stays right; nothing else stops.
+    public func interrupt() {
+        guard canInterrupt else { return }
+        _ = send(.interrupt, failure: "Jarvis was not interrupted")
     }
 
     public func wake(reason: String) {

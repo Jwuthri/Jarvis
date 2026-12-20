@@ -49,8 +49,27 @@ private func sameJSON(_ a: Data, _ b: Data) throws -> Bool {
 
 @Suite struct ProtocolTests {
     @Test func swiftKnowsExactlyTheSchemaMessageTypes() throws {
-        #expect(Set(try messageTypes("clientMessage")) == ClientMessage.allTypes)
-        #expect(Set(try messageTypes("brainMessage")) == BrainMessage.allTypes)
+        #expect(Set(try messageTypes("clientMessage")) == ClientMessage.allTypes.union(ClientMessage.unsentTypes))
+        #expect(Set(try messageTypes("brainMessage")) == BrainMessage.allTypes.union(BrainMessage.ignoredTypes))
+        #expect(ClientMessage.allTypes.isDisjoint(with: ClientMessage.unsentTypes))
+        #expect(BrainMessage.allTypes.isDisjoint(with: BrainMessage.ignoredTypes))
+    }
+
+    /// The settings screen's messages are left alone for now: they decode as unknown, never fail.
+    @Test(arguments: BrainMessage.ignoredTypes.sorted())
+    func ignoredBrainMessagesDecodeAsUnknown(type: String) throws {
+        for example in try examples(of: type) {
+            let message = try JSONDecoder().decode(BrainMessage.self, from: try JSONSerialization.data(withJSONObject: example))
+            #expect(message == .unknown(type: type))
+        }
+    }
+
+    @Test func interruptAndRevokeCarryOnlyWhatIsSet() throws {
+        #expect(try MessageCoding.encode(.interrupt) == #"{"type":"interrupt"}"#)
+        #expect(try MessageCoding.encode(.approvalRevoke(ApprovalRevoke(access: nil))) == #"{"type":"approval.revoke"}"#)
+        #expect(try MessageCoding.encode(.approvalRevoke(ApprovalRevoke(access: "control"))) == #"{"access":"control","type":"approval.revoke"}"#)
+        let once = ConfirmReply(confirmId: "c-1", yes: true, via: "click")
+        #expect(try !MessageCoding.encode(.confirmReply(once)).contains("remember"))
     }
 
     /// Every example of every client message decodes and encodes back to the same JSON, so a field the

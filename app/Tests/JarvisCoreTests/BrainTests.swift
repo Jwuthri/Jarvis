@@ -37,14 +37,52 @@ import Testing
 
     @Test func argumentsAndEnvironment() {
         let settings = BrainSettings(repository: nil, backend: "fake", extraArguments: ["--write-root", "/work/x"])
-        #expect(BrainLaunch.arguments(settings) == ["-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--write-root", "/work/x"])
-        let drive = BrainSettings.load(defaults: ["JarvisBackend": "fake", "JarvisDriveControl": true], infoPlist: [:])
-        #expect(BrainLaunch.arguments(drive) == ["-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--allow-control", "--control-mode", "drive"])
+        // Control off and the echo guard for speakers by default; the user's extra options come last.
+        #expect(BrainLaunch.arguments(settings) == [
+            "-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--no-control", "--echo-guard", "auto", "--write-root", "/work/x",
+        ])
         let env = BrainLaunch.environment(inherited: ["PATH": "/usr/bin", "PYTHONPATH": "/extra"], repository: repo)
         #expect(env["PYTHONPATH"] == "/work/Jarvis/brain:/extra")
         #expect(env["PYTHONUNBUFFERED"] == "1")
         #expect(env["PATH"] == "/usr/bin")
         #expect(BrainLaunch.environment(inherited: [:], repository: repo)["PYTHONPATH"] == "/work/Jarvis/brain")
+    }
+
+    @Test func controlChoiceArguments() {
+        func arguments(_ control: String) -> [String] {
+            let settings = BrainSettings.load(defaults: ["JarvisBackend": "fake", "JarvisControl": control], infoPlist: [:])
+            return Array(BrainLaunch.arguments(settings).dropFirst(7).dropLast(2))
+        }
+        #expect(arguments("off") == ["--no-control"])
+        #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session"])
+        #expect(arguments("drive") == ["--allow-control", "--control-mode", "drive"])
+        #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
+    }
+
+    @Test func echoChoiceArguments() {
+        func arguments(_ echo: String?) -> [String] {
+            let defaults: [String: Any] = echo.map { ["JarvisEchoGuard": $0] } ?? [:]
+            return Array(BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).suffix(2))
+        }
+        #expect(arguments(nil) == ["--echo-guard", "auto"])
+        #expect(arguments("auto") == ["--echo-guard", "auto"])
+        #expect(arguments("half-duplex") == ["--echo-guard", "half-duplex"])
+        #expect(arguments("off") == ["--echo-guard", "off"])
+        #expect(arguments("loud") == ["--echo-guard", "auto"])
+        #expect(EchoChoice.allCases.map(\.title) == ["Speakers (Jarvis ignores its own echo)", "Speakers, no talking over Jarvis", "Headset"])
+    }
+
+    @Test func oldMouseSwitchMigratesOnce() {
+        #expect(BrainSettings.migratedControl(defaults: ["JarvisDriveControl": true]) == .drive)
+        #expect(BrainSettings.migratedControl(defaults: ["JarvisDriveControl": false]) == .off)
+        #expect(BrainSettings.migratedControl(defaults: ["JarvisDriveControl": true, "JarvisControl": "background"]) == nil)
+        #expect(BrainSettings.migratedControl(defaults: [:]) == nil)
+    }
+
+    @Test func gainControlIsOffUnlessTurnedOn() {
+        #expect(!VoiceSettings.agcEnabled(defaults: [:]))
+        #expect(VoiceSettings.agcEnabled(defaults: ["JarvisVoiceAGC": true]))
+        #expect(!VoiceSettings.agcEnabled(defaults: ["JarvisVoiceAGC": false]))
     }
 
     @Test func readsTheAddressLine() {

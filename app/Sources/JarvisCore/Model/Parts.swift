@@ -48,6 +48,10 @@ public struct JobView: Equatable, Sendable {
     public var state: State
     public var access: String
     public var dryRun: Bool
+    /// The one app a background control job works in.
+    public var app: String?
+    /// How the job was allowed: "click", "session" or "setting" (nil for a read job).
+    public var approval: String?
     public var goal: String
     public var notes: [String]
     public var result: String?
@@ -65,12 +69,22 @@ public struct JobView: Equatable, Sendable {
     public var isControl: Bool { access == "control" }
 
     public var stateText: String {
-        switch state {
-        case .waiting: "waiting for your OK"
+        let text = switch state {
+        case .waiting: "Waiting for your OK"
         case .running: "Working"
         case .done: "Done"
         case .failed: "Failed"
         case .stopped: "Stopped"
+        }
+        return app.map { "\(text) in \($0)" } ?? text
+    }
+
+    /// How a job that did not need a click was allowed, or nil.
+    public var approvalText: String? {
+        switch approval {
+        case "session": "allowed for this session"
+        case "setting": "allowed by the approval setting"
+        default: nil
         }
     }
 
@@ -91,7 +105,10 @@ public struct JobView: Equatable, Sendable {
 }
 
 public struct ConfirmCard: Identifiable, Equatable, Sendable {
-    public enum Answer: Equatable, Sendable { case yes, no }
+    public enum Answer: Equatable, Sendable {
+        case yes(session: Bool)
+        case no
+    }
 
     public let id: String
     public let jobId: String?
@@ -101,14 +118,21 @@ public struct ConfirmCard: Identifiable, Equatable, Sendable {
     /// Allow stays disabled until this time, so a click meant for something else cannot land on it.
     public let armedAt: Double
     public let dryRun: Bool
+    /// The one app of a background control job, when the job's waiting phase named it.
+    public let app: String?
+    /// The card also offers "Allow for this session".
+    public let offersSession: Bool
     public var answer: Answer?
 
     public var isControl: Bool { action == "worker.control" }
     public var title: String? {
         guard isControl else { return nil }
-        return dryRun ? "Jarvis asks to look at your screen (dry run)" : "Jarvis asks to control this Mac"
+        if dryRun { return "Jarvis asks to look at your screen (dry run)" }
+        return app.map { "Jarvis asks to work in \($0) with its own cursor" } ?? "Jarvis asks to control this Mac"
     }
+    /// The label of the button that allows this job only.
     public var allowLabel: String {
+        if offersSession { return "Allow once" }
         guard isControl else { return "Allow" }
         return dryRun ? "Allow dry run" : "Allow control"
     }
@@ -117,7 +141,7 @@ public struct ConfirmCard: Identifiable, Equatable, Sendable {
 
     public func status(now: Double) -> String {
         switch answer {
-        case .yes: "Allowed: starting..."
+        case .yes(let session): session ? "Allowed for this session: starting..." : "Allowed: starting..."
         case .no: "Denied"
         case nil: "\(secondsLeft(now: now)) s left"
         }
@@ -191,5 +215,28 @@ public struct LiveGate: Equatable, Sendable {
         self.upload = upload
         self.frames = frames
         self.halted = halted
+    }
+}
+
+/// Jarvis's own cursor during a control job, in the protocol's global points (origin at the top-left
+/// corner of the main display, y down).
+public struct JarvisCursor: Equatable, Sendable {
+    public var jobId: String
+    public var mode: String
+    public var x: Double
+    public var y: Double
+    public var label: String
+    /// Set once the action ended: "done", "refused" or "failed".
+    public var outcome: String?
+    /// The target window of a background job.
+    public var window: CursorWindow?
+
+    /// The text next to the pointer.
+    public var text: String {
+        switch outcome {
+        case "refused": "\(label) (refused)"
+        case "failed": "\(label) (failed)"
+        default: label
+        }
     }
 }
