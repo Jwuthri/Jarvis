@@ -29,10 +29,11 @@ use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
-    SCContentSharingPickerMode, SCContentSharingPickerObserver, SCFrameStatus,
-    SCShareableContentStyle, SCStream, SCStreamConfiguration, SCStreamDelegate,
-    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
+    SCCaptureResolutionType, SCContentFilter, SCContentSharingPicker,
+    SCContentSharingPickerConfiguration, SCContentSharingPickerMode,
+    SCContentSharingPickerObserver, SCFrameStatus, SCShareableContentStyle, SCStream,
+    SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput,
+    SCStreamOutputType,
 };
 
 use super::super::{FrameSlot, PlatformError, Share, ShareEvent, Sink};

@@ -3,8 +3,8 @@
 //! to the window. Audio and images never pass through the web view.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -72,10 +72,19 @@ pub enum CoreEvent {
     },
     /// The brain stopped for a restart the user asked for.
     BrainStopped,
-    AudioOpened { generation: u64, result: Result<Audio, PlatformError> },
+    AudioOpened {
+        generation: u64,
+        result: Result<Audio, PlatformError>,
+    },
     /// `source` is the number given to the pick or open the event belongs to.
-    Share { source: u64, event: ShareEvent },
-    Camera { source: u64, event: CameraEvent },
+    Share {
+        source: u64,
+        event: ShareEvent,
+    },
+    Camera {
+        source: u64,
+        event: CameraEvent,
+    },
     FrameEncoded {
         kind: Kind,
         source: u64,
@@ -317,7 +326,9 @@ impl<W: Window> Core<W> {
                 self.restarting = false;
                 self.start_brain();
             }
-            CoreEvent::AudioOpened { generation, result } => self.on_audio_opened(generation, result),
+            CoreEvent::AudioOpened { generation, result } => {
+                self.on_audio_opened(generation, result)
+            }
             CoreEvent::Share { source, event } => self.on_share(source, event),
             CoreEvent::Camera { source, event } => self.on_camera(source, event),
             CoreEvent::FrameEncoded {
@@ -456,7 +467,8 @@ impl<W: Window> Core<W> {
             let result = match config {
                 Err(message) => Err(message),
                 Ok(config) => {
-                    let env = keys::child_env(|p| Ok::<_, ()>(stored.remove(&p))).expect("infallible");
+                    let env =
+                        keys::child_env(|p| Ok::<_, ()>(stored.remove(&p))).expect("infallible");
                     let spec = BrainSpec {
                         repo: config.repo,
                         args: config.args,
@@ -875,7 +887,9 @@ impl<W: Window> Core<W> {
             ShareEvent::Cancelled => self.media(MediaEvent::ShareCancelled),
             ShareEvent::Failed(reason) => self.media(MediaEvent::ShareFailed(reason)),
             // An end of an earlier share must not end the current one.
-            ShareEvent::Ended(reason) if self.share.as_ref().is_some_and(|s| s.source == source) => {
+            ShareEvent::Ended(reason)
+                if self.share.as_ref().is_some_and(|s| s.source == source) =>
+            {
                 self.media(MediaEvent::ShareEnded(reason))
             }
             ShareEvent::Ended(_) => {}
@@ -896,7 +910,9 @@ impl<W: Window> Core<W> {
                 self.media(MediaEvent::CameraStarted { label: feed.label });
             }
             CameraEvent::Failed(reason) => self.media(MediaEvent::CameraFailed(reason)),
-            CameraEvent::Ended(reason) if self.camera.as_ref().is_some_and(|c| c.source == source) => {
+            CameraEvent::Ended(reason)
+                if self.camera.as_ref().is_some_and(|c| c.source == source) =>
+            {
                 self.media(MediaEvent::CameraEnded(reason))
             }
             CameraEvent::Ended(_) => {}

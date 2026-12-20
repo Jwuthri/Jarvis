@@ -358,7 +358,10 @@ mod tests {
 
     #[test]
     fn a_whole_response_plays_and_reports_done() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         r.begin(Some(&p), 1, false).unwrap();
         r.voice(Some(&p), 1, &pcm(2_400), false).unwrap();
         r.voice(Some(&p), 1, &pcm(2_400), false).unwrap();
@@ -383,7 +386,10 @@ mod tests {
 
     #[test]
     fn audio_end_with_another_total_is_reported() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         r.begin(Some(&p), 2, false).unwrap();
         r.voice(Some(&p), 2, &pcm(100), false).unwrap();
         assert_eq!(
@@ -398,7 +404,10 @@ mod tests {
 
     #[test]
     fn flush_answers_and_later_frames_of_that_response_are_dropped() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         r.begin(Some(&p), 3, false).unwrap();
         r.voice(Some(&p), 3, &pcm(24_000), false).unwrap();
         let mut out = vec![0.0; 24_000];
@@ -440,7 +449,10 @@ mod tests {
 
     #[test]
     fn halted_drops_voice_and_no_audio_is_a_note() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         assert_eq!(r.begin(Some(&p), 1, true), Ok(()));
         assert!(!p.lock().unwrap().is_open(1));
         assert!(matches!(
@@ -451,7 +463,10 @@ mod tests {
 
     #[test]
     fn voice_needs_a_begin() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         assert!(matches!(
             r.voice(Some(&p), 5, &pcm(10), false),
             Err(VoiceNote::Dropped(_))
@@ -460,7 +475,10 @@ mod tests {
 
     #[test]
     fn flush_locally_silences_and_keeps_the_record() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         r.begin(Some(&p), 6, false).unwrap();
         r.voice(Some(&p), 6, &pcm(24_000), false).unwrap();
         let mut out = vec![0.0; 9_600];
@@ -481,7 +499,10 @@ mod tests {
 
     #[test]
     fn reset_accepts_low_response_numbers_again() {
-        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
         r.flush(Some(&p), 40, 0);
         r.reset();
         let p = Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS));

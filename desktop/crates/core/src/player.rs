@@ -108,7 +108,11 @@ impl Ring {
         let first = len.min(cap - start);
         let new_start = (self.read % capacity as u64) as usize;
         // The unread samples keep their absolute positions, so read and write counts stay valid.
-        for (offset, &sample) in self.data[start..start + first].iter().chain(&self.data[..len - first]).enumerate() {
+        for (offset, &sample) in self.data[start..start + first]
+            .iter()
+            .chain(&self.data[..len - first])
+            .enumerate()
+        {
             let at = new_start + offset;
             data[if at >= capacity { at - capacity } else { at }] = sample;
         }
