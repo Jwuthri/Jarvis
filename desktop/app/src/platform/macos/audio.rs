@@ -9,7 +9,8 @@
 //! Both sides run at DEVICE_RATE, mono, 32-bit float; the unit converts to and from the hardware rate.
 //!
 //! Known limits:
-//! - The unit plays to the default output and records from the default input chosen when it starts.
+//! - The unit plays to the default output. It records from the microphone the user picked (by UID), or
+//!   from the default input chosen when it starts when none is picked or the picked one is gone.
 //!   Apple does not document what it does when the user picks another default device while it runs, so
 //!   the app should close and reopen the device after such a change.
 //! - While the unit runs, macOS lowers ("ducks") the sound of other apps. On macOS 14 and later this
@@ -35,26 +36,31 @@ use coreaudio::audio_unit::render_callback::Args;
 use coreaudio::audio_unit::render_callback::data::NonInterleaved;
 use coreaudio::audio_unit::{AudioUnit, Element, IOType, SampleFormat, Scope, StreamFormat};
 use jarvis_core::player::ResponsePlayer;
+use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_audio_toolbox::{
     AURenderCallbackStruct, AUVoiceIOOtherAudioDuckingConfiguration,
     AUVoiceIOOtherAudioDuckingLevel, AudioUnit as RawAudioUnit, AudioUnitRender,
     AudioUnitRenderActionFlags, kAUVoiceIOProperty_OtherAudioDuckingConfiguration,
-    kAudioOutputUnitProperty_EnableIO, kAudioOutputUnitProperty_SetInputCallback,
+    kAudioOutputUnitProperty_CurrentDevice, kAudioOutputUnitProperty_EnableIO,
+    kAudioOutputUnitProperty_SetInputCallback,
 };
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaType, AVMediaTypeAudio};
 use objc2_core_audio::{
     AudioConvertHostTimeToNanos, AudioGetCurrentHostTime, AudioObjectGetPropertyData,
     AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress,
-    AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyLatency,
-    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertySafetyOffset,
-    kAudioDevicePropertyStreams, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+    AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyDeviceUID,
+    kAudioDevicePropertyLatency, kAudioDevicePropertyNominalSampleRate,
+    kAudioDevicePropertySafetyOffset, kAudioDevicePropertyStreams,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
     kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioStreamPropertyLatency,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
+use objc2_foundation::NSString;
 
-use super::super::{AudioPorts, DEVICE_RATE, PlatformError};
+use super::super::{AudioPorts, DEVICE_RATE, InputDevice, PlatformError, choose};
 
 /// Largest microphone buffer the capture callback takes in one call. Larger buffers are dropped and
 /// counted in `mic_dropped`. Device buffers on macOS are a few hundred to a few thousand frames, so
@@ -90,10 +96,11 @@ struct CaptureState {
 }
 
 impl VoiceDevice {
-    /// Opens the default input and output through the voice-processing unit and starts it.
+    /// Opens the picked microphone (`mic_uid`; the default input when None or gone) and the default
+    /// output through the voice-processing unit and starts it.
     /// Blocks while macOS asks the user for microphone access the first time (the caller runs it on a
     /// blocking thread).
-    pub fn open(ports: AudioPorts) -> Result<VoiceDevice, PlatformError> {
+    pub fn open(ports: AudioPorts, mic_uid: Option<&str>) -> Result<VoiceDevice, PlatformError> {
         ensure_microphone_access()?;
         let AudioPorts {
             mic,
@@ -121,6 +128,37 @@ impl VoiceDevice {
             Some(&enable),
         )
         .map_err(|err| unit_error("The voice unit could not turn on the speaker", err))?;
+
+        // The picked microphone, set on the input element before the unit is prepared. Anything that
+        // goes wrong leaves the unit on the default input, and the user is told.
+        if let Some(uid) = mic_uid {
+            let devices = input_devices().unwrap_or_default();
+            let note = match choose(&devices, Some(uid)) {
+                None => Some(
+                    "The picked microphone is not connected, so Jarvis listens to the system default."
+                        .to_string(),
+                ),
+                Some(device) => unit
+                    .set_property(
+                        kAudioOutputUnitProperty_CurrentDevice,
+                        Scope::Global,
+                        Element::Input,
+                        Some(&device.id),
+                    )
+                    .err()
+                    .map(|err| {
+                        format!(
+                            "macOS refused the microphone {} ({}), so Jarvis listens to the system default.",
+                            device.name,
+                            os_code(err)
+                        )
+                    }),
+            };
+            if let Some(note) = note {
+                eprintln!("{note}");
+                warnings.push(note);
+            }
+        }
 
         // Both sides at the same rate and format: what the microphone delivers to the app (output scope
         // of the input element) and what the app renders (input scope of the output element).
@@ -430,8 +468,12 @@ fn output_path_delay_us() -> Result<u32, String> {
         kAudioObjectPropertyScopeOutput,
     )
     .map_err(|status| format!("speaker safety offset, code {status}"))?;
-    let streams =
-        output_streams(device).map_err(|status| format!("speaker streams, code {status}"))?;
+    let streams = object_ids(
+        device,
+        kAudioDevicePropertyStreams,
+        kAudioObjectPropertyScopeOutput,
+    )
+    .map_err(|status| format!("speaker streams, code {status}"))?;
     let stream_frames: u32 = match streams.first() {
         Some(&stream) => object_value(
             stream,
@@ -444,6 +486,71 @@ fn output_path_delay_us() -> Result<u32, String> {
     let frames = u64::from(device_frames) + u64::from(safety_frames) + u64::from(stream_frames);
     let us = (frames as f64 * 1_000_000.0 / rate).round();
     Ok(us.min(MAX_LATENCY_US as f64) as u32)
+}
+
+/// The devices with an input stream, with their names and which one is the default input.
+pub fn input_devices() -> Result<Vec<InputDevice>, PlatformError> {
+    let system = kAudioObjectSystemObject as AudioObjectID;
+    let ids = object_ids(
+        system,
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .map_err(|status| {
+        PlatformError(format!(
+            "The audio devices could not be listed (code {status})."
+        ))
+    })?;
+    let default: AudioObjectID = object_value(
+        system,
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .unwrap_or(0);
+    Ok(ids
+        .into_iter()
+        .filter(|&id| {
+            object_ids(
+                id,
+                kAudioDevicePropertyStreams,
+                kAudioObjectPropertyScopeInput,
+            )
+            .is_ok_and(|streams| !streams.is_empty())
+        })
+        .filter_map(|id| {
+            Some(InputDevice {
+                id,
+                uid: object_string(id, kAudioDevicePropertyDeviceUID)?,
+                name: object_string(id, kAudioObjectPropertyName)?,
+                is_default: id == default,
+            })
+        })
+        .collect())
+}
+
+/// A string property of a Core Audio object (a CFString the caller owns).
+fn object_string(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Option<String> {
+    let address = property_address(selector, kAudioObjectPropertyScopeGlobal);
+    let mut value: *mut NSString = ptr::null_mut();
+    let mut size = size_of::<*mut NSString>() as u32;
+    // SAFETY: every pointer is valid for the call, and `value` has room for one CFStringRef.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            NonNull::from(&address),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut value).cast(),
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    // SAFETY: Core Audio returns these strings retained (+1); CFString is toll-free bridged with
+    // NSString, and `from_raw` takes over that reference.
+    let string = unsafe { Retained::from_raw(value) }?;
+    Some(string.to_string())
 }
 
 /// One fixed-size value of a Core Audio object property. Used only with u32 and f64, for which any
@@ -470,9 +577,13 @@ fn object_value<T: Copy + Default>(
     if status == 0 { Ok(value) } else { Err(status) }
 }
 
-/// The output streams of a device.
-fn output_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, i32> {
-    let address = property_address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
+/// A list of Core Audio objects held by a property (a device's streams, the system's devices).
+fn object_ids(
+    device: AudioObjectID,
+    selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope,
+) -> Result<Vec<AudioObjectID>, i32> {
+    let address = property_address(selector, scope);
     let mut size = 0u32;
     // SAFETY: every pointer is valid for the call.
     let status = unsafe {

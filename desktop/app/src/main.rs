@@ -1,6 +1,6 @@
 //! Jarvis desktop: one window and a tray item around the Rust core, which runs the brain, talks to it,
 //! and owns the microphone, the speaker, the shared window and the camera. The web view only draws the
-//! view the core sends and hands the user's actions back through four commands.
+//! view the core sends and hands the user's actions back through a few commands.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -70,6 +70,41 @@ fn remove_key(app: State<'_, App>, provider: Provider) -> Result<(), String> {
         provider,
         stored: false,
     })
+}
+
+#[derive(serde::Serialize)]
+struct Microphones {
+    devices: Vec<platform::InputDevice>,
+    /// The saved choice; None is the system default.
+    chosen: Option<String>,
+}
+
+/// The microphones the user can pick and the saved choice.
+#[tauri::command]
+fn microphones(handle: AppHandle) -> Result<Microphones, String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())?;
+    Ok(Microphones {
+        devices: platform::audio::input_devices().map_err(|err| err.0)?,
+        chosen: config::load_mic(&config_dir),
+    })
+}
+
+/// Save the picked microphone (None: system default); a running session switches to it.
+#[tauri::command]
+fn set_microphone(
+    handle: AppHandle,
+    app: State<'_, App>,
+    uid: Option<String>,
+) -> Result<(), String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|err| err.to_string())?;
+    config::save_mic(&config_dir, uid.as_deref())?;
+    app.send(CoreEvent::MicChanged)
 }
 
 struct TauriWindow(AppHandle);
@@ -180,7 +215,14 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(App { core: tx.clone() })
-        .invoke_handler(tauri::generate_handler![act, ready, save_key, remove_key])
+        .invoke_handler(tauri::generate_handler![
+            act,
+            ready,
+            save_key,
+            remove_key,
+            microphones,
+            set_microphone
+        ])
         .setup(move |app| setup(app, setup_tx, rx))
         .on_window_event(|window, event| {
             // Closing the window keeps Jarvis in the tray; Quit in the tray menu (or Cmd+Q) quits.

@@ -53,6 +53,22 @@ pub struct AudioPorts {
     pub output_latency_us: Arc<AtomicU32>,
 }
 
+/// A microphone the user can pick. `id` is this run's Core Audio object; `uid` survives restarts.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct InputDevice {
+    #[serde(skip)]
+    pub id: u32,
+    pub uid: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// The device saved as the user's choice, if it is still connected. None means the system default.
+pub fn choose<'a>(devices: &'a [InputDevice], uid: Option<&str>) -> Option<&'a InputDevice> {
+    let uid = uid?;
+    devices.iter().find(|device| device.uid == uid)
+}
+
 /// The newest frame of a source: the capture callback replaces it, the app reads it.
 pub type FrameSlot = Arc<Mutex<Option<Arc<dyn PixelFrame>>>>;
 
@@ -93,4 +109,35 @@ pub enum CameraEvent {
     Started(CameraFeed),
     Failed(String),
     Ended(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mic(id: u32, uid: &str) -> InputDevice {
+        InputDevice {
+            id,
+            uid: uid.into(),
+            name: uid.into(),
+            is_default: id == 1,
+        }
+    }
+
+    #[test]
+    fn the_saved_microphone_is_found_by_uid_or_left_to_the_default() {
+        let devices = [mic(1, "built-in"), mic(7, "emeet")];
+        assert_eq!(choose(&devices, Some("emeet")).map(|d| d.id), Some(7));
+        assert_eq!(
+            choose(&devices, Some("unplugged")),
+            None,
+            "missing: system default"
+        );
+        assert_eq!(
+            choose(&devices, None),
+            None,
+            "nothing saved: system default"
+        );
+        assert_eq!(choose(&[], Some("emeet")), None);
+    }
 }

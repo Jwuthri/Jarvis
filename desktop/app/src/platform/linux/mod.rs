@@ -2,13 +2,20 @@
 //! weaker version (voice without echo cancellation would make Jarvis hear itself).
 
 pub mod audio {
-    use crate::platform::{AudioPorts, PlatformError};
+    use crate::platform::{AudioPorts, InputDevice, PlatformError};
+
+    pub fn input_devices() -> Result<Vec<InputDevice>, PlatformError> {
+        Ok(Vec::new())
+    }
 
     /// No voice device exists on Linux yet, so no value of this type can be made.
     pub enum VoiceDevice {}
 
     impl VoiceDevice {
-        pub fn open(_ports: AudioPorts) -> Result<VoiceDevice, PlatformError> {
+        pub fn open(
+            _ports: AudioPorts,
+            _mic_uid: Option<&str>,
+        ) -> Result<VoiceDevice, PlatformError> {
             Err(PlatformError(
                 "Voice is not built for Linux yet: it needs the system's echo cancellation (PipeWire echo-cancel or a WebRTC audio processor).".into(),
             ))

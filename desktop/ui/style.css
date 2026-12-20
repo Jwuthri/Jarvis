@@ -100,3 +100,6 @@ input { font: inherit; color: var(--text); background: var(--bg); border: 1px so
 .stats { padding: 4px 14px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 460px; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+
+.mic-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9em; }
+.mic-pick select { max-width: 220px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }

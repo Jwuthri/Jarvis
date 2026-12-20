@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 pub const FILE_NAME: &str = "brain.json";
+/// The UID of the microphone the user picked, alone in a text file next to `brain.json`. No file means
+/// the system default.
+pub const MIC_FILE: &str = "microphone.txt";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrainConfig {
@@ -75,6 +78,25 @@ pub fn load(config_dir: &Path, log_dir: &Path) -> Result<BrainConfig, String> {
     })
 }
 
+/// The saved microphone UID, if any.
+pub fn load_mic(config_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir.join(MIC_FILE)).ok()?;
+    Some(text.trim().to_string()).filter(|uid| !uid.is_empty())
+}
+
+/// Save the microphone UID; None goes back to the system default.
+pub fn save_mic(config_dir: &Path, uid: Option<&str>) -> Result<(), String> {
+    let path = config_dir.join(MIC_FILE);
+    let result = match uid {
+        Some(uid) => std::fs::create_dir_all(config_dir).and_then(|()| std::fs::write(&path, uid)),
+        None => match std::fs::remove_file(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    result.map_err(|err| format!("{} could not be saved: {err}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +148,21 @@ mod tests {
                 .unwrap_err()
                 .contains("no brain/jarvis folder")
         );
+    }
+
+    #[test]
+    fn the_microphone_choice_round_trips() {
+        let dir = std::env::temp_dir().join(format!("jarvis-mic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load_mic(&dir), None, "no file: system default");
+        save_mic(&dir, Some("AppleUSBAudioEngine:EMEET:1")).unwrap();
+        assert_eq!(
+            load_mic(&dir).as_deref(),
+            Some("AppleUSBAudioEngine:EMEET:1")
+        );
+        save_mic(&dir, None).unwrap();
+        assert_eq!(load_mic(&dir), None);
+        save_mic(&dir, None).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

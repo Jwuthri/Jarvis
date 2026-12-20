@@ -5,7 +5,7 @@
 export function elements(doc = document) {
   const $ = (id) => doc.getElementById(id);
   return {
-    badge: $('badge'), micLight: $('mic-light'), start: $('start'), share: $('share'), sharingChip: $('sharing-chip'),
+    badge: $('badge'), micLight: $('mic-light'), start: $('start'), mic: $('mic'), share: $('share'), sharingChip: $('sharing-chip'),
     camera: $('camera'), cameraChip: $('camera-chip'), cost: $('cost'), wake: $('wake'), resume: $('resume'), halt: $('halt'),
     controlBanner: $('control-banner'), notice: $('notice'), noticeText: $('notice-text'), noticeClose: $('notice-close'),
     linkActions: $('link-actions'), linkText: $('link-text'), reconnect: $('reconnect'), restart: $('restart'),

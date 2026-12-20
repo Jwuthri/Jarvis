@@ -72,6 +72,8 @@ pub enum CoreEvent {
     },
     /// The brain stopped for a restart the user asked for.
     BrainStopped,
+    /// The user picked another microphone (saved in the config folder): reopen the device if it runs.
+    MicChanged,
     AudioOpened {
         generation: u64,
         result: Result<Audio, PlatformError>,
@@ -173,6 +175,9 @@ pub struct Core<W: Window> {
     stored_keys: HashSet<Provider>,
     audio_generation: u64,
     audio_opening: Option<u64>,
+    /// The device being opened replaces a running one (another microphone was picked), so the state
+    /// model is not told that audio started again.
+    audio_swap: bool,
 }
 
 impl<W: Window> Core<W> {
@@ -212,6 +217,7 @@ impl<W: Window> Core<W> {
             stored_keys: HashSet::new(),
             audio_generation: 0,
             audio_opening: None,
+            audio_swap: false,
         }
     }
 
@@ -325,6 +331,15 @@ impl<W: Window> Core<W> {
             CoreEvent::BrainStopped => {
                 self.restarting = false;
                 self.start_brain();
+            }
+            CoreEvent::MicChanged => {
+                if self.audio.is_some() && self.audio_opening.is_none() {
+                    if let Some(audio) = self.audio.take() {
+                        release_audio(audio);
+                    }
+                    self.audio_swap = true;
+                    self.open_audio();
+                }
             }
             CoreEvent::AudioOpened { generation, result } => {
                 self.on_audio_opened(generation, result)
@@ -740,6 +755,16 @@ impl<W: Window> Core<W> {
             // The first open is still waiting (for example for the microphone permission).
             return;
         }
+        self.audio_swap = false;
+        self.open_audio();
+    }
+
+    fn open_audio(&mut self) {
+        let mic_uid = self
+            .dirs
+            .as_ref()
+            .ok()
+            .and_then(|(config_dir, _)| config::load_mic(config_dir));
         self.audio_generation += 1;
         let generation = self.audio_generation;
         self.audio_opening = Some(generation);
@@ -758,11 +783,12 @@ impl<W: Window> Core<W> {
                 render_missed,
                 output_latency_us: latency_us.clone(),
             };
-            let result = platform::audio::VoiceDevice::open(ports).map(|device| Audio {
-                device,
-                mic: consumer,
-                latency_us,
-            });
+            let result =
+                platform::audio::VoiceDevice::open(ports, mic_uid.as_deref()).map(|device| Audio {
+                    device,
+                    mic: consumer,
+                    latency_us,
+                });
             let _ = tx.send(CoreEvent::AudioOpened { generation, result });
         });
     }
@@ -776,20 +802,31 @@ impl<W: Window> Core<W> {
             return;
         }
         self.audio_opening = None;
+        let swap = std::mem::take(&mut self.audio_swap);
         match result {
             Ok(audio) => {
                 for warning in audio.device.warnings() {
                     self.media(MediaEvent::SystemLine(warning.clone()));
                 }
                 self.audio = Some(audio);
-                self.media(MediaEvent::AudioStarted);
+                if swap {
+                    self.media(MediaEvent::SystemLine("Switched the microphone.".into()));
+                } else {
+                    self.media(MediaEvent::AudioStarted);
+                }
             }
+            // ponytail: a failed swap only says so; End session and Start reopen from scratch.
+            Err(err) if swap => self.media(MediaEvent::Notice(format!(
+                "The new microphone could not start: {}. Click End session, then Start.",
+                err.0
+            ))),
             Err(err) => self.media(MediaEvent::AudioFailed(err.0)),
         }
     }
 
     fn stop_audio(&mut self) {
         self.audio_opening = None;
+        self.audio_swap = false;
         if let Some(audio) = self.audio.take() {
             release_audio(audio);
         }

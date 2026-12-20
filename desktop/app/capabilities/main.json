@@ -9,6 +9,8 @@
     "allow-act",
     "allow-ready",
     "allow-save-key",
-    "allow-remove-key"
+    "allow-remove-key",
+    "allow-microphones",
+    "allow-set-microphone"
   ]
 }

@@ -1,5 +1,6 @@
-// Wiring: the core's view comes in as the "view" event; the user's actions go out through the four
-// commands the window may call (act, ready, save_key, remove_key). No state logic lives here.
+// Wiring: the core's view comes in as the "view" event; the user's actions go out through the
+// commands the window may call (act, ready, save_key, remove_key, microphones, set_microphone).
+// No state logic lives here.
 import { elements, render } from './view.js';
 
 const tauri = window.__TAURI__;
@@ -96,7 +97,34 @@ function onKey(event) {
   }
 }
 
+/** Fill the Microphone menu: System default, then the inputs macOS has now, the saved one selected. */
+async function refreshMics() {
+  let list;
+  try {
+    list = await tauri.core.invoke('microphones');
+  } catch (err) {
+    console.error('microphones could not be listed:', err);
+    return;
+  }
+  const options = [new Option('System default', '')];
+  for (const device of list.devices) {
+    options.push(new Option(device.is_default ? `${device.name} (default)` : device.name, device.uid));
+  }
+  if (list.chosen && !list.devices.some((device) => device.uid === list.chosen)) {
+    options.push(new Option('Picked microphone (not connected)', list.chosen));
+  }
+  ui.mic.replaceChildren(...options);
+  ui.mic.value = list.chosen ?? '';
+}
+
 function wire() {
+  // The list is read again whenever the menu is about to open (pointer over it, or keyboard focus).
+  ui.mic.addEventListener('pointerenter', refreshMics);
+  ui.mic.addEventListener('focus', refreshMics);
+  ui.mic.addEventListener('change', () => {
+    tauri.core.invoke('set_microphone', { uid: ui.mic.value || null })
+      .catch((err) => console.error('microphone not saved:', err));
+  });
   ui.start.addEventListener('click', () => act({ action: view?.start.label === 'End session' ? 'stop' : 'start' }));
   ui.share.addEventListener('click', () => act({ action: view?.share.on ? 'stop_sharing' : 'share_window' }));
   ui.camera.addEventListener('click', () => act({ action: view?.camera.on ? 'camera_off' : 'camera_on' }));
@@ -147,6 +175,7 @@ async function main() {
     else ui.cameraPreview.src = event.payload;
   });
   await tauri.core.invoke('ready');
+  await refreshMics();
 }
 
 main().catch((err) => console.error('the window could not start:', err));
