@@ -72,6 +72,7 @@ from jarvis.lifecycle.frames import (
     RateGate,
     is_jpeg,
 )
+from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS, EchoGate
 from jarvis.lifecycle.stop_phrase import is_stop_phrase
 from jarvis.lifecycle.turns import HeardTurn, TurnLog, replay_text
 from jarvis.lifecycle.wake import (
@@ -512,6 +513,7 @@ class Session:
         clock: Callable[[], float] = time.monotonic,
         standby_after_s: float = STANDBY_AFTER_S,
         wake_on_voice: bool = True,
+        echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS,
         memory: MemoryStore | None = None,
         summary_model: SummaryModel | None = None,
         meter: CostMeter | None = None,
@@ -556,6 +558,7 @@ class Session:
         self._flush_timeout_s = flush_timeout_s
         self._standby_after_s = standby_after_s
         self._wake_on_voice = wake_on_voice
+        self._echo_gate = EchoGate(echo_gate_dbfs)
         self._memory = memory
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
@@ -914,9 +917,13 @@ class Session:
         if not (self._connected and self._mic_on and not self._halted):
             self.metrics.mic_frames_dropped += 1
             return
+        payload = frame.payload
+        if not self._echo_gate.passes(payload, bool(self._playing)):
+            # Residual echo of Jarvis's own voice: silence of the same length keeps the stream's timing.
+            payload = bytes(len(payload))
         backend = self._backend
         try:
-            await backend.send_audio(frame.payload)
+            await backend.send_audio(payload)
         except BackendClosedError:
             # The backend ended and the session has not handled its end yet; nobody is listening.
             self.metrics.mic_frames_dropped += 1

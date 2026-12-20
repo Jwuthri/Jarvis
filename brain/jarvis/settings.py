@@ -37,6 +37,7 @@ from typing import Any
 from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, MODE_NAMES, ControlMode
 from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.cost import DEFAULT_CAP_DAY_USD, DEFAULT_CAP_HOUR_USD, LIVE_PRICES, LivePrice
+from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS
 from jarvis.live import gemini_codec
 from jarvis.providers import catalog
 from jarvis.session import STANDBY_AFTER_S
@@ -110,6 +111,7 @@ VALUE_FLAGS: tuple[tuple[str, str, str], ...] = (
 # The flags that tune one voice provider: each locks the voice provider.
 VOICE_TUNING_FLAGS = (
     ("--turn-detection", "turn_detection"), ("--vad-silence-ms", "vad_silence_ms"), ("--vad-eagerness", "vad_eagerness"),
+    ("--vad-threshold", "vad_threshold"), ("--noise-reduction", "noise_reduction"),
     ("--transcription-model", "transcription_model"), ("--gemini-platform", "gemini_platform"),
     ("--gemini-start-sensitivity", "gemini_start_sensitivity"), ("--gemini-end-sensitivity", "gemini_end_sensitivity"),
     ("--gemini-media-resolution", "gemini_media_resolution"), ("--xai-reasoning-effort", "xai_reasoning_effort"),
@@ -150,10 +152,14 @@ class StartOptions:
     # per session, or never (worker.approval). They need the access they belong to in the settings in force.
     write_approval: Approval = DEFAULT_APPROVAL
     control_approval: Approval = DEFAULT_APPROVAL
+    # --echo-gate-dbfs: mic frames below this level are silenced while Jarvis speaks (lifecycle/echo_gate.py).
+    echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS
     # The voice tuning flags, as given (None: not given).
     turn_detection: str | None = None
     vad_silence_ms: int | None = None
     vad_eagerness: str | None = None
+    vad_threshold: float | None = None
+    noise_reduction: str | None = None
     transcription_model: str | None = None
     gemini_platform: str | None = None
     gemini_start_sensitivity: str | None = None

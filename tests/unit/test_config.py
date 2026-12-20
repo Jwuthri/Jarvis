@@ -71,6 +71,8 @@ class DefaultsTest(ConfigTestCase):
         self.assertEqual(config.turn_detection, TurnDetection())
         self.assertEqual(config.turn_detection.to_json(), {"type": "server_vad"})
         self.assertEqual(config.transcription_model, "gpt-live-transcribe")
+        self.assertEqual(config.noise_reduction, "far_field")
+        self.assertEqual(config.echo_gate_dbfs, -30.0)
 
     def test_instructions_with_look_closely_point_to_it_for_small_text(self) -> None:
         # Measured: at 768 px the model invented 8 of 9 small values in one trial; the frame-size
@@ -177,6 +179,17 @@ class OpenAIOptionsTest(ConfigTestCase):
         config = config_of(["serve", "--backend", "openai", "--transcription-model", "gpt-4o-mini-transcribe"])
         self.assertEqual(config.transcription_model, "gpt-4o-mini-transcribe")
 
+    def test_echo_options(self) -> None:
+        config = config_of(
+            ["serve", "--backend", "openai", "--vad-threshold", "0.8", "--noise-reduction", "off", "--echo-gate-dbfs", "-25"]
+        )
+        self.assertEqual(config.turn_detection, TurnDetection(threshold=0.8))
+        self.assertIsNone(config.noise_reduction)
+        self.assertEqual(config.echo_gate_dbfs, -25.0)
+        backend = backend_factory(config_of(["serve", "--backend", "openai", "--noise-reduction", "near_field"]))()
+        self.assertEqual(backend._noise_reduction, "near_field")
+        self.assertEqual(config_of(["serve", "--backend", "fake", "--echo-gate-dbfs", "-40"]).echo_gate_dbfs, -40.0)
+
     def test_options_reach_the_backend(self) -> None:
         config = config_of(
             ["serve", "--backend", "openai", "--turn-detection", "semantic_vad", "--transcription-model", "gpt-transcribe"]
@@ -193,6 +206,11 @@ class OpenAIOptionsTest(ConfigTestCase):
                 "--turn-detection", "semantic_vad", "--vad-silence-ms", "300",
             ],
             "--vad-silence-ms must be positive": ["--vad-silence-ms", "0"],
+            "--vad-threshold must be in 0..1": ["--vad-threshold", "1.5"],
+            "--vad-threshold applies only to --turn-detection server_vad": [
+                "--turn-detection", "semantic_vad", "--vad-threshold", "0.6",
+            ],
+            "echo_gate_dbfs must be in": ["--echo-gate-dbfs", "3"],
             "invalid choice": ["--turn-detection", "push_to_talk"],
         }
         for message, flags in cases.items():
@@ -205,6 +223,8 @@ class OpenAIOptionsTest(ConfigTestCase):
             ["--vad-silence-ms", "300"],
             ["--vad-eagerness", "low"],
             ["--transcription-model", "gpt-live-transcribe"],
+            ["--vad-threshold", "0.6"],
+            ["--noise-reduction", "far_field"],
         ):
             with self.subTest(flags):
                 self.assertIn(f"{flags[0]} applies only to --backend openai", self.usage_error(["serve", "--backend", "fake", *flags]))

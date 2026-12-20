@@ -132,7 +132,10 @@ def backend_factory(config: Config, *, xai_source: SecretSource | None = None) -
 
         turn_detection, transcription_model = config.turn_detection, config.transcription_model
         assert turn_detection is not None and transcription_model is not None  # Config checks this for openai
-        return lambda: OpenAIRealtimeBackend(turn_detection=turn_detection, transcription_model=transcription_model)
+        noise_reduction = config.noise_reduction
+        return lambda: OpenAIRealtimeBackend(
+            turn_detection=turn_detection, transcription_model=transcription_model, noise_reduction=noise_reduction
+        )
     if config.backend == "gemini":
         from jarvis.live.gemini_live import GeminiLiveBackend  # the google package is imported at connect
 
@@ -364,6 +367,7 @@ class Supervisor:
             control=control,
             standby_after_s=config.standby_after_s,
             wake_on_voice=config.wake_on_voice,
+            echo_gate_dbfs=config.echo_gate_dbfs,
             memory=memory,
             summary_model=summary_model,
             meter=self._meter,
