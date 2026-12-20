@@ -170,7 +170,8 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 
 A desktop app replaces the Chrome page: one window and a menu-bar item. It starts the brain itself,
 so there is no terminal and no URL. It is new: its echo, Interrupt, mouse-and-keyboard choices and
-its own cursor **have not run on a real Mac yet**; the Chrome page keeps working. Details, decisions and limits: [`desktop/README.md`](desktop/README.md).
+its own cursor **have not run on a real Mac yet**; the Chrome page keeps working. Details, decisions
+and limits: [`desktop/README.md`](desktop/README.md).
 
 Build it once on your Mac:
 

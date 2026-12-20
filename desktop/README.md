@@ -3,7 +3,7 @@
 A desktop client for the Jarvis brain: one window and a tray item. It starts the brain itself, connects
 to it, and does what the Chrome page does, without a terminal or a URL.
 
-> **Status: compiled and tested in CI; the first version ran once on a Mac.** The pure logic is covered
+> **Status: compiled and tested in CI with the brain it runs; the first version ran once on a Mac.** The pure logic is covered
 > by tests that pass on macOS, Linux and Windows in CI, and the app is bundled on macOS. The echo
 > choice, gain control setting, echo probe, Interrupt, control choice and Jarvis's own cursor have not
 > run on a real Mac yet: see [Not yet run on a Mac](#not-yet-run-on-a-mac) and
@@ -63,7 +63,15 @@ voice capture DSP; on Linux PipeWire's echo-cancel module. Neither is built yet.
 echo, but with speakers close to the microphone some of Jarvis's voice comes back loud enough for the
 provider's turn detection to take it for the user. The brain knows exactly what it sent for playback,
 so it compares each microphone frame with that (`--echo-guard auto`). The app only sends the
-echo-cancelled microphone.
+echo-cancelled microphone. How the guard works, how loud a voice must be to get through, and how to
+read its log line: [Loudspeakers: Jarvis hearing itself](../README.md#loudspeakers-jarvis-hearing-itself).
+
+**Honest playback reports.** The guard counts Jarvis as speaking until the app says a reply was played
+or cut. Every playback report carries the output delay (`latency_ms`: the speaker path delay plus the
+buffer the audio unit holds, in whole milliseconds), so the guard also covers the voice still on its
+way to the speaker. Every reply that got `audio.begin` ends with a report: `done` when it played out,
+`flushed` with what was heard when it was cut, also when End session or a failed microphone switch
+drops it. A microphone switch keeps the voice in the player and plays on once the new microphone runs.
 
 **Gain control off.** The voice unit's automatic gain control raises what is left of the echo together
 with a quiet voice, and its level wanders, which makes the echo harder to tell from the user. The app
@@ -153,7 +161,7 @@ choice, it is locked while a mouse-and-keyboard job waits or runs.
 
 | Choice | Brain option | Use it when |
 |---|---|---|
-| Speakers (Jarvis ignores its own echo) | `--echo-guard auto` (default) | Laptop or desk speakers: the brain lets the microphone through only when it is clearly louder than the echo of what Jarvis plays, so you can still talk over Jarvis |
+| Speakers (Jarvis ignores its own echo) | `--echo-guard auto` (default) | Laptop or desk speakers: the brain lets the microphone through only when it is clearly louder than the echo of what Jarvis plays, so you can still talk over Jarvis, though it may need a loud voice |
 | Speakers, no talking over Jarvis | `--echo-guard half-duplex` | Speakers and Jarvis still interrupts itself: it does not listen while it speaks; stop it with Interrupt or Space |
 | Headset | `--echo-guard off` | Headphones or a headset: nothing comes back, nothing is filtered |
 
@@ -188,6 +196,15 @@ How to read it: the `on` rows should be far below the `bypassed` rows. If `on, A
 `on, AGC off`, keep gain control off. Speech while Jarvis talks must be clearly louder than the `on`
 echo level for "Speakers (Jarvis ignores its own echo)" to let it through; if it is not, use "Speakers,
 no talking over Jarvis" or a headset.
+
+**The echo guard's log line.** Each time Jarvis stops speaking, the brain writes one line starting with
+`echo guard:` to `~/Library/Logs/app.jarvis.desktop/brain.log`: how many microphone frames it held
+back, the echo level it learned, the loudest held and passed frames, and how loud a voice must be now
+to get through. To see the latest:
+
+```bash
+grep "echo guard" ~/Library/Logs/app.jarvis.desktop/brain.log | tail -5
+```
 
 **Mouse and keyboard.** Changing it restarts the brain, so it is locked while a mouse-and-keyboard job
 waits or runs.
