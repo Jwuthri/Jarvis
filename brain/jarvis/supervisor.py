@@ -368,7 +368,7 @@ class Supervisor:
             control=control,
             standby_after_s=config.standby_after_s,
             wake_on_voice=config.wake_on_voice,
-            echo_gate_dbfs=config.echo_gate_dbfs,
+            echo_gate_dbfs=config.echo_gate_threshold,
             memory=memory,
             summary_model=summary_model,
             meter=self._meter,
@@ -435,7 +435,10 @@ class Supervisor:
         if warning is not None:
             log.warning("cost meter: %s", warning)
         log.info("cost caps: hour $%g, day $%g (0 means no cap)", config.cap_hour_usd, config.cap_day_usd)
-        log.info("echo gate: mic below %g dBFS is silenced while Jarvis speaks", config.echo_gate_dbfs)
+        log.info("echo guard %s: %s", config.echo_guard, {
+            "auto": f"mic below {config.echo_gate_dbfs:g} dBFS is silenced while Jarvis speaks",
+            "half-duplex": "the mic is silenced while Jarvis speaks", "off": "the mic is never silenced",
+        }[config.echo_guard])
         self._meter.reconfigure(
             config.model, config.live_prices.get(config.model), cap_hour_usd=config.cap_hour_usd, cap_day_usd=config.cap_day_usd,
         )

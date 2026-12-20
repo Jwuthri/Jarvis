@@ -190,6 +190,26 @@ class OpenAIOptionsTest(ConfigTestCase):
         self.assertEqual(backend._noise_reduction, "near_field")
         self.assertEqual(config_of(["serve", "--backend", "fake", "--echo-gate-dbfs", "-40"]).echo_gate_dbfs, -40.0)
 
+    def test_the_echo_guard_sets_the_gate(self) -> None:
+        self.assertEqual(config_of(["serve", "--backend", "openai", "--echo-gate-dbfs", "-18"]).echo_gate_threshold, -18.0)
+        self.assertEqual(config_of(["serve", "--backend", "openai", "--echo-guard", "half-duplex"]).echo_gate_threshold, float("inf"))
+        self.assertEqual(config_of(["serve", "--backend", "fake", "--echo-guard", "off"]).echo_gate_threshold, -120.0)
+
+    def test_no_control_turns_control_off_over_the_file_and_keeps_the_rest(self) -> None:
+        from jarvis import settings
+
+        parser, args, start = parse_start(["serve", "--backend", "openai", "--no-control", "--control-provider", "openai", "--control-model", "gpt-6.1-terra"])
+        values = settings.default_values(start.home)
+        values["access"].update(control=True, control_mode="drive")
+        resolved = resolve_start(parser, args, start, values, 1)
+        config = config_from(start, resolved)
+        self.assertFalse(config.allow_control)
+        self.assertEqual(config.control_model, "gpt-6.1-terra")
+        self.assertEqual(config.read_roots, tuple(Path(p) for p in values["access"]["read_roots"]))
+        self.assertIn(("access.control", "--no-control"), [(lock["field"], lock["flag"]) for lock in resolved.locks])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parse_start(["serve", "--no-control", "--allow-control"])
+
     def test_options_reach_the_backend(self) -> None:
         config = config_of(
             ["serve", "--backend", "openai", "--turn-detection", "semantic_vad", "--transcription-model", "gpt-transcribe"]

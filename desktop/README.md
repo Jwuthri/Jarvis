@@ -61,9 +61,10 @@ voice capture DSP; on Linux PipeWire's echo-cancel module. Neither is built yet.
 
 **Echo: the brain decides, the app does not gate the microphone.** The voice unit cancels most of the
 echo, but with speakers close to the microphone some of Jarvis's voice comes back loud enough for the
-provider's turn detection to take it for the user. The brain knows exactly what it sent for playback,
-so it compares each microphone frame with that (`--echo-guard auto`). The app only sends the
-echo-cancelled microphone.
+provider's turn detection to take it for the user. The brain knows when its voice is playing, and
+while it plays it silences microphone frames quieter than a level, `--echo-gate-dbfs` (default -30;
+raise it towards 0 if Jarvis still interrupts itself, lower it if talking over Jarvis needs a shout).
+That is `--echo-guard auto`. The app only sends the echo-cancelled microphone.
 
 **Gain control off.** The voice unit's automatic gain control raises what is left of the echo together
 with a quiet voice, and its level wanders, which makes the echo harder to tell from the user. The app
@@ -153,7 +154,7 @@ choice, it is locked while a mouse-and-keyboard job waits or runs.
 
 | Choice | Brain option | Use it when |
 |---|---|---|
-| Speakers (Jarvis ignores its own echo) | `--echo-guard auto` (default) | Laptop or desk speakers: the brain lets the microphone through only when it is clearly louder than the echo of what Jarvis plays, so you can still talk over Jarvis |
+| Speakers (Jarvis ignores its own echo) | `--echo-guard auto` (default) | Laptop or desk speakers: while Jarvis plays, the brain lets the microphone through only when it is louder than `--echo-gate-dbfs`, so you can still talk over Jarvis |
 | Speakers, no talking over Jarvis | `--echo-guard half-duplex` | Speakers and Jarvis still interrupts itself: it does not listen while it speaks; stop it with Interrupt or Space |
 | Headset | `--echo-guard off` | Headphones or a headset: nothing comes back, nothing is filtered |
 

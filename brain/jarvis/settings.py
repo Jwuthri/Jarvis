@@ -149,6 +149,7 @@ class StartOptions:
     fake_script: Path | None
     tool_paths: tuple[Path, ...]
     echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS  # mic frames below this are silenced while Jarvis speaks
+    echo_guard: str = "auto"  # --echo-guard: auto (the gate above), half-duplex or off
     # --write-approval and --control-approval: whether write and control jobs ask for a click each time, once
     # per session, or never (worker.approval). They need the access they belong to in the settings in force.
     write_approval: Approval = DEFAULT_APPROVAL
@@ -334,6 +335,9 @@ def flag_locks(args: Any) -> list[tuple[str, str]]:
     if access_flag is not None:
         for key in ACCESS_KEYS:
             locks.setdefault(f"access.{key}", access_flag)
+    if getattr(args, "no_control", False):
+        for key in ("control", "control_mode", "control_allow_apps"):
+            locks.setdefault(f"access.{key}", "--no-control")
     return list(locks.items())
 
 
@@ -398,6 +402,11 @@ def apply_flags(args: Any, start: StartOptions, file_values: dict[str, Any] | No
         }
         for key in ACCESS_KEYS:
             sources[f"access.{key}"] = access_flag
+    if getattr(args, "no_control", False):
+        defaults = default_values(start.home)["access"]
+        values["access"].update(control=False, control_mode=defaults["control_mode"], control_allow_apps=[])
+        for key in ("control", "control_mode", "control_allow_apps"):
+            sources[f"access.{key}"] = "--no-control"
     return values, sources
 
 

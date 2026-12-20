@@ -10,7 +10,7 @@ from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 
 CLIENT_TYPES = {
     "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
-    "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "halt", "resume", "wake", "ping",
+    "task.steer", "task.stop", "task.undo", "approval.revoke", "interrupt", "memory.list", "memory.delete", "halt", "resume", "wake", "ping",
     "client.result", "snapshot.failed", "settings.apply",
 }
 BRAIN_TYPES = {

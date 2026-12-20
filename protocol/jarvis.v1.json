@@ -46,6 +46,7 @@
         {"$ref": "#/$defs/task.stop"},
         {"$ref": "#/$defs/task.undo"},
         {"$ref": "#/$defs/approval.revoke"},
+        {"$ref": "#/$defs/interrupt"},
         {"$ref": "#/$defs/memory.list"},
         {"$ref": "#/$defs/memory.delete"},
         {"$ref": "#/$defs/halt"},
@@ -313,6 +314,14 @@
       "properties": {"type": {"const": "live.stop"}},
       "required": ["type"],
       "examples": [{"type": "live.stop"}]
+    },
+    "interrupt": {
+      "title": "interrupt (client to brain)",
+      "description": "The user's Interrupt: stop the reply being spoken now, as when the user talks over it. The brain flushes the client's playback (audio.flush) and cuts the reply where it was heard; a reply still being generated, with nothing played yet, is discarded. Nothing else stops: the live session, jobs and the microphone go on.",
+      "type": "object",
+      "properties": {"type": {"const": "interrupt"}},
+      "required": ["type"],
+      "examples": [{"type": "interrupt"}]
     },
     "text": {
       "title": "text (client to brain)",

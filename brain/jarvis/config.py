@@ -49,6 +49,9 @@ from jarvis.worker.undo import DEFAULT_STATE_DIR
 Backend = Literal["fake", "openai", "gemini", "xai"]
 BACKENDS = ("fake", "openai", "gemini", "xai")
 NO_NOISE_REDUCTION = "off"
+# --echo-guard: what the echo gate does while Jarvis speaks. auto: frames below --echo-gate-dbfs are
+# silenced; half-duplex: every frame is (no talking over Jarvis); off: none is (a headset).
+ECHO_GUARDS = ("auto", "half-duplex", "off")
 DEFAULT_NOISE_REDUCTION = "far_field"  # laptop speakers and a webcam or laptop mic
 NO_TRANSCRIPTION = "none"  # --transcription-model none: xAI then sends no transcripts of the user's speech
 # The serve flags that depend on the voice backend, each with the backends it applies to.
@@ -251,10 +254,16 @@ class Config:
     wake_on_voice: bool = True
     # Mic frames below this level are silenced while Jarvis speaks (lifecycle/echo_gate.py).
     echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS
+    echo_guard: str = "auto"
 
     @property
     def host(self) -> str:
         return HOST
+
+    @property
+    def echo_gate_threshold(self) -> float:
+        """The echo gate's threshold for the echo guard: frames quieter than this are silenced while Jarvis speaks."""
+        return {"auto": self.echo_gate_dbfs, "half-duplex": math.inf, "off": SILENT_DBFS}[self.echo_guard]
 
     def __post_init__(self) -> None:
         if not 0 <= self.port <= 65535:
@@ -298,6 +307,8 @@ class Config:
         for name in ("model", "voice", "language", "look_model", "worker_model", "control_model", "summary_model"):
             if not getattr(self, name):
                 raise ValueError(f"{name} must not be empty")
+        if self.echo_guard not in ECHO_GUARDS:
+            raise ValueError(f"echo_guard must be one of {ECHO_GUARDS}, got {self.echo_guard!r}")
         if not SILENT_DBFS <= self.echo_gate_dbfs <= 0:
             raise ValueError(f"echo_gate_dbfs must be in {SILENT_DBFS:g}..0, got {self.echo_gate_dbfs}")
         if self.noise_reduction is not None and self.noise_reduction not in NOISE_REDUCTION_TYPES:
@@ -453,6 +464,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the sandboxed commands of write jobs use the network (needs --write-root; default off)",
     )
     serve.add_argument(
+        "--no-control", action="store_true",
+        help="no control jobs, whatever settings.json says; the other access settings are kept",
+    )
+    serve.add_argument(
         "--allow-control", action="store_const", const=True,
         help=(
             "offer control jobs, which see the screen and use the mouse and keyboard of this Mac once the user "
@@ -501,6 +516,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--standby-after-s", type=float,
         help=f"quiet seconds before standby closes the live connection; 0 means never (default {STANDBY_AFTER_S:g})",
+    )
+    serve.add_argument(
+        "--echo-guard", choices=ECHO_GUARDS, default="auto",
+        help="while Jarvis speaks: auto silences mic audio below --echo-gate-dbfs (speakers, the user can still talk "
+        "over Jarvis); half-duplex silences all of it (speakers, no talking over Jarvis); off silences none (a headset) "
+        "(default auto)",
     )
     serve.add_argument(
         "--echo-gate-dbfs", type=float, default=DEFAULT_THRESHOLD_DBFS,
@@ -553,6 +574,8 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         parser.error("--worker-network applies only with --write-root")
     if args.control_allow_apps and not args.allow_control:
         parser.error("--control-allow-app applies only with --allow-control")
+    if args.no_control and (args.allow_control or args.control_mode is not None or args.control_allow_apps):
+        parser.error("--no-control does not go with --allow-control, --control-mode or --control-allow-app")
     if args.control_mode is not None and not args.allow_control:
         parser.error("--control-mode applies only with --allow-control")
     tool_paths: tuple[Path, ...] = ()
@@ -579,6 +602,7 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         fake_script=args.fake_script,
         tool_paths=tool_paths,
         echo_gate_dbfs=args.echo_gate_dbfs,
+        echo_guard=args.echo_guard,
         write_approval=args.write_approval,
         control_approval=args.control_approval,
         **{dest: getattr(args, dest) for _, dest in settings.VOICE_TUNING_FLAGS},
@@ -708,4 +732,5 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         standby_after_s=limits["standby_after_s"],
         wake_on_voice=limits["wake_on_voice"],
         echo_gate_dbfs=start.echo_gate_dbfs,
+        echo_guard=start.echo_guard,
     )

@@ -364,6 +364,19 @@ class InterruptionTest(SessionTestCase):
         self.assertEqual(len(link.frames()), frames_at_flush)
         self.assertEqual(link.messages("audio.end"), [])
 
+    async def test_the_interrupt_message_cuts_the_reply_where_it_was_heard(self) -> None:
+        link, backend = await self.speaking_parrot()
+        await self.text(link, {"type": "interrupt"})
+        flush = await link.wait_for(is_type("audio.flush"))
+        self.assertEqual(flush, {"type": "audio.flush", "response": 1})
+        await self.text(link, {"type": "playback", "response": 1, "played_ms": 321, "state": "flushed", "underruns": 0})
+        await until(lambda: backend.interrupts)
+        self.assertEqual(backend.interrupts, [(1, 321)])
+        self.assertEqual(link.messages("error"), [])
+        await self.text(link, {"type": "interrupt"})  # nothing playing, nothing generating: nothing happens
+        await asyncio.sleep(0.05)
+        self.assertEqual((len(link.messages("audio.flush")), backend.interrupts), (1, [(1, 321)]))
+
     async def test_estimate_is_used_when_no_flushed_reply_arrives_in_500_ms(self) -> None:
         link, backend = await self.speaking_parrot()
         with self.assertLogs("jarvis.session", "WARNING") as logs:

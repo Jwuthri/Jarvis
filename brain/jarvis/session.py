@@ -1097,6 +1097,15 @@ class Session:
         await self._send_state()
         self._backend_task = asyncio.get_running_loop().create_task(self._run_backend(self._backend, cfg))
 
+    async def _on_interrupt(self, message: dict[str, Any]) -> None:
+        """The user's Interrupt: the reply being spoken stops as at a spoken barge-in, cut where it was
+        heard; a reply still being generated, with nothing played yet, is discarded. Nothing else stops."""
+        if self._begin_interruption("the user pressed Interrupt", wait_for_client=True) is None:
+            if self._live == "thinking":
+                await self._interrupt_backend(self._backend, None, 0)
+            return
+        await self._send_state()
+
     async def _on_live_stop(self, message: dict[str, Any]) -> None:
         self._cap_resumes_live = False  # the user ended the run; a Resume after a cap does not start it again
         # The client still reports where playback stopped; with the backend gone nothing cuts the
