@@ -16,6 +16,8 @@ use crate::player::{Played, PlayerEvent, ResponsePlayer};
 pub const PREBUFFER_MS: u32 = 80;
 /// The mic sends one frame per this many milliseconds.
 pub const MIC_CHUNK_MS: u32 = 20;
+/// The largest output delay a playback report may carry (protocol: playback.latency_ms).
+pub const REPORT_LATENCY_MAX_MS: u64 = 1_000;
 
 /// Something worth a line in the transcript or the log; the router itself never logs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,11 +78,37 @@ impl VoiceRouter {
         self.stream = None;
     }
 
-    /// The audio device stopped (End session): nothing is playing any more.
-    pub fn stop(&mut self) {
+    /// The audio device is gone (End session, or a device that could not be reopened): every response
+    /// handed to the player and not finished is dropped. Returns one unasked flushed report per response,
+    /// oldest first, with what was heard of it, so the brain cuts each one there and its echo guard
+    /// knows the voice stopped. The caller then replaces the player.
+    pub fn stop(
+        &mut self,
+        player: Option<&Mutex<ResponsePlayer>>,
+        latency_ms: u64,
+    ) -> Vec<ClientMessage> {
+        let dropped = std::mem::take(&mut self.unfinished);
+        let reports = dropped
+            .iter()
+            .map(|&response| {
+                let played = match player {
+                    Some(player) => lock(player).flush(response, latency_ms),
+                    None => Played {
+                        response,
+                        played_ms: 0,
+                        underruns: 0,
+                    },
+                };
+                // Nothing sounds after this, so the report carries no output delay.
+                playback(played, PlaybackState::Flushed, None)
+            })
+            .collect();
+        if let Some(&newest) = dropped.last() {
+            self.mark_flushed(newest);
+        }
         self.latest_begun = None;
-        self.unfinished.clear();
         self.stream = None;
+        reports
     }
 
     fn is_flushed(&self, response: u16) -> bool {
@@ -202,7 +230,7 @@ impl VoiceRouter {
     }
 
     /// audio.flush: empty the player for this response and every older one, drop later frames for them,
-    /// and answer with what was heard.
+    /// and answer with what was heard and, while audio plays, the output delay.
     pub fn flush(
         &mut self,
         player: Option<&Mutex<ResponsePlayer>>,
@@ -218,7 +246,11 @@ impl VoiceRouter {
                 underruns: 0,
             },
         };
-        playback(played, PlaybackState::Flushed)
+        playback(
+            played,
+            PlaybackState::Flushed,
+            player.map(|_| report_latency(latency_ms)),
+        )
     }
 
     /// Silence the player now without telling the brain: on STOP and on a lost socket. The player keeps
@@ -231,8 +263,9 @@ impl VoiceRouter {
         lock(player).flush(latest, latency_ms);
     }
 
-    /// A player event: the report the brain waits for.
-    pub fn on_event(&mut self, event: PlayerEvent) -> ClientMessage {
+    /// A player event: the report the brain waits for, with the output delay: the response was read
+    /// out of the player, and it sounds for `latency_ms` more.
+    pub fn on_event(&mut self, event: PlayerEvent, latency_ms: u64) -> ClientMessage {
         match event {
             PlayerEvent::Done {
                 response,
@@ -245,6 +278,7 @@ impl VoiceRouter {
                     played_ms,
                     state: PlaybackState::Done,
                     underruns,
+                    latency_ms: Some(report_latency(latency_ms)),
                 }
             }
         }
@@ -275,13 +309,19 @@ impl VoiceRouter {
     }
 }
 
-fn playback(played: Played, state: PlaybackState) -> ClientMessage {
+fn playback(played: Played, state: PlaybackState, latency_ms: Option<u32>) -> ClientMessage {
     ClientMessage::Playback {
         response: played.response,
         played_ms: played.played_ms,
         state,
         underruns: played.underruns,
+        latency_ms,
     }
+}
+
+/// The output delay as a playback report carries it: whole milliseconds, at most one second.
+fn report_latency(latency_ms: u64) -> u32 {
+    latency_ms.min(REPORT_LATENCY_MAX_MS) as u32
 }
 
 /// Device-rate microphone samples to 20 ms PCM16 LE chunks at the brain's mic rate.
@@ -353,7 +393,7 @@ mod tests {
             p.lock().unwrap().render(&mut out);
             p.lock().unwrap().take_events(&mut events);
         }
-        events.into_iter().map(|e| r.on_event(e)).collect()
+        events.into_iter().map(|e| r.on_event(e, 45)).collect()
     }
 
     #[test]
@@ -373,6 +413,7 @@ mod tests {
             played_ms,
             state: PlaybackState::Done,
             underruns: 0,
+            latency_ms: Some(45),
         } = reports[0]
         else {
             panic!("{:?}", reports[0]);
@@ -419,7 +460,8 @@ mod tests {
                 response: 3,
                 played_ms: 500,
                 state: PlaybackState::Flushed,
-                underruns: 0
+                underruns: 0,
+                latency_ms: Some(0),
             }
         );
         assert_eq!(
@@ -442,8 +484,10 @@ mod tests {
                 response: 9,
                 played_ms: 0,
                 state: PlaybackState::Flushed,
-                underruns: 0
-            }
+                underruns: 0,
+                latency_ms: None,
+            },
+            "no audio, so no output delay to report"
         );
     }
 
@@ -487,14 +531,54 @@ mod tests {
         assert!(!p.lock().unwrap().is_open(6));
         // The resumed session's audio.flush for it gets what was heard.
         assert_eq!(
-            r.flush(Some(&p), 6, 0),
+            r.flush(Some(&p), 6, 5_000),
             ClientMessage::Playback {
                 response: 6,
                 played_ms: 200,
                 state: PlaybackState::Flushed,
-                underruns: 0
-            }
+                underruns: 0,
+                latency_ms: Some(1_000),
+            },
+            "the delay is capped at one second"
         );
+    }
+
+    #[test]
+    fn stopping_the_device_reports_every_unfinished_response_oldest_first() {
+        let (mut r, p) = (
+            router(),
+            Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)),
+        );
+        // Response 7 plays, 8 waits behind it (a tool answer behind its spoken preamble).
+        r.begin(Some(&p), 7, false).unwrap();
+        r.voice(Some(&p), 7, &pcm(24_000), false).unwrap();
+        r.end(Some(&p), 7, 24_000, false).unwrap();
+        r.begin(Some(&p), 8, false).unwrap();
+        r.voice(Some(&p), 8, &pcm(2_400), false).unwrap();
+        let mut out = vec![0.0; 14_400];
+        p.lock().unwrap().render(&mut out);
+        let reports = r.stop(Some(&p), 0);
+        let summary: Vec<(u16, u64, Option<u32>)> = reports
+            .iter()
+            .map(|m| match m {
+                ClientMessage::Playback {
+                    response,
+                    played_ms,
+                    state: PlaybackState::Flushed,
+                    latency_ms,
+                    ..
+                } => (*response, *played_ms, *latency_ms),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(summary, vec![(7, 300, None), (8, 0, None)]);
+        assert!(r.unfinished().is_empty());
+        assert_eq!(
+            r.voice(Some(&p), 8, &pcm(10), false),
+            Ok(()),
+            "late frames of a dropped response are dropped silently"
+        );
+        assert!(r.stop(Some(&p), 0).is_empty(), "nothing left to report");
     }
 
     #[test]

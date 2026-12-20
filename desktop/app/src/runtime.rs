@@ -463,12 +463,14 @@ impl<W: Window> Core<W> {
         }
     }
 
-    /// Run `f` with the router and, while the voice device runs, the player.
+    /// Run `f` with the router and, while the voice device runs or is being reopened for another
+    /// microphone, the player (which keeps the voice through the swap and plays on afterwards).
     fn with_player<T>(
         &mut self,
         f: impl FnOnce(&mut VoiceRouter, Option<&Mutex<ResponsePlayer>>) -> T,
     ) -> T {
-        let player = self.audio.as_ref().map(|_| &*self.player);
+        let running = self.audio.is_some() || (self.audio_swap && self.audio_opening.is_some());
+        let player = running.then_some(&*self.player);
         f(&mut self.router, player)
     }
 
@@ -482,9 +484,10 @@ impl<W: Window> Core<W> {
         }
     }
 
+    /// The output delay of the running voice device in whole milliseconds; 0 without one.
     fn latency_ms(&self) -> u64 {
         self.audio.as_ref().map_or(0, |a| {
-            u64::from(a.latency_us.load(Ordering::Relaxed)) / 1000
+            (u64::from(a.latency_us.load(Ordering::Relaxed)) + 500) / 1000
         })
     }
 
@@ -899,21 +902,44 @@ impl<W: Window> Core<W> {
                 }
             }
             // ponytail: a failed swap only says so; End session and Start reopen from scratch.
-            Err(err) if swap => self.media(MediaEvent::Notice(format!(
-                "The new microphone could not start: {}. Click End session, then Start.",
-                err.0
-            ))),
+            Err(err) if swap => {
+                self.drop_voice(0);
+                self.media(MediaEvent::Notice(format!(
+                    "The new microphone could not start: {}. Click End session, then Start.",
+                    err.0
+                )));
+            }
             Err(err) => self.media(MediaEvent::AudioFailed(err.0)),
         }
     }
 
     fn stop_audio(&mut self) {
+        let latency = self.latency_ms();
         self.audio_opening = None;
         self.audio_swap = false;
         if let Some(audio) = self.audio.take() {
             release_audio(audio);
         }
-        self.router.stop();
+        self.drop_voice(latency);
+    }
+
+    /// The voice device is gone. Every response that got audio.begin still gets its playback report,
+    /// which the brain's echo guard counts on: done for those the player finished, flushed with what
+    /// was heard for the rest, oldest first. Then the player starts empty.
+    fn drop_voice(&mut self, latency_ms: u64) {
+        let mut events = Vec::new();
+        self.player
+            .lock()
+            .expect("player lock")
+            .take_events(&mut events);
+        for event in events {
+            let report = self.router.on_event(event, latency_ms);
+            self.send(&report);
+        }
+        let reports = self.router.stop(Some(&*self.player), latency_ms);
+        for report in &reports {
+            self.send(report);
+        }
         *self.player.lock().expect("player lock") = ResponsePlayer::new(DEVICE_RATE, PREBUFFER_MS);
     }
 
@@ -973,8 +999,9 @@ impl<W: Window> Core<W> {
         if sent_audio {
             self.media(MediaEvent::MicSent);
         }
+        let latency = self.latency_ms();
         for event in std::mem::take(&mut self.player_events) {
-            let report = self.router.on_event(event);
+            let report = self.router.on_event(event, latency);
             self.send(&report);
         }
         if self.model.captures() {

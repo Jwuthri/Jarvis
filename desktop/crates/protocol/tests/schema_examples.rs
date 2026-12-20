@@ -9,6 +9,20 @@ const SCHEMA: &str = include_str!(concat!(
     "/../../../protocol/jarvis.v1.json"
 ));
 
+/// The settings family: this app has no settings screen yet, so it neither sends nor reads them (a
+/// brain's settings messages are logged and dropped as unknown).
+const NOT_HANDLED: [&str; 3] = ["settings.apply", "settings", "settings.result"];
+
+#[test]
+fn the_settings_family_is_unknown_to_this_client() {
+    for kind in ["settings", "settings.result"] {
+        assert!(matches!(
+            BrainMessage::parse(&format!(r#"{{"type":"{kind}"}}"#)),
+            Err(ParseError::UnknownType(_))
+        ));
+    }
+}
+
 fn schema() -> Value {
     serde_json::from_str(SCHEMA).expect("the protocol document is JSON")
 }
@@ -54,10 +68,10 @@ fn every_client_example_round_trips() {
     let defs = message_defs(&schema, "clientMessage");
     assert_eq!(
         defs.len(),
-        19,
+        22,
         "client message count changed: update ClientMessage"
     );
-    for def in defs {
+    for def in defs.into_iter().filter(|def| !NOT_HANDLED.contains(&def.as_str())) {
         let list = examples(&schema, &def);
         assert!(!list.is_empty(), "{def} has no examples");
         for example in list {
@@ -79,10 +93,10 @@ fn every_brain_example_round_trips() {
     let defs = message_defs(&schema, "brainMessage");
     assert_eq!(
         defs.len(),
-        21,
+        25,
         "brain message count changed: update BrainMessage"
     );
-    for def in defs {
+    for def in defs.into_iter().filter(|def| !NOT_HANDLED.contains(&def.as_str())) {
         let list = examples(&schema, &def);
         assert!(!list.is_empty(), "{def} has no examples");
         for example in list {

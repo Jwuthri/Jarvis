@@ -444,6 +444,10 @@ pub enum ClientMessage {
         played_ms: u64,
         state: PlaybackState,
         underruns: u64,
+        /// The output delay after the report, so the brain's echo guard knows how long Jarvis still
+        /// sounds. Absent when the client has no audio output to measure.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latency_ms: Option<u32>,
     },
     #[serde(rename = "confirm.reply")]
     ConfirmReply {
