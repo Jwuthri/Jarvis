@@ -1,0 +1,533 @@
+"""The supervisor: the settings message, the checks of an Apply, and the restart in the same process (the
+next session, the parts kept for the process, failures, the deadline, a stop during a restart)."""
+
+import asyncio
+import copy
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from jarvis import __main__ as cli
+from jarvis import settings
+from jarvis.claude_prices import Usage
+from jarvis import supervisor as sup
+from jarvis.lifecycle.cost import LIVE_PRICES, CostMeter
+from jarvis.settings import Resolved, StartOptions
+from jarvis.supervisor import Supervisor
+from jarvis.worker.audit import AuditLog
+
+from tests.unit.test_session import HELLO, MemoryLink, until
+from tests.unit.test_worker_jobs import FakeWorker
+
+SENTINEL = "sentinel-credential-value-0001"
+
+try:
+    from websockets.asyncio.client import connect
+
+    HAVE_WEBSOCKETS = True
+except ImportError:
+    HAVE_WEBSOCKETS = False
+
+
+class FakeServer:
+    """The server's side of a restart: hold, swap and the session it serves."""
+
+    def __init__(self) -> None:
+        self.session: Any = None
+        self.held = False
+        self.swaps: list[Any] = []
+
+    def hold(self) -> None:
+        self.held = True
+
+    def swap_session(self, session: Any) -> None:
+        self.session = session
+        self.held = False
+        self.swaps.append(session)
+
+
+class SupervisorCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(os.path.realpath(tmp.name))
+        self.home, self.docs, self.site, self.state = (self.top / name for name in ("home", "docs", "site", "state"))
+        for folder in (self.home, self.docs, self.site):
+            folder.mkdir()
+        self.start = StartOptions(
+            home=self.home, state_dir=self.state, audit_dir=self.state / "audit", web_root=self.top, port=0,
+            client_grace_s=60.0, live_prices=LIVE_PRICES, fake=True, fake_script=None, tool_paths=(),
+        )
+        values = settings.default_values(self.home)
+        values["access"]["read_roots"] = [str(self.docs)]
+        self.values = settings.normalize(values)
+        self.resolved = Resolved(values=self.values, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        self.audit = AuditLog(self.state / "audit")
+        self.meter = CostMeter(self.state, "parrot", None, cap_hour_usd=3.0, cap_day_usd=10.0)
+        self.clock = [100.0]
+        self.links: list[MemoryLink] = []
+
+    def supervisor(self, resolved: Resolved | None = None, file_sha: str | None = None) -> Supervisor:
+        self.sup = Supervisor(
+            start=self.start, resolved=resolved or self.resolved, file_sha=file_sha, audit=self.audit, meter=self.meter,
+            clock=lambda: self.clock[0],
+        )
+        return self.sup
+
+    async def serve(self, resolved: Resolved | None = None, file_sha: str | None = None) -> MemoryLink:
+        """A supervisor, its first session on a fake server, and a client attached to it."""
+        supervisor = self.supervisor(resolved, file_sha)
+        with self.assertLogs("jarvis", "INFO"):
+            session = await supervisor.build(supervisor._resolved)
+        self.server = FakeServer()
+        self.server.session = session
+        supervisor.attach(self.server)  # type: ignore[arg-type]
+        return await self.client()
+
+    async def client(self) -> MemoryLink:
+        link = MemoryLink()
+        self.links.append(link)
+        await self.server.session.attach(link, HELLO)
+        return link
+
+    async def asyncTearDown(self) -> None:
+        if hasattr(self, "sup"):
+            await self.sup.stop()
+        if hasattr(self, "server") and self.server.session is not None:
+            await self.server.session.close()
+        for link in self.links:
+            self.assertEqual(link.invalid, [], "every brain message must validate against the schema")
+
+    async def apply(self, link: MemoryLink, values: dict[str, Any], *, base_revision: int = 0, confirm: bool = True) -> dict[str, Any]:
+        """Send settings.apply as the page does (and its yes to a confirmation); the last answer."""
+        await self.server.session.handle_text(link, json.dumps({"type": "settings.apply", "base_revision": base_revision, "confirmed": False, "values": values}))
+        result = link.messages("settings.result")[-1]
+        if result["status"] == "confirm" and confirm:
+            await self.server.session.handle_text(link, json.dumps({
+                "type": "settings.apply", "base_revision": base_revision, "confirmed": True, "confirm_id": result["confirm_id"], "values": values,
+            }))
+            result = link.messages("settings.result")[-1]
+        return result
+
+    async def restarted(self) -> None:
+        await until(lambda: not self.sup.restarting, timeout=10.0)
+
+    def changed(self, **language: str) -> dict[str, Any]:
+        values = copy.deepcopy(self.values)
+        values["language"] = language.get("language", "fr-FR")
+        return values
+
+
+class MessageTest(SupervisorCase):
+    async def test_the_settings_message_validates_and_says_what_runs(self) -> None:
+        link = await self.serve()
+        message = link.messages("settings")[0]
+        self.assertEqual(message["revision"], 0)
+        self.assertEqual(message["values"], self.values)
+        self.assertEqual((message["locked"], message["missing"]), ([], []))
+        self.assertNotIn("last_apply", message)
+        self.assertEqual(message["file"], settings.display_path(self.state / "settings.json"))
+        running = {entry["role"]: entry for entry in message["running"]}
+        self.assertEqual(running["voice"], {"role": "voice", "state": "ready", "provider": "fake", "model": "parrot"})
+        self.assertEqual(running["control"], {"role": "control", "state": "off", "reason": "control jobs are not allowed"})
+        for role in ("vision", "worker", "summary"):
+            self.assertIn(running[role]["state"], ("ready", "unavailable"))
+
+    async def test_a_missing_folder_is_listed_and_a_role_without_read_folders_is_unavailable(self) -> None:
+        values = copy.deepcopy(self.values)
+        values["access"]["read_roots"] = [str(self.top / "gone")]
+        resolved = Resolved(values=values, file_values=values, revision=1, locks=(), missing=("access.read_roots[0]",), access_source="settings.json")
+        with mock.patch.object(sup.registry, "worker_model", return_value=mock.Mock()):
+            link = await self.serve(resolved)
+        message = link.messages("settings")[0]
+        self.assertEqual(message["missing"], ["access.read_roots[0]"])
+        worker = next(entry for entry in message["running"] if entry["role"] == "worker")
+        self.assertEqual((worker["state"], worker["reason"]), ("unavailable", f"none of the read folders exists: {self.top / 'gone'}"))
+
+
+class BuildTest(SupervisorCase):
+    async def test_the_meter_warns_once_about_unpriced_models_but_not_about_openrouter(self) -> None:
+        values = copy.deepcopy(self.values)
+        values["roles"]["vision"] = {"provider": "openrouter", "model": "someone/typed-model"}
+        values["roles"]["summary"] = {"provider": "anthropic", "model": "claude-typed-1"}
+        values["limits"]["cap_day_usd"] = 4.0
+        resolved = Resolved(values=values, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        supervisor = self.supervisor(resolved)
+        with mock.patch.object(sup.registry, "vision_client", return_value=mock.Mock()), \
+                mock.patch.object(sup.registry, "summary_model", return_value=mock.Mock()), \
+                self.assertLogs("jarvis", "INFO") as logs:
+            session = await supervisor.build(resolved)
+        self.addAsyncCleanup(session.close)
+        (warning,) = [line for line in logs.output if "cost meter" in line]
+        self.assertIn("live model parrot is unpriced", warning)
+        self.assertIn("model(s) claude-typed-1 unpriced", warning)
+        self.assertNotIn("someone/typed-model", warning)
+        self.assertIsNone(self.meter.live_price)
+        self.assertEqual(self.meter.reading().cap_day_usd, 4.0)
+
+    async def test_look_closely_charges_the_session_it_serves(self) -> None:
+        supervisor = self.supervisor()
+        with mock.patch.object(sup.registry, "vision_client", return_value=mock.Mock()) as built, self.assertLogs("jarvis", "INFO"):
+            session = await supervisor.build(self.resolved)
+        self.addAsyncCleanup(session.close)
+        self.assertEqual(built.call_args.args, ("anthropic", "claude-haiku-5-5"))
+        built.call_args.kwargs["on_usage"]("claude-haiku-5-5", Usage(input_tokens=100_000))
+        self.assertAlmostEqual(self.meter.reading().today.claude_usd, 0.01)
+
+
+class CheckTest(SupervisorCase):
+    def widened(self) -> dict[str, Any]:
+        values = copy.deepcopy(self.values)
+        values["access"]["write_roots"] = [str(self.site)]
+        return values
+
+    def test_answers_in_order(self) -> None:
+        supervisor = self.supervisor()
+        bad = copy.deepcopy(self.values)
+        bad["language"] = "not a tag"
+        check = supervisor.check(bad, 5, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(check.errors, (("language", "is not a BCP-47 language tag such as en-US"),))  # errors before stale
+        self.assertEqual(supervisor.check(self.values, 5, confirmed=False, confirm_id=None, extra_lines=()).stale_reason, settings.STALE_REVISION)
+        self.assertTrue(supervisor.check(self.values, 0, confirmed=False, confirm_id=None, extra_lines=()).unchanged)
+        ready = supervisor.check(self.changed(), 0, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertIsNotNone(ready.pending)
+        self.assertEqual((ready.errors, ready.confirm_lines, ready.unchanged), ((), (), False))
+
+    def test_an_outside_edit_of_the_file_is_stale(self) -> None:
+        sha = settings.save_file(self.state, self.values, 1)
+        resolved = Resolved(values=self.values, file_values=self.values, revision=1, locks=(), missing=(), access_source="settings.json")
+        supervisor = self.supervisor(resolved, sha)
+        self.assertTrue(supervisor.check(self.values, 1, confirmed=False, confirm_id=None, extra_lines=()).unchanged)
+        settings.save_file(self.state, self.changed(), 1)
+        self.assertEqual(supervisor.check(self.values, 1, confirmed=False, confirm_id=None, extra_lines=()).stale_reason, settings.STALE_FILE)
+        (self.state / "settings.json").unlink()
+        self.assertEqual(supervisor.check(self.values, 1, confirmed=False, confirm_id=None, extra_lines=()).stale_reason, settings.STALE_FILE)
+
+    def test_a_confirmation_is_single_use_bound_to_the_values_and_expires(self) -> None:
+        supervisor = self.supervisor()
+        lines = (f"Jarvis can change files and run commands in {self.site} after you click Allow.", "The current conversation ends. Click Start to talk again.")
+        # A yes on the first message still gets the confirmation.
+        first = supervisor.check(self.widened(), 0, confirmed=True, confirm_id="c-000000000000", extra_lines=lines[1:])
+        self.assertEqual(first.confirm_lines, lines)
+        self.assertRegex(first.confirm_id, r"^c-[0-9a-f]{12}$")
+        other = self.widened()
+        other["language"] = "fr-FR"
+        self.assertTrue(supervisor.check(other, 0, confirmed=True, confirm_id=first.confirm_id, extra_lines=()).confirm_lines)
+        self.assertIsNone(supervisor.check(self.widened(), 0, confirmed=False, confirm_id=first.confirm_id, extra_lines=()).pending)
+        ready = supervisor.check(self.widened(), 0, confirmed=True, confirm_id=first.confirm_id, extra_lines=lines[1:])
+        self.assertIsNotNone(ready.pending)
+        again = supervisor.check(self.widened(), 0, confirmed=True, confirm_id=first.confirm_id, extra_lines=())
+        self.assertTrue(again.confirm_lines)  # used up
+        self.clock[0] += sup.CONFIRM_TTL_S
+        self.assertTrue(supervisor.check(self.widened(), 0, confirmed=True, confirm_id=again.confirm_id, extra_lines=()).confirm_lines)
+        for _ in range(sup.CONFIRMS_KEPT + 2):
+            supervisor.check(self.widened(), 0, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(len(supervisor._confirms), sup.CONFIRMS_KEPT)
+
+    def test_a_locked_field_must_keep_its_value_and_the_file_keeps_its_own(self) -> None:
+        file_values = copy.deepcopy(self.values)
+        file_values["language"] = "de-DE"
+        locks = ({"field": "language", "flag": "--language", "saved": "de-DE"},)
+        resolved = Resolved(values=self.values, file_values=file_values, revision=1, locks=locks, missing=(), access_source="settings.json")
+        supervisor = self.supervisor(resolved, settings.save_file(self.state, file_values, 1))
+        check = supervisor.check(self.changed(), 1, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(check.errors, (("language", "set at start by --language; restart Jarvis without it to change this here"),))
+        values = copy.deepcopy(self.values)
+        values["limits"]["memory"] = False
+        ready = supervisor.check(values, 1, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(ready.pending.to_save["language"], "de-DE")
+        self.assertFalse(ready.pending.to_save["limits"]["memory"])
+        self.assertEqual(ready.pending.changed, ("limits.memory",))
+
+    def test_a_locked_model_refuses_a_provider_its_saved_model_does_not_belong_to(self) -> None:
+        # Started with --look-model: the file keeps its own model, an Anthropic one, so a saved OpenAI
+        # provider would stop the next start.
+        sha = settings.save_file(self.state, self.values, 1)
+        in_force = copy.deepcopy(self.values)
+        in_force["roles"]["vision"]["model"] = "my-zoom-model"
+        locks = ({"field": "roles.vision.model", "flag": "--look-model", "saved": "claude-haiku-5-5"},)
+        resolved = Resolved(values=in_force, file_values=self.values, revision=1, locks=locks, missing=(), access_source="settings.json")
+        supervisor = self.supervisor(resolved, sha)
+        moved = copy.deepcopy(in_force)
+        moved["roles"]["vision"]["provider"] = "openai"
+        check = supervisor.check(moved, 1, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(check.errors, (("roles.vision.provider", "set at start by --look-model; restart Jarvis without it to change this here"),))
+        # A saved model that fits the new provider is fine: the file then loads at the next start.
+        typed = copy.deepcopy(self.values)
+        typed["roles"]["vision"]["model"] = "typed-model"
+        sha = settings.save_file(self.state, typed, 1)
+        resolved = Resolved(values=in_force, file_values=typed, revision=1, locks=locks, missing=(), access_source="settings.json")
+        ready = self.supervisor(resolved, sha).check(moved, 1, confirmed=True, confirm_id=None, extra_lines=())
+        if ready.confirm_id is not None:
+            ready = self.sup.check(moved, 1, confirmed=True, confirm_id=ready.confirm_id, extra_lines=())
+        self.assertEqual(ready.pending.to_save["roles"]["vision"], {"provider": "openai", "model": "typed-model"})
+        self.assertEqual(settings.validate(ready.pending.to_save, self.start, stored=True)[0], [])
+
+    def test_a_locked_voice_name_refuses_a_voice_company_it_does_not_belong_to(self) -> None:
+        sha = settings.save_file(self.state, self.values, 1)
+        in_force = copy.deepcopy(self.values)
+        in_force["roles"]["voice"]["voice"] = "my-voice"
+        locks = ({"field": "roles.voice.voice", "flag": "--voice", "saved": "marin"},)
+        resolved = Resolved(values=in_force, file_values=self.values, revision=1, locks=locks, missing=(), access_source="settings.json")
+        moved = copy.deepcopy(in_force)
+        moved["roles"]["voice"].update(provider="xai", model="grok-voice-3.0")
+        check = self.supervisor(resolved, sha).check(moved, 1, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(check.errors, (("roles.voice.provider", "set at start by --voice; restart Jarvis without it to change this here"),))
+
+
+class RestartTest(SupervisorCase):
+    async def test_an_apply_restarts_with_the_new_settings_and_saves_them(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        with self.assertLogs("jarvis", "INFO") as logs:
+            result = await self.apply(link, self.changed())
+            self.assertEqual(result, {"type": "settings.result", "status": "restarting", "revision": 1})
+            self.assertTrue(self.server.held)
+            await self.restarted()
+        self.assertEqual(link.closed, (1012, "restarting with new settings"))
+        self.assertIsNot(self.server.session, old)
+        self.assertEqual(self.server.swaps, [self.server.session])
+        self.assertIn("settings revision 1 applied: changed language", "\n".join(logs.output))
+        values, revision, sha = settings.load_file(self.state)
+        self.assertEqual((values["language"], revision), ("fr-FR", 1))
+        self.assertEqual(sha, self.sup._file_sha)
+        again = await self.client()
+        welcome, state, message = again.items[:3]
+        self.assertFalse(welcome["resumed"])
+        self.assertEqual(message["last_apply"], {"ok": True, "revision": 1, "message": "Applied. Jarvis restarted with the new settings."})
+        self.assertEqual((message["revision"], message["values"]["language"]), (1, "fr-FR"))
+        record = [json.loads(line) for path in (self.state / "audit").glob("*.jsonl") for line in path.read_text().splitlines()]
+        self.assertEqual([(r["event"], r["revision"], r["changed"], r["widening"]) for r in record], [("settings_applied", 1, ["language"], [])])
+
+    async def test_the_parts_of_the_process_are_kept_and_job_ids_go_on(self) -> None:
+        worker = FakeWorker()
+        with mock.patch.object(sup, "task_worker", return_value=(worker, sup._entry("worker", "ready", "anthropic", "m"))):
+            link = await self.serve()
+            old = self.server.session
+            self.assertEqual(old._jobs.start("first job"), "job-1")
+            await link.wait_for(lambda m: isinstance(m, dict) and m["type"] == "task" and m["phase"] == "done")
+            with self.assertLogs("jarvis", "INFO"):
+                await self.apply(link, self.changed())
+                await self.restarted()
+        new = self.server.session
+        self.assertIs(new._meter, old._meter)
+        self.assertIs(new._memory, old._memory)
+        self.assertIs(new._jobs._job_numbers, old._jobs._job_numbers)
+        self.assertEqual(new._jobs.start("second job"), "job-2")
+
+    async def test_a_cap_reached_while_the_old_session_closes_is_carried_over(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        real_close = old._close
+
+        async def close_and_charge(code: int, reason: str) -> None:
+            await real_close(code, reason)
+            self.meter.add_claude_usd(20.0)  # the run's summary passes today's cap
+
+        old._close = close_and_charge
+        with self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        self.assertTrue(self.server.session.capped)
+        again = await self.client()
+        self.assertEqual(again.messages("state")[0]["live"], "capped")
+        await self.server.session.handle_text(again, json.dumps({"type": "live.start"}))
+        self.assertEqual(again.errors(), ["capped"])
+
+    async def test_an_old_session_slow_to_close_tells_the_page_at_once(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        finish = asyncio.Event()
+
+        async def slow_close() -> None:
+            await finish.wait()
+
+        old._tools.close = slow_close  # a step of close() that outlasts the deadline
+        with mock.patch.object(sup, "CLOSE_DEADLINE_S", 0.2), self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await until(lambda: link.closed is not None, timeout=1.0)
+            self.assertEqual(link.closed, (1012, "restarting with new settings"))  # before the close ends
+            await self.restarted()
+        self.assertIsNot(self.server.session, old)
+        finish.set()
+        await old.close()
+
+    async def test_a_cap_reached_after_the_swap_by_the_old_session_still_holds(self) -> None:
+        link = await self.serve()
+        with self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        new = self.server.session
+        self.assertFalse(new.capped)
+        again = await self.client()
+        with self.assertLogs("jarvis", "INFO"):
+            self.meter.add_claude_usd(20.0)  # a late charge of the old session, past today's cap
+            await new.handle_text(again, json.dumps({"type": "live.start"}))
+        self.assertEqual(again.errors(), ["capped"])
+        self.assertTrue(new.capped)
+        self.assertEqual(again.messages("state")[-1]["live"], "capped")  # so Resume can lift it
+
+    async def test_new_settings_that_cannot_start_bring_the_previous_ones_back(self) -> None:
+        link = await self.serve()
+        real_build = self.sup.build
+        calls: list[Resolved] = []
+
+        async def failing_build(resolved: Resolved, **options: Any) -> Any:
+            calls.append(resolved)
+            if len(calls) == 1:
+                raise RuntimeError(f"the provider said {SENTINEL}")
+            return await real_build(resolved, **options)
+
+        with mock.patch.object(self.sup, "build", side_effect=failing_build), self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        self.assertEqual([resolved.values["language"] for resolved in calls], ["fr-FR", "en-US"])
+        self.assertFalse((self.state / "settings.json").exists())
+        again = await self.client()
+        message = again.messages("settings")[0]
+        self.assertEqual((message["revision"], message["values"]["language"]), (0, "en-US"))
+        self.assertEqual(message["last_apply"], {
+            "ok": False, "revision": 0,
+            "message": "The new settings could not start (an unexpected error (RuntimeError); see the terminal where Jarvis runs). "
+                       "Jarvis is back on the previous settings; nothing was saved.",
+        })
+        self.assertNotIn(SENTINEL, json.dumps(message))
+        self.assertFalse(self.sup.fatal.is_set())
+
+    async def test_a_save_that_fails_names_only_the_error(self) -> None:
+        link = await self.serve()
+        error = OSError(28, "No space left on device", str(self.state / "settings.json"))
+        with mock.patch.object(sup.settings, "save_file", side_effect=error), self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        message = (await self.client()).messages("settings")[0]
+        self.assertEqual(message["last_apply"]["message"], "The new settings could not start (No space left on device). Jarvis is back on the previous settings; nothing was saved.")
+
+    async def test_an_old_session_that_fails_to_close_does_not_stop_the_restart(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+
+        async def broken(code: int, reason: str) -> None:
+            raise RuntimeError("close failed")
+
+        old._close = broken
+        with self.assertLogs("jarvis", "INFO") as logs:
+            await self.apply(link, self.changed())
+            await self.restarted()
+        self.assertIsNot(self.server.session, old)
+        self.assertIn("the old session did not close cleanly", "\n".join(logs.output))
+        self.assertTrue((self.state / "settings.json").exists())
+
+    async def test_a_restart_past_its_deadline_is_fatal(self) -> None:
+        link = await self.serve()
+
+        async def hangs(resolved: Resolved, **options: Any) -> Any:
+            await asyncio.Event().wait()
+
+        with mock.patch.object(sup, "RESTART_DEADLINE_S", 0.2), mock.patch.object(self.sup, "build", side_effect=hangs), \
+                self.assertLogs("jarvis", "INFO") as logs:
+            await self.apply(link, self.changed())
+            await until(lambda: self.sup.fatal.is_set())
+        self.assertEqual(self.sup.fatal_reason, "the restart took longer than 0.2 s")
+        self.assertFalse(self.sup.restarting)
+        self.assertIn("the brain could not restart", "\n".join(logs.output))
+        self.server.session = None  # closed by the restart
+
+    async def test_when_the_previous_settings_cannot_start_either_the_brain_stops(self) -> None:
+        link = await self.serve()
+
+        async def fails(resolved: Resolved, **options: Any) -> Any:
+            raise RuntimeError("no")
+
+        with mock.patch.object(self.sup, "build", side_effect=fails), self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await until(lambda: self.sup.fatal.is_set())
+        self.assertEqual(self.sup.fatal_reason, "an unexpected error (RuntimeError); see the terminal where Jarvis runs")
+        self.server.session = None
+
+    async def test_a_stop_during_a_restart_closes_the_session_it_built(self) -> None:
+        link = await self.serve()
+        built: list[Any] = []
+        real = self.sup._build_unswapped
+
+        async def build_then_hang(resolved: Resolved, **options: Any) -> Any:
+            built.append(await real(resolved, **options))
+            await asyncio.Event().wait()
+
+        with mock.patch.object(self.sup, "_build_unswapped", side_effect=build_then_hang), self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await until(lambda: built)
+            await self.sup.stop()
+        self.assertTrue(built[0]._close_task is not None and built[0]._close_task.done())
+        self.assertEqual(self.server.swaps, [])
+        self.assertFalse(self.sup.fatal.is_set())
+        self.server.session = None
+
+    async def test_answers_built_from_the_longest_path_validate(self) -> None:
+        link = await self.serve()
+        values = copy.deepcopy(self.values)
+        values["access"]["write_roots"] = [str(self.top / ("x" * (4096 - len(str(self.top)) - 1)))]
+        result = await self.apply(link, values, confirm=False)
+        self.assertEqual(result["status"], "invalid")
+        values["access"]["write_roots"] = [str(self.site)]
+        values["access"]["read_roots"] = [str(self.docs), str(self.site)]
+        result = await self.apply(link, values, confirm=False)
+        self.assertEqual(result["status"], "confirm")
+        self.assertEqual(link.invalid, [])
+
+
+class MainTest(unittest.TestCase):
+    def test_a_fatal_restart_ends_the_brain_with_1(self) -> None:
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(cli.logging, "basicConfig"), \
+                mock.patch.object(cli, "_serve", new=mock.AsyncMock(return_value="the restart took longer than 120 s")) as serve, \
+                self.assertLogs("jarvis", "INFO") as logs:
+            code = cli.main(["serve", "--backend", "fake", "--state-dir", state])
+        serve.assert_called_once()
+        self.assertEqual(code, 1)
+        self.assertIn("the brain cannot start again: the restart took longer than 120 s", logs.output[-1])
+        self.assertIn("access from defaults: read", "\n".join(logs.output))
+
+
+@unittest.skipUnless(HAVE_WEBSOCKETS, "the websockets package is not installed")
+class ServerHoldTest(SupervisorCase):
+    """The real server: a hello during a restart waits for the next session; a stop releases held hellos."""
+
+    async def test_a_hello_during_hold_attaches_to_the_next_session(self) -> None:
+        from jarvis.server import BrainServer
+
+        supervisor = self.supervisor()
+        with self.assertLogs("jarvis", "INFO"):
+            first = await supervisor.build(self.resolved)
+        server = BrainServer(session=first, token="t", web_root=self.top, host="127.0.0.1", port=0)
+        await server.start()
+        self.addAsyncCleanup(server.stop)
+        port = server.port
+        origin = f"http://127.0.0.1:{port}"
+        server.hold()
+        async with connect(f"ws://127.0.0.1:{port}/v1/session", origin=origin, compression=None) as ws:
+            await ws.send(json.dumps(HELLO))
+            await asyncio.sleep(0.1)
+            with self.assertLogs("jarvis", "INFO"):
+                second = await supervisor.build(self.resolved)
+            server.swap_session(second)
+            welcome = json.loads(await asyncio.wait_for(ws.recv(), 5))
+            self.assertEqual(welcome["type"], "welcome")
+            self.assertIsNotNone(second.session_id)
+            self.assertIsNone(first.session_id)
+        self.assertEqual(server.port, port)
+        await first.close()
+        server.hold()
+        async with connect(f"ws://127.0.0.1:{port}/v1/session", origin=origin, compression=None) as ws:
+            await ws.send(json.dumps(HELLO))
+            await asyncio.sleep(0.1)
+            await server.stop()
+            await asyncio.wait_for(ws.wait_closed(), 5)
+            self.assertEqual(ws.close_code, 1001)
+
+
+if __name__ == "__main__":
+    unittest.main()

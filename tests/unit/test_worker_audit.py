@@ -64,6 +64,15 @@ class AuditLogTest(unittest.TestCase):
         self.assertEqual(end["event"], "job_end")
         self.assertEqual((end["state"], end["turns"], end["tool_calls"], end["cost_usd"]), ("done", 3, 2, 0.01))
 
+    def test_applied_settings_are_recorded_by_field_and_confirmed_line(self) -> None:
+        self.audit.settings_applied(3, ["roles.worker.provider", "access.write_roots"], ["Jarvis can change files and run commands in /home/u/site after you click Allow."])
+        (line,) = self.lines()
+        self.assertEqual(line, {
+            "time": "2026-12-19T10:30:00+00:00", "run": self.audit.run, "event": "settings_applied", "revision": 3,
+            "changed": ["roles.worker.provider", "access.write_roots"],
+            "widening": ["Jarvis can change files and run commands in /home/u/site after you click Allow."],
+        })
+
     def test_a_new_day_starts_a_new_file(self) -> None:
         self.audit.job_start("job-1", goal="g", model="m", roots=[], access="read")
         self.clock.now = datetime(2026, 12, 20, 0, 0, 1, tzinfo=timezone.utc)

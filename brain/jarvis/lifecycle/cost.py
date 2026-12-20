@@ -4,9 +4,9 @@ Prices. ``LIVE_PRICES`` holds one ``LivePrice`` per live provider model, filled 
 provider's own pricing page (URL and date beside each entry). A token-billed model has a rate in USD
 per million tokens for each key of the adapter's ``Usage.tokens_by_modality``; a model billed by
 time has a price per connected minute. A model without an entry is unpriced: the meter counts no
-dollars for it and its hour cap is off (``unpriced_warning`` gives the one start-up line). Claude
-prices live in ``jarvis.claude_prices``; the session prices Claude calls there and adds the dollars
-here with ``add_claude_usd``.
+dollars for it and its hour cap is off (``unpriced_warning`` gives the one start-up line). The prices
+of the other models (look_closely, jobs, summaries) live in ``jarvis.claude_prices``; the session
+prices those calls there and adds the dollars here with ``add_claude_usd``.
 
 Some usage keys count tokens that another key already counts: OpenAI's ``reasoning_out`` is part of
 ``text_out``, and the ``cached`` keys are part of the input keys. Such a key's rate is the cached
@@ -25,12 +25,14 @@ and replaces the built-in entry of that model whole::
 An entry has ``usd_per_million_tokens`` (an object of usage key to number), ``usd_per_minute`` (a
 number of at least 0), or both, and nothing else.
 
-Meter. ``CostMeter`` sums dollars for this session (live and Claude), the rolling last hour (live
-provider only, which is what the hour cap limits) and today (live and Claude, kept apart). Today's
+Meter. ``CostMeter`` sums dollars for this session (the voice and the other models), the rolling last
+hour (live provider only, which is what the hour cap limits) and today (the voice and the other models,
+kept apart; the day file keeps the key ``claude_usd`` for the other models). Today's
 totals are written to ``<state-dir>/usage/YYYY-MM-DD.json`` (folder 0700, file 0600) after every
 priced event, so a restart keeps them; the day is the local date and changes at local midnight.
 The rolling hour is kept in memory only. Every figure is an estimate from token counts or connected
-time, never a bill.
+time, never a bill. Settings applied from the settings screen change the live model and the caps with
+``reconfigure``; the totals, the rolling hour, the grants, the warnings and a cap reached stay.
 
 Caps. ``Caps`` is a pure state machine that the meter feeds: at 80 % of a cap's current allowance it
 emits one "warn" event per allowance (the rolling hour warns again once it has fallen below 80 %);
@@ -191,14 +193,17 @@ def _price_entry(path: Path, model: str, entry: Any) -> LivePrice:
         raise CostError(f"{where}: {exc}") from None
 
 
-def unpriced_warning(live_model: str, prices: Mapping[str, LivePrice], claude_models: Iterable[str]) -> str | None:
-    """The one start-up warning line naming the models the meter cannot price, or None when all are priced."""
+def unpriced_warning(live_model: str, prices: Mapping[str, LivePrice], chat_models: Iterable[str]) -> str | None:
+    """The one start-up warning line naming the models the meter cannot price, or None when all are priced.
+
+    ``chat_models`` are the models of the other roles that are priced by the table of ``claude_prices``
+    (a role whose provider reports the cost of each call is left out by the caller)."""
     parts = []
     if live_model not in prices:
         parts.append(f"live model {live_model} is unpriced: its cost is not counted and the hour cap is off")
-    claude = sorted({model for model in claude_models if model not in claude_prices.PRICES})
-    if claude:
-        parts.append(f"Claude model(s) {', '.join(claude)} unpriced: their cost is not counted")
+    unpriced = sorted({model for model in chat_models if model not in claude_prices.PRICES})
+    if unpriced:
+        parts.append(f"model(s) {', '.join(unpriced)} unpriced: their cost is not counted")
     return "; ".join(parts) if parts else None
 
 
@@ -235,11 +240,7 @@ class Caps:
     """
 
     def __init__(self, cap_hour_usd: float, cap_day_usd: float) -> None:
-        for name, value in (("cap_hour_usd", cap_hour_usd), ("cap_day_usd", cap_day_usd)):
-            if not _is_number(value) or value < 0:
-                raise ValueError(f"{name} must be a number of at least 0, got {value!r}")
-        self.cap_hour_usd = float(cap_hour_usd)
-        self.cap_day_usd = float(cap_day_usd)
+        self.set_caps(cap_hour_usd, cap_day_usd)
         self._hour_grants: deque[float] = deque()  # times of the hour grants still in force
         self._day_grants = 0
         self._warned: set[tuple[Window, float]] = set()  # (window, allowance) already warned about
@@ -248,6 +249,14 @@ class Caps:
     @property
     def capped(self) -> frozenset[Window]:
         return frozenset(self._capped)
+
+    def set_caps(self, cap_hour_usd: float, cap_day_usd: float) -> None:
+        """Set the size of each cap (0: no cap); the grants, the warnings and a cap reached are kept."""
+        for name, value in (("cap_hour_usd", cap_hour_usd), ("cap_day_usd", cap_day_usd)):
+            if not _is_number(value) or value < 0:
+                raise ValueError(f"{name} must be a number of at least 0, got {value!r}")
+        self.cap_hour_usd = float(cap_hour_usd)
+        self.cap_day_usd = float(cap_day_usd)
 
     def limits(self, now: float) -> dict[Window, float]:
         """The allowance in force for each window: its cap times one plus its grants; 0 means no cap."""
@@ -445,8 +454,18 @@ class CostMeter:
             return []
         return self._charge(seconds / 60 * self.live_price.usd_per_minute, live=True)
 
+    def reconfigure(
+        self, live_model: str, live_price: LivePrice | None, *, cap_hour_usd: float, cap_day_usd: float
+    ) -> None:
+        """Settings were applied: a new live model and new caps (the hour cap is off while the live model is
+        unpriced). The totals, the rolling hour, the grants, the warnings and a cap reached are kept."""
+        self.caps.set_caps(cap_hour_usd if live_price is not None else 0.0, cap_day_usd)
+        self.live_model = live_model
+        self.live_price = live_price
+        self._pending = True
+
     def add_claude_usd(self, usd: float) -> list[CapEvent]:
-        """Count the list-price cost of Claude calls (worker and control jobs, look_closely, summaries)."""
+        """Count the cost of the calls of the other models (worker and control jobs, look_closely, summaries)."""
         if not _is_number(usd) or usd < 0:
             raise ValueError(f"a cost must be a number of at least 0, got {usd!r}")
         return self._charge(usd, live=False)

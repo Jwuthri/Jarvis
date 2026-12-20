@@ -31,6 +31,18 @@ from tests.unit.test_worker_jobs import Clock, FakeWorker
 READY = {"at_ms": 0, "event": "Ready", "session_id": "p1"}
 GOAL = "fill in the expense form in the open browser tab"
 SUMMARY = "SUMMARY: I filled in the expense form; check the total before you send it."
+SETTINGS_VALUES = {
+    "roles": {
+        "voice": {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"},
+        "vision": {"provider": "anthropic", "model": "claude-haiku-5-5"},
+        "worker": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
+        "control": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
+        "summary": {"provider": "anthropic", "model": "claude-haiku-5-5"},
+    },
+    "language": "en-US",
+    "access": {"read_roots": ["/tmp"], "write_roots": [], "worker_network": False, "control": True, "control_mode": "drive", "control_allow_apps": []},
+    "limits": {"cap_hour_usd": 3, "cap_day_usd": 10, "standby_after_s": 90, "wake_on_voice": True, "memory": True},
+}
 
 
 def temporary_folder(case: Any) -> Path:
@@ -98,7 +110,7 @@ class ControlJobTest(LiveCase):
         request = await self.allow(link)
         self.assertEqual(request, {
             "type": "confirm.request", "confirm_id": "c-1", "job_id": "job-1", "action": "worker.control", "detail": GOAL,
-            "question": f"{CONTROL_QUESTION} Goal: {GOAL}", "tier": "click", "expires_ms": 60000,
+            "question": f"{CONTROL_QUESTION.format(provider='Anthropic')} Goal: {GOAL}", "tier": "click", "expires_ms": 60000,
         })
         self.assertTrue(request["question"].startswith(
             "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and "
@@ -168,6 +180,7 @@ class ControlJobTest(LiveCase):
             {"type": "memory.delete", "memory_id": "m-1"},
             {"type": "task.undo", "job_id": "job-1"},
             {"type": "text", "text": "remember that the password is hunter2"},
+            {"type": "settings.apply", "base_revision": 0, "confirmed": True, "confirm_id": "c-1", "values": SETTINGS_VALUES},
         ]
         self.assertEqual({m["type"] for m in blocked}, CONTROL_BLOCKED)
         for message in blocked:
@@ -306,7 +319,7 @@ class DryRunControlJobTest(LiveCase):
         self.assertIn("control jobs are a dry run, so nothing is clicked or typed", run_task["description"])
         request = await self.allow(link)
         self.assertEqual(request["action"], "worker.control")
-        self.assertEqual(request["question"], f"{CONTROL_DRY_RUN_QUESTION} Goal: {GOAL}")
+        self.assertEqual(request["question"], f"{CONTROL_DRY_RUN_QUESTION.format(provider='Anthropic')} Goal: {GOAL}")
         self.assertEqual(
             request["question"],
             "Allow Jarvis to see your whole screen and show what it would do with the mouse and keyboard? This is a dry "
