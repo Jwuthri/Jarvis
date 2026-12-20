@@ -71,6 +71,13 @@ class DefaultsTest(ConfigTestCase):
         self.assertIn("Text you can read with certainty in the normal view you may read directly.", instructions)
         self.assertIn("If text is too small to read with certainty, say so; do not promise to zoom in or look closer.", instructions)
 
+    def test_instructions_continue_an_interrupted_reply_from_where_it_was_cut(self) -> None:
+        for look_closely in (True, False):
+            instructions = voice_instructions(look_closely=look_closely)
+            self.assertIn("If the user interrupted you and then says go on, continue or carry on,", instructions)
+            self.assertIn("your last reply in the conversation ends exactly where the user stopped hearing it.", instructions)
+            self.assertIn("Do not start it again and do not repeat what was already said.", instructions)
+
     def test_instructions_with_task_tools_add_the_hands_paragraph(self) -> None:
         instructions = voice_instructions(look_closely=True, tasks=True)
         self.assertTrue(instructions.startswith(voice_instructions(look_closely=True)))
