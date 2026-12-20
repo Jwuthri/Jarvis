@@ -75,7 +75,7 @@ struct HeaderBar: View {
             }
             if model.canInterrupt {
                 Button("Interrupt") { model.interrupt() }
-                    .help("Cuts what Jarvis is saying, as talking over it does. Also Esc.")
+                    .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
             }
             Button("STOP") { model.halt(reason: "stop button") }
                 .tint(.red).buttonStyle(.borderedProminent)
@@ -122,18 +122,19 @@ struct Banner: View {
     }
 }
 
-/// The approvals in force, each with a way to take it back.
+/// The approvals in force. The brain takes them back per access level, so each level has one button.
 struct ApprovalsBar: View {
     let model: SessionModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(model.approvals.enumerated()), id: \.offset) { _, approval in
-                HStack {
-                    Text(approval.until == "setting" ? "Allowed without asking (setting): \(approval.text)" : "Allowed for this session: \(approval.text)")
-                        .font(.callout)
+            ForEach(ApprovalGroup.groups(model.approvals)) { group in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(group.lines, id: \.self) { Text("Allowed without asking: \($0)").font(.callout) }
+                    }
                     Spacer()
-                    Button("Take back") { model.revokeApprovals(access: approval.access) }
+                    Button(group.takeBackLabel) { model.revokeApprovals(access: group.access) }
                         .disabled(!model.connected)
                 }
             }

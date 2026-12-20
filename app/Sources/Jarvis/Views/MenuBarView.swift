@@ -61,8 +61,8 @@ struct SettingsView: View {
 
     var body: some View {
         let settings = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
-        // A change restarts the brain, which would end the job that uses the mouse and keyboard.
-        let locked = controller.model.controlRunning
+        // A change restarts the brain, which would end a job that runs or waits for its OK.
+        let locked = controller.model.job?.isLive == true
         VStack(alignment: .leading, spacing: 16) {
             KeysView(keys: keys, controller: controller)
             Divider()
@@ -76,7 +76,7 @@ struct SettingsView: View {
                 Text("In the background, Jarvis works in one app with its own purple cursor while you keep using yours; the first job in each app asks, "
                     + "and you can allow that app for the session. With your mouse and keyboard, Jarvis moves the real pointer and every job asks. "
                     + "Both need Screen Recording and Accessibility for Jarvis in System Settings > Privacy & Security. "
-                    + (locked ? "Not while a job uses this Mac: stop it first." : "Changing this restarts the brain."))
+                    + (locked ? "Not while a job runs: stop it first." : "Changing this restarts the brain."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -87,7 +87,7 @@ struct SettingsView: View {
                 .disabled(locked)
                 .onChange(of: echo) { controller.restartBrain() }
                 Text("On speakers the microphone also hears Jarvis. The first choice lets you talk over Jarvis while it ignores its own echo; "
-                    + "if Jarvis still cuts itself off, take the second, where it does not listen while it talks (press Esc to interrupt it). "
+                    + "if Jarvis still cuts itself off, take the second, where it does not listen while it talks (press Space to interrupt it). "
                     + "Changing this restarts the brain.")
                     .font(.caption).foregroundStyle(.secondary)
             }

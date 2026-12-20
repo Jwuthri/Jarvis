@@ -553,6 +553,7 @@ private final class Harness {
         #expect(h.m.confirms[0].status(now: h.clock) == "Allowed for this session: starting...")
         h.receive(backgroundStarted)
         #expect(h.m.job?.stateText == "Working in Notes" && h.m.job?.app == "Notes" && h.m.job?.approvalText == nil)
+        #expect(h.m.controlBanner == "Jarvis is working in Notes with its own cursor. Press STOP or say: Jarvis, stop.")
     }
 
     @Test func allowForTheSessionNeedsTheCardToOfferIt() {
@@ -586,6 +587,20 @@ private final class Harness {
         h.receive(#"{"type":"approvals","approvals":[{"access":"write","until":"setting","text":"change files in /work"}]}"#)
         h.open(welcome(session: "s-2"))
         #expect(h.m.approvals.isEmpty, "a welcome without the list means none")
+        h.receive(#"{"type":"approvals","approvals":[{"access":"write","until":"setting","text":"change files in /work"}]}"#)
+        h.m.brainProcessChanged(.stopped("exit 1"))
+        #expect(h.m.approvals.isEmpty, "a brain that stopped holds no approvals")
+    }
+
+    @Test func approvalsGroupByAccessLevelForTakeBack() {
+        let groups = ApprovalGroup.groups([
+            Approval(access: "control", until: "brain_stop", text: "work in Notes", app: "Notes"),
+            Approval(access: "write", until: "setting", text: "change files in /work"),
+            Approval(access: "control", until: "brain_stop", text: "work in Safari", app: "Safari"),
+        ])
+        #expect(groups.map(\.access) == ["control", "write"])
+        #expect(groups[0].lines == ["work in Notes", "work in Safari"] && groups[0].takeBackLabel == "Take back (apps)")
+        #expect(groups[1].lines == ["change files in /work (by setting)"] && groups[1].takeBackLabel == "Take back (files)")
     }
 
     @Test func cursorFollowsTheRunningControlJobAndEndsWithIt() throws {
@@ -630,6 +645,18 @@ private final class Harness {
         #expect(h.m.cursor != nil)
         h.m.halt(reason: "stop button")
         #expect(h.m.cursor == nil && h.effects.cursors.last == .some(nil))
+        h.receive(cursorBegin)
+        #expect(h.m.cursor == nil, "an action posted just before STOP draws nothing")
+    }
+
+    @Test func pointerLabelOnlyInBackgroundMode() {
+        let h = Harness()
+        h.open()
+        h.receive(backgroundStarted)
+        h.receive(cursorBegin)
+        #expect(h.m.cursor?.showsLabel == true)
+        h.receive(#"{"type":"cursor","job_id":"job-9","phase":"begin","mode":"drive","x":10,"y":20,"label":"click at 10, 20"}"#)
+        #expect(h.m.cursor?.showsLabel == false && h.m.cursor?.window == nil)
     }
 
     @Test func interruptOnlyWhileJarvisSpeaks() async {

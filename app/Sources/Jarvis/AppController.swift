@@ -213,9 +213,9 @@ final class AppController: SessionEffects {
 
     // MARK: - Keys and lights
 
-    /// Esc cuts the reply Jarvis is speaking; Esc twice within a second is STOP. Space wakes Jarvis from
-    /// standby unless a text field has the focus. A local monitor sees only keys typed into Jarvis's own
-    /// windows.
+    /// Esc twice within a second is STOP. Space, unless a text field has the focus, cuts the reply Jarvis is
+    /// speaking and wakes Jarvis from standby, as in the web page. A local monitor sees only keys typed
+    /// into Jarvis's own windows.
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
@@ -234,13 +234,16 @@ final class AppController: SessionEffects {
             if now - lastEscape <= 1 {
                 lastEscape = 0
                 model.halt(reason: "escape twice")
-                return false
+            } else {
+                lastEscape = now
             }
-            lastEscape = now
-            guard model.canInterrupt else { return false }
-            model.interrupt()
-            return true
-        case 49 where model.showsWake && !(NSApp.keyWindow?.firstResponder is NSText):  // Space
+            return false
+        case 49 where !(NSApp.keyWindow?.firstResponder is NSText):  // Space
+            if model.canInterrupt {
+                model.interrupt()
+                return true
+            }
+            guard model.showsWake else { return false }
             model.wake(reason: "space")
             return true
         default:

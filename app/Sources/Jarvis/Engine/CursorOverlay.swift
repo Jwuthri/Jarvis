@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// Both are borderless panels that never take focus or clicks: a background job ends when the app in
 /// front changes, so drawing must never activate Jarvis. They are left out of screen captures, so the
-/// screenshots a job takes do not show them.
+/// screenshots a job takes should not show them (not measured on every macOS version: in drive mode the
+/// pointer is drawn without its label, see `JarvisCursor.showsLabel`).
 @MainActor
 final class CursorOverlay {
     private static let pointerSize = CGSize(width: 340, height: 48)
@@ -20,15 +21,19 @@ final class CursorOverlay {
     private let pointerView = NSHostingView(rootView: PointerView(text: "", problem: false))
 
     init() {
+        // The panels keep the frames set here; SwiftUI must not resize them and move the pointer's tip.
+        pointerView.sizingOptions = []
+        let outlineView = NSHostingView(rootView: OutlineView())
+        outlineView.sizingOptions = []
         pointer.contentView = pointerView
-        outline.contentView = NSHostingView(rootView: OutlineView())
+        outline.contentView = outlineView
     }
 
     func show(_ cursor: JarvisCursor?) {
         // AppKit's global origin is the bottom-left corner of the first screen, the one with the menu bar.
         guard let cursor, let main = NSScreen.screens.first else { return hide() }
         let height = main.frame.height
-        pointerView.rootView = PointerView(text: cursor.text, problem: cursor.outcome == "refused" || cursor.outcome == "failed")
+        pointerView.rootView = PointerView(text: cursor.showsLabel ? cursor.text : "", problem: cursor.outcome == "refused" || cursor.outcome == "failed")
         let tip = ScreenGeometry.appKitPoint(x: cursor.x, y: cursor.y, mainDisplayHeight: height)
         pointer.setFrame(ScreenGeometry.pointerFrame(tip: tip, size: Self.pointerSize, inset: Self.tipInset), display: true)
         pointer.orderFrontRegardless()
@@ -58,11 +63,14 @@ private final class OverlayPanel: NSPanel {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        panel.level = .screenSaver
+        // Above app windows; menus and the screen saver stay above it.
+        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.sharingType = .none
         // Panels hide when their app is not active by default; Jarvis is not the active app during a job.
         panel.hidesOnDeactivate = false
+        // Nor with Jarvis hidden (⌘H, or Hide Others in the app the job works in).
+        panel.canHide = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         return panel

@@ -123,7 +123,7 @@ public final class SessionModel {
     public var canType: Bool { connected && liveRequested }
     public var showsResume: Bool { halted || (connected && brainLive == "capped") }
     public var showsWake: Bool { stateLabel == "standby" }
-    /// Jarvis is speaking a reply that Interrupt can cut.
+    /// Jarvis is speaking a reply that Interrupt (or Space) can cut.
     public var canInterrupt: Bool { connected && !halted && brainLive == "speaking" }
     public var runningJobId: String? { job?.state == .running ? job?.id : nil }
     public var undoJobId: String? {
@@ -141,6 +141,8 @@ public final class SessionModel {
     /// The control banner while a control job runs.
     public var controlBanner: String? {
         guard let job, controlRunning else { return nil }
+        // In the background the user's own pointer is theirs, so moving it stops nothing.
+        if let app = job.app { return "Jarvis is working in \(app) with its own cursor. Press STOP or say: Jarvis, stop." }
         return job.dryRun
             ? "Jarvis is looking at your screen. Dry run: nothing is clicked or typed. Move the mouse or say: Jarvis, stop."
             : "Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop."
@@ -150,6 +152,8 @@ public final class SessionModel {
 
     public func brainProcessChanged(_ status: BrainProcessStatus) {
         brainProcess = status
+        // Approvals last as long as the brain's session: a brain that stopped holds none.
+        if status != .running { approvals = [] }
     }
 
     public func linkChanged(_ status: LinkStatus, welcome newWelcome: Welcome? = nil) {
@@ -402,7 +406,7 @@ public final class SessionModel {
 
     private func onCursor(_ event: CursorEvent) {
         // Only for the control job that runs now: a late message of an ended job draws nothing.
-        guard let job, job.id == event.jobId, job.isControl, job.state == .running else { return }
+        guard !halted, let job, job.id == event.jobId, job.isControl, job.state == .running else { return }
         setCursor(JarvisCursor(
             jobId: event.jobId, mode: event.mode, x: event.x, y: event.y, label: event.label,
             outcome: event.phase == "end" ? event.outcome ?? "done" : nil, window: event.window
@@ -448,7 +452,7 @@ public final class SessionModel {
         confirms[index].answer = yes ? .yes(session: forSession) : .no
     }
 
-    /// Take back the approvals of one access level ("write" or "control"); the brain answers with the
+    /// Take back every approval of one access level ("write" or "control"); the brain answers with the
     /// new list.
     public func revokeApprovals(access: String) {
         _ = send(.approvalRevoke(ApprovalRevoke(access: access)), failure: "the approval was not taken back")

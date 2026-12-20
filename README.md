@@ -219,26 +219,27 @@ Until the settings screen exists, the app reads these values (`defaults delete d
 | Setting | Choices | What the brain is started with |
 |---|---|---|
 | Jarvis's voice plays on | **Speakers (Jarvis ignores its own echo)** (default) | `--echo-guard auto`: the brain compares the microphone with the voice it sent and passes only sound clearly louder than the echo that voice can cause, so you can still talk over Jarvis |
-| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks. Interrupt with Esc |
+| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks. Interrupt with Space |
 | | **Headset** | `--echo-guard off` |
 | Let Jarvis use apps on this Mac | **Off** (default) | `--no-control`: no mouse-and-keyboard jobs, whatever the brain's settings file says |
 | | **In the background** | `--allow-control --control-mode background --control-approval session`: Jarvis works in one app with its own cursor and sees only that app's window; your mouse and keyboard stay yours. The first job in each app shows a card with **Allow once** and **Allow for this session** |
 | | **With my mouse and keyboard** | `--allow-control --control-mode drive`: Jarvis moves the real pointer while you watch; every job asks |
 
-A change restarts the brain. The control and echo choices are locked while a job uses the mouse and
-keyboard, since a restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
-becomes **With my mouse and keyboard** (on) or **Off** once. A control flag makes the brain take every
-access option from its command line: if you also let write jobs change folders, give them with
-`JarvisBrainArguments` (`--write-root`).
+A change restarts the brain. Both choices are locked while a job runs or waits for its OK, since a
+restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
+becomes **With my mouse and keyboard** (on) or **Off** once. Every control choice, Off included, is passed to the
+brain as a flag, and a control flag makes the brain take all its access options from the command line:
+folders from its settings file are not used, so give read and write folders with `JarvisBrainArguments`
+(`--read-root`, `--write-root`, `--worker-network`), and do not put a control option there.
 
 **Seeing and steering what Jarvis does**
 
 | | |
 |---|---|
-| **Interrupt** | Cuts what Jarvis is saying, as talking over it does; nothing else stops. The button shows while Jarvis speaks; also **Esc** in the Jarvis window and **Interrupt Jarvis** in the menu bar. Esc twice within a second is still STOP |
+| **Interrupt** | Cuts what Jarvis is saying, as talking over it does; nothing else stops. The button shows while Jarvis speaks; also **Space** in the Jarvis window (when no text field has the focus, as in the web page) and **Interrupt Jarvis** in the menu bar. Esc twice within a second is STOP |
 | Job panel | Every step as it happens, the app a background job works in ("Working in Calendar"), and how the job was allowed when it did not ask |
-| Approvals | A purple line lists each approval in force ("Allowed for this session: work in Notes ...") with **Take back** |
-| Jarvis's cursor | While a control job acts, a purple pointer with the brain's label ("click at 512, 300") shows where; in background mode a dashed outline marks the target window. It takes no clicks and never brings Jarvis to the front (a background job ends when the app in front changes), is kept out of screenshots, and goes when the job ends |
+| Approvals | A purple bar lists each approval in force ("Allowed without asking: work in Notes ..."). The brain takes them back per kind, so there is one button for apps and one for files |
+| Jarvis's cursor | While a control job acts, a purple pointer shows where; in background mode it carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes no clicks, never brings Jarvis to the front (a background job ends when the app in front changes), asks to be left out of screen captures, and goes when the job ends. With your mouse and keyboard it has no label, since that job takes full-screen screenshots |
 
 **First launch: check in this order**
 
@@ -247,7 +248,7 @@ access option from its command line: if you also let write jobs change folders, 
 | 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; Console.app, subsystem `dev.jarvis.app`, has the details |
 | 2 | Click **Start** | macOS asks for the microphone once; the state goes to `listening` | Allow Jarvis in System Settings > Privacy & Security > Microphone |
 | 3 | Speak, with the speakers on | A tone answers; the green dot blinks while audio is sent | If the tone comes back as your own speech, echo cancellation is not working: report it |
-| 4 | Talk over the tone, then press Esc while it plays | Each stops it at once | |
+| 4 | Talk over the tone, then press Space while it plays | Each stops it at once | |
 | 5 | Click **STOP**, then **Resume**; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
 | 6 | Click **Share window** | The system picker offers single windows only; the chip says `SHARING` | |
 | 7 | Click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
@@ -277,10 +278,10 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 |---|---|
 | Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop |
 | Gain control off | Console.app, subsystem `dev.jarvis.app`, category `audio`: the Start line says `automatic gain control off`. Whether it lowers the echo is not measured |
-| Interrupt | Esc, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
+| Interrupt | Space, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
 | The three control choices | Each restarts the brain; Off refuses a control job; In the background puts the card with **Allow for this session**; With my mouse and keyboard asks every time |
 | Jarvis's cursor | In the background: the purple pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis's window never comes to the front. With my mouse and keyboard: the purple pointer sits where the real one clicks. On a second display: the pointer is on the right display |
-| Cursor kept out of screenshots | Take a screenshot (⇧⌘3) while the pointer shows: it should not be in it. Not measured on recent macOS versions |
+| Cursor kept out of screenshots | Take a screenshot (⇧⌘3) while the pointer shows: it should not be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
 
 ## Using Jarvis
 

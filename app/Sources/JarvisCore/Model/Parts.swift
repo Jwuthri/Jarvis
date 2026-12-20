@@ -231,6 +231,10 @@ public struct JarvisCursor: Equatable, Sendable {
     /// The target window of a background job.
     public var window: CursorWindow?
 
+    /// Only in background mode is Jarvis's pointer the one place the action shows. In drive and dry-run
+    /// modes the job takes full-screen screenshots, so the overlay stays small and wordless there.
+    public var showsLabel: Bool { mode == "background" }
+
     /// The text next to the pointer.
     public var text: String {
         switch outcome {
@@ -238,5 +242,26 @@ public struct JarvisCursor: Equatable, Sendable {
         case "failed": "\(label) (failed)"
         default: label
         }
+    }
+}
+
+/// The approvals of one access level, which approval.revoke takes back together.
+public struct ApprovalGroup: Equatable, Sendable, Identifiable {
+    public let access: String
+    public let lines: [String]
+
+    public var id: String { access }
+    public var takeBackLabel: String { access == "control" ? "Take back (apps)" : "Take back (files)" }
+
+    /// The approvals grouped by access level, in the order the brain listed them.
+    public static func groups(_ approvals: [Approval]) -> [ApprovalGroup] {
+        var order: [String] = []
+        var lines: [String: [String]] = [:]
+        for approval in approvals {
+            if lines[approval.access] == nil { order.append(approval.access) }
+            let line = approval.until == "setting" ? "\(approval.text) (by setting)" : approval.text
+            lines[approval.access, default: []].append(line)
+        }
+        return order.map { ApprovalGroup(access: $0, lines: lines[$0]!) }
     }
 }
