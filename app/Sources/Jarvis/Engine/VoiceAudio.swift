@@ -104,9 +104,14 @@ final class VoiceAudio {
         engine.prepare()
         try logged("starting the audio engine") { try engine.start() }
         self.engine = engine
-        let latencyMs = Int((engine.outputNode.presentationLatency * 1000).rounded())
+        let latency = engine.outputNode.presentationLatency
+        let latencyMs = Playback.latencyMs(seconds: latency)
         hub.playerStarted(latencyMs: latencyMs)
-        log.info("voice: \(outRate) Hz, output latency \(latencyMs) ms")
+        if let latencyMs {
+            log.info("voice: \(outRate) Hz, output latency \(latencyMs) ms")
+        } else {
+            log.error("voice: \(outRate) Hz, the engine gives no usable output latency (\(latency) s); playback reports go without one")
+        }
 
         // A new device (headphones, a display's speakers) stops the engine. The engine must not be stopped
         // or freed inside this notification (AVAudioEngine.h), and the device may still be switching, so

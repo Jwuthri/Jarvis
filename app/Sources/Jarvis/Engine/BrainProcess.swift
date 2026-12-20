@@ -28,6 +28,8 @@ final class BrainProcess {
         var ready = false
         var stdoutBuffer = ""
         var tail = LogTail()
+        /// The brain's log (its stderr), as it would show in a terminal.
+        var logFile: FileHandle?
 
         init(process: Process) { self.process = process }
     }
@@ -90,6 +92,7 @@ final class BrainProcess {
             saved: keys.values
         )
         let current = Run(process: child)
+        current.logFile = openLogFile()
         child.standardOutput = current.stdout
         child.standardError = current.stderr
         child.standardInput = current.stdin
@@ -97,8 +100,9 @@ final class BrainProcess {
             guard let self, let current, current === self.run else { return }
             self.onStdout(text, run: current)
         }
-        current.stderr.fileHandleForReading.readabilityHandler = Self.reader { [weak current] text in
-            current?.tail.append(text)
+        current.stderr.fileHandleForReading.readabilityHandler = Self.reader { [weak self, weak current] text in
+            guard let self, let current else { return }
+            self.onStderr(text, run: current)
         }
         child.terminationHandler = { @Sendable [weak self, weak current] finished in
             let status = finished.terminationStatus
@@ -181,6 +185,28 @@ final class BrainProcess {
         }
     }
 
+    /// A new log file for this run; the previous run's log is kept beside it.
+    private func openLogFile() -> FileHandle? {
+        let file = BrainLaunch.logFile(home: FileManager.default.homeDirectoryForCurrentUser)
+        do {
+            return try BrainLaunch.startLog(at: file)
+        } catch {
+            log.error("the brain's log cannot be written to \(file.path, privacy: .public): \(error.localizedDescription, privacy: .public); it is kept in memory only")
+            return nil
+        }
+    }
+
+    private func onStderr(_ text: String, run current: Run) {
+        current.tail.append(text)
+        guard let file = current.logFile else { return }
+        do {
+            try file.write(contentsOf: Data(text.utf8))
+        } catch {
+            log.error("writing the brain's log failed: \(error.localizedDescription, privacy: .public); it is no longer written")
+            current.logFile = nil
+        }
+    }
+
     private func onStdout(_ text: String, run current: Run) {
         current.stdoutBuffer += text
         while let newline = current.stdoutBuffer.firstIndex(of: "\n") {
@@ -206,7 +232,9 @@ final class BrainProcess {
             let rest = (try? handle.readToEnd()) ?? nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let rest, !rest.isEmpty { current.tail.append(String(decoding: rest, as: UTF8.self) + "\n") }
+                    if let rest, !rest.isEmpty { self.onStderr(String(decoding: rest, as: UTF8.self) + "\n", run: current) }
+                    try? current.logFile?.close()
+                    current.logFile = nil
                     self.finishExit(current, status: status, signalled: signalled)
                 }
             }

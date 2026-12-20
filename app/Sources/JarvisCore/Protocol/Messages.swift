@@ -212,16 +212,29 @@ public struct Playback: Codable, Sendable, Equatable {
     public var playedMs: Int
     public var state: String
     public var underruns: Int
+    /// The output delay after the player, so the brain's echo guard knows how long Jarvis still sounds
+    /// after this report. Set only on reports from a running audio engine.
+    public var latencyMs: Int?
 
-    public init(response: Int, playedMs: Int, state: String, underruns: Int) {
+    public static let maxLatencyMs = 1000
+
+    public init(response: Int, playedMs: Int, state: String, underruns: Int, latencyMs: Int? = nil) {
         self.response = response
         self.playedMs = playedMs
         self.state = state
         self.underruns = underruns
+        self.latencyMs = latencyMs
+    }
+
+    /// An output latency in seconds as whole milliseconds for `latencyMs`, at most `maxLatencyMs`; nil
+    /// when the value is not a finite, non-negative number.
+    public static func latencyMs(seconds: Double) -> Int? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        return Int(min(Double(maxLatencyMs), (seconds * 1000).rounded()))
     }
 
     enum CodingKeys: String, CodingKey {
-        case response, playedMs = "played_ms", state, underruns
+        case response, playedMs = "played_ms", state, underruns, latencyMs = "latency_ms"
     }
 }
 

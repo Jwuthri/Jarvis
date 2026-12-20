@@ -72,6 +72,19 @@ private func sameJSON(_ a: Data, _ b: Data) throws -> Bool {
         #expect(try !MessageCoding.encode(.confirmReply(once)).contains("remember"))
     }
 
+    @Test func playbackCarriesTheOutputLatencyOnlyWhenKnown() throws {
+        let known = Playback(response: 7, playedMs: 2340, state: "done", underruns: 0, latencyMs: 40)
+        #expect(try MessageCoding.encode(.playback(known)).contains(#""latency_ms":40"#))
+        let unknown = Playback(response: 8, playedMs: 610, state: "flushed", underruns: 1)
+        #expect(try !MessageCoding.encode(.playback(unknown)).contains("latency_ms"))
+        #expect(Playback.latencyMs(seconds: 0.0124) == 12)
+        #expect(Playback.latencyMs(seconds: 0) == 0)
+        #expect(Playback.latencyMs(seconds: 3) == Playback.maxLatencyMs, "the schema allows at most 1000 ms")
+        #expect(Playback.latencyMs(seconds: .nan) == nil)
+        #expect(Playback.latencyMs(seconds: .infinity) == nil)
+        #expect(Playback.latencyMs(seconds: -0.01) == nil)
+    }
+
     /// Every example of every client message decodes and encodes back to the same JSON, so a field the
     /// Swift types do not model (or name differently) fails here.
     @Test(arguments: ClientMessage.allTypes.sorted())

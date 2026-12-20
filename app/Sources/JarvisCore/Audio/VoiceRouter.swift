@@ -26,12 +26,26 @@ public struct VoiceRouter: Sendable {
         !halted && !isFlushed(response) && playerRunning
     }
 
-    /// audio.begin: true when the player should begin this response.
-    public mutating func begin(_ response: Int, halted: Bool, playerRunning: Bool) -> Bool {
-        guard accepts(response, halted: halted, playerRunning: playerRunning) else { return false }
+    public enum BeginAction: Equatable, Sendable {
+        /// Begin the response in the player.
+        case play
+        /// Drop it: STOP is in force, or the response was flushed already (the brain knows both).
+        case drop
+        /// No player to play it: the response counts as flushed and the brain is told that none of it played.
+        case reply(Playback)
+    }
+
+    /// audio.begin. Every response the brain began ends with a playback report, so one that cannot be
+    /// played at all is reported flushed at once.
+    public mutating func begin(_ response: Int, halted: Bool, playerRunning: Bool) -> BeginAction {
+        if halted || isFlushed(response) { return .drop }
+        guard playerRunning else {
+            markFlushed(response)
+            return .reply(Playback(response: response, playedMs: 0, state: "flushed", underruns: 0))
+        }
         latestBegun = response
         unfinished.append(response)
-        return true
+        return .play
     }
 
     /// A kind-4 frame: true when its samples go to the player.
@@ -73,7 +87,8 @@ public struct VoiceRouter: Sendable {
 
     /// The player was lost (the audio engine stopped or was rebuilt). Every response it had not finished
     /// is reported flushed where it stopped, oldest first: the last known position for the one that was
-    /// playing, 0 for those queued behind it. `latencyMs` is the output delay that was not heard.
+    /// playing, 0 for those queued behind it. `latencyMs` is the output delay that was not heard. The
+    /// reports carry no `latencyMs`: nothing more of them sounds once the player is gone.
     public mutating func playerLost(latencyMs: Int) -> [Playback] {
         let dropped = unfinished
         guard let newest = dropped.last else {

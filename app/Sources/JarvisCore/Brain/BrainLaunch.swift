@@ -240,6 +240,34 @@ public struct RestartPolicy: Sendable {
 }
 
 /// The newest lines of the brain's log, to show why it stopped.
+extension BrainLaunch {
+    /// Where the app writes the brain's log: `~/Library/Logs/Jarvis/brain.log`.
+    public static func logFile(home: URL) -> URL {
+        home.appending(path: "Library/Logs/Jarvis/brain.log", directoryHint: .notDirectory)
+    }
+
+    /// The previous run's log, kept next to `file`.
+    public static func previousLogFile(_ file: URL) -> URL {
+        file.deletingPathExtension().appendingPathExtension("previous.log")
+    }
+
+    /// Start a new log at `file`: the folder is made if needed, the last log becomes the previous one,
+    /// and the new file is readable by the user only.
+    public static func startLog(at file: URL, fileManager: FileManager = .default) throws -> FileHandle {
+        let folder = file.deletingLastPathComponent()
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let previous = previousLogFile(file)
+        if fileManager.fileExists(atPath: file.path) {
+            if fileManager.fileExists(atPath: previous.path) { try fileManager.removeItem(at: previous) }
+            try fileManager.moveItem(at: file, to: previous)
+        }
+        guard fileManager.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: file.path])
+        }
+        return try FileHandle(forWritingTo: file)
+    }
+}
+
 public struct LogTail: Sendable {
     public let capacity: Int
     public private(set) var lines: [String] = []

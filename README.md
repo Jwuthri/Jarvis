@@ -219,16 +219,27 @@ Until the settings screen exists, the app reads these values (`defaults delete d
 | `JarvisRepository` | the folder it was built in | Where the repository is, if you move the app |
 | `JarvisVoiceAGC` | `false` | Automatic gain control of Apple's voice processing. Off because it raises the echo left while nobody talks; `defaults write dev.jarvis.app JarvisVoiceAGC -bool true` turns it on. Logged at Start |
 
+The app uses the macOS default microphone and speakers; it has no device picker yet. Choose them in
+**System Settings > Sound** (Input and Output) before you click **Start**.
+
+**Logs.** The brain's own log, what it would print in a terminal, is in
+`~/Library/Logs/Jarvis/brain.log` (this run) and `brain.previous.log` (the run before):
+`tail -f ~/Library/Logs/Jarvis/brain.log`. The app's log is in Console.app, subsystem `dev.jarvis.app`.
+
 **Settings (⌘,)**
 
 | Setting | Choices | What the brain is started with |
 |---|---|---|
 | Jarvis's voice plays on | **Speakers (Jarvis ignores its own echo)** (default) | `--echo-guard auto`: the brain compares the microphone with the voice it sent and passes only sound clearly louder than the echo that voice can cause, so you can still talk over Jarvis |
-| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks. Interrupt with Space |
+| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
 | | **Headset** | `--echo-guard off` |
 | Let Jarvis use apps on this Mac | **Off** (default) | `--no-control`: no mouse-and-keyboard jobs, whatever the brain's settings file says |
 | | **In the background** | `--allow-control --control-mode background --control-approval session`: Jarvis works in one app with its own cursor and sees only that app's window; your mouse and keyboard stay yours. The first job in each app shows a card with **Allow once** and **Allow for this session** |
 | | **With my mouse and keyboard** | `--allow-control --control-mode drive`: Jarvis moves the real pointer while you watch; every job asks |
+
+How the echo guard works, how loud you must speak over Jarvis and what its log line says:
+[Loudspeakers: Jarvis hearing itself](#loudspeakers-jarvis-hearing-itself). The app tells the brain
+how long its audio output lags, so the guard knows how long Jarvis still sounds after a reply.
 
 A change restarts the brain. Both choices are locked while a job runs or waits for its OK, since a
 restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
@@ -249,7 +260,7 @@ brain's settings file; read and write folders stay as set there. Do not put a co
 
 | # | Do | Expect | If not |
 |---|---|---|---|
-| 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; Console.app, subsystem `dev.jarvis.app`, has the details |
+| 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
 | 2 | Click **Start** | macOS asks for the microphone once; the state goes to `listening` | Allow Jarvis in System Settings > Privacy & Security > Microphone |
 | 3 | Speak, with the speakers on | A tone answers; the green dot blinks while audio is sent | If the tone comes back as your own speech, echo cancellation is not working: report it |
 | 4 | Talk over the tone, then press Space while it plays | Each stops it at once | |
@@ -280,11 +291,12 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 
 | What | How to check it |
 |---|---|
-| Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop |
+| Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop. After each reply, `brain.log` has the echo guard's line (frames held back, the echo level it learned) |
 | Gain control off | Console.app, subsystem `dev.jarvis.app`, category `audio`: the Start line says `automatic gain control off`. Whether it lowers the echo is not measured |
 | Interrupt | Space, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
 | The three control choices | Each restarts the brain; Off refuses a control job; In the background puts the card with **Allow for this session**; With my mouse and keyboard asks every time |
 | Jarvis's cursor | In the background: the purple pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis's window never comes to the front. With my mouse and keyboard: the purple pointer sits where the real one clicks. On a second display: the pointer is on the right display |
+| Brain log file | After Start, `~/Library/Logs/Jarvis/brain.log` grows with the brain's lines; after a restart of the brain, the earlier run is in `brain.previous.log` |
 | Cursor kept out of screenshots | Take a screenshot (⇧⌘3) while the pointer shows: it should not be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
 
 ## Using Jarvis

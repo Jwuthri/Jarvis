@@ -31,8 +31,9 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         var player: ResponsePlayer?
         var running = false
         var halted = false
-        /// The output delay after the player, in ms (the engine's presentation latency).
-        var latencyMs = 0
+        /// The output delay after the player, in ms (the engine's presentation latency); nil when the engine
+        /// gave no usable value.
+        var latencyMs: Int?
     }
 
     private struct Send {
@@ -92,16 +93,18 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             state.inRate = welcome.audio.inRate
             state.outRate = welcome.audio.outRate
         }
-        voice.with { voice in
+        let reports = voice.with { voice -> [Playback] in
             if !welcome.resumed {
                 voice.router.reset()
                 if voice.player != nil { voice.player = ResponsePlayer(rate: welcome.audio.outRate) }
             }
-            if let player = voice.player, player.rate != welcome.audio.outRate {
-                // A brain with another output rate: the old responses cannot continue.
-                voice.player = ResponsePlayer(rate: welcome.audio.outRate)
-            }
+            guard let player = voice.player, player.rate != welcome.audio.outRate else { return [] }
+            // A brain with another output rate: the old responses cannot continue.
+            let reports = Self.dropPlayer(&voice)
+            voice.player = ResponsePlayer(rate: welcome.audio.outRate)
+            return reports
         }
+        reports.forEach(callbacks.playback)
     }
 
     func voiceMessage(_ message: BrainMessage) {
@@ -109,8 +112,14 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         voice.with { voice in
             switch message {
             case .audioBegin(let ref):
-                guard voice.router.begin(ref.response, halted: voice.halted, playerRunning: voice.running) else { return }
-                do { try voice.player?.begin(ref.response) } catch { log.error("audio.begin: \(String(describing: error), privacy: .public)") }
+                switch voice.router.begin(ref.response, halted: voice.halted, playerRunning: voice.running) {
+                case .drop:
+                    break
+                case .reply(let playback):
+                    report = playback
+                case .play:
+                    do { try voice.player?.begin(ref.response) } catch { log.error("audio.begin: \(String(describing: error), privacy: .public)") }
+                }
             case .audioEnd(let end):
                 guard voice.router.accepts(end.response, halted: voice.halted, playerRunning: voice.running) else { return }
                 do {
@@ -124,8 +133,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
                 case .reply(let playback):
                     report = playback
                 case .flushPlayer:
-                    if let record = try? voice.player?.flush(ref.response, latencyMs: voice.latencyMs) {
-                        report = Playback(response: record.response, playedMs: record.playedMs, state: "flushed", underruns: record.underruns)
+                    if let record = try? voice.player?.flush(ref.response, latencyMs: voice.latencyMs ?? 0) {
+                        report = Playback(
+                            response: record.response, playedMs: record.playedMs, state: "flushed",
+                            underruns: record.underruns, latencyMs: voice.latencyMs
+                        )
                     }
                 }
             default:
@@ -151,14 +163,14 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     func silence() {
         voice.with { voice in
             guard let response = voice.router.silence() else { return }
-            _ = try? voice.player?.flush(response, latencyMs: voice.latencyMs)
+            _ = try? voice.player?.flush(response, latencyMs: voice.latencyMs ?? 0)
         }
     }
 
     // MARK: - Audio engine side
 
     /// The audio engine started: a fresh player at the brain's output rate.
-    func playerStarted(latencyMs: Int) {
+    func playerStarted(latencyMs: Int?) {
         let rate = send.with { $0.outRate }
         voice.with { voice in
             voice.player = ResponsePlayer(rate: rate)
@@ -171,16 +183,23 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     /// flushed where it stopped.
     func playerLost() {
         let reports = voice.with { voice -> [Playback] in
-            // Responses that finished in the last moments are done, not flushed.
-            let done = voice.player?.takeDone() ?? []
-            for record in done { voice.router.done(record.response) }
-            if let position = voice.player?.position { voice.router.lastPlaying = position }
+            let reports = Self.dropPlayer(&voice)
             voice.running = false
             voice.player = nil
-            let finished = done.map { Playback(response: $0.response, playedMs: $0.playedMs, state: "done", underruns: $0.underruns) }
-            return finished + voice.router.playerLost(latencyMs: voice.latencyMs)
+            return reports
         }
         reports.forEach(callbacks.playback)
+    }
+
+    /// The reports for a player that is replaced or gone: responses that finished in the last moments are
+    /// done, every other one it had begun is flushed where it stopped. Nothing of them sounds any more,
+    /// so the reports carry no output latency.
+    private static func dropPlayer(_ voice: inout Voice) -> [Playback] {
+        let done = voice.player?.takeDone() ?? []
+        for record in done { voice.router.done(record.response) }
+        if let position = voice.player?.position { voice.router.lastPlaying = position }
+        let finished = done.map { Playback(response: $0.response, playedMs: $0.playedMs, state: "done", underruns: $0.underruns) }
+        return finished + voice.router.playerLost(latencyMs: voice.latencyMs ?? 0)
     }
 
     /// Called on the audio thread for every output buffer.
@@ -328,15 +347,18 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     }
 
     private func reportFinished() {
-        let (done, stats) = voice.with { voice -> ([PlaybackRecord], (Int, Int)?) in
-            guard voice.player != nil else { return ([], nil) }
+        let (done, latencyMs, stats) = voice.with { voice -> ([PlaybackRecord], Int?, (Int, Int)?) in
+            guard voice.player != nil else { return ([], nil, nil) }
             let done = voice.player!.takeDone()
             for record in done { voice.router.done(record.response) }
             voice.router.lastPlaying = voice.player!.position
-            return (done, (voice.player!.underruns, voice.player!.bufferedMs))
+            return (done, voice.latencyMs, (voice.player!.underruns, voice.player!.bufferedMs))
         }
         for record in done {
-            callbacks.playback(Playback(response: record.response, playedMs: record.playedMs, state: "done", underruns: record.underruns))
+            callbacks.playback(Playback(
+                response: record.response, playedMs: record.playedMs, state: "done",
+                underruns: record.underruns, latencyMs: latencyMs
+            ))
         }
         statsCountdown -= 1
         if statsCountdown <= 0, let stats {

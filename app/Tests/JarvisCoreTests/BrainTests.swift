@@ -85,6 +85,25 @@ import Testing
         #expect(!VoiceSettings.agcEnabled(defaults: ["JarvisVoiceAGC": false]))
     }
 
+    @Test func brainLogKeepsThisRunAndThePreviousOne() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "jarvis-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = BrainLaunch.logFile(home: home)
+        #expect(file.path.hasSuffix("/Library/Logs/Jarvis/brain.log"))
+        let previous = BrainLaunch.previousLogFile(file)
+        #expect(previous.lastPathComponent == "brain.previous.log")
+
+        for run in 1...3 {
+            let handle = try BrainLaunch.startLog(at: file)
+            try handle.write(contentsOf: Data("run \(run)\n".utf8))
+            try handle.close()
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "run 3\n")
+        #expect(try String(contentsOf: previous, encoding: .utf8) == "run 2\n")
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600, "the log is the user's only")
+    }
+
     @Test func readsTheAddressLine() {
         #expect(BrainLaunch.address(fromLine: "Open http://localhost:8791/#t=abc-DEF_123\n") == BrainAddress(port: 8791, token: "abc-DEF_123"))
         #expect(BrainLaunch.address(fromLine: "2026 INFO jarvis: listening on 127.0.0.1:8791") == nil)

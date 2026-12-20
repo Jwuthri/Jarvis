@@ -224,19 +224,29 @@ private func silent(_ out: [Float]) -> Bool { out.allSatisfy { $0 == 0 } }
 }
 
 @Suite struct VoiceRouterTests {
-    /// audio.begin with the engine running and not halted.
+    /// audio.begin with the engine running and not halted: true when the player begins it.
     private func begin(_ router: inout VoiceRouter, _ response: Int) -> Bool {
-        router.begin(response, halted: false, playerRunning: true)
+        router.begin(response, halted: false, playerRunning: true) == .play
     }
 
-    @Test func dropsVoiceWhileHaltedOrWithoutPlayer() {
+    @Test func dropsVoiceWhileHalted() {
         var router = VoiceRouter()
         let whileHalted = router.begin(1, halted: true, playerRunning: true)
-        let withoutPlayer = router.begin(1, halted: false, playerRunning: false)
         let normal = begin(&router, 1)
-        #expect(!whileHalted && !withoutPlayer && normal)
+        #expect(whileHalted == .drop && normal)
         #expect(router.acceptsFrame(1, halted: false, playerRunning: true))
         #expect(!router.acceptsFrame(2, halted: false, playerRunning: true), "no audio.begin for 2")
+    }
+
+    @Test func beginWithoutPlayerIsReportedFlushedAtOnce() {
+        var router = VoiceRouter()
+        let action = router.begin(3, halted: false, playerRunning: false)
+        #expect(action == .reply(Playback(response: 3, playedMs: 0, state: "flushed", underruns: 0)))
+        #expect(router.isFlushed(3) && router.unfinished.isEmpty)
+        #expect(!router.accepts(3, halted: false, playerRunning: true), "later audio of 3 is dropped")
+        let again = router.begin(3, halted: false, playerRunning: true)
+        #expect(again == .drop, "3 was reported once")
+        #expect(begin(&router, 4))
     }
 
     @Test func flushDropsLaterVoiceOfOlderResponses() {
