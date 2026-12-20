@@ -38,6 +38,8 @@ import Testing
     @Test func argumentsAndEnvironment() {
         let settings = BrainSettings(repository: nil, backend: "fake", extraArguments: ["--write-root", "/work/x"])
         #expect(BrainLaunch.arguments(settings) == ["-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--write-root", "/work/x"])
+        let drive = BrainSettings.load(defaults: ["JarvisBackend": "fake", "JarvisDriveControl": true], infoPlist: [:])
+        #expect(BrainLaunch.arguments(drive) == ["-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--allow-control", "--control-mode", "drive"])
         let env = BrainLaunch.environment(inherited: ["PATH": "/usr/bin", "PYTHONPATH": "/extra"], repository: repo)
         #expect(env["PYTHONPATH"] == "/work/Jarvis/brain:/extra")
         #expect(env["PYTHONUNBUFFERED"] == "1")

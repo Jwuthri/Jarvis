@@ -52,7 +52,9 @@ public enum BrainLaunch {
 
     /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
     public static func arguments(_ settings: BrainSettings) -> [String] {
-        ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"] + settings.extraArguments
+        ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
+            + (settings.driveControl ? ["--allow-control", "--control-mode", "drive"] : [])
+            + settings.extraArguments
     }
 
     /// The brain's environment: the app's own (the provider packages find their credentials there; the
@@ -120,15 +122,19 @@ public struct BrainSettings: Sendable, Equatable {
     public static let repositoryKey = "JarvisRepository"
     public static let backendKey = "JarvisBackend"
     public static let extraArgumentsKey = "JarvisBrainArguments"
+    /// "Let Jarvis use the mouse and keyboard": off unless the user turns it on in Settings.
+    public static let driveControlKey = "JarvisDriveControl"
 
     public var repository: String?
     public var backend: String
     public var extraArguments: [String]
+    public var driveControl: Bool
 
-    public init(repository: String?, backend: String, extraArguments: [String]) {
+    public init(repository: String?, backend: String, extraArguments: [String], driveControl: Bool = false) {
         self.repository = repository
         self.backend = backend
         self.extraArguments = extraArguments
+        self.driveControl = driveControl
     }
 
     /// Read the settings: the user's defaults first, then the repository folder the build script wrote
@@ -137,7 +143,8 @@ public struct BrainSettings: Sendable, Equatable {
         let repository = (defaults[repositoryKey] as? String) ?? (infoPlist[repositoryKey] as? String)
         let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "openai"
         let extra = defaults[extraArgumentsKey] as? [String] ?? []
-        return BrainSettings(repository: repository, backend: backend, extraArguments: extra)
+        let drive = defaults[driveControlKey] as? Bool ?? false
+        return BrainSettings(repository: repository, backend: backend, extraArguments: extra, driveControl: drive)
     }
 }
 

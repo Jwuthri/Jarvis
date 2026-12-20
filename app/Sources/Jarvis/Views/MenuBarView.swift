@@ -49,11 +49,21 @@ struct MenuBarLabel: View {
 struct SettingsView: View {
     let keys: KeysModel
     let controller: AppController
+    @AppStorage(BrainSettings.driveControlKey) private var driveControl = false
 
     var body: some View {
         let settings = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
         VStack(alignment: .leading, spacing: 16) {
             KeysView(keys: keys, controller: controller)
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Let Jarvis use the mouse and keyboard", isOn: $driveControl)
+                    .onChange(of: driveControl) { controller.restartBrain() }
+                Text("Jarvis can then open apps and click and type in them while you watch; you still click Allow for each job. "
+                    + "Give Jarvis Screen Recording and Accessibility access in System Settings > Privacy & Security. "
+                    + "Changing this restarts the brain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Divider()
             Form {
                 LabeledContent("Voice provider (backend)", value: settings.backend)
