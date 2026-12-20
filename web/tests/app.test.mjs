@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   App, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT, COST_WARN_RATIO, DRY_RUN_BANNER_TEXT,
-  SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS, UNDO_FAILED_CODE, formatCreated, usageView,
+  SESSION_OPTION, SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS, UNDO_FAILED_CODE, formatCreated, usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -30,7 +30,7 @@ const UI_KEYS = [
   'taskPanel', 'taskState', 'taskGoal', 'taskMeta', 'taskStop', 'taskNotes', 'taskResult',
   'confirmList', 'taskAccess', 'taskUndo', 'taskUndone',
   'cameraButton', 'cameraChip', 'cameraPreview', 'costMeter', 'controlBanner', 'wakeButton',
-  'memoryButton', 'memoryPanel', 'memoryStatus', 'memoryList',
+  'memoryButton', 'memoryPanel', 'memoryStatus', 'memoryList', 'taskCursor', 'approvals', 'approvalList', 'approvalRevoke',
 ];
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(20000).fill(1)]);
 const pace = (screenFps) => ({ screen_fps: screenFps, camera_fps: 0, heartbeat_s: 30 });
@@ -185,6 +185,7 @@ function makeApp({ live = false, share = null, open = true } = {}) {
   ui.taskNotes = new FakeNode();
   ui.confirmList = new FakeNode();
   ui.memoryList = new FakeNode();
+  ui.approvalList = new FakeNode();
   ui.transcriptPanel = { scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const app = new App({ ui, url: 'ws://localhost:8791/v1/session', token: 't' });
   app.conn = fakeConnection({ open });
@@ -663,7 +664,7 @@ test('a finished user line without words shows "(no words heard)"; a partial emp
 const TASK_PHASES = PROTOCOL.$defs.task.properties.phase.enum;
 const task = (phase, text, { jobId = 'job-1', cost = 0, ...extra } = {}) => {
   assert.ok(TASK_PHASES.includes(phase), `"${phase}" is not a task phase`);
-  for (const field of Object.keys(extra)) assert.ok(['access', 'undo', 'dry_run'].includes(field), `"${field}" is not a task field`);
+  for (const field of Object.keys(extra)) assert.ok(['access', 'undo', 'dry_run', 'app'].includes(field), `"${field}" is not a task field`);
   return { type: 'task', job_id: jobId, phase, text, cost_usd: cost, ...extra };
 };
 
@@ -1849,4 +1850,166 @@ test('a refused memory request ends the waiting and says why', () => {
   app.onJson({ type: 'error', code: 'control_running', message: 'memory.delete ignored: a control job is using the mouse and keyboard; stop it first', fatal: false });
   assert.deepEqual(memoryView(app).items[0].slice(2), ['Delete', false]);
   assert.match(memoryView(app).status, /control job/);
+});
+
+// ---- approvals for this session ----
+
+/** A control confirm.request that offers Allow for this session, as a background-mode brain sends it. */
+function sessionRequest(confirmId, extra = {}) {
+  const message = { ...confirmRequest(confirmId), options: ['once', SESSION_OPTION], ...extra };
+  assert.deepEqual(PROTOCOL.$defs.confirmOptions.items.enum, message.options);
+  return message;
+}
+
+test('a card with the session option has Allow once and Allow for this session; only the second sends remember', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(sessionRequest('c-40'));
+  assert.equal(button(app, 'allow').textContent, 'Allow once');
+  assert.equal(button(app, 'session').textContent, 'Allow for this session');
+  // The arm delay holds for both allow buttons; Deny can be pressed at once.
+  assert.equal(button(app, 'session').disabled, true);
+  button(app, 'session').dispatch('click', { isTrusted: true, detail: 1 });
+  mock.timers.tick(CONFIRM_ARM_MS);
+  assert.equal(button(app, 'session').disabled, false);
+  // A scripted click answers nothing, and the page never focuses either button.
+  button(app, 'session').dispatch('click', { isTrusted: false, detail: 1 });
+  assert.ok(![button(app, 'allow'), button(app, 'session')].some((b) => b.focused));
+  assert.deepEqual(replies(app), []);
+  button(app, 'session').click();
+  assert.deepEqual(replies(app).map(checkMessage), [{ type: 'confirm.reply', confirm_id: 'c-40', yes: true, via: 'click', remember: 'session' }]);
+  assert.deepEqual([button(app, 'allow').disabled, button(app, 'session').disabled], [true, true]);
+  button(app, 'allow').dispatch('click', { isTrusted: true, detail: 1 }); // an answered card takes no second answer
+  assert.equal(replies(app).length, 1);
+
+  app.onJson({ type: 'confirm.closed', confirm_id: 'c-40', outcome: 'yes', by: 'click' });
+  app.onJson(sessionRequest('c-41'));
+  mock.timers.tick(CONFIRM_ARM_MS);
+  button(app, 'allow').click({ detail: 0 });
+  assert.deepEqual(replies(app).slice(1).map(checkMessage), [{ type: 'confirm.reply', confirm_id: 'c-41', yes: true, via: 'key' }]);
+});
+
+test('a card without options has one Allow; a control card keeps its label next to Allow for this session', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(confirmRequest('c-42'));
+  assert.equal(button(app, 'allow').textContent, 'Allow');
+  assert.equal(button(app, 'session'), null);
+
+  app.onJson(sessionRequest('c-43', { question: CONTROL_QUESTION, action: CONTROL_ACTION }));
+  assert.deepEqual(controlCard(app, 1), { title: 'Jarvis asks to control this Mac', allow: 'Allow control', className: 'confirm-card control' });
+  assert.equal(button(app, 'session', 1).textContent, 'Allow for this session');
+
+  // Without a connection both allow buttons are disabled, even once armed.
+  mock.timers.tick(CONFIRM_ARM_MS);
+  app.onLinkStatus('reconnecting');
+  assert.deepEqual([button(app, 'allow', 1).disabled, button(app, 'session', 1).disabled], [true, true]);
+});
+
+test('after a reconnect a synced card keeps its session option', () => {
+  const app = confirmApp({ live: true });
+  const { type: _type, ...pending } = sessionRequest('c-44', { expires_ms: 21_000 });
+  app.onWelcome({ ...WELCOME, resumed: true, sync: { ...WELCOME.sync, confirms: [pending] } });
+  assert.equal(button(app, 'session').textContent, 'Allow for this session');
+  assert.equal(button(app, 'session').disabled, true);
+  mock.timers.tick(CONFIRM_ARM_MS);
+  button(app, 'session').click();
+  assert.equal(replies(app)[0].remember, 'session');
+});
+
+const NOTES_APPROVAL = { access: 'control', until: 'brain_stop', text: 'work in Notes in the background with its own cursor', app: 'Notes' };
+const WRITE_APPROVAL = { access: 'write', until: 'setting', text: 'change files in /Users/me/proj' };
+
+/** What the approvals line shows: null while hidden. */
+function approvalsView(app) {
+  const ui = app.ui;
+  if (ui.approvals.hidden) return null;
+  return {
+    items: ui.approvalList.children.map((item) => item.textContent),
+    revoke: { text: ui.approvalRevoke.textContent, disabled: ui.approvalRevoke.disabled },
+  };
+}
+
+test('the approvals in force show on one quiet line with Take back, which sends approval.revoke; empty hides it', () => {
+  const app = makeApp({ live: true });
+  app.render();
+  assert.equal(approvalsView(app), null);
+  app.onJson({ type: 'approvals', approvals: [NOTES_APPROVAL, WRITE_APPROVAL] });
+  assert.deepEqual(approvalsView(app), {
+    items: [
+      'Allowed for this session: work in Notes in the background with its own cursor',
+      'Allowed by the approval setting: change files in /Users/me/proj',
+    ],
+    revoke: { text: 'Take back', disabled: false },
+  });
+  app.approvals.revoke();
+  assert.deepEqual(app.conn.sent.filter((m) => m.type === 'approval.revoke').map(checkMessage), [{ type: 'approval.revoke' }]);
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Taking back...', disabled: true });
+  app.approvals.revoke(); // one is on its way
+  assert.equal(app.conn.sent.filter((m) => m.type === 'approval.revoke').length, 1);
+  app.onJson({ type: 'approvals', approvals: [] });
+  assert.equal(approvalsView(app), null);
+});
+
+test('an approval text with markup is literal text; Take back without a connection says so', () => {
+  const markup = 'work in <b>Notes</b><img src=x onerror="alert(1)">';
+  const app = makeApp({ live: true, open: false });
+  app.onJson({ type: 'approvals', approvals: [{ ...NOTES_APPROVAL, text: markup }] });
+  assert.equal(approvalsView(app).items[0], `Allowed for this session: ${markup}`);
+  assert.equal(app.ui.approvalList.children[0].children.length, 0);
+  app.approvals.revoke();
+  assert.match(app.ui.notice.textContent, /nothing was taken back/);
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Take back', disabled: false });
+  app.onLinkStatus('reconnecting');
+  assert.equal(approvalsView(app).revoke.disabled, true);
+});
+
+test('welcome.sync brings the approvals back, an absent list hides them, and a lost socket offers Take back again', () => {
+  const app = makeApp({ live: true });
+  const welcome = (approvals) => app.onWelcome({ ...WELCOME, resumed: false, sync: { ...WELCOME.sync, ...(approvals === undefined ? {} : { approvals }) } });
+  welcome([NOTES_APPROVAL]);
+  assert.deepEqual(approvalsView(app).items, ['Allowed for this session: work in Notes in the background with its own cursor']);
+  app.approvals.revoke();
+  app.onSocketLost();
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Take back', disabled: false });
+  welcome(undefined);
+  assert.equal(approvalsView(app), null);
+});
+
+// ---- Jarvis's cursor ----
+
+/** A cursor message, checked against the protocol's required fields. */
+function cursor(phase, label, { jobId = 'job-1', mode = 'background', window: target, ...extra } = {}) {
+  const message = { type: 'cursor', job_id: jobId, phase, mode, x: 812, y: 344, label, ...extra };
+  if (target !== undefined) message.window = target;
+  for (const field of PROTOCOL.$defs.cursor.required) assert.ok(field in message, `cursor lacks ${field}`);
+  return message;
+}
+
+const NOTES_WINDOW = { id: 4711, app: 'Notes', bundle_id: 'com.apple.Notes', x: 300, y: 80, w: 900, h: 640 };
+const cursorLine = (app) => (app.ui.taskCursor.hidden ? null : app.ui.taskCursor.textContent);
+
+test('the cursor line shows the action begun and its app, replaces itself, and clears when the job ends', () => {
+  const app = taskApp({ live: true });
+  app.onJson(task('started', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
+  assert.equal(cursorLine(app), null);
+  app.onJson(cursor('begin', 'click at 512, 300', { window: NOTES_WINDOW }));
+  assert.equal(cursorLine(app), 'Jarvis: click at 512, 300 in Notes');
+  app.onJson(cursor('end', 'click at 512, 300', { window: NOTES_WINDOW, outcome: 'done' }));
+  assert.equal(cursorLine(app), 'Jarvis: click at 512, 300 in Notes');
+  app.onJson(cursor('begin', 'type 12 characters', { window: NOTES_WINDOW }));
+  assert.equal(cursorLine(app), 'Jarvis: type 12 characters in Notes');
+  assert.equal(app.ui.transcript.children.length, 0); // a status line, not a transcript line per action
+  app.onJson(task('done', 'Added milk.'));
+  assert.equal(cursorLine(app), null);
+
+  // A dry run has no window; a cursor for a job that is not running changes nothing.
+  app.onJson(task('started', 'open the calendar', { jobId: 'job-2', access: CONTROL_ACCESS, dry_run: true }));
+  app.onJson(cursor('begin', 'would click at 640, 415', { jobId: 'job-2', mode: 'dry-run' }));
+  assert.equal(cursorLine(app), 'Jarvis: would click at 640, 415');
+  const info = mock.method(console, 'info', () => {});
+  app.onJson(cursor('begin', 'click at 1, 1', { jobId: 'job-1' }));
+  info.mock.restore();
+  assert.equal(info.mock.callCount(), 1);
+  assert.equal(cursorLine(app), 'Jarvis: would click at 640, 415');
+  app.onJson(task('stopped', 'Stopped: you moved the mouse.', { jobId: 'job-2' }));
+  assert.equal(cursorLine(app), null);
 });

@@ -327,6 +327,16 @@ button.task-undo {
   border-color: #5c2a2a;
 }
 
+/* Where a control job acts now: one line, replaced on every action. */
+.task-cursor {
+  margin: 0.4rem 0 0;
+  color: var(--accent);
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .task-notes {
   list-style: none;
   margin: 0.4rem 0 0;
@@ -355,6 +365,35 @@ button.task-undo {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The approvals in force: small and quiet, but always in view while one holds. */
+.approvals {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.approval-list {
+  flex: 1;
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.approval-item {
+  overflow-wrap: anywhere;
+}
+
+button.approval-revoke {
+  flex: none;
+  padding: 0.1rem 0.7rem;
+  font-size: 0.8rem;
+  border-color: #5c2a2a;
 }
 
 .confirm-list {
@@ -390,7 +429,8 @@ button.task-undo {
   font-variant-numeric: tabular-nums;
 }
 
-button.confirm-allow {
+button.confirm-allow,
+button.confirm-session {
   border-color: var(--warn);
   color: var(--warn);
   font-weight: 600;
@@ -409,7 +449,8 @@ button.confirm-allow {
   letter-spacing: 0.02em;
 }
 
-.confirm-card.control button.confirm-allow {
+.confirm-card.control button.confirm-allow,
+.confirm-card.control button.confirm-session {
   border-color: var(--danger);
   color: #f1b5b3;
 }

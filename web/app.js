@@ -44,6 +44,11 @@ export const CONTROL_ACTION = 'worker.control';
 // The heading and Allow button of a control job's card; a dry run's must not say it controls the Mac.
 const CONTROL_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to control this Mac', allow: 'Allow control' });
 const DRY_RUN_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run' });
+// A card whose options hold this one offers a second allow button: later jobs of the same scope start without a card.
+export const SESSION_OPTION = 'session';
+const SESSION_ALLOW_TEXT = 'Allow for this session';
+// How each kind of approval in force (its until field) is introduced on the approvals line.
+const APPROVAL_UNTIL_TEXT = Object.freeze({ brain_stop: 'Allowed for this session', setting: 'Allowed by the approval setting' });
 // The error codes with which the brain refuses memory.list or memory.delete without a memory.items answer.
 const MEMORY_REFUSED_CODES = new Set(['memory_off', 'control_running']);
 // The error code with which the brain refuses or fails a task.undo.
@@ -165,8 +170,8 @@ export class TaskPanel {
   constructor(ui, { isConnected }) {
     this.ui = ui;
     this.isConnected = isConnected;
-    // {id, state, access, dryRun, goal, notes, result, costUsd, startedAt, elapsedS, stopping, undo, undoing, undoneText},
-    // or null before the first job.
+    // {id, state, access, dryRun, goal, notes, result, costUsd, startedAt, elapsedS, stopping, undo, undoing, undoneText,
+    // cursor}, or null before the first job. cursor is the line of the control job's last cursor begin, or null.
     this.job = null;
     this.timer = null;
     // The notes array last drawn: notes arrays are replaced, never changed, so identity tells a change.
@@ -204,7 +209,7 @@ export class TaskPanel {
       this.job = {
         id: jobId, state: phase === 'waiting' ? 'waiting' : 'running', access, dryRun: dryRun === true, goal: text, notes: [],
         result: null, costUsd,
-        startedAt: Date.now(), elapsedS: 0, stopping: false, undo: false, undoing: false, undoneText: null,
+        startedAt: Date.now(), elapsedS: 0, stopping: false, undo: false, undoing: false, undoneText: null, cursor: null,
       };
       this.startTimer();
       this.render();
@@ -237,8 +242,26 @@ export class TaskPanel {
       job.elapsedS = (Date.now() - job.startedAt) / 1000;
       job.stopping = false;
       job.undo = undoOffered(job, undo);
+      // The cursor of a job ends with the job.
+      job.cursor = null;
       this.stopTimer();
     }
+    this.render();
+  }
+
+  /**
+   * A cursor message {job_id, phase, label, window?}: where a control job acts. The page shows one line for
+   * the last action begun (label and, in background mode, the app), kept until the next one or the job's end.
+   * Desktop apps draw the real cursor; this page only says what it is doing.
+   */
+  onCursor({ job_id: jobId, phase, label, window: target }) {
+    const job = this.job;
+    if (job === null || job.id !== jobId || job.state !== 'running') {
+      console.info(`ignoring cursor ${phase} for ${jobId}: it is not the running job`);
+      return;
+    }
+    if (phase !== 'begin') return;
+    job.cursor = target?.app === undefined ? `Jarvis: ${label}` : `Jarvis: ${label} in ${target.app}`;
     this.render();
   }
 
@@ -289,6 +312,7 @@ export class TaskPanel {
       undo: undoOffered({ id: entry.job_id, access }, entry.undo),
       undoing: false,
       undoneText: known?.undoneText ?? null,
+      cursor: LIVE_JOB_STATES.has(entry.state) ? known?.cursor ?? null : null,
     };
     if (LIVE_JOB_STATES.has(entry.state)) this.startTimer();
     else this.stopTimer();
@@ -371,6 +395,8 @@ export class TaskPanel {
       );
     }
     ui.taskNotes.hidden = job.notes.length === 0;
+    ui.taskCursor.hidden = job.cursor === null;
+    setText(ui.taskCursor, job.cursor ?? '');
     const result = job.result ?? '';
     ui.taskResult.hidden = result === '';
     setText(ui.taskResult, result);
@@ -394,7 +420,8 @@ export class TaskPanel {
  */
 export class ConfirmCards {
   /**
-   * list is the cards' container; reply(confirmId, yes, via) sends confirm.reply and says whether it went out;
+   * list is the cards' container; reply(confirmId, yes, via, remember) sends confirm.reply (remember is null, or
+   * SESSION_OPTION for the Allow for this session button) and says whether it went out;
    * isDryRun(jobId) says whether that job is a dry-run control job (its task waiting message, or its
    * jobSummary in welcome.sync, always comes before its card).
    */
@@ -403,7 +430,8 @@ export class ConfirmCards {
     this.isConnected = isConnected;
     this.reply = reply;
     this.isDryRun = isDryRun;
-    // confirm_id -> {id, element, status, allow, deny, deadline, armedAt, armTimer, answer: null | 'yes' | 'no'}
+    // confirm_id -> {id, element, status, allow, allowSession, deny, deadline, armedAt, armTimer, answer: null | 'yes' | 'no'};
+    // allowSession is null on a card without the session option.
     this.cards = new Map();
     this.timer = null;
   }
@@ -411,10 +439,11 @@ export class ConfirmCards {
   /**
    * confirm.request, or one pendingConfirm of welcome.sync: {confirm_id, action, question, expires_ms, ...}.
    * A control job's card (action CONTROL_ACTION) has a heading and a stronger look; a dry run's heading and
-   * button say so. No card button is ever focused by the page, so a key press meant for something else
-   * cannot answer it.
+   * button say so. A card whose options hold SESSION_OPTION has two allow buttons: Allow once (a control
+   * card keeps its own label there) and Allow for this session. No card button is ever focused by the page,
+   * so a key press meant for something else cannot answer it.
    */
-  open({ confirm_id: id, job_id: jobId, action, question, expires_ms: expiresMs }) {
+  open({ confirm_id: id, job_id: jobId, action, question, expires_ms: expiresMs, options = [] }) {
     this.remove(id);
     if (!(expiresMs > 0)) {
       console.info(`confirmation ${id} has no time left; it is not shown`);
@@ -436,11 +465,14 @@ export class ConfirmCards {
     // The list is an assertive live region for the question; the countdown changes every second and
     // would interrupt a screen reader each time, so it is not announced.
     status.setAttribute('aria-live', 'off');
+    const session = options.includes(SESSION_OPTION);
     const deny = cardButton('confirm-deny', 'Deny');
-    const allow = cardButton('confirm-allow', control ? controlText.allow : 'Allow');
+    const allow = cardButton('confirm-allow', control ? controlText.allow : session ? 'Allow once' : 'Allow');
+    const allowSession = session ? cardButton('confirm-session', SESSION_ALLOW_TEXT) : null;
     const foot = document.createElement('div');
     foot.className = 'confirm-foot';
     foot.append(status, deny, allow);
+    if (allowSession !== null) foot.append(allowSession);
     if (control) {
       const title = document.createElement('p');
       title.className = 'confirm-title';
@@ -448,12 +480,15 @@ export class ConfirmCards {
       element.append(title);
     }
     element.append(text, foot);
-    const card = { id, element, status, allow, deny, deadline: now + expiresMs, armedAt: now + CONFIRM_ARM_MS, armTimer: null, answer: null };
+    const card = {
+      id, element, status, allow, allowSession, deny, deadline: now + expiresMs, armedAt: now + CONFIRM_ARM_MS, armTimer: null, answer: null,
+    };
     card.armTimer = setTimeout(() => {
       card.armTimer = null;
       this.render();
     }, CONFIRM_ARM_MS);
     allow.addEventListener('click', (event) => this.onClick(card, true, event));
+    allowSession?.addEventListener('click', (event) => this.onClick(card, true, event, SESSION_OPTION));
     deny.addEventListener('click', (event) => this.onClick(card, false, event));
     this.cards.set(id, card);
     this.list.append(element);
@@ -461,12 +496,13 @@ export class ConfirmCards {
     this.render();
   }
 
-  onClick(card, yes, event) {
+  /** remember is null, or SESSION_OPTION for the Allow for this session button. */
+  onClick(card, yes, event, remember = null) {
     // A click made by a script is not trusted: only the person at the page answers.
     if (!event.isTrusted || card.answer !== null || this.cards.get(card.id) !== card) return;
     if (yes && Date.now() < card.armedAt) return;
     // A button pressed with Enter or Space fires a click with detail 0.
-    if (!this.reply(card.id, yes, event.detail === 0 ? 'key' : 'click')) return;
+    if (!this.reply(card.id, yes, event.detail === 0 ? 'key' : 'click', remember)) return;
     card.answer = yes ? 'yes' : 'no';
     this.render();
   }
@@ -521,8 +557,67 @@ export class ConfirmCards {
       setText(card.status, card.answer === 'yes' ? 'Allowed: starting...' : card.answer === 'no' ? 'Denied' : `${leftS} s left`);
       card.deny.disabled = card.answer !== null || !connected;
       card.allow.disabled = card.answer !== null || !connected || now < card.armedAt;
+      if (card.allowSession !== null) card.allowSession.disabled = card.allow.disabled;
     }
     this.list.hidden = this.cards.size === 0;
+  }
+}
+
+/**
+ * The approvals line near the job panel: the approvals in force, from approvals messages and
+ * welcome.sync.approvals, with one Take back button that sends approval.revoke for all of them. It is
+ * hidden while none holds. Approval texts are brain-written, so they go in with textContent.
+ */
+export class ApprovalsLine {
+  /** ui holds the line's elements (see main.js); send(message) says whether a message went out. */
+  constructor(ui, { isConnected, send, notify }) {
+    this.ui = ui;
+    this.isConnected = isConnected;
+    this.send = send;
+    this.notify = notify;
+    this.approvals = [];
+    // Whether an approval.revoke went out and the brain's approvals answer has not come yet.
+    this.revoking = false;
+  }
+
+  /** approvals, or welcome.sync.approvals: the approvals in force now replace the ones shown. */
+  onApprovals(approvals) {
+    this.approvals = approvals;
+    this.revoking = false;
+    this.ui.approvalList.replaceChildren(
+      ...approvals.map((approval) => {
+        const item = document.createElement('li');
+        item.className = 'approval-item';
+        item.dataset.access = approval.access;
+        item.textContent = `${APPROVAL_UNTIL_TEXT[approval.until] ?? 'Allowed'}: ${approval.text}`;
+        return item;
+      }),
+    );
+    this.render();
+  }
+
+  /** The Take back button: ask the brain to take back every approval; the line changes on its answer. */
+  revoke() {
+    if (this.approvals.length === 0 || this.revoking) return;
+    if (!this.send({ type: 'approval.revoke' })) {
+      this.notify('Not connected to the brain: nothing was taken back.');
+      return;
+    }
+    this.revoking = true;
+    this.render();
+  }
+
+  /** The socket is gone, so the answer to a pending approval.revoke cannot arrive; the next welcome lists what holds. */
+  onSocketLost() {
+    this.revoking = false;
+    this.render();
+  }
+
+  render() {
+    const ui = this.ui;
+    ui.approvals.hidden = this.approvals.length === 0;
+    ui.approvalRevoke.disabled = this.revoking || !this.isConnected();
+    setText(ui.approvalRevoke, this.revoking ? 'Taking back...' : 'Take back');
   }
 }
 
@@ -735,10 +830,15 @@ export class App {
     this.tasks = new TaskPanel(ui, { isConnected: () => this.link === 'open' });
     this.confirms = new ConfirmCards(ui.confirmList, {
       isConnected: () => this.link === 'open',
-      reply: (confirmId, yes, via) => this.answerConfirm(confirmId, yes, via),
+      reply: (confirmId, yes, via, remember) => this.answerConfirm(confirmId, yes, via, remember),
       isDryRun: (jobId) => this.tasks.isDryRun(jobId),
     });
     this.memory = new MemoryPanel(ui, {
+      isConnected: () => this.link === 'open',
+      send: (message) => this.conn.sendJson(message),
+      notify: (text) => this.showNotice(text),
+    });
+    this.approvals = new ApprovalsLine(ui, {
       isConnected: () => this.link === 'open',
       send: (message) => this.conn.sendJson(message),
       notify: (text) => this.showNotice(text),
@@ -771,6 +871,7 @@ export class App {
     this.ui.memoryButton.addEventListener('click', () => this.memory.toggle());
     this.ui.taskStop.addEventListener('click', () => this.stopJob());
     this.ui.taskUndo.addEventListener('click', () => this.undoJob());
+    this.ui.approvalRevoke.addEventListener('click', () => this.approvals.revoke());
     this.ui.textForm.addEventListener('submit', (event) => {
       event.preventDefault();
       this.sendText();
@@ -821,6 +922,7 @@ export class App {
     this.tasks.sync(welcome.sync.jobs);
     // A page stopped with STOP shows no card: a confirmation the brain still holds then times out as not allowed.
     this.confirms.sync(this.halted ? [] : welcome.sync.confirms);
+    this.approvals.onApprovals(welcome.sync.approvals ?? []);
     this.memory.onWelcome();
     // Frames queued for the old socket were dropped, so the brain may lack the current view.
     this.share?.forceFrame();
@@ -848,6 +950,7 @@ export class App {
     // The answer to a task.undo may have been lost with the socket; the next welcome says whether undo is still offered.
     this.tasks.stopUndoing();
     this.memory.onSocketLost();
+    this.approvals.onSocketLost();
   }
 
   onJson(message) {
@@ -896,6 +999,12 @@ export class App {
         break;
       case 'confirm.closed':
         this.confirms.close(message.confirm_id, message.outcome);
+        break;
+      case 'approvals':
+        this.approvals.onApprovals(message.approvals);
+        break;
+      case 'cursor':
+        this.tasks.onCursor(message);
         break;
       case 'memory.items':
         this.memory.onItems(message.items);
@@ -1318,9 +1427,14 @@ export class App {
     this.tasks.markUndoing();
   }
 
-  /** Send the user's answer to a confirmation card; false when it could not go out. */
-  answerConfirm(confirmId, yes, via) {
-    if (!this.conn.sendJson({ type: 'confirm.reply', confirm_id: confirmId, yes, via })) {
+  /**
+   * Send the user's answer to a confirmation card, with remember for Allow for this session; false when it
+   * could not go out.
+   */
+  answerConfirm(confirmId, yes, via, remember = null) {
+    const message = { type: 'confirm.reply', confirm_id: confirmId, yes, via };
+    if (remember !== null) message.remember = remember;
+    if (!this.conn.sendJson(message)) {
       this.showNotice('Not connected to the brain: your answer was not sent.');
       return false;
     }
@@ -1549,6 +1663,7 @@ export class App {
     this.tasks.render();
     this.confirms.render();
     this.memory.render();
+    this.approvals.render();
     this.renderCost();
     this.renderStats();
   }
