@@ -1,7 +1,8 @@
 """The real driver of control jobs on macOS: Quartz through ctypes, and three system tools.
 
-``QuartzReader`` and ``Quartz`` are the only code that calls the operating system's input and screen
-APIs. Their names and constants come from the macOS SDK headers:
+``QuartzReader``, ``QuartzEvents`` and ``Quartz`` (and, for background mode, ``macos_background``) are
+the only code that calls the operating system's input and screen APIs. Their names and constants come
+from the macOS SDK headers:
 
 - CoreGraphics: CGMainDisplayID and CGDisplayBounds (CGDirectDisplay.h) for the main display's size in
   points; CGPreflightScreenCaptureAccess (CGWindow.h), which checks Screen Recording without prompting;
@@ -46,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.control.driver import Button, DriverError, Screenshot, ScrollDirection
-from jarvis.control.geometry import Point, ScreenSize, fits_model, jpeg_size
+from jarvis.control.geometry import ImageSize, Point, ScreenSize, fits_model, jpeg_size
 from jarvis.control.keys import MODIFIER_KEY_CODES, KeyCombo, Modifier
 
 log = logging.getLogger(__name__)
@@ -180,8 +181,9 @@ class QuartzReader:
         return Point(location.x, location.y)
 
 
-class Quartz(QuartzReader):
-    """The reads, and the bindings that create and post input events; only the post_* methods change anything."""
+class QuartzEvents(QuartzReader):
+    """The reads, and the bindings that create input events. Nothing here posts an event: ``Quartz`` adds
+    the post at the HID event tap, ``macos_background.PidQuartz`` the post to one process."""
 
     def __init__(self, frameworks: Frameworks | None = None) -> None:
         frameworks = load_frameworks() if frameworks is None else frameworks
@@ -196,18 +198,19 @@ class Quartz(QuartzReader):
         self._set_flags = _fn(cg.CGEventSetFlags, None, [void_p, ctypes.c_uint64])
         self._set_field = _fn(cg.CGEventSetIntegerValueField, None, [void_p, u32, ctypes.c_int64])
         self._set_text = _fn(cg.CGEventKeyboardSetUnicodeString, None, [void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_uint16)])
-        self._post = _fn(cg.CGEventPost, None, [u32, void_p])
 
-    def post_mouse(self, kind: int, at: Point, button: int, flags: int, click_state: int = 0) -> None:
+    def _mouse(self, kind: int, at: Point, button: int, click_state: int) -> tuple[Any, Callable[[], None]]:
+        """A new mouse event and the setter of its extra fields."""
         event = self._mouse_event(None, kind, _CGPoint(at.x, at.y), button)
 
         def extra() -> None:
             if click_state:
                 self._set_field(event, CLICK_STATE_FIELD, click_state)
 
-        self._send(event, flags, extra)
+        return event, extra
 
-    def post_key(self, code: int, down: bool, flags: int, text: str | None = None) -> None:
+    def _key(self, code: int, down: bool, text: str | None) -> tuple[Any, Callable[[], None]]:
+        """A new keyboard event and the setter of its typed text."""
         event = self._key_event(None, code, down)
 
         def extra() -> None:
@@ -216,22 +219,45 @@ class Quartz(QuartzReader):
                 count = len(units) // 2
                 self._set_text(event, count, (ctypes.c_uint16 * count).from_buffer_copy(units))
 
-        self._send(event, flags, extra)
+        return event, extra
 
-    def post_scroll(self, vertical: int, horizontal: int, flags: int) -> None:
-        event = self._scroll_event(None, SCROLL_UNIT_LINE, 2, vertical, horizontal, 0)
-        self._send(event, flags, _nothing)
+    def _scroll(self, vertical: int, horizontal: int) -> Any:
+        return self._scroll_event(None, SCROLL_UNIT_LINE, 2, vertical, horizontal, 0)
 
-    def _send(self, event: Any, flags: int, extra: Callable[[], None]) -> None:
+    def _send(self, event: Any, flags: int, extra: Callable[[], None], post: Callable[[Any], None]) -> None:
         if not event:
             raise DriverError("Quartz could not create an input event")
         try:
             # Always set, so that a modifier the user holds does not change what Jarvis posts.
             self._set_flags(event, flags)
             extra()
-            self._post(HID_EVENT_TAP, event)
+            post(event)
         finally:
             self._release(event)
+
+
+class Quartz(QuartzEvents):
+    """The bindings of drive mode: they post input events at the HID event tap, as the user's own mouse
+    and keyboard would; only the post_* methods change anything."""
+
+    def __init__(self, frameworks: Frameworks | None = None) -> None:
+        frameworks = load_frameworks() if frameworks is None else frameworks
+        super().__init__(frameworks)
+        self._post = _fn(frameworks.core_graphics.CGEventPost, None, [ctypes.c_uint32, ctypes.c_void_p])
+
+    def post_mouse(self, kind: int, at: Point, button: int, flags: int, click_state: int = 0) -> None:
+        event, extra = self._mouse(kind, at, button, click_state)
+        self._send(event, flags, extra, self._at_hid_tap)
+
+    def post_key(self, code: int, down: bool, flags: int, text: str | None = None) -> None:
+        event, extra = self._key(code, down, text)
+        self._send(event, flags, extra, self._at_hid_tap)
+
+    def post_scroll(self, vertical: int, horizontal: int, flags: int) -> None:
+        self._send(self._scroll(vertical, horizontal), flags, _nothing, self._at_hid_tap)
+
+    def _at_hid_tap(self, event: Any) -> None:
+        self._post(HID_EVENT_TAP, event)
 
 
 def _nothing() -> None:
@@ -278,6 +304,11 @@ class MacScreen:
         return parse_bundle_id(info.stdout) if info.returncode == 0 else None
 
     def screenshot(self, long_edge: int) -> Screenshot:
+        return Screenshot(*self._capture(["-m"], long_edge))
+
+    def _capture(self, what: list[str], long_edge: int) -> tuple[bytes, ImageSize]:
+        """A JPEG of what ``screencapture`` captures with the options ``what`` (the main display, or one
+        window), shrunk so that its long edge is at most ``long_edge`` pixels, and its size."""
         if not self._quartz.screen_capture_granted():
             raise DriverError(NO_SCREEN_RECORDING)
         try:
@@ -287,7 +318,7 @@ class MacScreen:
         raw, small = folder / "screen.png", folder / "screen.jpg"
         try:
             folder.chmod(0o700)
-            self._tool([SCREENCAPTURE, "-x", "-m", "-t", "png", str(raw)], "screencapture")
+            self._tool([SCREENCAPTURE, "-x", *what, "-t", "png", str(raw)], "screencapture")
             self._tool(
                 [SIPS, "-s", "format", "jpeg", "-s", "formatOptions", str(JPEG_QUALITY), "-Z", str(long_edge), str(raw), "--out", str(small)],
                 "sips",
@@ -307,7 +338,7 @@ class MacScreen:
             raise DriverError(f"the screenshot could not be read ({exc})") from None
         if not fits_model(size):
             raise DriverError(f"the screenshot is {size.width}x{size.height} pixels, more than the model takes")
-        return Screenshot(data, size)
+        return data, size
 
     def _tool(self, args: list[str], name: str) -> None:
         try:

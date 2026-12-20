@@ -2,7 +2,9 @@
 next session, the parts kept for the process, failures, the deadline, a stop during a restart)."""
 
 import asyncio
+import contextlib
 import copy
+import dataclasses
 import json
 import os
 import tempfile
@@ -15,11 +17,18 @@ from jarvis import __main__ as cli
 from jarvis import settings
 from jarvis.claude_prices import Usage
 from jarvis import supervisor as sup
+from jarvis.control import macos_background
+from jarvis.control.preflight import ControlStatus
+from jarvis.control.target import ControlTarget
 from jarvis.lifecycle.cost import LIVE_PRICES, CostMeter
 from jarvis.settings import Resolved, StartOptions
 from jarvis.supervisor import Supervisor
+from jarvis.worker import approval
+from jarvis.worker.approval import control_scope
+from jarvis.worker.agent import WriteScope
 from jarvis.worker.audit import AuditLog
 
+from tests.unit.test_control_background_loop import FakeBackground
 from tests.unit.test_session import HELLO, MemoryLink, until
 from tests.unit.test_worker_jobs import FakeWorker
 
@@ -227,6 +236,25 @@ class CheckTest(SupervisorCase):
         for _ in range(sup.CONFIRMS_KEPT + 2):
             supervisor.check(self.widened(), 0, confirmed=False, confirm_id=None, extra_lines=())
         self.assertEqual(len(supervisor._confirms), sup.CONFIRMS_KEPT)
+
+    def test_more_reach_for_control_jobs_needs_the_confirmation(self) -> None:
+        modes = {}
+        for mode in ("dry-run", "background", "drive"):
+            values = copy.deepcopy(self.values)
+            values["access"].update(control=True, control_mode=mode)
+            modes[mode] = values
+        for old, new in (("dry-run", "background"), ("background", "drive"), ("dry-run", "drive")):
+            with self.subTest(old=old, new=new):
+                resolved = Resolved(values=modes[old], file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+                supervisor = self.supervisor(resolved)
+                wider = supervisor.check(modes[new], 0, confirmed=False, confirm_id=None, extra_lines=())
+                self.assertEqual(wider.confirm_lines, (settings._CONTROL_WIDER[(old, new)],))
+                self.assertIsNone(wider.pending)
+                yes = supervisor.check(modes[new], 0, confirmed=True, confirm_id=wider.confirm_id, extra_lines=())
+                self.assertIsNotNone(yes.pending)
+        # Less reach starts without a confirmation.
+        resolved = Resolved(values=modes["drive"], file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        self.assertIsNotNone(self.supervisor(resolved).check(modes["background"], 0, confirmed=False, confirm_id=None, extra_lines=()).pending)
 
     def test_a_locked_field_must_keep_its_value_and_the_file_keeps_its_own(self) -> None:
         file_values = copy.deepcopy(self.values)
@@ -478,6 +506,148 @@ class RestartTest(SupervisorCase):
         result = await self.apply(link, values, confirm=False)
         self.assertEqual(result["status"], "confirm")
         self.assertEqual(link.invalid, [])
+
+
+class ApprovalsTest(SupervisorCase):
+    """The approval start flags with the settings: control jobs in background mode, a fresh policy at every build,
+    and an Apply that does not fit a flag."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.start = dataclasses.replace(self.start, control_approval="session")
+        values = copy.deepcopy(self.values)
+        values["access"].update(control=True, control_mode="background")
+        self.values = values
+        self.resolved = Resolved(values=values, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        # Stand-ins for the worker, the control model, the preflight and the real background driver: nothing here
+        # loads a macOS framework or a provider package.
+        parts = contextlib.ExitStack()
+        self.addCleanup(parts.close)
+        parts.enter_context(mock.patch.object(sup, "task_worker", return_value=(FakeWorker(), sup._entry("worker", "ready", "anthropic", "m"))))
+        parts.enter_context(mock.patch.object(sup, "control_status", return_value=ControlStatus(True, "checked", "background")))
+        parts.enter_context(mock.patch.object(sup.registry, "control_model", return_value=mock.Mock()))
+        parts.enter_context(mock.patch.object(macos_background, "MacBackgroundDriver", FakeBackground))
+
+    async def test_a_background_build_gets_its_driver_its_instructions_and_the_approval_flags(self) -> None:
+        supervisor = self.supervisor()
+        with self.assertLogs("jarvis", "INFO"):
+            session = await supervisor.build(self.resolved)
+        self.addAsyncCleanup(session.close)
+        self.assertEqual(session._jobs.control_mode, "background")
+        self.assertIsInstance(session._jobs._control._driver, FakeBackground)
+        self.assertIn("with Jarvis's own cursor, while the user keeps their mouse and keyboard", session._instructions)
+        self.assertTrue(session._approvals.offers_session("control"))
+        self.assertEqual(session._approvals.setting("write"), "each")
+        control = next(entry for entry in supervisor._running if entry["role"] == "control")
+        self.assertEqual(control["state"], "ready")
+
+    async def test_a_permission_for_this_session_ends_at_an_apply(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        notes = control_scope("background", ControlTarget("com.apple.Notes", "Notes", 501))
+        old._approvals.grant(notes)
+        self.assertEqual(old._approvals.decide(notes), "session")
+        with self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        new = self.server.session
+        self.assertIsNot(new, old)
+        self.assertIsNot(new._approvals, old._approvals)
+        self.assertIsNone(new._approvals.decide(notes))  # asks again
+        self.assertTrue(new._approvals.offers_session("control"))  # the start flag still holds
+
+    async def test_a_permission_taken_back_stays_taken_back_after_an_apply(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        notes = control_scope("background", ControlTarget("com.apple.Notes", "Notes", 501))
+        old._approvals.grant(notes)
+        await old.handle_text(link, json.dumps({"type": "approval.revoke", "access": "control"}))
+        self.assertEqual(link.messages("approvals")[-1]["approvals"], [])
+        with self.assertLogs("jarvis", "INFO"):
+            await self.apply(link, self.changed())
+            await self.restarted()
+        new = self.server.session
+        self.assertIsNot(new, old)
+        self.assertFalse(new._approvals.offers_session("control"))  # asks for every job until the brain stops
+        self.assertIsNone(new._approvals.decide(notes))
+        self.assertEqual(new._approvals.active(), [])
+
+    async def test_the_setting_never_taken_back_stays_off_after_an_apply(self) -> None:
+        self.start = dataclasses.replace(self.start, write_approval="never")
+        self.values["access"]["write_roots"] = [str(self.site)]
+        resolved = Resolved(values=self.values, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        writer = FakeWorker(write_scope=WriteScope((str(self.site),), network=False))
+        with mock.patch.object(sup, "task_worker", return_value=(writer, sup._entry("worker", "ready", "anthropic", "m"))):
+            link = await self.serve(resolved)
+            old = self.server.session
+            self.assertEqual(old._approvals.setting("write"), "never")
+            await old.handle_text(link, json.dumps({"type": "approval.revoke", "access": "write"}))
+            with self.assertLogs("jarvis", "INFO"):
+                await self.apply(link, self.changed())
+                await self.restarted()
+        new = self.server.session
+        self.assertIsNot(new, old)
+        self.assertEqual(new._approvals.setting("write"), "each")
+        self.assertEqual(new._approvals.active(), [])
+
+    async def test_the_confirmation_of_an_apply_follows_what_was_taken_back(self) -> None:
+        dry = copy.deepcopy(self.values)
+        dry["access"]["control_mode"] = "dry-run"
+        resolved = Resolved(values=dry, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        supervisor = self.supervisor(resolved)
+        with mock.patch.object(sup, "control_status", return_value=ControlStatus(True, "checked", "dry-run")), self.assertLogs("jarvis", "INFO"):
+            session = await supervisor.build(resolved)
+        self.addAsyncCleanup(session.close)
+        wider = settings._CONTROL_WIDER[("dry-run", "background")]
+        asked = supervisor.check(self.values, 0, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(asked.confirm_lines, (wider, settings._CONTROL_APPROVED[("session", "background")]))
+        with self.assertLogs("jarvis", "INFO"):
+            session._approvals.revoke("control")
+        # Every control job asks from now on, so the text no longer says that later jobs start without asking.
+        asked = supervisor.check(self.values, 0, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(asked.confirm_lines, (wider,))
+
+    async def test_an_approval_flag_holds_only_while_its_jobs_can_run(self) -> None:
+        self.start = dataclasses.replace(self.start, control_approval="never")
+        self.values["access"]["control_mode"] = "dry-run"
+        resolved = Resolved(values=self.values, file_values=None, revision=0, locks=(), missing=(), access_source="defaults")
+        supervisor = self.supervisor(resolved)
+        unavailable = ControlStatus(False, "Screen Recording is not granted", "dry-run")
+        with mock.patch.object(sup, "control_status", return_value=unavailable), self.assertLogs("jarvis", "INFO"):
+            session = await supervisor.build(resolved)
+        self.addAsyncCleanup(session.close)
+        self.assertEqual(session._approvals.setting("control"), "each")
+        self.assertEqual(session._approvals.active(), [])
+
+    async def test_an_apply_that_does_not_fit_an_approval_flag_names_it_and_saves_nothing(self) -> None:
+        link = await self.serve()
+        old = self.server.session
+        flag = "Jarvis was started with --control-approval session"
+        drive = copy.deepcopy(self.values)
+        drive["access"]["control_mode"] = "drive"
+        result = await self.apply(link, drive)
+        self.assertEqual(result, {"type": "settings.result", "status": "invalid", "errors": [
+            {"field": "access.control_mode", "message": f"{approval.DRIVE_ALWAYS_ASKS}; {flag}"},
+        ]})
+        off = copy.deepcopy(self.values)
+        off["access"].update(control=False, control_mode="dry-run")
+        result = await self.apply(link, off)
+        self.assertEqual(result["errors"], [{"field": "access.control", "message": f"control jobs must be allowed: {flag}"}])
+        self.assertFalse(self.server.held)
+        self.assertIs(self.server.session, old)
+        self.assertFalse((self.state / settings.SETTINGS_FILE).exists())
+        self.assertEqual(self.sup._resolved.revision, 0)
+
+    def test_a_write_approval_flag_needs_a_write_folder_in_the_settings(self) -> None:
+        self.start = dataclasses.replace(self.start, write_approval="never")
+        with_site = copy.deepcopy(self.values)
+        with_site["access"]["write_roots"] = [str(self.site)]
+        supervisor = self.supervisor(Resolved(values=with_site, file_values=None, revision=0, locks=(), missing=(), access_source="defaults"))
+        check = supervisor.check(self.values, 0, confirmed=False, confirm_id=None, extra_lines=())
+        self.assertEqual(check.errors, (
+            ("access.write_roots", "needs a folder Jarvis may change: Jarvis was started with --write-approval never"),
+        ))
+        self.assertIsNone(check.pending)
 
 
 class MainTest(unittest.TestCase):
