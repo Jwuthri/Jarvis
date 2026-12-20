@@ -297,8 +297,9 @@ class WriteKit:
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """One tool call, reported before it runs. ``note`` is brain-written from the tool name and its
-    redacted, shortened arguments, never from file content."""
+    """One tool call, reported once it has run. ``note`` is brain-written from the tool name, its
+    redacted, shortened arguments and what it found as counts ("find *.ics in ~ → 0 files"), never
+    from file content."""
 
     tool: str
     note: str
@@ -677,7 +678,6 @@ class AgentWorker:
     ) -> dict[str, Any]:
         is_write = write is not None and use.name in write_tools.WRITE_TOOL_NAMES
         note = write_tools.describe_call(use.name, use.input) if is_write else fs_tools.describe_call(use.name, use.input)
-        await on_step(Step(use.name, note, state.cost_usd))
         if is_write:
             assert write is not None
             policy, sandbox_job = write
@@ -708,6 +708,8 @@ class AgentWorker:
                 work.exception()  # retrieved, so the expected ToolCancelled is not reported as unhandled
             raise
         result = outcome.result if isinstance(outcome, write_tools.WriteCall) else outcome
+        found = write_tools.describe_found(outcome.audit) if isinstance(outcome, write_tools.WriteCall) else fs_tools.describe_found(use.name, result)
+        await on_step(Step(use.name, fs_tools.with_found(note, found), state.cost_usd))
         size = len(result.content.encode("utf-8"))
         state.calls.append(ToolCallRecord(use.name, note, result.verdict, size))
         log.info("job %s tool %s: %s, %d bytes", job_id, note, result.verdict, size)
