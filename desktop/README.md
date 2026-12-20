@@ -15,9 +15,9 @@ From the CI runs of the `desktop` workflow (GitHub's macOS 15 runner, release bu
 
 | What | Value |
 |---|---|
-| `Jarvis.app` on disk | 5.1 MB |
-| The app's binary | 5.3 MB |
-| Tests | 98 on macOS, 94 on Linux and Windows, all passing; 3 more against the real brain (fake backend) on macOS and Linux |
+| `Jarvis.app` on disk | 5.3 MB |
+| The app's binary | 5.5 MB |
+| Tests | 121 on macOS, 117 on Linux and Windows, all passing; 3 more against the real brain (fake backend) on macOS and Linux |
 
 Start-up time and memory need the app running on a Mac and are not measured yet.
 

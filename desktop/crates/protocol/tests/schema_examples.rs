@@ -71,7 +71,10 @@ fn every_client_example_round_trips() {
         22,
         "client message count changed: update ClientMessage"
     );
-    for def in defs.into_iter().filter(|def| !NOT_HANDLED.contains(&def.as_str())) {
+    for def in defs
+        .into_iter()
+        .filter(|def| !NOT_HANDLED.contains(&def.as_str()))
+    {
         let list = examples(&schema, &def);
         assert!(!list.is_empty(), "{def} has no examples");
         for example in list {
@@ -96,7 +99,10 @@ fn every_brain_example_round_trips() {
         25,
         "brain message count changed: update BrainMessage"
     );
-    for def in defs.into_iter().filter(|def| !NOT_HANDLED.contains(&def.as_str())) {
+    for def in defs
+        .into_iter()
+        .filter(|def| !NOT_HANDLED.contains(&def.as_str()))
+    {
         let list = examples(&schema, &def);
         assert!(!list.is_empty(), "{def} has no examples");
         for example in list {
