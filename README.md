@@ -40,7 +40,7 @@ The only things that leave the machine are the calls to the model providers you 
 | Feature | What it does | Evidence |
 |---|---|---|
 | Voice conversation | Speech in, speech out, with OpenAI Realtime (`gpt-realtime-2.1`) | **Measured.** End of speech to first audio: p50 1.22 s, p95 2.04 s (20 trials) |
-| Interruption (barge-in) | Talk over Jarvis and it stops; it remembers only the words you heard | **Measured**, and used by hand in Chrome |
+| Interruption (barge-in) | Talk over Jarvis and it stops; it remembers only the words you heard | **Measured** with a headset, and used by hand in Chrome. On loudspeakers the default `--echo-guard auto` may need a loud voice; the guard itself: fakes only. See [Loudspeakers](#loudspeakers-jarvis-hearing-itself) |
 | STOP / Resume | One button (or Esc twice) stops everything; nothing runs until Resume | **Measured**, and used by hand in Chrome |
 | Share a window | Jarvis gets a still image of one window now and then | **Measured**, and used by hand in Chrome |
 | Zoom (`look_closely`) | Small text is read from a full-resolution snapshot by Claude | **Measured.** 9 of 9 small code values read per run |
@@ -171,6 +171,7 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 |---|---|
 | Speak | Answers by voice. The page shows both sides as text |
 | Speak over it | Stops talking. Words you did not hear are forgotten |
+| **Interrupt**, or Space while it speaks | Stops talking and listens, like speaking over it, but starts no new answer. Jobs and tools go on |
 | Type in the text box | Same as speaking |
 | **STOP**, or Esc twice | Stops speech, tools and jobs. Nothing runs until **Resume** |
 | Say "Jarvis, stop" (also "stop stop", "cancel everything") | Same as STOP |
@@ -182,6 +183,42 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 
 The page always shows the state: off, connecting, listening, hearing, thinking, speaking, standby,
 capped, or stopped.
+
+### Loudspeakers: Jarvis hearing itself
+
+On loudspeakers the mic also hears Jarvis. The browser's echo canceller removes only part of that
+sound. What is left can sound like you to the provider, and then Jarvis stops in the middle of its
+own reply. The start flag `--echo-guard` chooses what the brain does about it:
+
+| `--echo-guard` | For | While Jarvis speaks |
+|---|---|---|
+| `auto` (default) | Loudspeakers | Jarvis keeps listening, but mic sound gets through only when it is clearly louder than the echo of what Jarvis is saying. The guard learns how loud that echo is while Jarvis talks alone |
+| `half-duplex` | Loudspeakers when `auto` is not enough | Jarvis does not listen at all. To stop it, click **Interrupt** or press Space in the page, or use **STOP** |
+| `off` | A headset | Every sound from the mic gets through |
+
+While Jarvis speaks, the guard also holds back "Jarvis, stop": always with `half-duplex`, and with
+`auto` unless your voice is louder than the echo. **STOP** and Esc twice always work. While a
+control job runs, `half-duplex` listens like `auto`, so a loud "Jarvis, stop" gets through.
+
+With `auto`, your voice gets through only when it is about 6 dB louder in the mic than the echo
+Jarvis can cause. In a simulation with Jarvis speaking at about -20 dBFS, a voice needed a peak of
+about -34 dBFS when the canceller left the echo 30 dB under the played sound, about -25 dBFS at
+20 dB, and about -15 dBFS at 10 dB. So with a canceller that removes 12 dB or less, you must speak
+about as loud as Jarvis's own voice in the mic: use `half-duplex` and the Interrupt button instead.
+At the start of a session the guard does not know the echo yet: for about the first second of
+Jarvis's voice it holds back nearly everything. When a turn that began while Jarvis was speaking, in
+sound the guard let through, turns out to be Jarvis's own words, or has no words, the guard learns
+that the echo is louder than it thought. After the volume is turned up, Jarvis may cut itself a few
+times until it has learned the new level.
+
+With `auto` or `half-duplex`, the brain log has one line from the echo guard each time Jarvis stops
+speaking (replies that follow each other share one line). With `auto` it says how many mic frames
+were held back, the echo level it learned (how much quieter the echo is in the mic than Jarvis's
+voice), the loudest sound it held back and the loudest it let through, and about how loud your
+voice must be in the mic to get through now. With `half-duplex` it says how many frames were held
+back.
+
+A headset removes the problem: no echo reaches the mic, and `off` lets every word through.
 
 ## Settings
 
@@ -285,10 +322,13 @@ spending cap is reached, or a tool is running; the page says which. Apply again 
   access is off until the folder is back.
 - A start flag wins over the file, and the file wins over the default. A setting given by a flag is
   locked on the screen, with the saved value shown under it; a flag value is never saved.
-- Access is one group: if you give any of `--read-root`, `--write-root`, `--worker-network`,
-  `--allow-control`, `--control-mode` or `--control-allow-app`, all six access settings come from
-  the flags and the defaults, not from the file. So `--allow-control` alone always means a dry run
-  with no extra apps. One log line at start says where access came from.
+- Access is two groups. Folders: `--read-root`, `--write-root` and `--worker-network` set the read
+  folders, the write folders and the network. Control: `--allow-control`, `--no-control`,
+  `--control-mode` and `--control-allow-app` set control jobs, their mode and their apps. If you give
+  any flag of a group, that whole group comes from the flags and the defaults, not from the file,
+  and is locked. So `--allow-control` alone always means a dry run with no extra apps. The other
+  group still comes from the file, and you can change it on the screen. One log line at start says
+  where each group came from.
 
 ### Check a provider
 
@@ -426,7 +466,7 @@ A control job has three modes. The safe one is the default.
 | What you see | Steps such as "would click at 512, 300" and "would type 12 characters", and a result that ends "(dry run: nothing was clicked or typed)" | The real actions | The app changing in the background, and a line saying where Jarvis acts |
 | macOS permission | Screen Recording | Screen Recording and Accessibility | Screen Recording and Accessibility |
 | Your consent | One click on **Allow dry run** | One click on **Allow control** | One click on **Allow**, naming the app |
-| How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same | Say "Jarvis, stop" or click STOP (moving the mouse is yours now) |
+| How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same | Say "Jarvis, stop" or click STOP (moving the mouse is yours now; while Jarvis speaks, use STOP) |
 
 The mode is also a choice in **Settings > Access and limits**: Dry run, Background or Drive. A change
 to a mode that does more asks you to confirm first.
@@ -649,6 +689,7 @@ else the default shown.
 | | `--vad-silence-ms` | provider's | Silence that ends your turn (OpenAI, Gemini) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |
 | | `--transcription-model` | per provider | Model that writes down what you say |
+| | `--echo-guard` | `auto` | Keeps Jarvis's own voice out of the mic while it speaks, for every provider: `auto` (loudspeakers), `half-duplex` (Jarvis does not listen while it talks) or `off` (headset). See [Loudspeakers](#loudspeakers-jarvis-hearing-itself) |
 | Gemini | `--gemini-platform` | `developer` | `developer` or `vertex` |
 | | `--gemini-start-sensitivity`, `--gemini-end-sensitivity`, `--gemini-media-resolution` | provider's | Fine tuning |
 | xAI | `--xai-secret-source` | none: the brain uses `XAI_API_KEY` | `module:function` that returns a client secret |
@@ -661,6 +702,7 @@ else the default shown.
 | | `--worker-network` | Settings, else off | Network for sandboxed commands |
 | Control | `--allow-control` | Settings, else off | Offer control jobs (a dry run unless `--control-mode drive` or `background`) |
 | | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `background` works in one app with its own cursor; `drive` uses the mouse and keyboard |
+| | `--no-control` | Settings, else off | No control jobs, whatever the settings say; not with `--allow-control` or `--control-mode`. The folders still come from the settings |
 | | `--control-provider`, `--control-model` | Settings, else `anthropic`, `claude-sonnet-5-5` | Provider and model of control jobs |
 | Approvals | `--write-approval` | `each` | `each`, `session` or `never`: when write jobs ask for Allow. A start option only, not a setting |
 | | `--control-approval` | `each` | `each`, `session` (dry run, background) or `never` (dry run only): when control jobs ask. A start option only, not a setting |
@@ -683,11 +725,11 @@ PYTHONPATH=brain python3 -m unittest discover -s tests -t .
 ```
 
 ```bash
-node --test web/tests/
+node --test web/tests/*.test.mjs
 ```
 
-`make test` runs both. Expect 1,679 Python tests, all passing (15 are skipped when neither the
-`websockets` nor the `openai` package is installed, fewer when they are), and 249 JavaScript tests.
+`make test` runs both. Expect 1,744 Python tests, all passing (15 are skipped when neither the
+`websockets` nor the `openai` package is installed, fewer when they are), and 254 JavaScript tests.
 The real sandbox tests run on macOS only and take about a minute.
 
 Scripts under `tests/live/` talk to real services or to your real machine:

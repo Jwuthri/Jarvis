@@ -15,6 +15,7 @@ const ui = {
   costMeter: document.getElementById('cost-meter'),
   controlBanner: document.getElementById('control-banner'),
   haltButton: document.getElementById('halt-button'),
+  interruptButton: document.getElementById('interrupt-button'),
   resumeButton: document.getElementById('resume-button'),
   wakeButton: document.getElementById('wake-button'),
   memoryButton: document.getElementById('memory-button'),

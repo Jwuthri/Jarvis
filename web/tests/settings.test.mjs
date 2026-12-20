@@ -742,19 +742,39 @@ test('the internet checkbox needs a write folder; folders are added with Enter o
   assert.equal(byId(ui, 'set-access-read_roots-new').value, '/Users/you/half');
 });
 
-test('a locked field is disabled and shows the flag and the saved value; the access group locks together', () => {
-  const access = ['read_roots', 'write_roots', 'worker_network', 'control', 'control_mode', 'control_allow_apps'];
-  const saved = { read_roots: ['/Users/you', '/Users/you/docs'], write_roots: [], worker_network: false, control: true, control_mode: 'drive', control_allow_apps: [] };
-  const locked = access.map((name) => ({ field: `access.${name}`, flag: '--allow-control', saved: saved[name] }));
-  const { ui } = openPanel(makeSettings({ values: withAccess({ control: true }), locked }));
-  for (const id of ['set-access-control', 'set-access-read_roots-new', 'set-access-read_roots-add', 'set-access-read_roots-0-remove', 'set-access-control_mode-dry-run', 'set-access-control_allow_apps-0']) {
+test('a locked field is disabled and shows the flag that set it and the saved value; the other access group stays free', () => {
+  // Started with --allow-control --control-mode background: the three control fields are locked, the folders are not.
+  const locked = [
+    { field: 'access.control', flag: '--allow-control', saved: false },
+    { field: 'access.control_mode', flag: '--control-mode', saved: 'dry-run' },
+    { field: 'access.control_allow_apps', flag: '--allow-control', saved: [] },
+  ];
+  const { panel, ui } = openPanel(makeSettings({ values: withAccess({ control: true, control_mode: 'background' }), locked }));
+  for (const id of ['set-access-control', 'set-access-control_mode-dry-run', 'set-access-control_mode-drive', 'set-access-control_allow_apps-0']) {
     assert.equal(byId(ui, id).disabled, true, `${id} is not disabled`);
   }
-  const notes = texts(ui, 'lock-note');
-  assert.ok(notes.includes('Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.'));
-  for (const text of ['/Users/you, /Users/you/docs', 'none', 'off', 'on', 'drive']) {
-    assert.ok(notes.includes(`Saved value, used when Jarvis starts without --allow-control: ${text}`), `no saved value ${text}`);
+  for (const id of ['set-access-read_roots-new', 'set-access-read_roots-add', 'set-access-write_roots-new']) {
+    assert.equal(byId(ui, id).disabled, false, `${id} is disabled`);
   }
+  assert.deepEqual(texts(ui, 'lock-note'), [
+    'Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.',
+    'Saved value, used when Jarvis starts without --allow-control: off',
+    'Set at start by --control-mode. Restart Jarvis without --control-mode to change this here.',
+    'Saved value, used when Jarvis starts without --control-mode: dry-run',
+    'Set at start by --allow-control. Restart Jarvis without --allow-control to change this here.',
+    'Saved value, used when Jarvis starts without --allow-control: none',
+  ]);
+  type(byId(ui, 'set-access-write_roots-new'), '/Users/you/site');
+  byId(ui, 'set-access-write_roots-add').click();
+  assert.deepEqual(panel.draft.access.write_roots, ['/Users/you/site']);
+  // Started with --read-root: the folders are locked and name it, control jobs stay free.
+  const folders = ['read_roots', 'write_roots', 'worker_network'].map((name) => ({ field: `access.${name}`, flag: '--read-root' }));
+  const { ui: byFolders } = openPanel(makeSettings({ locked: folders }));
+  for (const id of ['set-access-read_roots-new', 'set-access-write_roots-new', 'set-access-worker_network']) {
+    assert.equal(byId(byFolders, id).disabled, true, `${id} is not disabled`);
+  }
+  assert.equal(byId(byFolders, 'set-access-control').disabled, false);
+  assert.deepEqual(new Set(texts(byFolders, 'lock-note')), new Set(['Set at start by --read-root. Restart Jarvis without --read-root to change this here.']));
   // A lock without a saved value (no settings file) shows only the flag.
   const { ui: plain } = openPanel(makeSettings({ locked: [{ field: 'limits.memory', flag: '--no-memory' }] }));
   assert.deepEqual(texts(plain, 'lock-note'), ['Set at start by --no-memory. Restart Jarvis without --no-memory to change this here.']);

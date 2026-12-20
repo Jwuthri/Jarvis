@@ -90,7 +90,8 @@ CAPPED_REASON = "The spending limit was reached, so no job can start. Tell the u
 RUN_TASK_DESCRIPTION = (
     "Start a background job on the user's computer that reads files and code and reports back. Use it for "
     "anything that needs reading files or code, or several steps. The job can only read: it cannot change "
-    'files or run programs. Returns at once; a line starting with "[task" tells you when the job has ended. '
+    "files or run programs, and it cannot open an app or see what is inside one, such as Calendar, Mail or Notes. "
+    'Returns at once; a line starting with "[task" tells you when the job has ended. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
 _WRITE_DESCRIPTION = (
@@ -98,6 +99,7 @@ _WRITE_DESCRIPTION = (
     "code and reports back. With access \"write\" it may also change files and run commands, only inside "
     "these folders: {roots}; its commands run in a sandbox{network}. A write job starts only once the user "
     "allows it, by a click on Allow on the screen unless they allowed such jobs earlier. Use it for anything that needs files, code, commands or several steps. "
+    "No job can open an app or see what is inside one, such as Calendar, Mail or Notes. "
     'Returns at once; a line starting with "[task" tells you when the job has ended or was not allowed. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
@@ -108,31 +110,34 @@ _CONTROL_DESCRIPTION = (
     "Never call it to ask about a job that is already running: task_status does that."
 )
 _MODE_TEXT = {
-    "read": 'With access "read" (the default) it reads files and code and reports back.',
+    "read": 'With access "read" (the default) it reads files and folders and reports back, never what is inside an app.',
     "write": (
         'With access "write" it may also change files and run commands, only inside these folders: {roots}; its '
         "commands run in a sandbox{network}."
     ),
     "control": (
         'With access "control" it sees the user\'s whole screen and uses the mouse and keyboard of this Mac, for work '
-        "in apps that needs clicking and typing; it is not sandboxed, cannot be undone, and stops when the user "
-        "moves the mouse."
+        "in apps that needs clicking and typing, and to see, read or check what is inside an app, such as Calendar, "
+        "Mail, Notes or a browser tab; it is not sandboxed, cannot be undone, and stops when the user moves the mouse."
     ),
 }
 # The control text when control jobs work in one app in the background.
 _BACKGROUND_MODE_TEXT = (
     'With access "control" it works in one app of this Mac in the background, with Jarvis\'s own cursor, while the '
     'user keeps their mouse and keyboard: the app named in "app", or the app in front when "app" is left out. It '
-    "sees only that app's window and clicks and types only there; it is not sandboxed and cannot be undone."
+    "sees only that app's window and clicks and types only there; it is not sandboxed and cannot be undone. Use it "
+    "also to see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab, with that app "
+    'named in "app".'
 )
 # The control text when control jobs run as a dry run.
 _DRY_RUN_MODE_TEXT = (
     'With access "control" it sees the user\'s whole screen and only shows what Jarvis would do there with the mouse '
     "and keyboard: control jobs are a dry run, so nothing is clicked or typed and nothing on the screen changes. It "
+    "cannot open or switch to an app, so do not use it to read what is inside an app, such as Calendar or Mail. It "
     "stops when the user moves the mouse."
 )
 _ACCESS_PARAMETER_TEXT = {
-    "read": '"read" (default) to only read',
+    "read": '"read" (default) to only read files and folders',
     "write": '"write" to change files or run commands, once the user allows it',
     "control": '"control" to use the screen, mouse and keyboard of this Mac, once the user allows it',
 }

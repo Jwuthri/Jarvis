@@ -48,6 +48,7 @@
         {"$ref": "#/$defs/approval.revoke"},
         {"$ref": "#/$defs/memory.list"},
         {"$ref": "#/$defs/memory.delete"},
+        {"$ref": "#/$defs/interrupt"},
         {"$ref": "#/$defs/halt"},
         {"$ref": "#/$defs/resume"},
         {"$ref": "#/$defs/wake"},
@@ -345,18 +346,19 @@
     },
     "playback": {
       "title": "playback (client to brain)",
-      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted.",
+      "description": "Player report for one response. state 'done' is sent only after the player has played past audio.end.total_samples. state 'flushed' answers audio.flush, or is sent unasked when the client dropped the response by itself (for example its audio engine was rebuilt), once for every response it had begun and not finished, oldest first; played_ms is how much of the response was audible before the flush, so audio still in the output pipeline (AudioContext baseLatency + outputLatency) is not counted. latency_ms (optional) is that output pipeline delay: the brain's echo guard counts Jarvis's voice as sounding this much longer after a report or a flush.",
       "type": "object",
       "properties": {
         "type": {"const": "playback"},
         "response": {"$ref": "#/$defs/responseNumber"},
         "played_ms": {"type": "integer", "minimum": 0},
         "state": {"enum": ["done", "flushed"]},
-        "underruns": {"type": "integer", "minimum": 0}
+        "underruns": {"type": "integer", "minimum": 0},
+        "latency_ms": {"type": "integer", "minimum": 0, "maximum": 1000}
       },
       "required": ["type", "response", "played_ms", "state", "underruns"],
       "examples": [
-        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0},
+        {"type": "playback", "response": 7, "played_ms": 2340, "state": "done", "underruns": 0, "latency_ms": 40},
         {"type": "playback", "response": 8, "played_ms": 610, "state": "flushed", "underruns": 1}
       ]
     },
@@ -449,6 +451,14 @@
       },
       "required": ["type", "memory_id"],
       "examples": [{"type": "memory.delete", "memory_id": "m-1"}]
+    },
+    "interrupt": {
+      "title": "interrupt (client to brain)",
+      "description": "The user stops the reply Jarvis is speaking (the Interrupt button, or Space while it speaks), as when the user talks over it, but no user turn follows and no new reply starts. The brain flushes every response the client is still playing with audio.flush, cuts each where the playback report says it was heard, and goes back to listening. When nothing is playing it does nothing. It does not halt: tools, jobs, confirmations and approvals go on. Not refused while a control job runs: it only stops speech. Dropped while the brain restarts.",
+      "type": "object",
+      "properties": {"type": {"const": "interrupt"}},
+      "required": ["type"],
+      "examples": [{"type": "interrupt"}]
     },
     "halt": {
       "title": "halt (client to brain)",

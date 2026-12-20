@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import itertools
 import json
 import logging
 import math
@@ -72,7 +73,7 @@ from jarvis.lifecycle.frames import (
     RateGate,
     is_jpeg,
 )
-from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS, EchoGate
+from jarvis.lifecycle.echo_guard import DEFAULT_ECHO_GUARD, EchoGuard, has_words, own_words
 from jarvis.lifecycle.stop_phrase import is_stop_phrase
 from jarvis.lifecycle.turns import HeardTurn, TurnLog, replay_text
 from jarvis.lifecycle.wake import (
@@ -476,6 +477,14 @@ class _ModelLine:
     missed: bool = False  # that message did not reach a client; a client that resumes the session gets it
 
 
+@dataclass(frozen=True, slots=True)
+class _OwnVoiceSuspect:
+    """A user turn that began in mic sound the echo guard let through while Jarvis spoke."""
+
+    opening: int  # the guard's opening of the gate it began in
+    texts: tuple[str, ...]  # what Jarvis was saying then
+
+
 @dataclass(slots=True)
 class _Response:
     """A response whose audio the client may still be playing."""
@@ -483,6 +492,8 @@ class _Response:
     number: int  # the session's response number (see Session._renumber)
     backend_number: int  # the number the backend gave it, which backend.interrupt() takes
     first_sent_us: int
+    # Its number in the echo guard, which outlives the protocol session, where response numbers start over.
+    guard_number: int
     sent_samples: int = 0
     # The backend ended it and the client was sent all of its audio. While it plays, audio.end went
     # out at that point; once flushed, no audio.end follows.
@@ -513,7 +524,7 @@ class Session:
         clock: Callable[[], float] = time.monotonic,
         standby_after_s: float = STANDBY_AFTER_S,
         wake_on_voice: bool = True,
-        echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS,
+        echo_guard: str = DEFAULT_ECHO_GUARD,
         memory: MemoryStore | None = None,
         summary_model: SummaryModel | None = None,
         meter: CostMeter | None = None,
@@ -531,6 +542,8 @@ class Session:
 
         ``standby_after_s``: quiet time before standby closes the provider connection (0: never).
         ``wake_on_voice``: in standby, speech on the mic wakes the session (else only wake or typed text).
+        ``echo_guard``: the mode of the guard that keeps Jarvis's own voice in the mic from reaching the
+        provider while it speaks (lifecycle/echo_guard.py).
         ``memory``: facts and summaries (None: --no-memory, nothing is read, written or injected).
         ``summary_model`` summarises the heard turns of a provider connection that closed (needs ``memory``).
         ``meter`` prices every model call and holds the spending caps (None: nothing is counted or capped).
@@ -558,7 +571,10 @@ class Session:
         self._flush_timeout_s = flush_timeout_s
         self._standby_after_s = standby_after_s
         self._wake_on_voice = wake_on_voice
-        self._echo_gate = EchoGate(echo_gate_dbfs)
+        # Every backend from the factory sends audio at the same rate. The guard and its learned echo level
+        # live as long as this object, across protocol sessions and live runs.
+        self._echo_guard = EchoGuard(echo_guard, rate=self._backend.caps.audio_out_rate, clock=clock)
+        self._guard_numbers = itertools.count(1)
         self._memory = memory
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
@@ -918,8 +934,11 @@ class Session:
             self.metrics.mic_frames_dropped += 1
             return
         payload = frame.payload
-        if not self._echo_gate.passes(payload, bool(self._playing)):
-            # Residual echo of Jarvis's own voice: silence of the same length keeps the stream's timing.
+        # While a control job runs, "Jarvis, stop" must stay possible by voice, so even in half-duplex a voice
+        # clearly louder than the echo gets through.
+        listen = self._jobs is not None and self._jobs.control_running
+        if not self._echo_guard.passes(payload, listen=listen):
+            # Held back while Jarvis speaks: silence of the same length keeps the stream's timing.
             payload = bytes(len(payload))
         backend = self._backend
         try:
@@ -1174,6 +1193,8 @@ class Session:
 
     async def _on_playback(self, message: dict[str, Any]) -> None:
         stream = message["response"]
+        if "latency_ms" in message:
+            self._output_latency_s = message["latency_ms"] / 1000
         # A done report also answers a flush that crossed it: the response was played in full.
         waiter = self._flush_waiters.pop(stream, None)
         if waiter is not None:
@@ -1199,6 +1220,7 @@ class Session:
             log.debug("playback done for response stream %d ignored (not an ended response still playing)", stream)
             return
         self._playing.remove(response)
+        self._echo_guard.playback_end(response.guard_number, self._output_latency_s)
         if message["underruns"]:
             log.info("response %d played with %d underruns", response.number, message["underruns"])
         await self._playback_over(response.number)
@@ -1262,6 +1284,15 @@ class Session:
         except Exception:
             log.exception("job %s: the undo failed unexpectedly", job_id)
             await self._send_error("undo_failed", "task.undo: the undo failed unexpectedly; see the brain log")
+
+    async def _on_interrupt(self, message: dict[str, Any]) -> None:
+        """The user's Interrupt button or key: the reply being played stops where it was heard, as when the user
+        talks over it, but no user turn follows, so no new reply starts. Not refused while a control job runs,
+        like halt: it only stops speech and grants nothing."""
+        if self._begin_interruption("the user interrupted", wait_for_client=True) is None:
+            log.debug("interrupt ignored: nothing is playing")
+            return
+        await self._send_state()
 
     async def _on_halt(self, message: dict[str, Any]) -> None:
         if self._halted:
@@ -1430,6 +1461,7 @@ class Session:
                 await self._send_state()
             case SpeechStarted():
                 self._pacer.speech_started()
+                self._note_own_voice_suspect()
                 self._begin_interruption("user speech started", wait_for_client=True)
                 self._live = "hearing"
                 await self._send_state()
@@ -1499,8 +1531,13 @@ class Session:
         if current is None:
             # A new response. The client queues its audio behind a response it is still playing, such
             # as a tool answer behind the spoken preamble of the call.
-            current = _Response(event.response, event.response - self._run_base, first_sent_us=now_us())
+            current = _Response(
+                event.response, event.response - self._run_base, first_sent_us=now_us(), guard_number=next(self._guard_numbers)
+            )
             self._playing.append(current)
+            # The same start the estimate of the heard words assumes (_estimate_played_ms); the guard plays a
+            # response queued behind another one after it, and its window covers the rest of the delay.
+            self._echo_guard.playback_begin(current.guard_number, self._clock() + PLAYBACK_START_MARGIN_MS / 1000)
             if self._halted or self._link is None:
                 # Nobody hears this response, so it is discarded: cancelled and removed at 0 ms played.
                 self._begin_interruption(
@@ -1521,6 +1558,7 @@ class Session:
             return
         self.metrics.audio_to_client.add((now_us() - event.recv_t_us) / 1000)
         current.sent_samples += len(event.pcm) // 2
+        self._echo_guard.playback_audio(current.guard_number, event.pcm)
 
     async def _on_response_done(self, event: ResponseDone) -> None:
         stopped = self._stopped.get(event.response)
@@ -1558,6 +1596,10 @@ class Session:
         self._playing = [r for r in self._playing if r not in responses]
         if not responses:
             return None
+        for response in responses:
+            # The client stops playing it within a round trip, which the guard's tail covers, and its audio
+            # output plays what it holds already.
+            self._echo_guard.playback_end(response.guard_number, self._output_latency_s)
         # Taken now: the user hears nothing more after this point, so the time spent waiting for the
         # client must not count as heard.
         estimates = self._estimate_played_ms(responses)
@@ -1898,6 +1940,8 @@ class Session:
         self._report_heard()
         await self._drop_wake("the live connection was closed")
         self._live = "off"
+        for response in self._playing:
+            self._echo_guard.playback_end(response.guard_number, self._output_latency_s)
         self._playing = []
 
     def _report_heard(self) -> None:
@@ -2194,6 +2238,11 @@ class Session:
         self._resuming = False  # the connection being opened was given a resume token
         self._conversation_resumed = False  # the current provider conversation is a resumed one
         self._playing: list[_Response] = []  # responses whose audio the client may still be playing, oldest first
+        self._output_latency_s = 0.0  # the delay of the client's audio output, from its playback reports
+        # The user turn the provider heard start in mic sound that passed the echo guard; it may be echo.
+        self._own_voice_suspect: _OwnVoiceSuspect | None = None
+        # The provider heard a user turn start and has not sent its final transcript yet.
+        self._user_turn_waiting = False
         self._drop_through = 0  # AudioOut and ResponseDone of responses up to this number are dropped
         self._last_response = 0  # the highest response number seen in this protocol session
         self._run_base = 0  # added to the running backend's response numbers (see _on_live_start)
@@ -2242,6 +2291,11 @@ class Session:
         if self._halted and event.role == "model":
             log.info("model transcript dropped while halted (a response without audio)")
             return
+        if event.role == "user" and event.final:
+            suspect, self._own_voice_suspect = self._own_voice_suspect, None
+            self._user_turn_waiting = False
+            if suspect is not None and not is_stop_phrase(event.text):
+                self._check_own_voice(event.text, suspect)
         if event.role == "user" and event.final and is_stop_phrase(event.text):
             # The STOP button's effects, before the line is shown. The halt also discards the reply
             # the provider is generating or about to start for this utterance.
@@ -2253,6 +2307,36 @@ class Session:
             # A user utterance the halt abandoned is not part of the conversation any more.
             self._turn_log.add("user" if event.role == "user" else "jarvis", event.text)
         await self._send_transcript(event)
+
+    def _note_own_voice_suspect(self) -> None:
+        """The provider heard speech start: if mic sound passed the echo guard just before, keep what Jarvis was saying.
+
+        Only such a turn can be Jarvis's own echo. Its words are compared with the replies that were playing
+        then, or with the newest reply when it stopped playing since. The provider's events do not say which turn
+        a final transcript belongs to: when the turn before has not had its final transcript yet, the next one
+        may be that turn's, so this turn is not compared.
+        """
+        waiting, self._user_turn_waiting = self._user_turn_waiting, True
+        opening = self._echo_guard.speech_started()
+        if opening is None or waiting:
+            self._own_voice_suspect = None
+            return
+        numbers = [r.number for r in self._playing] or list(self._model_lines)[-1:]
+        texts = tuple(line.text for n in numbers if (line := self._model_lines.get(n)) is not None)
+        self._own_voice_suspect = _OwnVoiceSuspect(opening, texts)
+
+    def _check_own_voice(self, heard: str, suspect: _OwnVoiceSuspect) -> None:
+        """Teach the echo guard when a turn that began in sound it let through is Jarvis's own words, or no words.
+
+        The turn is handled as usual; the words are never logged.
+        """
+        if has_words(heard) and not any(own_words(heard, text) for text in suspect.texts):
+            return
+        log.info(
+            "Jarvis heard its own voice in the mic (echo guard %s; the turn had %s)",
+            self._echo_guard.mode, "Jarvis's words" if has_words(heard) else "no words",
+        )
+        self._echo_guard.heard_own_voice(suspect.opening)
 
     async def _on_model_transcript(self, event: Transcript, response: int) -> None:
         """A transcript of a response with audio: partial while its audio plays, final once the client played it."""

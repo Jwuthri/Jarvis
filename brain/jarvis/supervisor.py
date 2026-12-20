@@ -30,14 +30,14 @@ import logging
 import secrets
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis import settings
 from jarvis.claude_prices import Usage
-from jarvis.config import Config, config_from, voice_instructions
+from jarvis.config import Config, ControlChoice, config_from, voice_instructions
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import ControlWorker
@@ -202,6 +202,14 @@ def _entry(role: str, state: str, provider: str | None = None, model: str | None
     return entry
 
 
+def _control_choice(config: Config, control: ControlWorker | None, locks: Sequence[Mapping[str, Any]]) -> ControlChoice:
+    """Who can let control jobs look inside apps: the settings screen, only other start flags, or nobody here."""
+    if config.allow_control and control is None:
+        return "unavailable"
+    field = "access.control" if control is None else "access.control_mode"
+    return "locked" if any(lock["field"] == field for lock in locks) else "settings"
+
+
 def task_worker(config: Config, audit: AuditLog, missing_read: Sequence[str] = ()) -> tuple[AgentWorker | None, dict[str, Any]]:
     """The worker behind run_task and its settings.running entry; None with one clear log line when it
     cannot work here (the voice model is then not offered the task tools). ``missing_read``: the read
@@ -360,6 +368,7 @@ class Supervisor:
                 control=control is not None, control_dry_run=control is not None and control.dry_run,
                 control_background=control is not None and control.mode == "background",
                 memory=memory is not None, camera=sees, sees_screen=sees,
+                control_choice=_control_choice(config, control, resolved.locks),
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -367,7 +376,7 @@ class Supervisor:
             control=control,
             standby_after_s=config.standby_after_s,
             wake_on_voice=config.wake_on_voice,
-            echo_gate_dbfs=config.echo_gate_dbfs,
+            echo_guard=config.echo_guard,
             memory=memory,
             summary_model=summary_model,
             meter=self._meter,
@@ -608,7 +617,7 @@ class Supervisor:
             values=pending.values, file_values=pending.to_save, revision=previous.revision + 1,
             locks=tuple(settings.with_saved(((lock["field"], lock["flag"]) for lock in previous.locks), pending.to_save)),
             missing=pending.missing,
-            access_source="settings.json" if previous.access_source == "defaults" else previous.access_source,
+            access_source=settings.saved_access_source(previous.access_source),
         )
         try:
             session = await self._build_unswapped(new, capped=capped, halted=halted)

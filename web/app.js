@@ -36,6 +36,8 @@ export const CONTROL_ACCESS = 'control';
 const ACCESS_TEXT = Object.freeze({ read: 'read-only', write: 'can change files', [CONTROL_ACCESS]: 'controls this Mac' });
 // A control job with dry_run true (from task or jobSummary) sees the screen and only shows what it would do.
 const DRY_RUN_ACCESS_TEXT = 'dry run: shows what it would do';
+// A control job with an app (from task or jobSummary) works only in that app, with its own cursor.
+export const backgroundAccessText = (app) => `works in ${app} with its own cursor`;
 // The banner while a control job runs; index.html holds the drive text until the first job.
 export const CONTROL_BANNER_TEXT = 'Jarvis is using the mouse and keyboard. Move the mouse or say: Jarvis, stop.';
 export const DRY_RUN_BANNER_TEXT =
@@ -392,8 +394,7 @@ export class TaskPanel {
     setText(ui.taskState, JOB_STATE_TEXT[job.state]);
     ui.taskState.dataset.state = job.state;
     setText(ui.taskGoal, job.goal);
-    const accessText = job.access === CONTROL_ACCESS && job.dryRun ? DRY_RUN_ACCESS_TEXT : ACCESS_TEXT[job.access];
-    setText(ui.taskAccess, accessText ?? `access ${job.access}`);
+    setText(ui.taskAccess, accessText(job));
     ui.taskAccess.dataset.access = job.access;
     const elapsedS = LIVE_JOB_STATES.has(job.state) ? (Date.now() - job.startedAt) / 1000 : job.elapsedS;
     const meta = [job.id, `${Math.max(0, Math.floor(elapsedS))} s`];
@@ -775,6 +776,13 @@ function bannerText(job) {
   return job.app === null ? CONTROL_BANNER_TEXT : backgroundBannerText(job.app);
 }
 
+/** The task panel's line for what the job may do; a control job says whether it only looks or works in one app. */
+function accessText(job) {
+  if (job.access === CONTROL_ACCESS && job.dryRun) return DRY_RUN_ACCESS_TEXT;
+  if (job.access === CONTROL_ACCESS && job.app !== null) return backgroundAccessText(job.app);
+  return ACCESS_TEXT[job.access] ?? `access ${job.access}`;
+}
+
 /** Whether an ended job offers an undo: only when the brain says so, and never for a control job. */
 function undoOffered(job, undo) {
   if (undo !== true) return false;
@@ -897,6 +905,7 @@ export class App {
     this.ui.shareButton.addEventListener('click', () => (this.share !== null ? this.stopSharing() : this.startSharing()));
     this.ui.cameraButton.addEventListener('click', () => (this.camera !== null ? this.stopCamera() : this.startCamera()));
     this.ui.haltButton.addEventListener('click', () => this.halt('stop button'));
+    this.ui.interruptButton.addEventListener('click', () => this.interrupt());
     this.ui.resumeButton.addEventListener('click', () => this.onResumeClick());
     this.ui.wakeButton.addEventListener('click', () => this.wake('click'));
     this.ui.memoryButton.addEventListener('click', () => this.memory.toggle());
@@ -1157,15 +1166,26 @@ export class App {
     this.engine.toPlayer({ type: 'flush', response: this.latestBegun, reply: false, latencyMs: this.engine.outputLatencyMs });
   }
 
+  /**
+   * A playback report for the brain. It carries the output delay in whole milliseconds (at most 1 s), so the
+   * brain's echo guard knows how long Jarvis still sounds; a browser that gives no delay sends none.
+   */
+  playbackReport(message, state) {
+    const report = { type: 'playback', response: message.response, played_ms: message.playedMs, state, underruns: message.underruns };
+    const latencyMs = this.engine === null ? 0 : this.engine.outputLatencyMs;
+    if (Number.isFinite(latencyMs)) report.latency_ms = Math.round(Math.max(0, Math.min(1000, latencyMs)));
+    return report;
+  }
+
   onWorkletMessage(source, message) {
     switch (message.type) {
       case 'done':
         this.unfinished = this.unfinished.filter((r) => r !== message.response);
-        this.conn.sendJson({ type: 'playback', response: message.response, played_ms: message.playedMs, state: 'done', underruns: message.underruns });
+        this.conn.sendJson(this.playbackReport(message, 'done'));
         break;
       case 'flushed':
         if (message.reply) {
-          this.conn.sendJson({ type: 'playback', response: message.response, played_ms: message.playedMs, state: 'flushed', underruns: message.underruns });
+          this.conn.sendJson(this.playbackReport(message, 'flushed'));
         }
         break;
       case 'stats':
@@ -1620,6 +1640,15 @@ export class App {
     if (!this.conn.sendJson({ type: 'wake', reason })) this.showNotice('Not connected to the brain: Jarvis was not woken.');
   }
 
+  /**
+   * Ask the brain to stop the reply Jarvis is speaking (the Interrupt button or Space). The brain flushes the
+   * player and goes back to listening; unlike STOP, tools and jobs go on.
+   */
+  interrupt() {
+    if (this.brain.live !== 'speaking' || this.halted) return;
+    if (!this.conn.sendJson({ type: 'interrupt' })) this.showNotice('Not connected to the brain: Jarvis was not interrupted.');
+  }
+
   sendText() {
     const text = this.ui.textInput.value.trim();
     if (text === '') return;
@@ -1639,10 +1668,13 @@ export class App {
 
   onKey(event) {
     if (event.key === ' ') {
-      // Space wakes Jarvis from standby, unless it is meant for a field or a button that has the focus.
-      if (event.repeat || this.brain.live !== 'standby' || this.halted || takesSpace(event.target)) return;
+      // Space wakes Jarvis from standby and interrupts it while it speaks, unless it is meant for a field or a
+      // button that has the focus.
+      const live = this.brain.live;
+      if (event.repeat || (live !== 'standby' && live !== 'speaking') || this.halted || takesSpace(event.target)) return;
       event.preventDefault();
-      this.wake('space');
+      if (live === 'standby') this.wake('space');
+      else this.interrupt();
       return;
     }
     if (event.key !== 'Escape' || event.repeat) return;
@@ -1723,6 +1755,7 @@ export class App {
     this.ui.cameraChip.hidden = this.camera === null;
     this.ui.cameraPreview.hidden = this.camera === null;
     this.ui.wakeButton.hidden = label !== 'standby';
+    this.ui.interruptButton.hidden = label !== 'speaking';
     this.ui.resumeButton.hidden = !(this.halted || (connected && this.brain.live === 'capped'));
     const canType = connected && this.liveRequested;
     this.ui.textInput.disabled = !canType;

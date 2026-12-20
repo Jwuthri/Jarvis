@@ -28,6 +28,7 @@ from jarvis.tools.tasks import (
     job_notice,
     quotable,
     run_task_description,
+    run_task_parameters,
     task_tools,
 )
 from jarvis.worker.agent import WriteScope
@@ -305,6 +306,34 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AppContentDescriptionTest(unittest.TestCase):
+    """What is inside an app (Calendar, Mail, a browser tab) is a control job, never a read job."""
+
+    def test_without_control_no_job_can_look_inside_an_app(self) -> None:
+        for scope in (None, WriteScope(("/w",), False)):
+            with self.subTest(scope=scope):
+                self.assertIn("open an app or see what is inside one, such as Calendar, Mail or Notes", run_task_description(scope))
+
+    def test_with_control_looking_inside_an_app_is_a_control_job(self) -> None:
+        drive = run_task_description(None, control=True)
+        self.assertIn('With access "read" (the default) it reads files and folders and reports back, never what is inside an app.', drive)
+        self.assertIn(
+            "for work in apps that needs clicking and typing, and to see, read or check what is inside an app, such as "
+            "Calendar, Mail, Notes or a browser tab; it is not sandboxed, cannot be undone, and stops when the user moves the mouse.",
+            drive,
+        )
+        background = run_task_description(None, control=True, background=True)
+        self.assertIn(
+            "it is not sandboxed and cannot be undone. Use it also to see, read or check what is inside an app, such as "
+            'Calendar, Mail, Notes or a browser tab, with that app named in "app".', background,
+        )
+        dry_run = run_task_description(None, control=True, dry_run=True)
+        self.assertIn("It cannot open or switch to an app, so do not use it to read what is inside an app, such as Calendar or Mail.", dry_run)
+        self.assertIn("nothing is clicked or typed and nothing on the screen changes", dry_run)
+        access = run_task_parameters(("read", "control"))["properties"]["access"]
+        self.assertTrue(access["description"].startswith('"read" (default) to only read files and folders; "control"'))
+
+
 class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
     """run_task with control jobs offered: the access parameter, the description, the waiting result, the cap."""
 
@@ -338,7 +367,7 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('A job with access "write" or "control" starts only once the user allows it', description)
         read_and_control = self.make(None)["run_task"].declaration()
         self.assertEqual(read_and_control["parameters"]["properties"]["access"]["enum"], ["read", "control"])
-        self.assertNotIn("folders", read_and_control["description"])
+        self.assertNotIn("these folders", read_and_control["description"])
 
     async def test_a_dry_run_declaration_says_control_jobs_only_show_what_they_would_do(self) -> None:
         declaration = self.make(WriteScope(("/w",), False), dry_run=True)["run_task"].declaration()

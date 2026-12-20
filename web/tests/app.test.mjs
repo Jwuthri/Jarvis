@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import {
   App, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
   COST_WARN_RATIO, DRY_RUN_BANNER_TEXT, HALT_AFTER_RESTART_REASON, SESSION_OPTION, SnapshotReason, TASK_NOTES_MAX,
-  TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundBannerText, formatCreated, usageView,
+  TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundAccessText, backgroundBannerText, formatCreated,
+  usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -35,7 +36,7 @@ const UI_KEYS = [
   'settingsButton', 'rolesLine', 'settingsPanel', 'settingsTitle', 'settingsFile', 'settingsPresets', 'settingsPresetNote',
   'settingsKeys', 'settingsRoles', 'settingsMore', 'settingsAccess', 'settingsLimits', 'settingsProblems',
   'settingsApplyNote', 'settingsCancel', 'settingsApply', 'settingsStatus',
-  'taskCursor', 'approvals', 'approvalList', 'approvalRevoke',
+  'taskCursor', 'approvals', 'approvalList', 'approvalRevoke', 'interruptButton',
 ];
 // The settings panel builds its fields inside these elements, so they are fake nodes rather than plain objects.
 const SETTINGS_NODE_KEYS = UI_KEYS.filter((key) => key.startsWith('settings'));
@@ -563,6 +564,37 @@ test('flushing the queued answer and then the preamble reports what was heard of
   assert.deepEqual(playbacks(app), [[2, 'flushed', 0], [1, 'flushed', 400]]);
   app.engine.render(400);
   assert.deepEqual(playbacks(app), [[2, 'flushed', 0], [1, 'flushed', 400]]); // nothing plays afterwards
+});
+
+test('playback reports carry the output latency, so the brain knows how long Jarvis still sounds', () => {
+  const app = makeApp({ live: true });
+  app.engine = playerEngine(app);
+  app.engine.outputLatencyMs = 45;
+  voiceResponse(app, 1, 12000);
+  app.engine.render(300);
+  voiceResponse(app, 2, 24000);
+  app.engine.render(100);
+  app.onJson({ type: 'audio.flush', response: 2 });
+  app.engine.outputLatencyMs = 5000; // a bogus value is capped at 1 s, the protocol's maximum
+  voiceResponse(app, 3, 2400);
+  app.engine.render(100);
+  const sent = app.conn.sent.filter((m) => m.type === 'playback').map((m) => [m.response, m.state, m.latency_ms]);
+  assert.deepEqual(sent, [[1, 'done', 45], [2, 'flushed', 45], [3, 'done', 1000]]);
+});
+
+test('a playback report has a whole number of milliseconds as its latency, or none when the browser gives none', () => {
+  const app = makeApp({ live: true });
+  app.engine = playerEngine(app);
+  app.engine.outputLatencyMs = 23.6;
+  voiceResponse(app, 1, 2400);
+  app.engine.render(100);
+  app.engine.outputLatencyMs = NaN;
+  voiceResponse(app, 2, 2400);
+  app.engine.render(100);
+  const [first, second] = app.conn.sent.filter((m) => m.type === 'playback');
+  assert.equal(first.latency_ms, 24);
+  assert.equal('latency_ms' in second, false);
+  assert.equal(second.state, 'done');
 });
 
 /** Rebuild the audio engine the way a click after a hidden tab does, with the old player's last stats report. */
@@ -1649,6 +1681,66 @@ test('a stopped page does not wake, and a wake without a connection says so', ()
   assert.match(offline.ui.notice.textContent, /Jarvis was not woken/);
 });
 
+// ---- interrupt ----
+
+const interrupts = (app) => app.conn.sent.filter((m) => m.type === 'interrupt');
+
+test('while Jarvis speaks, Interrupt and Space outside fields and buttons send interrupt', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, true);
+  app.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, false);
+
+  app.interrupt();
+  const onBody = space({ tagName: 'BODY' });
+  app.onKey(onBody);
+  assert.ok(onBody.prevented);
+  assert.deepEqual(interrupts(app), [checkMessage({ type: 'interrupt' }), checkMessage({ type: 'interrupt' })]);
+  assert.deepEqual(Object.keys(PROTOCOL.$defs.interrupt.properties), ['type']);
+  assert.deepEqual(wakes(app), []);
+
+  for (const target of [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'BUTTON' }, { tagName: 'DIV', isContentEditable: true }]) {
+    const event = space(target);
+    app.onKey(event);
+    assert.equal(event.prevented, false);
+  }
+  app.onKey(space({ tagName: 'BODY' }, true)); // a held key
+  assert.equal(interrupts(app).length, 2);
+
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, true);
+  const listening = space({ tagName: 'BODY' });
+  app.onKey(listening);
+  app.interrupt();
+  assert.equal(listening.prevented, false);
+  assert.equal(interrupts(app).length, 2);
+});
+
+test('a stopped page does not interrupt, and an interrupt without a connection says so', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  app.halt('stop button');
+  assert.equal(app.ui.interruptButton.hidden, true);
+  app.onKey(space({ tagName: 'BODY' }));
+  app.interrupt();
+  assert.deepEqual(interrupts(app), []);
+
+  const offline = makeApp({ live: true, open: false });
+  offline.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  offline.interrupt();
+  assert.match(offline.ui.notice.textContent, /Jarvis was not interrupted/);
+});
+
+test('the Interrupt button in index.html starts hidden and names its key', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const button = html.match(/<button id="interrupt-button"[^>]*>([^<]*)<\/button>/);
+  assert.ok(button !== null, 'index.html has no Interrupt button');
+  assert.equal(button[1], 'Interrupt');
+  assert.match(button[0], / hidden>/);
+  assert.match(button[0], /title="[^"]*\(Space\)"/);
+});
+
 test('mic audio goes to the brain in standby, so it can hear the user wake it; at a cost cap it does not', () => {
   const micFrames = (app) => app.conn.socket.sent.filter((data) => decodeFrame(data).kind === Kind.MIC).length;
   const app = makeApp({ live: true });
@@ -1802,20 +1894,27 @@ test('a dry-run control job says it only shows what it would do, in the panel an
   assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
 });
 
-test('a background control job\'s banner names its app and says how to stop it, also after a reload', () => {
+test('a background control job\'s banner and panel name its app and its own cursor, also after a reload', () => {
   assert.ok(PROTOCOL.$defs.jobSummary.properties.app !== undefined, 'the protocol has no jobSummary app');
   const app = taskApp({ live: true });
+  app.onJson(task('waiting', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
+  const access = 'works in Notes with its own cursor';
+  assert.equal(writeView(app).access, access);
+  assert.equal(backgroundAccessText('Notes'), access);
   app.onJson(task('started', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
   const text = 'Jarvis is working in Notes with its own cursor. Say: Jarvis, stop, or click STOP.';
   assert.equal(app.ui.controlBanner.hidden, false);
   assert.equal(app.ui.controlBanner.textContent, text);
+  assert.equal(writeView(app).access, access);
   assert.equal(backgroundBannerText('Notes'), text);
   assert.doesNotMatch(text, /mouse/);
   const sync = (jobs) => app.onWelcome({ ...WELCOME, resumed: false, sync: { ...WELCOME.sync, jobs } });
   sync([{ job_id: 'job-1', state: 'running', elapsed_s: 4, goal: 'add milk to my shopping list', access: CONTROL_ACCESS, app: 'Notes' }]);
   assert.equal(app.ui.controlBanner.textContent, text);
+  assert.equal(writeView(app).access, access);
   sync([{ job_id: 'job-2', state: 'running', elapsed_s: 1, goal: 'open the calendar', access: CONTROL_ACCESS }]);
   assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
+  assert.equal(writeView(app).access, 'controls this Mac');
 });
 
 test('after a reload welcome.sync brings back the dry-run label and banner, and drive ones without dry_run', () => {

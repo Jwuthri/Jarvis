@@ -286,7 +286,7 @@ class ValidateTest(Folders):
         values = self.values()
         values["access"].update(control=True, control_mode="background")
         self.assertEqual(self.errors(values), [])
-        self.assertIn("; control background; ", settings.access_line("settings.json", values["access"]))
+        self.assertIn(". Control jobs from settings.json: background; ", settings.access_line(("settings.json", "settings.json"), values["access"]))
         values["access"]["control"] = False
         self.assertEqual(self.error_of(values, "access.control_mode"), "background needs control jobs to be allowed")
         values["access"]["control_mode"] = "wet-run"
@@ -551,12 +551,12 @@ class StartTest(Folders):
     def test_defaults_without_a_file(self) -> None:
         resolved = self.resolve()
         self.assertEqual(resolved.values, settings.default_values(Path.home()))
-        self.assertEqual((resolved.revision, resolved.locks, resolved.missing, resolved.access_source), (0, (), (), "defaults"))
+        self.assertEqual((resolved.revision, resolved.locks, resolved.missing, resolved.access_source), (0, (), (), ("defaults", "defaults")))
 
     def test_the_file_over_the_defaults(self) -> None:
         resolved = self.resolve(file=self.file())
         self.assertEqual(resolved.values, self.file())
-        self.assertEqual((resolved.revision, resolved.locks, resolved.access_source), (2, (), "settings.json"))
+        self.assertEqual((resolved.revision, resolved.locks, resolved.access_source), (2, (), ("settings.json", "settings.json")))
 
     def test_each_flag_over_the_file_locks_its_field_with_the_saved_value(self) -> None:
         file = self.file()
@@ -601,33 +601,113 @@ class StartTest(Folders):
         self.assertIn("invalid choice: 'openrouter'", self.usage_error("--backend", "openrouter"))
         self.assertIn("--control-provider: xAI has no computer-use tool", self.usage_error("--control-provider", "xai"))
 
-    def test_one_access_flag_takes_every_access_field_from_the_flags(self) -> None:
+    @staticmethod
+    def access_locks(resolved: Resolved) -> dict[str, str]:
+        return {lock["field"]: lock["flag"] for lock in resolved.locks if lock["field"].startswith("access.")}
+
+    def test_a_control_flag_takes_the_control_group_from_the_flags_and_keeps_the_file_s_folders(self) -> None:
         resolved = self.resolve("--allow-control", file=self.file())
         self.assertEqual(resolved.values["access"], {
-            "read_roots": [os.path.realpath(Path.home())], "write_roots": [], "worker_network": False, "control": True,
+            "read_roots": [str(self.docs)], "write_roots": [str(self.site)], "worker_network": True, "control": True,
             "control_mode": "dry-run", "control_allow_apps": [],
         })
-        self.assertEqual(resolved.access_source, "start flags (--allow-control)")
+        self.assertEqual(resolved.access_source, ("settings.json", "start flags --allow-control"))
         access_locks = [lock for lock in resolved.locks if lock["field"].startswith("access.")]
         self.assertEqual(access_locks, [
-            {"field": "access.read_roots", "flag": "--allow-control", "saved": [str(self.docs)]},
-            {"field": "access.write_roots", "flag": "--allow-control", "saved": [str(self.site)]},
-            {"field": "access.worker_network", "flag": "--allow-control", "saved": True},
             {"field": "access.control", "flag": "--allow-control", "saved": True},
             {"field": "access.control_mode", "flag": "--allow-control", "saved": "drive"},
             {"field": "access.control_allow_apps", "flag": "--allow-control", "saved": ["com.apple.Terminal"]},
         ])
-        first = self.resolve("--write-root", str(self.site), "--read-root", str(self.docs), "--allow-control", file=self.file())
-        self.assertEqual({lock["flag"] for lock in first.locks if lock["field"].startswith("access.")}, {"--read-root"})
+        # The three control choices of a desktop app keep the folders saved in the settings.
+        for flags, control, mode, locks in (
+            (("--no-control",), False, "dry-run", ("--no-control",) * 3),
+            (("--allow-control", "--control-mode", "background"), True, "background", ("--allow-control", "--control-mode", "--allow-control")),
+            (("--allow-control", "--control-mode", "drive"), True, "drive", ("--allow-control", "--control-mode", "--allow-control")),
+        ):
+            with self.subTest(flags=flags):
+                chosen = self.resolve(*flags, file=self.file())
+                self.assertEqual(chosen.values["access"], {
+                    "read_roots": [str(self.docs)], "write_roots": [str(self.site)], "worker_network": True, "control": control,
+                    "control_mode": mode, "control_allow_apps": [],
+                })
+                self.assertEqual(self.access_locks(chosen), {f"access.{key}": flag for key, flag in zip(settings.CONTROL_KEYS, locks)})
         self.assertEqual(
             settings.access_line(resolved.access_source, resolved.values["access"]),
-            f"access from start flags (--allow-control): read {os.path.realpath(Path.home())}; write none; network off; control dry run; apps none",
+            f"access: folders from settings.json: read {self.docs}; write {self.site}; network on. "
+            "Control jobs from start flags --allow-control: dry run; apps none",
         )
         file_access = self.resolve(file=self.file())
         self.assertEqual(
             settings.access_line(file_access.access_source, file_access.values["access"]),
-            f"access from settings.json: read {self.docs}; write {self.site}; network on; control drive; apps com.apple.Terminal",
+            f"access: folders from settings.json: read {self.docs}; write {self.site}; network on. "
+            "Control jobs from settings.json: drive; apps com.apple.Terminal",
         )
+        # A folder of the file that no longer exists is still kept as missing.
+        self.site.rmdir()
+        self.assertEqual(self.resolve("--no-control", file=self.file()).missing, ("access.write_roots[0]",))
+
+    def test_a_folder_flag_takes_the_folder_group_from_the_flags_and_keeps_the_file_s_control_jobs(self) -> None:
+        resolved = self.resolve("--read-root", str(self.docs), file=self.file())  # the file allows control jobs in drive mode
+        self.assertEqual(resolved.values["access"], {
+            "read_roots": [str(self.docs)], "write_roots": [], "worker_network": False, "control": True,
+            "control_mode": "drive", "control_allow_apps": ["com.apple.Terminal"],
+        })
+        access_locks = [lock for lock in resolved.locks if lock["field"].startswith("access.")]
+        self.assertEqual(access_locks, [
+            {"field": "access.read_roots", "flag": "--read-root", "saved": [str(self.docs)]},
+            {"field": "access.write_roots", "flag": "--read-root", "saved": [str(self.site)]},
+            {"field": "access.worker_network", "flag": "--read-root", "saved": True},
+        ])
+        # The start-up line shows that control jobs stay on, from the file.
+        self.assertEqual(
+            settings.access_line(resolved.access_source, resolved.values["access"]),
+            f"access: folders from start flags --read-root: read {self.docs}; write none; network off. "
+            "Control jobs from settings.json: drive; apps com.apple.Terminal",
+        )
+        # Each lock names the flag that sets its field, or the first given flag of its group.
+        several = self.resolve("--write-root", str(self.site), "--read-root", str(self.docs), "--no-control", file=self.file())
+        self.assertEqual(self.access_locks(several), {
+            "access.read_roots": "--read-root", "access.write_roots": "--write-root", "access.worker_network": "--read-root",
+            "access.control": "--no-control", "access.control_mode": "--no-control", "access.control_allow_apps": "--no-control",
+        })
+        self.assertEqual(several.access_source, ("start flags --read-root --write-root", "start flags --no-control"))
+        # Without a file the other group comes from the defaults, and from settings.json once Apply wrote it.
+        alone = self.resolve("--read-root", str(self.docs))
+        self.assertEqual((alone.values["access"]["control"], alone.access_source), (False, ("start flags --read-root", "defaults")))
+        self.assertEqual(settings.saved_access_source(alone.access_source), ("start flags --read-root", "settings.json"))
+        self.assertEqual(settings.saved_access_source(("defaults", "defaults")), ("settings.json", "settings.json"))
+
+    def test_no_control_turns_control_off_with_a_file_that_allows_it(self) -> None:
+        resolved = self.resolve("--no-control", file=self.file())  # the file allows control jobs in drive mode
+        self.assertEqual(resolved.values["access"]["control"], False)
+        self.assertEqual(resolved.access_source, ("settings.json", "start flags --no-control"))
+        self.assertIn({"field": "access.control", "flag": "--no-control", "saved": True}, resolved.locks)
+        self.assertIn({"field": "access.control_mode", "flag": "--no-control", "saved": "drive"}, resolved.locks)
+        self.assertIn("--no-control and --allow-control cannot be used together", self.usage_error("--no-control", "--allow-control"))
+
+    def test_an_access_error_names_the_flag_that_set_the_field(self) -> None:
+        error = self.usage_error("--read-root", str(self.docs), "--allow-control", "--control-mode", "drive", "--control-approval", "session")
+        self.assertIn(f"error: --control-mode: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval session", error)
+        # A field that no given flag sets is named after the first given flag of its group, as its lock is.
+        error = self.usage_error("--read-root", str(self.docs), "--write-approval", "never")
+        self.assertIn("error: --read-root: needs a folder Jarvis may change: Jarvis was started with --write-approval never", error)
+        # A folder flag leaves control jobs to the defaults, or to the file, which must fit the start flags.
+        error = self.usage_error("--read-root", str(self.docs), "--control-approval", "session")
+        self.assertIn("error: access.control: control jobs must be allowed: Jarvis was started with --control-approval session", error)
+        error = self.usage_error("--read-root", str(self.docs), "--control-approval", "session", file=self.file())
+        self.assertIn("access.control_mode of", error)
+        self.assertIn(f"does not fit the start flags: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval session", error)
+        # And a control flag leaves the folders to the file.
+        no_write = settings.default_values(Path.home())
+        error = self.usage_error("--allow-control", "--write-approval", "never", file=no_write)
+        self.assertIn("access.write_roots of", error)
+        self.assertIn("does not fit the start flags: needs a folder Jarvis may change: Jarvis was started with --write-approval never", error)
+        tools = self.top / "tools"
+        tools.mkdir()
+        flags = ("--allow-control", "--tool-path", str(tools), "--write-approval", "never")
+        with_tools = self.resolve(*flags, file=self.file())
+        config = config_from(parse_start(["serve", "--state-dir", str(self.state), *flags])[2], with_tools)
+        self.assertEqual((config.write_roots, config.write_approval, config.tool_paths), ((self.site,), "never", (tools,)))
 
     def test_voice_tuning_flags_lock_the_voice_provider(self) -> None:
         resolved = self.resolve("--gemini-platform", "developer", file=self.file())

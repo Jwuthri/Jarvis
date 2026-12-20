@@ -10,7 +10,7 @@ from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 
 CLIENT_TYPES = {
     "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
-    "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "halt", "resume", "wake", "ping",
+    "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "interrupt", "halt", "resume", "wake", "ping",
     "client.result", "snapshot.failed", "settings.apply",
 }
 BRAIN_TYPES = {
@@ -306,6 +306,13 @@ class KeywordSemanticsTest(unittest.TestCase):
 
     def test_one_of_needs_exactly_one_match(self) -> None:
         self.check({"oneOf": [{"type": "integer"}, {"type": "number"}]}, [1.5], [1, "x"])
+
+
+class ClientKindTest(unittest.TestCase):
+    def test_hello_accepts_every_client_kind(self) -> None:
+        for kind in ("web", "mac", "desktop"):
+            with self.subTest(kind):
+                schema.validate("client", {**HELLO, "client": {"kind": kind, "version": "0.1.0", "tools": []}})
 
 
 if __name__ == "__main__":
