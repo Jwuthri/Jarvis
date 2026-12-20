@@ -7,7 +7,16 @@ from typing import Any
 
 from jarvis.control.driver import BackgroundDriver, DriverError, Screenshot, WindowArea
 from jarvis.control.geometry import ImageSize, Point, ScreenSize
-from jarvis.control.loop import NO_POSITION_YET, NO_REACTION_LIMIT, VIA_RESULT, WINDOW_MOVED, ControlStopped, ControlWorker, system_prompt
+from jarvis.control.loop import (
+    NO_POSITION_YET,
+    NO_REACTION_LIMIT,
+    NOT_IN_BACKGROUND,
+    VIA_RESULT,
+    WINDOW_MOVED,
+    ControlStopped,
+    ControlWorker,
+    system_prompt,
+)
 from jarvis.control.guards import ControlLimits
 from jarvis.control.target import ControlTarget, TargetError
 from jarvis.worker.agent import WorkerFailed
@@ -35,6 +44,7 @@ class FakeBackground(BackgroundDriver):
         self.front: str | None = USERS_APP
         self.gone: str | None = None
         self.keyboard: str | None = None
+        self.keyboard_asked: list[bool] = []
         self.via = "accessibility"
         self.begin_error: DriverError | None = None
         self.during_input: Any = None
@@ -72,7 +82,8 @@ class FakeBackground(BackgroundDriver):
     def target_refusal(self) -> str | None:
         return self.gone
 
-    def keyboard_refusal(self) -> str | None:
+    def keyboard_refusal(self, *, typing: bool) -> str | None:
+        self.keyboard_asked.append(typing)
         return self.keyboard
 
     def _input(self, *event: Any, via: str | None = None) -> None:
@@ -207,6 +218,40 @@ class BackgroundGuardTest(BackgroundFixture):
             self.assertIn(f"it would {effect}", block["content"])
         self.assertEqual(self.inputs(), [("key", "cmd+c")])
         self.assertEqual([line["verdict"] for line in self.actions()[1:4]], ["denied"] * 3)
+
+    async def test_drags_and_right_clicks_are_refused(self) -> None:
+        model = ScriptedModel([
+            tool_turn(shot()),
+            tool_turn(("left_click_drag", {"start_coordinate": [10, 10], "coordinate": [50, 50]})),
+            tool_turn(("right_click", {"coordinate": [10, 10]})),
+            text_turn(SUMMARY),
+        ])
+        await self.run_background(model)
+        self.assertEqual(self.results(model, 2)[0]["content"], NOT_IN_BACKGROUND["left_click_drag"])
+        self.assertEqual(self.results(model, 3)[0]["content"], NOT_IN_BACKGROUND["right_click"])
+        self.assertEqual(self.inputs(), [])
+
+    async def test_jarvis_keeps_out_of_the_target_while_it_is_in_front(self) -> None:
+        self.background.front = "com.apple.Notes"
+        model = ScriptedModel([tool_turn(shot()), tool_turn(("left_click", {"coordinate": [100, 50]}), ("type", {"text": "x"})), text_turn(SUMMARY)])
+        await self.run_background(model)
+        self.assertIn("Notes is in front, so the user may be using it", self.results(model, 2)[0]["content"])
+        self.assertEqual(self.inputs(), [])
+
+    async def test_typing_asks_for_a_text_field_and_keys_only_for_a_safe_focus(self) -> None:
+        model = ScriptedModel([tool_turn(shot()), tool_turn(("type", {"text": "x"}), ("key", {"text": "cmd+c"})), text_turn(SUMMARY)])
+        await self.run_background(model)
+        self.assertEqual(self.background.keyboard_asked, [True, False])
+
+    async def test_more_global_shortcuts_are_refused(self) -> None:
+        model = ScriptedModel([
+            tool_turn(shot()), tool_turn(("key", {"text": "ctrl+2"})), tool_turn(("key", {"text": "ctrl+cmd+f"})),
+            tool_turn(("key", {"text": "ctrl+F2"})), text_turn(SUMMARY),
+        ])
+        await self.run_background(model)
+        for request in (2, 3, 4):
+            self.assertTrue(self.results(model, request)[0]["is_error"])
+        self.assertEqual(self.inputs(), [])
 
     async def test_the_users_pointer_is_never_read_and_moving_the_cursor_posts_nothing(self) -> None:
         model = ScriptedModel([tool_turn(shot()), tool_turn(("mouse_move", {"coordinate": [10, 10]})), text_turn(SUMMARY)])

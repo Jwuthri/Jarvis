@@ -79,6 +79,9 @@ BACKGROUND_FORBIDDEN: tuple[tuple[frozenset[Modifier], str, str], ...] = (
     (frozenset({"cmd", "alt"}), "d", "show or hide the Dock"),
     *((frozenset({"cmd", "shift"}), digit, "take a screenshot or a recording") for digit in ("3", "4", "5", "6")),
     *((frozenset({"ctrl"}), arrow, "switch spaces or open Mission Control") for arrow in ("left", "right", "up", "down")),
+    *((frozenset({"ctrl"}), digit, "switch spaces") for digit in "123456789"),
+    *((frozenset({"ctrl"}), key, "move the keyboard to the menu bar or the Dock") for key in ("f2", "f3")),
+    (frozenset({"ctrl", "cmd"}), "f", "move the window to a full-screen space"),
     *((frozenset(), key, "open Mission Control, Launchpad or the desktop") for key in ("f3", "f4", "f11")),
 )
 

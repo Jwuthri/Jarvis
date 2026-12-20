@@ -9,8 +9,12 @@ the user never asked for. Each setting trades some of that protection for fewer 
 - "session": the first job of a scope asks, with "Allow once" and "Allow for this session". The second
   answer allows later jobs of the same scope without a card until the brain stops, the user takes the
   permission back (``revoke``) or presses STOP (``end_session_grants``).
-- "never": no job of this access level asks. Refused for control jobs in drive mode, which use the real
-  mouse and keyboard of the whole Mac without a sandbox or an undo.
+- "never": no job of this access level asks.
+
+Control jobs are held tighter (``control_refusal``). In drive mode every job asks: a job there uses the
+real mouse and keyboard of the whole Mac without a sandbox or an undo, and one permission would cover
+every later goal in every app. "never" is only for dry runs, which post nothing: a background job can
+still send, buy or delete inside its app, so it asks at least once per app and session.
 
 A permission covers one scope (``Scope``): for write jobs the write folders and the network setting;
 for control jobs the control mode and, in background mode, the one target app. A job of another scope
@@ -41,7 +45,17 @@ DEFAULT_APPROVAL: Approval = "each"
 Approved = Literal["click", "session", "setting"]
 APPROVED: tuple[Approved, ...] = ("click", "session", "setting")
 ConsentAccess = Literal["write", "control"]
-NEVER_IN_DRIVE = "control jobs in drive mode always ask: the setting never is refused there"
+DRIVE_ALWAYS_ASKS = "control jobs in drive mode ask every time: only the setting each is allowed there"
+NEVER_ONLY_DRY_RUN = "control jobs start without asking only as a dry run: the setting never is refused in this mode"
+
+
+def control_refusal(approval: Approval, mode: ControlMode) -> str | None:
+    """Why ``approval`` is refused for control jobs in ``mode``, or None."""
+    if mode == "drive" and approval != "each":
+        return DRIVE_ALWAYS_ASKS
+    if approval == "never" and mode != "dry-run":
+        return NEVER_ONLY_DRY_RUN
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +96,9 @@ class ApprovalPolicy:
         for name, value in (("write", write), ("control", control)):
             if value not in APPROVALS:
                 raise ValueError(f"the {name} approval must be one of {', '.join(APPROVALS)}, got {value!r}")
-        if control == "never" and control_mode == "drive":
-            raise ValueError(NEVER_IN_DRIVE)
+        refusal = control_refusal(control, control_mode)
+        if refusal is not None:
+            raise ValueError(refusal)
         self._settings: dict[ConsentAccess, Approval] = {"write": write, "control": control}
         self._grants: dict[ConsentAccess, dict[tuple[str, ...], Scope]] = {"write": {}, "control": {}}
 

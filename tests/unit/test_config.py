@@ -498,12 +498,16 @@ class IntegrationFlagsTest(ConfigTestCase):
     def test_the_approval_settings(self) -> None:
         config = config_from_args(["serve", "--backend", "fake"])
         self.assertEqual((config.write_approval, config.control_approval), ("each", "each"))
-        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "never"])
-        self.assertEqual((config.control_mode, config.control_approval), ("background", "never"))
-        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", "session"])
-        self.assertEqual(config.control_approval, "session")
-        self.assertIn("control jobs in drive mode always ask", self.usage_error(
-            ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", "never"]
+        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "session"])
+        self.assertEqual((config.control_mode, config.control_approval), ("background", "session"))
+        config = config_from_args(["serve", "--backend", "fake", "--allow-control", "--control-approval", "never"])
+        self.assertEqual((config.control_mode, config.control_approval), ("dry-run", "never"))
+        for approval in ("session", "never"):
+            self.assertIn("control jobs in drive mode ask every time", self.usage_error(
+                ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", approval]
+            ))
+        self.assertIn("the setting never is refused in this mode", self.usage_error(
+            ["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "never"]
         ))
         self.assertIn("control_approval session applies only with allow_control", self.usage_error(
             ["serve", "--backend", "fake", "--control-approval", "session"]

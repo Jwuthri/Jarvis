@@ -12,7 +12,7 @@ from typing import Literal
 from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, ControlMode
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import DEFAULT_CONTROL_MODEL
-from jarvis.worker.approval import APPROVALS, DEFAULT_APPROVAL, NEVER_IN_DRIVE, Approval
+from jarvis.worker.approval import APPROVALS, DEFAULT_APPROVAL, Approval, control_refusal
 from jarvis.lifecycle.cost import (
     DEFAULT_CAP_DAY_USD,
     DEFAULT_CAP_HOUR_USD,
@@ -286,8 +286,9 @@ class Config:
                 raise ValueError(f"{name} must be one of {APPROVALS}, got {value!r}")
             if value != DEFAULT_APPROVAL and not enabled:
                 raise ValueError(f"{name} {value} applies only with {needs}")
-        if self.control_approval == "never" and self.control_mode == "drive":
-            raise ValueError(NEVER_IN_DRIVE)
+        refusal = control_refusal(self.control_approval, self.control_mode)
+        if refusal is not None:
+            raise ValueError(refusal)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -416,7 +417,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=(
                 f"when {access} jobs ask for your click on Allow (needs {needs}; default {DEFAULT_APPROVAL}): each job, "
                 "once per session (the card offers Allow for this session), or never"
-                + (" (refused in drive mode)" if access == "control" else "")
+                + (" (drive mode: each only; never: dry run only)" if access == "control" else "")
             ),
         )
     serve.add_argument(

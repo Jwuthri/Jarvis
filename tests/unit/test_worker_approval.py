@@ -4,7 +4,7 @@ import unittest
 
 from jarvis.control.target import ControlTarget
 from jarvis.worker.agent import WriteScope
-from jarvis.worker.approval import NEVER_IN_DRIVE, ApprovalPolicy, control_scope, write_scope
+from jarvis.worker.approval import DRIVE_ALWAYS_ASKS, NEVER_ONLY_DRY_RUN, ApprovalPolicy, control_scope, write_scope
 
 NOTES = ControlTarget("com.apple.Notes", "Notes", 501)
 MAIL = ControlTarget("com.apple.mail", "Mail", 502)
@@ -54,11 +54,15 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.active(), [])
         self.assertIsNone(policy.decide(write_scope(WriteScope(("/w",), False))))
 
-    def test_never_is_refused_for_control_in_drive_mode(self) -> None:
-        with self.assertRaisesRegex(ValueError, NEVER_IN_DRIVE):
-            ApprovalPolicy(control="never", control_mode="drive")
-        ApprovalPolicy(control="never", control_mode="background")
-        ApprovalPolicy(control="session", control_mode="drive")
+    def test_control_in_drive_mode_always_asks_and_never_is_for_dry_runs_only(self) -> None:
+        for approval in ("session", "never"):
+            with self.assertRaisesRegex(ValueError, DRIVE_ALWAYS_ASKS):
+                ApprovalPolicy(control=approval, control_mode="drive")
+        with self.assertRaisesRegex(ValueError, NEVER_ONLY_DRY_RUN):
+            ApprovalPolicy(control="never", control_mode="background")
+        ApprovalPolicy(control="session", control_mode="background")
+        ApprovalPolicy(control="never", control_mode="dry-run")
+        ApprovalPolicy(write="never", control_mode="drive")
         with self.assertRaisesRegex(ValueError, "must be one of"):
             ApprovalPolicy(write="always")
 

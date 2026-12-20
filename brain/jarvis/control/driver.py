@@ -151,8 +151,9 @@ class BackgroundDriver(ABC):
         """Why the target cannot be used now (it quit or was restarted), or None."""
 
     @abstractmethod
-    def keyboard_refusal(self) -> str | None:
-        """Why Jarvis must not type into the target now (focus unknown, not the target's, a password field), or None."""
+    def keyboard_refusal(self, *, typing: bool) -> str | None:
+        """Why Jarvis must not press keys in the target now (focus unknown, not the target's, a password
+        field), or, when ``typing``, type there (also: the focused element is not a known text field), or None."""
 
     @abstractmethod
     def move(self, to: Point) -> None: ...

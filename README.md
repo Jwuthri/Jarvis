@@ -187,7 +187,7 @@ the work. One job runs at a time. You can always stop it: STOP, "Jarvis, stop", 
 |---|---|---|---|
 | Can do | List, read and search files | Also create and edit files and run commands | See the whole screen. Dry run (default): show what it would click and type. Drive: really click and type |
 | Where | Folders from `--read-root` (default: your home folder) | Only folders from `--write-root` | The whole Mac |
-| Your consent | None (reading only) | **One click on Allow** per job by default; [per session or never](#approvals-fewer-allow-clicks) if you choose | **One click on Allow** per job by default; [per session](#approvals-fewer-allow-clicks) if you choose (never, except in drive mode) |
+| Your consent | None (reading only) | **One click on Allow** per job by default; [per session or never](#approvals-fewer-allow-clicks) if you choose | **One click on Allow** per job by default. [Once per app and session](#approvals-fewer-allow-clicks) in background mode; never only for a dry run; every job in drive mode |
 | Protection | Hidden folders, credential folders and secret-looking files are refused; secrets in results are masked | Every command runs in an OS sandbox: no network, no access outside the folders. An undo snapshot is taken first | Refused in terminals, password managers and system settings; no typing into password fields; stops when you move the mouse |
 | Undo | Nothing to undo | Yes: one button, or `jarvis undo` | **No** |
 | On by default | Yes | No: needs `--write-root` | No: needs `--allow-control`; real input also needs `--control-mode drive` or `--control-mode background` |
@@ -203,8 +203,8 @@ often, for each access level on its own:
 | Setting | Start option | What happens |
 |---|---|---|
 | Each job (default) | `--write-approval each`, `--control-approval each` | Every job shows the Allow card |
-| Once per session | `--write-approval session`, `--control-approval session` | The card has two buttons: **Allow once** and **Allow for this session**. After the second, jobs of the same kind start without a card until the brain stops |
-| Never | `--write-approval never`, `--control-approval never` | No card. **Refused for control jobs in drive mode** |
+| Once per session | `--write-approval session`, `--control-approval session` | The card has two buttons: **Allow once** and **Allow for this session**. After the second, jobs of the same kind start without a card until the brain stops. Control jobs: dry run and background mode only |
+| Never | `--write-approval never`, `--control-approval never` | No card. Control jobs: **dry run only** |
 
 **Why the click matters.** The Allow click is today the only step of a job that no model can take.
 The voice model hears what you say, but it also hears sentences it gets wrong, and it sees the text
@@ -225,10 +225,12 @@ What a permission for this session covers, and why:
 - A permission ends when the brain stops, when you press **STOP** or say "Jarvis, stop", and when
   you click **Take back** under the task panel. Take back also turns "never" into "each job" until
   the brain restarts.
-- "Never" is refused for control jobs in **drive mode**: there a job uses the real mouse and
-  keyboard of the whole Mac, without a sandbox and without undo, so a job you did not ask for
-  could do anything you can do. In a dry run and in background mode it is allowed, because a dry
-  run posts nothing and a background job is held to one app you can see named on the screen.
+- **Drive mode always asks**, for every job: there a job uses the real mouse and keyboard of the
+  whole Mac, without a sandbox and without undo, and one permission would cover every later goal in
+  every app. A job you did not ask for could do anything you can do.
+- **Background mode** asks at least once per app: a job there is held to one app, but inside it it
+  can still send, buy or delete. So "never" is refused there; "once per session" is the lightest.
+- **A dry run** posts nothing, so "never" is allowed for it.
 
 While a permission or a "never" setting holds, the page shows it under the task panel ("Allowed for
 this session: work in Notes in the background with its own cursor"), with a **Take back** button.
@@ -346,6 +348,11 @@ How it acts, in this order:
 3. **Never your pointer.** When the app does not react, the job stops and says so. It never falls
    back to drive mode by itself.
 
+Jarvis acts in the app **only while it is not in front**: when you switch to it, Jarvis waits, so
+your typing and Jarvis's never mix. Ask, then keep working in another app. It does not drag or
+right-click in the background (a drag follows your own pointer; a context menu can take your
+keyboard), and it types only into a field it can identify as a plain text field of that app.
+
 The job stops by itself when an app comes to the front while Jarvis acts (so your typing never goes
 somewhere you did not expect), when the app quits, and when the window looked exactly the same after
 three tries in a row ("the app did not react to background input").
@@ -388,10 +395,11 @@ Rules the brain checks before every single action:
 | Stop | STOP, the stop phrase, or a stopped job: no further action. Held keys and buttons are released | The same |
 | You moved the mouse | The pointer is more than 8 points from where Jarvis left it: the job ends. In a dry run Jarvis never moves the pointer, so any movement is yours | Not checked: your pointer is yours |
 | Deny list | No input while a terminal, password manager, System Settings, Script Editor, Automator, Shortcuts, Activity Monitor or an editor with a built-in terminal is **in front**. `--control-allow-app BUNDLE_ID` removes one entry | The **job's app** may not be one of them, checked when it is chosen and when the job starts. No other app is ever acted on |
-| The app | | It must still run as it did when the job started; an app that comes to the front during an action ends the job |
+| The app | | It must still run as it did when the job started, and not be in front (you may be using it); an app that comes to the front during an action ends the job |
 | The window | | A click goes only where the latest screenshot showed the window; if it moved, Jarvis looks again first |
-| Password fields | No typing while secure keyboard entry is on | No typing unless the app's focused field can be read, belongs to the app and is not a password field |
-| Dangerous keys | Log out, lock, restart, shut down and force quit are refused | Also switching apps, Spotlight, quitting, hiding, minimising, screenshots, Mission Control and spaces |
+| Password fields | No typing while secure keyboard entry is on | No typing unless the app's focused field can be read, belongs to the app, is a plain text field and not a password field; no key presses in a password field |
+| Dangerous keys | Log out, lock, restart, shut down and force quit are refused | Also switching apps, Spotlight, quitting, hiding, minimising, full screen, screenshots, Mission Control, spaces, the menu bar and the Dock |
+| Drag, right-click | Allowed | Refused |
 | Limits | 50 actions, 10 minutes, at most one action every 150 ms | The same |
 
 A dry run shows these refusals too, so you see what drive mode would have refused on the screen as
@@ -513,7 +521,7 @@ another backend call `python -m jarvis serve` yourself, as shown above. `--help`
 | Control | `--allow-control` | off | Offer control jobs (a dry run unless `--control-mode drive` or `background`) |
 | | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `drive` uses the mouse and keyboard; `background` works in one app with its own cursor |
 | Approvals | `--write-approval` | `each` | `each`, `session` or `never`: when write jobs ask for Allow |
-| | `--control-approval` | `each` | `each`, `session` or `never` (not in drive mode): when control jobs ask |
+| | `--control-approval` | `each` | `each`, `session` (dry run, background) or `never` (dry run only): when control jobs ask |
 | | `--control-model` | `claude-sonnet-5-5` | Model of control jobs |
 | | `--control-allow-app` | none | Take one app off the deny list |
 | Memory | `--no-memory` | memory on | No memory at all |
@@ -575,8 +583,14 @@ tests/                       unit, integration and live scripts
 - A dry run plans from one view of the screen; it cannot see what an action would change.
 - Control jobs in drive mode check only the app in front. A click on a visible window of another app,
   the Dock and the menu bar are not checked. Only mouse movement takes over, not a key press.
-- Background mode acts in one app, but what that app does is up to it: a button that opens another
-  app, a link that opens the browser. The job stops when an app comes to the front, not before.
+- Background mode acts in one app, but what that app does is up to it: Finder can open a script, a
+  browser can open a download or a link that starts another app. The deny list covers the apps a job
+  works in, not what they start; the job stops when an app comes to the front, not before. Prefer
+  harmless apps, and keep Finder and browsers for jobs you watch.
+- A pop-up button pressed through accessibility can open a menu that the window capture does not
+  show.
+- Sound from another app (a video) can be heard as your voice. With a permission for this session
+  nothing else stands between such a sentence and a job in that app; STOP ends the permission.
   Many apps may ignore input while they are not in front; the self-test tells you for one app.
 - Background mode does not give the model a list of the app's elements yet: it acts on what it sees
   in the window, and the accessibility layer only helps where it clicks.

@@ -25,8 +25,9 @@ Sources, read from the macOS SDK headers (MacOSX.sdk of the Command Line Tools):
   AXUIElementCopyActionNames, AXUIElementPerformAction, AXUIElementSetMessagingTimeout. AXError.h: the
   error codes below. AXActionConstants.h: AXPress, AXShowMenu. AXAttributeConstants.h: AXRole,
   AXSubrole, AXParent, AXFocused, AXFocusedUIElement, AXSelectedText (documented "Writable? No", so
-  it is used only when AXUIElementIsAttributeSettable says it is settable). AXRoleConstants.h: the text
-  roles and the AXSecureTextField subrole.
+  it is used only when AXUIElementIsAttributeSettable says it is settable), AXValue and AXPosition (read
+  by the self-test). AXRoleConstants.h: the text roles and the AXSecureTextField subrole. AXValue.h:
+  AXValueGetValue with kAXValueTypeCGPoint 1.
 - CoreGraphics CGEvent.h: CGEventPostToPid ("Post an event into the event stream for a specific
   application"), CGEventSetLocation. CGEventTypes.h: kCGMouseEventWindowUnderMousePointer 91 and
   kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent 92 (public since 10.7). CGWindow.h:
@@ -524,9 +525,10 @@ class MacBackgroundDriver(MacScreen, BackgroundDriver):
             return f"{bound.target.name} is no longer running as it was when the job started"
         return None
 
-    def keyboard_refusal(self) -> str | None:
-        """Why Jarvis does not type into the target now: its focused element cannot be read, belongs to
-        another app, or is a password field."""
+    def keyboard_refusal(self, *, typing: bool) -> str | None:
+        """Why Jarvis does not press keys in the target now: its focused element cannot be read, belongs to
+        another app, or is a password field; and for ``typing``, why it does not type there: the element is
+        not a known text field (a field whose role is not known may be a password field). Fails closed."""
         bound = self._target()
         with self._application(bound.pid) as app:
             focused = self._ax.element_attribute(app, FOCUSED_ELEMENT)
@@ -537,6 +539,8 @@ class MacBackgroundDriver(MacScreen, BackgroundDriver):
                     return f"the focused field is not in {bound.target.name}, so Jarvis does not type there"
                 if self._ax.text_attribute(focused, SUBROLE) == SECURE_SUBROLE:
                     return "a password field has the focus, so Jarvis does not type or press keys now"
+                if typing and self._ax.text_attribute(focused, ROLE) not in TEXT_ROLES:
+                    return f"the focused element of {bound.target.name} is not a text field Jarvis knows, so it does not type there"
             finally:
                 self._ax.release(focused)
         return None

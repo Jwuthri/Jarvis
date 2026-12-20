@@ -347,13 +347,19 @@ class KeyboardTest(DriverFixture):
 
     def test_the_keyboard_is_refused_without_a_known_plain_field_of_the_target(self) -> None:
         self.bound()
-        self.assertIn("cannot tell which field of Notes has the focus", self.driver.keyboard_refusal())
-        self.ax.focused = self.ax.element(20, pid=OTHER_PID, role="AXTextField")
-        self.assertIn("not in Notes", self.driver.keyboard_refusal())
-        self.ax.focused = self.ax.element(21, role="AXTextField", subrole=SECURE_SUBROLE)
-        self.assertIn("password field", self.driver.keyboard_refusal())
-        self.ax.focused = self.ax.element(22, role="AXTextField")
-        self.assertIsNone(self.driver.keyboard_refusal())
+        for typing in (True, False):
+            self.ax.focused = None
+            self.assertIn("cannot tell which field of Notes has the focus", self.driver.keyboard_refusal(typing=typing))
+            self.ax.focused = self.ax.element(20, pid=OTHER_PID, role="AXTextField")
+            self.assertIn("not in Notes", self.driver.keyboard_refusal(typing=typing))
+            self.ax.focused = self.ax.element(21, role="AXTextField", subrole=SECURE_SUBROLE)
+            self.assertIn("password field", self.driver.keyboard_refusal(typing=typing))
+            self.ax.focused = self.ax.element(22, role="AXTextField")
+            self.assertIsNone(self.driver.keyboard_refusal(typing=typing))
+        # A focused element whose role is not a known text field: keys may be pressed, nothing is typed.
+        self.ax.focused = self.ax.element(23, role="AXWebArea")
+        self.assertIn("not a text field Jarvis knows", self.driver.keyboard_refusal(typing=True))
+        self.assertIsNone(self.driver.keyboard_refusal(typing=False))
         self.assertBalanced()
 
     def test_release_all_lets_go_of_what_a_failed_click_held(self) -> None:

@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 from jarvis.control.driver import DriverError
+from jarvis.control.guards import DENIED_APPS
 from jarvis.control.geometry import SCREENSHOT_LONG_EDGE, Point
 from jarvis.control.macos import MOUSE_BUTTON, MOUSE_DOWN, MOUSE_MOVED, MOUSE_UP, UNICODE_KEY, QuartzReader
 from jarvis.control.macos_background import (
@@ -105,7 +106,7 @@ class Check:
         )
 
     def accessibility_typing(self) -> None:
-        refusal = self.driver.keyboard_refusal()
+        refusal = self.driver.keyboard_refusal(typing=True)
         if refusal is not None:
             self.record("typing through accessibility", False, refusal)
             return
@@ -174,6 +175,9 @@ def report(app: str) -> tuple[bool, MacBackgroundDriver | None, ControlTarget | 
         target = driver.resolve(app)
     except TargetError as exc:
         print(f"{app}: {exc.reason}")
+        return False, None, None
+    if target.bundle_id in DENIED_APPS:
+        print(f"{target.name} ({target.bundle_id}) is on the control deny list: background jobs never act there; pick a harmless app")
         return False, None, None
     if target.pid is None:
         print(f"{target.name} ({target.bundle_id}) is installed but not running; open it, make a new document, and run this again")

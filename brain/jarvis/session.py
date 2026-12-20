@@ -2333,7 +2333,8 @@ class Session:
             return None
         if confirm.remember:
             self._approvals.grant(covers)
-            await self._send_approvals()
+            # Not awaited: a halt handled during an await here would find the job still waiting and not stop it.
+            self._spawn(self._send_approvals())
         return "click"
 
     def _overtaken(self, snapshot: JobSnapshot, halts: int, session_id: str | None) -> str | None:
