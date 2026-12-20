@@ -486,6 +486,6 @@ mod tests {
         // 100 ms of input, minus the resampler's look-ahead: at least 4 whole chunks of 480 samples.
         assert!(chunks.len() >= 4, "{} chunks", chunks.len());
         assert!(chunks.iter().all(|c| c.len() == 960));
-        assert!(MicPipeline::new(DEVICE, 22_050).is_err());
+        assert!(MicPipeline::new(DEVICE, 11_025).is_err());
     }
 }

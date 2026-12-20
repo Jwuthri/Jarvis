@@ -65,12 +65,10 @@ jobs:
           cargo fmt --all
           git diff -- . > ../fmt.patch
           git checkout -- .
-      - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: Tests against the real brain (fake backend, 127.0.0.1)
-        run: cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
+        run: cargo test -p jarvis-core --test real_brain --no-fail-fast -- --ignored --test-threads=1
       - name: Tauri command-line tool
         run: command -v cargo-tauri || cargo install tauri-cli --version "=${TAURI_CLI_VERSION}" --locked
       - name: Bundle the app
@@ -95,7 +93,11 @@ jobs:
         with:
           name: fmt.patch
           path: fmt.patch
+      - name: Lint
+        if: always()
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
       - name: Formatting is clean
+        if: always()
         run: test ! -s ../fmt.patch
 
   linux:
@@ -128,9 +130,9 @@ jobs:
       - name: Lock file (made once, then committed)
         run: test -f Cargo.lock || cargo generate-lockfile
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: Tests against the real brain (fake backend, 127.0.0.1)
-        run: cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
+        run: cargo test -p jarvis-core --test real_brain --no-fail-fast -- --ignored --test-threads=1
 
   windows:
     name: Windows (build, test)
@@ -153,4 +155,4 @@ jobs:
       # The brain itself does not run on Windows yet (it uses Unix signal handlers), so the tests
       # against the real brain are not run here.
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast

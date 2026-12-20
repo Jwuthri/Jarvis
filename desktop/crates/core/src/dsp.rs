@@ -356,7 +356,8 @@ mod tests {
         assert_eq!(chunk_samples(24_000, 20), Some(480));
         assert_eq!(chunk_samples(16_000, 20), Some(320));
         assert_eq!(chunk_samples(44_100, 20), Some(882));
-        assert_eq!(chunk_samples(22_050, 20), None);
+        assert_eq!(chunk_samples(22_050, 20), Some(441));
+        assert_eq!(chunk_samples(11_025, 20), None);
     }
 
     #[test]
