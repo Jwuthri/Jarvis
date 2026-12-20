@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from jarvis.worker.agent import AgentWorker, WriteKit
+from jarvis.worker.approval import Approved
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.jobs import NOT_ALLOWED, JobManager, JobSnapshot, TaskEvent
 from jarvis.worker.policy import ReadPolicy, WritePolicy
@@ -56,8 +57,8 @@ class WriteJobOnMacOSTest(unittest.IsolatedAsyncioTestCase):
         self.finished: list[JobSnapshot] = []
 
     async def run_job(self, allow: bool) -> JobSnapshot:
-        async def consent(_: JobSnapshot) -> bool:
-            return allow
+        async def consent(_: JobSnapshot) -> Approved | None:
+            return "click" if allow else None
 
         async def on_task(event: TaskEvent) -> None:
             self.events.append(event)

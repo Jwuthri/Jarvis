@@ -34,12 +34,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, MODE_NAMES, ControlMode
 from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.echo_gate import DEFAULT_THRESHOLD_DBFS
 from jarvis.lifecycle.cost import DEFAULT_CAP_DAY_USD, DEFAULT_CAP_HOUR_USD, LIVE_PRICES, LivePrice
 from jarvis.live import gemini_codec
 from jarvis.providers import catalog
 from jarvis.session import STANDBY_AFTER_S
+from jarvis.worker.approval import DEFAULT_APPROVAL, Approval, control_refusal
 from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
 
 SETTINGS_FILE = "settings.json"
@@ -51,7 +53,6 @@ MAX_APP_CHARS = 255
 SHORT_PATH_CHARS = 120
 MESSAGE_MAX_CHARS = 300
 DEFAULT_LANGUAGE = "en-US"
-CONTROL_MODES = ("dry-run", "drive")
 LIMITS_MAX = {"cap_hour_usd": 1000.0, "cap_day_usd": 10000.0, "standby_after_s": 86400.0}
 
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
@@ -148,6 +149,10 @@ class StartOptions:
     fake_script: Path | None
     tool_paths: tuple[Path, ...]
     echo_gate_dbfs: float = DEFAULT_THRESHOLD_DBFS  # mic frames below this are silenced while Jarvis speaks
+    # --write-approval and --control-approval: whether write and control jobs ask for a click each time, once
+    # per session, or never (worker.approval). They need the access they belong to in the settings in force.
+    write_approval: Approval = DEFAULT_APPROVAL
+    control_approval: Approval = DEFAULT_APPROVAL
     # The voice tuning flags, as given (None: not given).
     turn_detection: str | None = None
     vad_silence_ms: int | None = None
@@ -284,7 +289,7 @@ def default_values(home: Path) -> dict[str, Any]:
         "language": DEFAULT_LANGUAGE,
         "access": {
             "read_roots": [os.path.realpath(home)], "write_roots": [], "worker_network": False, "control": False,
-            "control_mode": "dry-run", "control_allow_apps": [],
+            "control_mode": DEFAULT_CONTROL_MODE, "control_allow_apps": [],
         },
         "limits": {
             "cap_hour_usd": DEFAULT_CAP_HOUR_USD, "cap_day_usd": DEFAULT_CAP_DAY_USD, "standby_after_s": STANDBY_AFTER_S,
@@ -416,7 +421,7 @@ def access_source(args: Any, file_values: Mapping[str, Any] | None) -> str:
 
 def access_line(source: str, access: Mapping[str, Any]) -> str:
     """The start-up line that names the access in force and where it comes from."""
-    control = "off" if not access["control"] else ("dry run" if access["control_mode"] == "dry-run" else "drive")
+    control = MODE_NAMES[access["control_mode"]] if access["control"] else "off"
     return (
         f"access from {source}: read {', '.join(access['read_roots'])}; write {', '.join(access['write_roots']) or 'none'}; "
         f"network {'on' if access['worker_network'] else 'off'}; control {control}; "
@@ -560,18 +565,42 @@ class _Check:
         network = self.boolean(access["worker_network"], "access.worker_network")
         control = self.boolean(access["control"], "access.control")
         mode = access["control_mode"]
-        if mode not in CONTROL_MODES:
+        known_mode = mode in CONTROL_MODES
+        if not known_mode:
             self.error("access.control_mode", f"must be one of {', '.join(CONTROL_MODES)}")
-        elif mode == "drive" and control is False:
-            self.error("access.control_mode", "drive needs control jobs to be allowed")
+        elif mode != DEFAULT_CONTROL_MODE and control is False:
+            self.error("access.control_mode", f"{mode} needs control jobs to be allowed")
         apps = self.apps(access["control_allow_apps"])
         if apps and control is False:
             self.error("access.control_allow_apps", "apps can be allowed only with control jobs allowed")
         if write_roots is not None and not write_roots:
             if network:
                 self.error("access.worker_network", "commands may use the internet only with a folder Jarvis may change")
-            if self.start.tool_paths and not self.stored:
-                self.error("access.write_roots", "needs a folder Jarvis may change: Jarvis was started with --tool-path")
+            flags = [
+                flag for flag, given in (
+                    ("--tool-path", bool(self.start.tool_paths)),
+                    (f"--write-approval {self.start.write_approval}", self.start.write_approval != DEFAULT_APPROVAL),
+                )
+                if given
+            ]
+            if flags and not self.stored:
+                self.error("access.write_roots", f"needs a folder Jarvis may change: Jarvis was started with {' and '.join(flags)}")
+        if not self.stored and known_mode:
+            self.control_approval(control, mode)
+
+    def control_approval(self, control: bool | None, mode: ControlMode) -> None:
+        """The rules of --control-approval for the settings in force: it needs control jobs, and some modes
+        refuse it (worker.approval.control_refusal)."""
+        approval = self.start.control_approval
+        if approval == DEFAULT_APPROVAL:
+            return
+        flag = f"Jarvis was started with --control-approval {approval}"
+        if control is False:
+            self.error("access.control", f"control jobs must be allowed: {flag}")
+            return
+        refusal = control_refusal(approval, mode)
+        if refusal is not None:
+            self.error("access.control_mode", f"{refusal}; {flag}")
 
     def folders(self, value: Any, path: str, *, write: bool) -> list[str] | None:
         entries = self.items(value, path, 0 if write else 1)
@@ -651,7 +680,8 @@ def validate(
     A folder that does not exist is an error, unless its normalised path is in ``kept_missing``: then
     it is listed as missing. Unknown and missing fields are errors at every level. ``stored``: the values
     as settings.json holds them, apart from this start; the rules that depend only on start flags
-    (--tool-path needs a write folder, the Gemini Live model's platform) are left to the values in force.
+    (--tool-path and --write-approval need a write folder, --control-approval needs control jobs in a mode
+    that accepts it, the Gemini Live model's platform) are left to the values in force.
     """
     check = _Check(start, kept_missing, stored)
     top = check.obj(values, "", TOP_KEYS)
@@ -691,10 +721,55 @@ def _priced(role: str, fields: Mapping[str, str], live_prices: Mapping[str, Live
     return catalog.is_priced(role, fields["provider"], fields["model"], live_prices)
 
 
-def widening_lines(old: dict[str, Any], new: dict[str, Any], live_prices: Mapping[str, LivePrice] = LIVE_PRICES) -> list[str]:
+# A new folder Jarvis may change, per --write-approval ({path}: the folder).
+_WRITE_ROOT_ADDED: Mapping[Approval, str] = {
+    "each": "Jarvis can change files and run commands in {path} after you click Allow.",
+    "session": "Jarvis can change files and run commands in {path} after you click Allow, once for this session if you choose.",
+    "never": "Jarvis can change files and run commands in {path} without asking you (it was started with --write-approval never).",
+}
+# What control jobs can do once they are allowed, per mode ({company} receives the screenshots).
+_CONTROL_ON: Mapping[ControlMode, str] = {
+    "dry-run": "Jarvis can see your whole screen during a control job. Screenshots go to {company}.",
+    "background": (
+        "Jarvis can see the window of one app and click and type in that app with its own cursor during a control job. "
+        "Screenshots go to {company}."
+    ),
+    "drive": (
+        "Jarvis can see your whole screen and use the mouse and keyboard of this Mac during a control job. "
+        "Screenshots go to {company}."
+    ),
+}
+# How control jobs in a mode are approved, per --control-approval; nothing to add for "each" (the default), and
+# the pairs that worker.approval.control_refusal refuses never get this far.
+_CONTROL_APPROVED: Mapping[tuple[Approval, ControlMode], str] = {
+    ("session", "dry-run"): (
+        "After you click Allow for this session once, later dry-run control jobs start without asking you "
+        "(it was started with --control-approval session)."
+    ),
+    ("session", "background"): (
+        "After you click Allow for this session in an app, later control jobs in that app start without asking you "
+        "(it was started with --control-approval session)."
+    ),
+    ("never", "dry-run"): "Dry-run control jobs start without asking you (it was started with --control-approval never).",
+}
+# A control mode of more reach (CONTROL_MODES is in order of reach), from the mode before.
+_CONTROL_WIDER: Mapping[tuple[ControlMode, ControlMode], str] = {
+    ("dry-run", "background"): "Control jobs will really click and type in one app with Jarvis's own cursor, not only show what they would do.",
+    ("dry-run", "drive"): "Control jobs will really click and type, not only show what they would do.",
+    ("background", "drive"): (
+        "Control jobs will use the mouse and keyboard of this Mac in any app, not only one app with Jarvis's own cursor."
+    ),
+}
+
+
+def widening_lines(
+    old: dict[str, Any], new: dict[str, Any], live_prices: Mapping[str, LivePrice] = LIVE_PRICES, *,
+    write_approval: Approval = DEFAULT_APPROVAL, control_approval: Approval = DEFAULT_APPROVAL,
+) -> list[str]:
     """The sentences the user must accept before ``new`` replaces ``old``: each widening of access, each new
     company that receives data, each cap raised or removed, each model that leaves the caps. Empty when
-    the change only narrows."""
+    the change only narrows. ``write_approval`` and ``control_approval``: the approval start flags, which
+    the sentences of a new write folder and of control jobs turned on or of more reach name."""
     lines: list[str] = []
     to_openrouter = False
 
@@ -709,7 +784,7 @@ def widening_lines(old: dict[str, Any], new: dict[str, Any], live_prices: Mappin
     old_access, new_access = old["access"], new["access"]
     for path in new_access["write_roots"]:
         if path not in old_access["write_roots"]:
-            lines.append(f"Jarvis can change files and run commands in {short_path(path)} after you click Allow.")
+            lines.append(_WRITE_ROOT_ADDED[write_approval].format(path=short_path(path)))
     for path in new_access["read_roots"]:
         if path not in old_access["read_roots"]:
             lines.append(f"Jarvis can read files in {short_path(path)}. What it reads goes to {goes_to(company(new, 'worker'))}.")
@@ -728,19 +803,18 @@ def widening_lines(old: dict[str, Any], new: dict[str, Any], live_prices: Mappin
     if new_access["worker_network"] and not old_access["worker_network"]:
         lines.append("Commands that Jarvis runs can use the internet.")
     control_company = company(new, "control")
-    if new_access["control"] and not old_access["control"]:
-        if new_access["control_mode"] == "drive":
-            lines.append(
-                "Jarvis can see your whole screen and use the mouse and keyboard of this Mac during a control job. "
-                f"Screenshots go to {goes_to(control_company)}."
-            )
-        else:
-            lines.append(f"Jarvis can see your whole screen during a control job. Screenshots go to {goes_to(control_company)}.")
-    elif new_access["control"] and old_access["control"]:
-        if old_access["control_mode"] == "dry-run" and new_access["control_mode"] == "drive":
-            lines.append("Control jobs will really click and type, not only show what they would do.")
-        if company(old, "control") != control_company:
-            lines.append(f"Screenshots of control jobs now go to {goes_to(control_company)} instead of {company(old, 'control')}.")
+    old_mode, new_mode = old_access["control_mode"], new_access["control_mode"]
+    stays_on = new_access["control"] and old_access["control"]
+    turned_on = new_access["control"] and not old_access["control"]
+    wider = stays_on and CONTROL_MODES.index(new_mode) > CONTROL_MODES.index(old_mode)
+    if turned_on:
+        lines.append(_CONTROL_ON[new_mode].format(company=goes_to(control_company)))
+    if wider:
+        lines.append(_CONTROL_WIDER[(old_mode, new_mode)])
+    if (turned_on or wider) and (control_approval, new_mode) in _CONTROL_APPROVED:
+        lines.append(_CONTROL_APPROVED[(control_approval, new_mode)])
+    if stays_on and company(old, "control") != control_company:
+        lines.append(f"Screenshots of control jobs now go to {goes_to(control_company)} instead of {company(old, 'control')}.")
     for app in new_access["control_allow_apps"]:
         if app not in old_access["control_allow_apps"]:
             lines.append(f"Control jobs can use {DENIED_APPS[app]} ({app}).")

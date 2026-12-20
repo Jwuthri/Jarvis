@@ -729,7 +729,7 @@ class DryRunTest(ControlFixture):
         self.assertFalse(self.worker(ScriptedModel([])).dry_run)
         await worker.run("job-1", "fill in the form", self.on_step, stop=self.stop)
         prompt = model.requests[0][0][0]["text"]
-        self.assertEqual(prompt, system_prompt(ControlLimits(), dry_run=True))
+        self.assertEqual(prompt, system_prompt(ControlLimits(), mode="dry-run"))
         self.assertNotEqual(prompt, system_prompt(ControlLimits()))
         for words in (
             "This job is a dry run.",

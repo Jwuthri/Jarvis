@@ -34,7 +34,7 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "scroll": ("scroll_direction", "scroll_amount"), "type": ("text",), "key": ("text",),
 }
 _DESCRIPTIONS = {
-    "screenshot": "Take a screenshot of the main display. Start with one, and take another to see the result of an action.",
+    "screenshot": "Take a screenshot of what this job sees. Start with one, and take another to see the result of an action.",
     "wait": "Wait a number of seconds.",
     "mouse_move": "Move the pointer to a point.",
     "left_click": "Click the left mouse button at coordinate, or where the pointer is when coordinate is left out.",

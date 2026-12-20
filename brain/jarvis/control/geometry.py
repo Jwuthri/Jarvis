@@ -58,10 +58,13 @@ class Point:
 
 @dataclass(frozen=True, slots=True)
 class Frame:
-    """What the latest screenshot showed: its size in pixels and the display's size in points."""
+    """What the latest screenshot showed: its size in pixels, and the size in points of the area it shows
+    (the main display, or in background mode one window), whose top-left corner is ``origin`` in global
+    screen points."""
 
     image: ImageSize
     screen: ScreenSize
+    origin: Point = Point(0.0, 0.0)
 
 
 class OutOfRange(ValueError):
@@ -98,7 +101,7 @@ def pixel(value: object, name: str) -> list[int]:
 
 
 def to_screen(xy: list[int], frame: Frame) -> Point:
-    """The screen point at the centre of pixel ``xy`` of the latest screenshot.
+    """The global screen point at the centre of pixel ``xy`` of the latest screenshot.
 
     A point is whole when the scale is at least one point per pixel; on a Retina display that was not
     shrunk (two pixels per point) both pixels of a point map to that point. Raises OutOfRange for a
@@ -109,8 +112,8 @@ def to_screen(xy: list[int], frame: Frame) -> Point:
     if not (0 <= x < image.width and 0 <= y < image.height):
         raise OutOfRange(f"[{x}, {y}] is outside the screenshot, which is {image.width}x{image.height} pixels")
     return Point(
-        _axis(x, screen.width / image.width, screen.width),
-        _axis(y, screen.height / image.height, screen.height),
+        frame.origin.x + _axis(x, screen.width / image.width, screen.width),
+        frame.origin.y + _axis(y, screen.height / image.height, screen.height),
     )
 
 
