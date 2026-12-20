@@ -68,10 +68,14 @@ final class VoiceAudio {
 
     private func build() throws {
         let engine = AVAudioEngine()
+        // The output side must exist before voice processing is turned on: otherwise the engine builds a
+        // voice unit with no speaker, and start() fails with -10875 (kAudioUnitErr_FailedInitialization).
+        // Reproduced on a Mac with a USB microphone and the built-in speakers; touching the mixer fixes it.
+        _ = engine.mainMixerNode
         let input = engine.inputNode
         // Voice processing must be on before the engine starts; it also applies to the output, which is
         // how the echo canceller knows what Jarvis is saying.
-        try input.setVoiceProcessingEnabled(true)
+        try logged("enabling voice processing") { try input.setVoiceProcessingEnabled(true) }
         // Other apps' audio is lowered as little as the voice processor allows.
         input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         let inputFormat = input.outputFormat(forBus: 0)
@@ -91,7 +95,7 @@ final class VoiceAudio {
         engine.connect(source, to: engine.mainMixerNode, format: voiceFormat)
 
         engine.prepare()
-        try engine.start()
+        try logged("starting the audio engine") { try engine.start() }
         self.engine = engine
         let latencyMs = Int((engine.outputNode.presentationLatency * 1000).rounded())
         hub.playerStarted(latencyMs: latencyMs)
@@ -104,6 +108,18 @@ final class VoiceAudio {
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleRebuild() }
+        }
+    }
+
+    /// Runs one audio call and logs its error with the call, domain and code, so a failure is readable in
+    /// Console (subsystem dev.jarvis.app, category audio).
+    private func logged(_ step: String, _ body: () throws -> Void) throws {
+        do {
+            try body()
+        } catch {
+            let ns = error as NSError
+            log.error("\(step, privacy: .public) failed: \(ns.domain, privacy: .public) \(ns.code) (\(ns.localizedDescription, privacy: .public))")
+            throw error
         }
     }
 
