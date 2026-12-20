@@ -38,6 +38,8 @@ const MIC_RING: usize = DEVICE_RATE as usize * 2;
 /// The brain is restarted by itself at most this many times in RESTART_WINDOW; then the user decides.
 const AUTO_RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(300);
+/// Why the echo and control choices are refused while a control job waits or runs.
+const CONTROL_BUSY: &str = "A mouse-and-keyboard job is waiting or running, and changing this restarts the brain, which would end it in the middle of an action. Stop the job first.";
 
 /// Where the core sends what the window shows.
 pub trait Window: Send + 'static {
@@ -360,9 +362,12 @@ impl<W: Window> Core<W> {
                 }
             }
             CoreEvent::SetEcho { choice, done } => {
-                let result = self
-                    .config_dir()
-                    .and_then(|dir| config::save_echo(&dir, choice));
+                let result = if self.model.control_busy() {
+                    Err(CONTROL_BUSY.to_string())
+                } else {
+                    self.config_dir()
+                        .and_then(|dir| config::save_echo(&dir, choice))
+                };
                 if result.is_ok() {
                     self.model.on_user(UserAction::RestartBrain, now);
                 }
@@ -370,7 +375,7 @@ impl<W: Window> Core<W> {
             }
             CoreEvent::SetControl { choice, done } => {
                 let result = if self.model.control_busy() {
-                    Err("A mouse-and-keyboard job is waiting or running, and changing this restarts the brain, which would end it. Stop the job first.".to_string())
+                    Err(CONTROL_BUSY.to_string())
                 } else {
                     self.config_dir()
                         .and_then(|dir| config::save_control(&dir, choice))

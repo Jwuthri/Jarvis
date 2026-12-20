@@ -921,7 +921,14 @@ fn interrupt_is_offered_and_sent_only_while_jarvis_speaks() {
     );
     assert!(model.view(0).interrupt_visible);
     model.on_user(UserAction::Interrupt, 0);
-    assert_eq!(sent(&model.take_effects()), vec![ClientMessage::Interrupt]);
+    assert_eq!(
+        model.take_effects(),
+        vec![
+            Effect::Send(ClientMessage::Interrupt),
+            Effect::FlushVoiceLocally
+        ],
+        "the voice stops here at once too"
+    );
     model.on_user(
         UserAction::Halt {
             reason: "test".into(),

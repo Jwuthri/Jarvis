@@ -765,7 +765,10 @@ impl Model {
                 }
                 if !self.send(ClientMessage::Interrupt) {
                     self.show_notice("Not connected to the brain: Jarvis was not interrupted.");
+                    return;
                 }
+                // Silent at once; the brain's audio.flush that follows still gets the played time.
+                self.effect(Effect::FlushVoiceLocally);
             }
             UserAction::ApprovalRevoke { access } => {
                 if !self.send(ClientMessage::ApprovalRevoke {

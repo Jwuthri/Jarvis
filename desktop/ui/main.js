@@ -146,16 +146,17 @@ const ECHO_QUESTIONS = {
 };
 
 const CONTROL_QUESTIONS = {
-  off: 'Stop letting Jarvis use the mouse and keyboard? The brain restarts now, so a running session ends.',
-  background: 'Let Jarvis work in one app at a time in the background, with its own cursor? Each app asks for your Allow first. The brain restarts now, so a running session ends.',
-  drive: 'Let Jarvis use your real mouse and keyboard? Every job asks for your Allow first, and moving the mouse stops it. The brain restarts now, so a running session ends.',
+  off: 'Stop letting Jarvis use the mouse and keyboard? The brain restarts now, so a running session or job ends.',
+  background: 'Let Jarvis work in one app at a time in the background, with its own cursor? Each app asks for your Allow first. The brain restarts now, so a running session or job ends.',
+  drive: 'Let Jarvis use your real mouse and keyboard? Every job asks for your Allow first, and moving the mouse stops it. The brain restarts now, so a running session or job ends.',
 };
 
 function wire() {
   ui.echo.addEventListener('change', async () => {
     const choice = ui.echo.value;
+    showControlError(null);
     if (await ask(ECHO_QUESTIONS[choice])) {
-      await tauri.core.invoke('set_echo_guard', { choice }).catch((err) => console.error('echo choice not saved:', err));
+      await tauri.core.invoke('set_echo_guard', { choice }).catch((err) => showControlError(String(err)));
     }
     await refreshChoices();
   });

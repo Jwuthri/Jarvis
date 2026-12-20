@@ -148,7 +148,8 @@ cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
 
 ## Echo, Interrupt and the mouse and keyboard
 
-**Sound** (next to the microphone menu). Changing it restarts the brain.
+**Sound** (next to the microphone menu). Changing it restarts the brain, so, like the mouse-and-keyboard
+choice, it is locked while a mouse-and-keyboard job waits or runs.
 
 | Choice | Brain option | Use it when |
 |---|---|---|
@@ -158,7 +159,8 @@ cargo test -p jarvis-core --test real_brain -- --ignored --test-threads=1
 
 **Interrupt.** While Jarvis speaks, an Interrupt button shows in the top bar; Esc in the window does the
 same. It stops the reply, like talking over Jarvis, and nothing else. Esc twice within a second is still
-STOP. There is no system-wide shortcut for Interrupt.
+STOP. The app silences the voice at once and the brain ends the reply. There is no system-wide
+shortcut for Interrupt.
 
 **Echo probe.** One command measures how much echo comes back on your Mac. Close other apps that play
 sound, set the volume as you use it, stay quiet for about 25 seconds:

@@ -123,6 +123,7 @@ export function render(ui, view, cache, handlers, doc = document) {
 
   // Changing the control choice restarts the brain, which would end a control job.
   ui.control.disabled = view.control_busy;
+  ui.echo.disabled = view.control_busy;
   show(ui.controlBusy, view.control_busy);
 
   renderCards(ui, view.cards, cache, handlers, doc);

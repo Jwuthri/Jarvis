@@ -291,7 +291,21 @@ impl VoiceDevice {
                 )));
             }
         }
-        // Preparing the unit may reset a setting; then the user is told what it runs with.
+        match output_path_delay_us() {
+            Ok(us) => {
+                path_delay_us.store(us, Ordering::Relaxed);
+                output_latency_us.store(us, Ordering::Relaxed);
+            }
+            Err(what) => device.warnings.push(format!(
+                "The speaker's own delay could not be read ({what}), so the playback position may run slightly ahead of what was heard."
+            )),
+        }
+
+        device
+            .unit
+            .start()
+            .map_err(|err| unit_error("The voice unit could not start", err))?;
+        // Preparing or starting the unit may reset a setting; then the user is told what it runs with.
         for (property, wanted, what) in [
             (
                 kAUVoiceIOProperty_VoiceProcessingEnableAGC,
@@ -320,20 +334,6 @@ impl VoiceDevice {
             }
         }
 
-        match output_path_delay_us() {
-            Ok(us) => {
-                path_delay_us.store(us, Ordering::Relaxed);
-                output_latency_us.store(us, Ordering::Relaxed);
-            }
-            Err(what) => device.warnings.push(format!(
-                "The speaker's own delay could not be read ({what}), so the playback position may run slightly ahead of what was heard."
-            )),
-        }
-
-        device
-            .unit
-            .start()
-            .map_err(|err| unit_error("The voice unit could not start", err))?;
         Ok(device)
     }
 
@@ -768,8 +768,11 @@ pub fn echo_probe(mic: Option<&str>) -> Result<String, PlatformError> {
             agc,
             bypass: !processing,
         };
-        let (room, recorded, warnings) =
-            probe_once(&clip, picked.map(|d| d.uid.as_str()), options)?;
+        let ProbeRun {
+            room,
+            recorded,
+            warnings,
+        } = probe_once(&clip, picked.map(|d| d.uid.as_str()), options)?;
         notes.extend(warnings);
         let lag = echo_probe::echo_delay_at(&clip, &recorded, DEVICE_RATE, PROBE_MAX_LAG_MS)
             .map_err(|err| PlatformError(err.to_string()))?;
@@ -800,14 +803,22 @@ pub fn echo_probe(mic: Option<&str>) -> Result<String, PlatformError> {
     Ok(text)
 }
 
+/// What one probe run heard.
+struct ProbeRun {
+    /// The microphone with nothing playing.
+    room: Vec<f32>,
+    /// The microphone from the moment the test sound was handed to the player.
+    recorded: Vec<f32>,
+    warnings: Vec<String>,
+}
+
 /// One run: open the unit with `options`, let it settle, record the room, then play `clip` and record
-/// until PROBE_TAIL_MS after it. Returns the room, the recording from the moment the clip was handed to
-/// the player, and the device's warnings.
+/// until PROBE_TAIL_MS after it.
 fn probe_once(
     clip: &[f32],
     mic_uid: Option<&str>,
     options: VoiceOptions,
-) -> Result<(Vec<f32>, Vec<f32>, Vec<String>), PlatformError> {
+) -> Result<ProbeRun, PlatformError> {
     let (producer, mut consumer) = rtrb::RingBuffer::new(DEVICE_RATE as usize * 10);
     let player = Arc::new(Mutex::new(ResponsePlayer::new(DEVICE_RATE, 0)));
     let ports = AudioPorts {
@@ -845,5 +856,9 @@ fn probe_once(
     let warnings = device.warnings().to_vec();
     drop(device);
     std::thread::sleep(Duration::from_millis(500));
-    Ok((room, recorded, warnings))
+    Ok(ProbeRun {
+        room,
+        recorded,
+        warnings,
+    })
 }
