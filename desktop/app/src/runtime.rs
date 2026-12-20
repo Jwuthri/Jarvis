@@ -538,7 +538,9 @@ impl<W: Window> Core<W> {
     }
 
     fn connect(&mut self) {
-        let Some(ready) = self.ready.clone() else { return };
+        let Some(ready) = self.ready.clone() else {
+            return;
+        };
         self.close_link();
         self.link_generation += 1;
         let generation = self.link_generation;
