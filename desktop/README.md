@@ -3,9 +3,22 @@
 A desktop client for the Jarvis brain: one window and a tray item. It starts the brain itself, connects
 to it, and does what the Chrome page does, without a terminal or a URL.
 
-> **Status: written, not yet run on a real Mac.** The pure logic is covered by tests that run on
-> macOS, Linux and Windows in CI. Everything that needs a microphone, a screen, a camera or a macOS
-> permission has never run: see [First launch](#first-launch-what-to-check).
+> **Status: compiled and tested in CI, not yet run on a real Mac.** The pure logic is covered by tests
+> that pass on macOS, Linux and Windows in CI, and the app is bundled on macOS. Everything that needs a
+> microphone, a screen, a camera or a macOS permission has never run: see
+> [First launch](#first-launch-what-to-check).
+
+## Measured
+
+From the CI runs of the `desktop` workflow (GitHub's macOS 15 runner, release build):
+
+| What | Value |
+|---|---|
+| `Jarvis.app` on disk | 5.1 MB |
+| The app's binary | 5.3 MB |
+| Tests | 98 on macOS, 94 on Linux and Windows, all passing; 3 more against the real brain (fake backend) on macOS and Linux |
+
+Start-up time and memory need the app running on a Mac and are not measured yet.
 
 ## How it is built
 
@@ -135,6 +148,17 @@ ties the microphone, camera and Keychain permissions to that signature, so after
 ask again. The brain is a child of the app, and macOS normally attributes a child's screen and input
 access to the app that started it: for control jobs, grant Screen Recording (and Accessibility for
 drive mode) to **Jarvis**, not to Python or the terminal.
+
+## Known limits
+
+- The voice unit stays on the audio devices that were the defaults when Start was pressed. After
+  plugging in headphones, click End session, then Start. Growing "mic samples dropped" or "speaker gaps"
+  in the status line are the sign.
+- The shared window's frame size is fixed when sharing starts: after resizing the window a lot, stop
+  sharing and share it again.
+- If the app is killed (Force Quit), the brain it started keeps running and holds `~/.jarvis`, so the
+  next start reports that the state folder is busy. Quit the leftover `python -m jarvis` in Activity
+  Monitor. A small brain change (stop when its standard input closes) would remove this.
 
 ## Windows and Linux
 
