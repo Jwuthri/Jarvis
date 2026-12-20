@@ -27,9 +27,15 @@ struct MenuBarView: View {
 
 struct MenuBarLabel: View {
     let model: SessionModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(systemName: symbol)
+            // A new job opens the window so its steps can be watched. Not for a job that uses the mouse
+            // and keyboard: the window would cover the app it works in.
+            .onChange(of: model.job?.id) {
+                if let job = model.job, !job.isControl { openWindow(id: "main") }
+            }
     }
 
     private var symbol: String {

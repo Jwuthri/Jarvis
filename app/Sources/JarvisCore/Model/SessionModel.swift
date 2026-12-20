@@ -41,7 +41,7 @@ public struct SnapshotTicket: Equatable, Sendable {
 @Observable
 public final class SessionModel {
     public static let transcriptMaxLines = 300
-    public static let taskNotesMax = 5
+    public static let taskNotesMax = 200
     public static let toolNoticeSeconds = 4.0
     public static let confirmArmSeconds = 1.0
     /// Protocol limits (text.text, question.reply.text), counted in Unicode scalars as the brain does.
@@ -312,6 +312,11 @@ public final class SessionModel {
     }
 
     // MARK: Jobs
+
+    /// Hide an ended job's panel (the user's click); a running job stays.
+    public func dismissJob() {
+        if job?.isEnded == true { job = nil }
+    }
 
     private func onTask(_ task: TaskProgress) {
         switch task.phase {

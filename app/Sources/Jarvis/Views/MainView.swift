@@ -264,8 +264,22 @@ struct JobPanel: View {
                     Text(meta(now: context.date.timeIntervalSince1970)).font(.caption).foregroundStyle(.secondary)
                 }
                 Text(job.goal).textSelection(.enabled)
-                ForEach(Array(job.notes.enumerated()), id: \.offset) { _, note in
-                    Text("• \(note)").font(.caption).foregroundStyle(.secondary)
+                if !job.notes.isEmpty {
+                    // Every step as it arrives, newest kept in view.
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(job.notes.enumerated()), id: \.offset) { index, note in
+                                    Text("• \(note)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        .textSelection(.enabled).id(index)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 160)
+                        .onAppear { reader.scrollTo(job.notes.count - 1, anchor: .bottom) }
+                        .onChange(of: job.notes.count) { reader.scrollTo(job.notes.count - 1, anchor: .bottom) }
+                    }
                 }
                 if let result = job.result, !result.isEmpty { Text(result).textSelection(.enabled) }
                 if let undone = job.undoneText { Text(undone).font(.caption) }
@@ -277,6 +291,10 @@ struct JobPanel: View {
                     if job.showsUndo {
                         Button(job.undoing ? "Undoing..." : "Undo changes") { ui.askUndo = true }
                             .disabled(job.undoing || !model.connected)
+                    }
+                    if job.isEnded {
+                        Spacer()
+                        Button("Dismiss") { model.dismissJob() }
                     }
                 }
             }
@@ -294,7 +312,8 @@ struct JobPanel: View {
     }
 
     private func meta(now: Double) -> String {
-        var parts = [job.id, "\(Int(job.elapsed(now: now))) s"]
+        let seconds = Int(job.elapsed(now: now))
+        var parts = [job.id, String(format: "%d:%02d", seconds / 60, seconds % 60)]
         if let cost = job.costUsd { parts.append(String(format: "est. $%.2f", cost)) }
         return parts.joined(separator: " · ")
     }

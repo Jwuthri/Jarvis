@@ -186,13 +186,15 @@ private final class Harness {
         h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"find the port","cost_usd":0}"#)
         #expect(h.m.job?.state == .running && h.m.job?.accessText == "read-only")
         for i in 0..<7 { h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"n\#(i)","cost_usd":0.01}"#) }
-        #expect(h.m.job?.notes == ["n2", "n3", "n4", "n5", "n6"])
+        #expect(h.m.job?.notes == (0..<7).map { "n\($0)" }, "every step is kept for the live feed")
         h.clock += 12
         h.receive(#"{"type":"task","job_id":"job-3","phase":"done","text":"It is in config.py","cost_usd":0.05}"#)
         #expect(h.m.job?.state == .done && h.m.job?.result == "It is in config.py" && h.m.job?.elapsedS == 12)
         #expect(h.m.job?.undo == false)
         h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"late","cost_usd":0.05}"#)
         #expect(h.m.job?.notes.last == "n6", "no notes after the end")
+        h.m.dismissJob()
+        #expect(h.m.job == nil, "an ended job can be dismissed")
     }
 
     @Test func writeJobUndo() {
