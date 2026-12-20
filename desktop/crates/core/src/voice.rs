@@ -5,6 +5,8 @@
 //! (the logic of the voice section of web/app.js). `MicPipeline` turns device-rate microphone samples
 //! into the 20 ms PCM16 chunks of welcome.audio.in_rate.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use jarvis_protocol::{ClientMessage, PlaybackState, response_newer};
 
 use crate::dsp::{Chunker, RateError, Resampler, chunk_samples, f32_to_pcm16le, pcm16le_to_f32};
@@ -93,7 +95,7 @@ impl VoiceRouter {
     /// audio.begin. `player` is None while audio is not started: the voice is then dropped.
     pub fn begin(
         &mut self,
-        player: Option<&mut ResponsePlayer>,
+        player: Option<&Mutex<ResponsePlayer>>,
         response: u16,
         halted: bool,
     ) -> Result<(), VoiceNote> {
@@ -110,7 +112,7 @@ impl VoiceRouter {
             .ok_or_else(|| VoiceNote::Dropped("audio.begin before welcome".into()))?;
         let resampler = Resampler::new(out_rate, self.device_rate)
             .map_err(|RateError(e)| VoiceNote::Dropped(e))?;
-        player
+        lock(player)
             .begin(response)
             .map_err(|e| VoiceNote::Dropped(e.0))?;
         self.stream = Some(Stream {
@@ -126,7 +128,7 @@ impl VoiceRouter {
     /// One kind-4 frame: PCM16 LE at the brain's voice rate.
     pub fn voice(
         &mut self,
-        player: Option<&mut ResponsePlayer>,
+        player: Option<&Mutex<ResponsePlayer>>,
         response: u16,
         payload: &[u8],
         halted: bool,
@@ -153,7 +155,8 @@ impl VoiceRouter {
         stream.received += self.pcm.len() as u64;
         self.resampled.clear();
         stream.resampler.process(&self.pcm, &mut self.resampled);
-        player
+        // Decoding and resampling happen before the lock: the audio thread only ever waits for a copy.
+        lock(player)
             .write(response, &self.resampled)
             .map_err(|e| VoiceNote::Dropped(e.0))
     }
@@ -161,7 +164,7 @@ impl VoiceRouter {
     /// audio.end: the rest of the resampler goes to the player, and the response may end.
     pub fn end(
         &mut self,
-        player: Option<&mut ResponsePlayer>,
+        player: Option<&Mutex<ResponsePlayer>>,
         response: u16,
         total_samples: u64,
         halted: bool,
@@ -181,10 +184,13 @@ impl VoiceRouter {
         };
         self.resampled.clear();
         stream.resampler.drain(&mut self.resampled);
-        player
-            .write(response, &self.resampled)
-            .map_err(|e| VoiceNote::Dropped(e.0))?;
-        player.end(response).map_err(|e| VoiceNote::Dropped(e.0))?;
+        {
+            let mut player = lock(player);
+            player
+                .write(response, &self.resampled)
+                .map_err(|e| VoiceNote::Dropped(e.0))?;
+            player.end(response).map_err(|e| VoiceNote::Dropped(e.0))?;
+        }
         if stream.received != total_samples {
             return Err(VoiceNote::Mismatch {
                 response,
@@ -199,13 +205,13 @@ impl VoiceRouter {
     /// and answer with what was heard.
     pub fn flush(
         &mut self,
-        player: Option<&mut ResponsePlayer>,
+        player: Option<&Mutex<ResponsePlayer>>,
         response: u16,
         latency_ms: u64,
     ) -> ClientMessage {
         self.mark_flushed(response);
         let played = match player {
-            Some(player) => player.flush(response, latency_ms),
+            Some(player) => lock(player).flush(response, latency_ms),
             None => Played {
                 response,
                 played_ms: 0,
@@ -217,12 +223,12 @@ impl VoiceRouter {
 
     /// Silence the player now without telling the brain: on STOP and on a lost socket. The player keeps
     /// what it recorded, so a later audio.flush of a resumed session gets the right played_ms.
-    pub fn flush_locally(&mut self, player: Option<&mut ResponsePlayer>, latency_ms: u64) {
+    pub fn flush_locally(&mut self, player: Option<&Mutex<ResponsePlayer>>, latency_ms: u64) {
         let (Some(player), Some(latest)) = (player, self.latest_begun) else {
             return;
         };
         self.mark_flushed(latest);
-        player.flush(latest, latency_ms);
+        lock(player).flush(latest, latency_ms);
     }
 
     /// A player event: the report the brain waits for.
@@ -315,9 +321,16 @@ impl MicPipeline {
     }
 }
 
+/// The player behind its lock. The lock is only held for short copies, and a panic while holding it
+/// leaves the player usable, so a poisoned lock is taken as it is.
+fn lock(player: &Mutex<ResponsePlayer>) -> MutexGuard<'_, ResponsePlayer> {
+    player.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     const DEVICE: u32 = 48_000;
 
@@ -333,24 +346,24 @@ mod tests {
         out
     }
 
-    fn play_out(p: &mut ResponsePlayer, r: &mut VoiceRouter) -> Vec<ClientMessage> {
+    fn play_out(p: &Mutex<ResponsePlayer>, r: &mut VoiceRouter) -> Vec<ClientMessage> {
         let mut out = vec![0.0; 480];
         let mut events = Vec::new();
         for _ in 0..1_000 {
-            p.render(&mut out);
-            p.take_events(&mut events);
+            p.lock().unwrap().render(&mut out);
+            p.lock().unwrap().take_events(&mut events);
         }
         events.into_iter().map(|e| r.on_event(e)).collect()
     }
 
     #[test]
     fn a_whole_response_plays_and_reports_done() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        r.begin(Some(&mut p), 1, false).unwrap();
-        r.voice(Some(&mut p), 1, &pcm(2_400), false).unwrap();
-        r.voice(Some(&mut p), 1, &pcm(2_400), false).unwrap();
-        r.end(Some(&mut p), 1, 4_800, false).unwrap();
-        let reports = play_out(&mut p, &mut r);
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        r.begin(Some(&p), 1, false).unwrap();
+        r.voice(Some(&p), 1, &pcm(2_400), false).unwrap();
+        r.voice(Some(&p), 1, &pcm(2_400), false).unwrap();
+        r.end(Some(&p), 1, 4_800, false).unwrap();
+        let reports = play_out(&p, &mut r);
         assert_eq!(reports.len(), 1);
         let ClientMessage::Playback {
             response: 1,
@@ -370,11 +383,11 @@ mod tests {
 
     #[test]
     fn audio_end_with_another_total_is_reported() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        r.begin(Some(&mut p), 2, false).unwrap();
-        r.voice(Some(&mut p), 2, &pcm(100), false).unwrap();
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        r.begin(Some(&p), 2, false).unwrap();
+        r.voice(Some(&p), 2, &pcm(100), false).unwrap();
         assert_eq!(
-            r.end(Some(&mut p), 2, 120, false),
+            r.end(Some(&p), 2, 120, false),
             Err(VoiceNote::Mismatch {
                 response: 2,
                 received: 100,
@@ -385,12 +398,12 @@ mod tests {
 
     #[test]
     fn flush_answers_and_later_frames_of_that_response_are_dropped() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        r.begin(Some(&mut p), 3, false).unwrap();
-        r.voice(Some(&mut p), 3, &pcm(24_000), false).unwrap();
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        r.begin(Some(&p), 3, false).unwrap();
+        r.voice(Some(&p), 3, &pcm(24_000), false).unwrap();
         let mut out = vec![0.0; 24_000];
-        p.render(&mut out);
-        let answer = r.flush(Some(&mut p), 3, 0);
+        p.lock().unwrap().render(&mut out);
+        let answer = r.flush(Some(&p), 3, 0);
         assert_eq!(
             answer,
             ClientMessage::Playback {
@@ -401,14 +414,14 @@ mod tests {
             }
         );
         assert_eq!(
-            r.voice(Some(&mut p), 3, &pcm(10), false),
+            r.voice(Some(&p), 3, &pcm(10), false),
             Ok(()),
             "dropped silently: flushed"
         );
-        assert!(!p.is_open(3));
+        assert!(!p.lock().unwrap().is_open(3));
         // A newer response plays again.
-        r.begin(Some(&mut p), 4, false).unwrap();
-        assert!(p.is_open(4));
+        r.begin(Some(&p), 4, false).unwrap();
+        assert!(p.lock().unwrap().is_open(4));
     }
 
     #[test]
@@ -427,9 +440,9 @@ mod tests {
 
     #[test]
     fn halted_drops_voice_and_no_audio_is_a_note() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        assert_eq!(r.begin(Some(&mut p), 1, true), Ok(()));
-        assert!(!p.is_open(1));
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        assert_eq!(r.begin(Some(&p), 1, true), Ok(()));
+        assert!(!p.lock().unwrap().is_open(1));
         assert!(matches!(
             r.begin(None, 1, false),
             Err(VoiceNote::Dropped(_))
@@ -438,25 +451,25 @@ mod tests {
 
     #[test]
     fn voice_needs_a_begin() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
         assert!(matches!(
-            r.voice(Some(&mut p), 5, &pcm(10), false),
+            r.voice(Some(&p), 5, &pcm(10), false),
             Err(VoiceNote::Dropped(_))
         ));
     }
 
     #[test]
     fn flush_locally_silences_and_keeps_the_record() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        r.begin(Some(&mut p), 6, false).unwrap();
-        r.voice(Some(&mut p), 6, &pcm(24_000), false).unwrap();
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        r.begin(Some(&p), 6, false).unwrap();
+        r.voice(Some(&p), 6, &pcm(24_000), false).unwrap();
         let mut out = vec![0.0; 9_600];
-        p.render(&mut out);
-        r.flush_locally(Some(&mut p), 0);
-        assert!(!p.is_open(6));
+        p.lock().unwrap().render(&mut out);
+        r.flush_locally(Some(&p), 0);
+        assert!(!p.lock().unwrap().is_open(6));
         // The resumed session's audio.flush for it gets what was heard.
         assert_eq!(
-            r.flush(Some(&mut p), 6, 0),
+            r.flush(Some(&p), 6, 0),
             ClientMessage::Playback {
                 response: 6,
                 played_ms: 200,
@@ -468,12 +481,12 @@ mod tests {
 
     #[test]
     fn reset_accepts_low_response_numbers_again() {
-        let (mut r, mut p) = (router(), ResponsePlayer::new(DEVICE, PREBUFFER_MS));
-        r.flush(Some(&mut p), 40, 0);
+        let (mut r, p) = (router(), Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS)));
+        r.flush(Some(&p), 40, 0);
         r.reset();
-        let mut p = ResponsePlayer::new(DEVICE, PREBUFFER_MS);
-        r.begin(Some(&mut p), 1, false).unwrap();
-        assert!(p.is_open(1));
+        let p = Mutex::new(ResponsePlayer::new(DEVICE, PREBUFFER_MS));
+        r.begin(Some(&p), 1, false).unwrap();
+        assert!(p.lock().unwrap().is_open(1));
     }
 
     #[test]

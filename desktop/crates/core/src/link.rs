@@ -24,6 +24,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Bytes, Message, Utf8Bytes};
 
 pub const PING_INTERVAL: Duration = Duration::from_secs(5);
+/// Opening the socket, and the welcome after the hello, each get this long.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A socket on which the brain says nothing for this long (no pong to three pings) is dropped.
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(15);
 pub const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
 const BACKOFF_FIRST_MS: u64 = 500;
 const BACKOFF_MAX_MS: u64 = 5_000;
@@ -236,12 +240,14 @@ async fn run(
     let mut backoff = Backoff::default();
     let mut session_id: Option<String> = None;
     loop {
-        let ended = match tokio_tungstenite::connect_async_with_config(
+        let connect = tokio_tungstenite::connect_async_with_config(
             request(config.port),
             Some(socket_config()),
             true,
-        )
-        .await
+        );
+        let ended = match tokio::time::timeout(CONNECT_TIMEOUT, connect)
+            .await
+            .unwrap_or_else(|_| Err(tokio_tungstenite::tungstenite::Error::Io(std::io::ErrorKind::TimedOut.into())))
         {
             Ok((socket, _response)) => {
                 session(
@@ -334,20 +340,30 @@ where
     }
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let welcome_deadline = tokio::time::sleep(CONNECT_TIMEOUT);
+    tokio::pin!(welcome_deadline);
+    let mut last_heard = Instant::now();
     loop {
         tokio::select! {
             incoming = stream.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
+                    last_heard = Instant::now();
                     if let Some(welcome) = on_text(&text, events, clock) {
                         *session_id = Some(welcome.session_id.clone());
                         backoff.welcomed();
                         ended.was_welcomed = true;
+                        // A message the app sent just as the previous socket died belongs to no session.
+                        while rx.try_recv().is_ok() {}
+                        queued.store(0, Ordering::Release);
                         welcomed.store(true, Ordering::Release);
                         ping.reset();
                         let _ = events.send(LinkEvent::Open(welcome));
                     }
                 }
-                Some(Ok(Message::Binary(bytes))) => on_binary(bytes, events),
+                Some(Ok(Message::Binary(bytes))) => {
+                    last_heard = Instant::now();
+                    on_binary(bytes, events);
+                }
                 Some(Ok(Message::Close(frame))) => {
                     if let Some(frame) = frame {
                         ended.code = Some(u16::from(frame.code));
@@ -377,7 +393,15 @@ where
                     return ended;
                 }
             }
+            () = &mut welcome_deadline, if !ended.was_welcomed => {
+                ended.reason = format!("the brain sent no welcome within {} s", CONNECT_TIMEOUT.as_secs());
+                return ended;
+            }
             _ = ping.tick(), if welcomed.load(Ordering::Acquire) => {
+                if last_heard.elapsed() > SILENCE_LIMIT {
+                    ended.reason = format!("the brain said nothing for {} s", SILENCE_LIMIT.as_secs());
+                    return ended;
+                }
                 let ping = ClientMessage::Ping { t_us: clock.elapsed().as_micros() as u64 };
                 if let Err(err) = sink.send(Message::Text(ping.to_json().into())).await {
                     ended.reason = err.to_string();

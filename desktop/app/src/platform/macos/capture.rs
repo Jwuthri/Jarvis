@@ -29,7 +29,7 @@ use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSString};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
+    SCCaptureResolutionType, SCContentFilter, SCContentSharingPicker, SCContentSharingPickerConfiguration,
     SCContentSharingPickerMode, SCContentSharingPickerObserver, SCFrameStatus,
     SCShareableContentStyle, SCStream, SCStreamConfiguration, SCStreamDelegate,
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
@@ -248,6 +248,11 @@ fn start_stream(filter: &SCContentFilter, sink: Sink<ShareEvent>, active: Picker
         config.setMinimumFrameInterval(CMTime::new(1, FRAMES_PER_SECOND));
         config.setQueueDepth(QUEUE_DEPTH);
         config.setShowsCursor(false);
+        // macOS 14 options for one window: no shadow margin, no darkened translucent areas, and the
+        // window's full pixel resolution, which look_closely needs.
+        config.setIgnoreShadowsSingleWindow(true);
+        config.setShouldBeOpaque(true);
+        config.setCaptureResolution(SCCaptureResolutionType::Best);
         config
     };
     let frames: FrameSlot = Arc::new(Mutex::new(None));

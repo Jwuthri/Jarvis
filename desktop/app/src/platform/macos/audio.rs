@@ -47,6 +47,7 @@ use objc2_core_audio::{
     AudioConvertHostTimeToNanos, AudioGetCurrentHostTime, AudioObjectGetPropertyData,
     AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress,
     AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyLatency,
+    kAudioDevicePropertySafetyOffset,
     kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreams,
     kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
@@ -201,6 +202,25 @@ impl VoiceDevice {
             .unit
             .initialize()
             .map_err(|err| unit_error("The voice unit could not be prepared", err))?;
+        // The unit may change a client format while it prepares; the resampling rates assume these.
+        for (scope, element, side) in [
+            (Scope::Output, Element::Input, "microphone"),
+            (Scope::Input, Element::Output, "speaker"),
+        ] {
+            let format = device
+                .unit
+                .stream_format(scope, element)
+                .map_err(|err| unit_error("The voice unit's format could not be read", err))?;
+            if format.sample_rate != f64::from(DEVICE_RATE)
+                || format.channels != 1
+                || format.sample_format != SampleFormat::F32
+            {
+                return Err(PlatformError(format!(
+                    "The voice unit runs the {side} at {} Hz with {} channels instead of {DEVICE_RATE} Hz mono, so voice would sound wrong. Please report it with your audio devices.",
+                    format.sample_rate, format.channels
+                )));
+            }
+        }
 
         match output_path_delay_us() {
             Ok(us) => {
@@ -405,6 +425,12 @@ fn output_path_delay_us() -> Result<u32, String> {
         kAudioObjectPropertyScopeOutput,
     )
     .map_err(|status| format!("speaker latency, code {status}"))?;
+    let safety_frames: u32 = object_value(
+        device,
+        kAudioDevicePropertySafetyOffset,
+        kAudioObjectPropertyScopeOutput,
+    )
+    .map_err(|status| format!("speaker safety offset, code {status}"))?;
     let streams =
         output_streams(device).map_err(|status| format!("speaker streams, code {status}"))?;
     let stream_frames: u32 = match streams.first() {
@@ -416,7 +442,7 @@ fn output_path_delay_us() -> Result<u32, String> {
         .map_err(|status| format!("speaker stream latency, code {status}"))?,
         None => 0,
     };
-    let frames = u64::from(device_frames) + u64::from(stream_frames);
+    let frames = u64::from(device_frames) + u64::from(safety_frames) + u64::from(stream_frames);
     let us = (frames as f64 * 1_000_000.0 / rate).round();
     Ok(us.min(MAX_LATENCY_US as f64) as u32)
 }

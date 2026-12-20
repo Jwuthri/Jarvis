@@ -21,6 +21,8 @@ pub const TAIL_LINES: usize = 40;
 pub const READY_TIMEOUT: Duration = Duration::from_secs(90);
 /// After SIGTERM the brain closes its sessions; past this it is killed.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+/// After the brain exits, its last log lines are read for at most this long.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 /// The brain is listening. Debug output hides the token.
 #[derive(Clone, PartialEq, Eq)]
@@ -138,7 +140,7 @@ impl BrainProcess {
         let python = python_path(&spec.repo);
         if !python.is_file() {
             return Err(format!(
-                "No Python environment at {}. Create it once in the repository: python3 -m venv .venv, then .venv/bin/pip install -r requirements.txt.",
+                "No Python environment at {}. Create it once in the repository with Python 3.12 or newer: python3.12 -m venv .venv, then .venv/bin/pip install -r requirements.txt.",
                 python.display()
             ));
         }
@@ -164,7 +166,7 @@ impl BrainProcess {
         let tail = Tail::default();
         let log = open_log(&spec.log_path).await;
         let stderr = child.stderr.take().expect("stderr is piped");
-        tokio::spawn(drain(stderr, tail.clone(), log, None));
+        let mut stderr_done = tokio::spawn(drain(stderr, tail.clone(), log, None));
         let stdout = child.stdout.take().expect("stdout is piped");
         let (ready_tx, ready_rx) = oneshot::channel();
         tokio::spawn(drain(stdout, tail.clone(), None, Some(ready_tx)));
@@ -181,6 +183,8 @@ impl BrainProcess {
                         let status = status
                             .map(|s| s.to_string())
                             .unwrap_or_else(|err| err.to_string());
+                        // The lines that explain the exit may still be in the pipe.
+                        let _ = tokio::time::timeout(DRAIN_WAIT, &mut stderr_done).await;
                         failure(
                             &format!("The brain stopped before it was ready ({status})."),
                             &tail,
@@ -205,6 +209,8 @@ impl BrainProcess {
             tokio::select! {
                 status = child.wait() => {
                     let status = status.map(|s| s.to_string()).unwrap_or_else(|err| err.to_string());
+                    // The lines that explain the exit may still be in the pipe.
+                    let _ = tokio::time::timeout(DRAIN_WAIT, &mut stderr_done).await;
                     // The receiver is gone only when the app is shutting down.
                     let _ = events.send(BrainEvent::Exited { status, tail: watch_tail.lines() });
                 }
@@ -251,10 +257,15 @@ fn failure(what: &str, tail: &Tail) -> String {
     }
 }
 
+/// The log of this start; the previous start's log is kept next to it with the extension `.1`.
 async fn open_log(path: &Path) -> Option<tokio::fs::File> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await.ok()?;
     }
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    // A missing log (the first start) is not an error.
+    let _ = tokio::fs::rename(path, &previous).await;
     let mut options = tokio::fs::OpenOptions::new();
     options.create(true).write(true).truncate(true);
     #[cfg(unix)]

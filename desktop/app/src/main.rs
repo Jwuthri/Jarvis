@@ -122,13 +122,13 @@ fn setup(
     rx: mpsc::UnboundedReceiver<CoreEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    let config = match (handle.path().app_config_dir(), handle.path().app_log_dir()) {
-        (Ok(config_dir), Ok(log_dir)) => config::load(&config_dir, &log_dir),
+    let dirs = match (handle.path().app_config_dir(), handle.path().app_log_dir()) {
+        (Ok(config_dir), Ok(log_dir)) => Ok((config_dir, log_dir)),
         (Err(err), _) | (_, Err(err)) => {
             Err(format!("The app's folders could not be found: {err}"))
         }
     };
-    let core = Core::new(TauriWindow(handle.clone()), tx.clone(), config);
+    let core = Core::new(TauriWindow(handle.clone()), tx.clone(), dirs);
     tauri::async_runtime::spawn(core.run(rx));
 
     // The tray item: the way back to the window, and STOP without it.

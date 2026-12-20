@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,7 @@ use jarvis_protocol::frame::Kind;
 use jarvis_protocol::{BrainMessage, ClientMessage, SnapshotFailReason};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::BrainConfig;
+use crate::config;
 use crate::platform::{
     self, AudioPorts, CameraEvent, DEVICE_RATE, FrameSlot, PlatformError, ShareEvent, Sink,
 };
@@ -66,12 +67,15 @@ pub enum CoreEvent {
         generation: u64,
         result: Result<(BrainProcess, Ready), String>,
         stored: HashSet<Provider>,
+        /// Keys the Keychain did not give; the brain started without them.
+        key_problems: Vec<String>,
     },
     /// The brain stopped for a restart the user asked for.
     BrainStopped,
-    AudioOpened(Result<Audio, PlatformError>),
-    Share(ShareEvent),
-    Camera(CameraEvent),
+    AudioOpened { generation: u64, result: Result<Audio, PlatformError> },
+    /// `source` is the number given to the pick or open the event belongs to.
+    Share { source: u64, event: ShareEvent },
+    Camera { source: u64, event: CameraEvent },
     FrameEncoded {
         kind: Kind,
         source: u64,
@@ -127,7 +131,10 @@ impl FrameOut for LinkOut<'_> {
 pub struct Core<W: Window> {
     window: W,
     tx: CoreSender,
-    config: Result<BrainConfig, String>,
+    /// The app's configuration and log folders.
+    dirs: Result<(PathBuf, PathBuf), String>,
+    starting_brain: Option<tokio::task::JoinHandle<()>>,
+    restarting: bool,
     clock: Instant,
     model: Model,
     brain: Option<BrainProcess>,
@@ -155,14 +162,18 @@ pub struct Core<W: Window> {
     dirty: bool,
     last_preview: Instant,
     stored_keys: HashSet<Provider>,
+    audio_generation: u64,
+    audio_opening: Option<u64>,
 }
 
 impl<W: Window> Core<W> {
-    pub fn new(window: W, tx: CoreSender, config: Result<BrainConfig, String>) -> Core<W> {
+    pub fn new(window: W, tx: CoreSender, dirs: Result<(PathBuf, PathBuf), String>) -> Core<W> {
         Core {
             window,
             tx,
-            config,
+            dirs,
+            starting_brain: None,
+            restarting: false,
             clock: Instant::now(),
             model: Model::default(),
             brain: None,
@@ -190,6 +201,8 @@ impl<W: Window> Core<W> {
             dirty: true,
             last_preview: Instant::now(),
             stored_keys: HashSet::new(),
+            audio_generation: 0,
+            audio_opening: None,
         }
     }
 
@@ -210,6 +223,13 @@ impl<W: Window> Core<W> {
                     let Some(event) = event else { return };
                     if let CoreEvent::Shutdown(done) = event {
                         self.shutdown().await;
+                        // A brain that finished starting while the app quit is stopped too.
+                        rx.close();
+                        while let Some(event) = rx.recv().await {
+                            if let CoreEvent::BrainStarted { result: Ok((brain, _)), .. } = event {
+                                brain.stop().await;
+                            }
+                        }
                         let _ = done.send(());
                         return;
                     }
@@ -283,11 +303,23 @@ impl<W: Window> Core<W> {
                 generation,
                 result,
                 stored,
-            } => self.on_brain_started(generation, result, stored),
-            CoreEvent::BrainStopped => self.start_brain(),
-            CoreEvent::AudioOpened(result) => self.on_audio_opened(result),
-            CoreEvent::Share(event) => self.on_share(event),
-            CoreEvent::Camera(event) => self.on_camera(event),
+                key_problems,
+            } => {
+                if !key_problems.is_empty() {
+                    self.media(MediaEvent::Notice(format!(
+                        "These keys could not be read from the Keychain, so the brain started without them: {}",
+                        key_problems.join("; ")
+                    )));
+                }
+                self.on_brain_started(generation, result, stored)
+            }
+            CoreEvent::BrainStopped => {
+                self.restarting = false;
+                self.start_brain();
+            }
+            CoreEvent::AudioOpened { generation, result } => self.on_audio_opened(generation, result),
+            CoreEvent::Share { source, event } => self.on_share(source, event),
+            CoreEvent::Camera { source, event } => self.on_camera(source, event),
             CoreEvent::FrameEncoded {
                 kind,
                 source,
@@ -364,14 +396,10 @@ impl<W: Window> Core<W> {
     /// Run `f` with the router and, while the voice device runs, the player.
     fn with_player<T>(
         &mut self,
-        f: impl FnOnce(&mut VoiceRouter, Option<&mut ResponsePlayer>) -> T,
+        f: impl FnOnce(&mut VoiceRouter, Option<&Mutex<ResponsePlayer>>) -> T,
     ) -> T {
-        if self.audio.is_some() {
-            let mut player = self.player.lock().expect("player lock");
-            f(&mut self.router, Some(&mut player))
-        } else {
-            f(&mut self.router, None)
-        }
+        let player = self.audio.as_ref().map(|_| &*self.player);
+        f(&mut self.router, player)
     }
 
     fn voice_note(&mut self, note: Result<(), VoiceNote>) {
@@ -402,15 +430,9 @@ impl<W: Window> Core<W> {
         self.brain_generation += 1;
         let generation = self.brain_generation;
         self.media(MediaEvent::BrainStarting);
-        let config = match &self.config {
-            Ok(config) => config.clone(),
-            Err(message) => {
-                self.media(MediaEvent::BrainFailed(message.clone()));
-                return;
-            }
-        };
+        let dirs = self.dirs.clone();
         let tx = self.tx.clone();
-        tokio::spawn(async move {
+        self.starting_brain = Some(tokio::spawn(async move {
             // The Keychain may ask the user for access once per build, so it is read off the core task.
             let loaded = tokio::task::spawn_blocking(|| {
                 Provider::ALL.map(|provider| (provider, platform::keys::load(provider)))
@@ -418,45 +440,46 @@ impl<W: Window> Core<W> {
             .await
             .expect("key loading does not panic");
             let mut stored = HashMap::new();
-            let mut problems = Vec::new();
+            let mut key_problems = Vec::new();
             for (provider, result) in loaded {
                 match result {
                     Ok(Some(key)) => {
                         stored.insert(provider, key);
                     }
                     Ok(None) => {}
-                    Err(err) => problems.push(format!("{}: {err}", provider.label())),
+                    Err(err) => key_problems.push(format!("{}: {err}", provider.label())),
                 }
             }
             let stored_set: HashSet<Provider> = stored.keys().copied().collect();
-            let result = if problems.is_empty() {
-                let env = keys::child_env(|p| Ok::<_, ()>(stored.remove(&p))).expect("infallible");
-                let spec = BrainSpec {
-                    repo: config.repo,
-                    args: config.args,
-                    env,
-                    log_path: config.log_path,
-                };
-                let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-                let forward = tx.clone();
-                tokio::spawn(async move {
-                    while let Some(event) = events_rx.recv().await {
-                        let _ = forward.send(CoreEvent::Brain { generation, event });
-                    }
-                });
-                BrainProcess::start(spec, events_tx).await
-            } else {
-                Err(format!(
-                    "The keys could not be read from the Keychain, so the brain was not started. {}",
-                    problems.join("; ")
-                ))
+            // Read at every start, so a brain.json written after an error is used by Restart brain.
+            let config = dirs.and_then(|(config_dir, log_dir)| config::load(&config_dir, &log_dir));
+            let result = match config {
+                Err(message) => Err(message),
+                Ok(config) => {
+                    let env = keys::child_env(|p| Ok::<_, ()>(stored.remove(&p))).expect("infallible");
+                    let spec = BrainSpec {
+                        repo: config.repo,
+                        args: config.args,
+                        env,
+                        log_path: config.log_path,
+                    };
+                    let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+                    let forward = tx.clone();
+                    tokio::spawn(async move {
+                        while let Some(event) = events_rx.recv().await {
+                            let _ = forward.send(CoreEvent::Brain { generation, event });
+                        }
+                    });
+                    BrainProcess::start(spec, events_tx).await
+                }
             };
             let _ = tx.send(CoreEvent::BrainStarted {
                 generation,
                 result,
                 stored: stored_set,
+                key_problems,
             });
-        });
+        }));
     }
 
     fn publish_keys(&mut self) {
@@ -479,6 +502,7 @@ impl<W: Window> Core<W> {
             }
             return;
         }
+        self.starting_brain = None;
         match result {
             Ok((brain, ready)) => {
                 self.brain = Some(brain);
@@ -546,6 +570,11 @@ impl<W: Window> Core<W> {
     }
 
     async fn shutdown(&mut self) {
+        if let Some(starting) = self.starting_brain.take() {
+            // Cancelling the start drops a brain that is still starting, which kills it.
+            starting.abort();
+            let _ = starting.await;
+        }
         self.stop_audio();
         self.share = None;
         self.camera = None;
@@ -613,9 +642,10 @@ impl<W: Window> Core<W> {
                 self.sender.drop_snapshots();
             }
             Effect::PickWindow => {
-                let tx = self.tx.clone();
+                self.sources += 1;
+                let (tx, source) = (self.tx.clone(), self.sources);
                 let sink: Sink<ShareEvent> = Arc::new(move |event| {
-                    let _ = tx.send(CoreEvent::Share(event));
+                    let _ = tx.send(CoreEvent::Share { source, event });
                 });
                 if let Err(err) = platform::capture::pick_window(sink) {
                     self.media(MediaEvent::ShareFailed(err.0));
@@ -628,9 +658,10 @@ impl<W: Window> Core<W> {
             }
             Effect::ForceScreenFrame => self.gate.force(),
             Effect::StartCamera => {
-                let tx = self.tx.clone();
+                self.sources += 1;
+                let (tx, source) = (self.tx.clone(), self.sources);
                 let sink: Sink<CameraEvent> = Arc::new(move |event| {
-                    let _ = tx.send(CoreEvent::Camera(event));
+                    let _ = tx.send(CoreEvent::Camera { source, event });
                 });
                 if let Err(err) = platform::camera::open(sink) {
                     self.media(MediaEvent::CameraFailed(err.0));
@@ -656,14 +687,23 @@ impl<W: Window> Core<W> {
             Effect::Reconnect => self.connect(),
             Effect::RestartBrain => {
                 // The new brain starts once the old one exited (it holds the state folder's lock);
-                // the core keeps serving events meanwhile.
+                // the core keeps serving events meanwhile. A second click while that runs does nothing.
+                if self.restarting {
+                    return;
+                }
+                self.restarting = true;
                 self.close_link();
                 self.ready = None;
                 self.restarts.clear();
                 self.brain_generation += 1;
                 let brain = self.brain.take();
+                let starting = self.starting_brain.take();
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
+                    if let Some(starting) = starting {
+                        starting.abort();
+                        let _ = starting.await;
+                    }
                     if let Some(brain) = brain {
                         brain.stop().await;
                     }
@@ -682,6 +722,13 @@ impl<W: Window> Core<W> {
             self.media(MediaEvent::AudioStarted);
             return;
         }
+        if self.audio_opening.is_some() {
+            // The first open is still waiting (for example for the microphone permission).
+            return;
+        }
+        self.audio_generation += 1;
+        let generation = self.audio_generation;
+        self.audio_opening = Some(generation);
         let tx = self.tx.clone();
         let player = self.player.clone();
         let mic_dropped = self.mic_dropped.clone();
@@ -702,11 +749,19 @@ impl<W: Window> Core<W> {
                 mic: consumer,
                 latency_us,
             });
-            let _ = tx.send(CoreEvent::AudioOpened(result));
+            let _ = tx.send(CoreEvent::AudioOpened { generation, result });
         });
     }
 
-    fn on_audio_opened(&mut self, result: Result<Audio, PlatformError>) {
+    fn on_audio_opened(&mut self, generation: u64, result: Result<Audio, PlatformError>) {
+        if self.audio_opening != Some(generation) {
+            // End session came while the device opened: it is not wanted any more.
+            if let Ok(audio) = result {
+                release_audio(audio);
+            }
+            return;
+        }
+        self.audio_opening = None;
         match result {
             Ok(audio) => {
                 for warning in audio.device.warnings() {
@@ -720,8 +775,10 @@ impl<W: Window> Core<W> {
     }
 
     fn stop_audio(&mut self) {
-        // Dropping the device stops the audio unit before its callbacks are released.
-        self.audio = None;
+        self.audio_opening = None;
+        if let Some(audio) = self.audio.take() {
+            release_audio(audio);
+        }
         self.router.stop();
         *self.player.lock().expect("player lock") = ResponsePlayer::new(DEVICE_RATE, PREBUFFER_MS);
     }
@@ -737,6 +794,8 @@ impl<W: Window> Core<W> {
         self.media(MediaEvent::PlayerStats {
             underruns,
             buffered_ms,
+            mic_dropped: self.mic_dropped.load(Ordering::Relaxed),
+            render_missed: self.render_missed.load(Ordering::Relaxed),
         });
     }
 
@@ -788,16 +847,16 @@ impl<W: Window> Core<W> {
             self.poll_share();
             self.poll_camera();
         }
+        self.preview_camera();
     }
 
     // ---- the shared window and the camera ----
 
-    fn on_share(&mut self, event: ShareEvent) {
+    fn on_share(&mut self, source: u64, event: ShareEvent) {
         match event {
             ShareEvent::Started(share) => {
-                self.sources += 1;
                 self.share = Some(Capture {
-                    source: self.sources,
+                    source,
                     frames: share.frames,
                     _handle: share.handle,
                     encoding: false,
@@ -813,16 +872,19 @@ impl<W: Window> Core<W> {
             }
             ShareEvent::Cancelled => self.media(MediaEvent::ShareCancelled),
             ShareEvent::Failed(reason) => self.media(MediaEvent::ShareFailed(reason)),
-            ShareEvent::Ended(reason) => self.media(MediaEvent::ShareEnded(reason)),
+            // An end of an earlier share must not end the current one.
+            ShareEvent::Ended(reason) if self.share.as_ref().is_some_and(|s| s.source == source) => {
+                self.media(MediaEvent::ShareEnded(reason))
+            }
+            ShareEvent::Ended(_) => {}
         }
     }
 
-    fn on_camera(&mut self, event: CameraEvent) {
+    fn on_camera(&mut self, source: u64, event: CameraEvent) {
         match event {
             CameraEvent::Started(feed) => {
-                self.sources += 1;
                 self.camera = Some(Capture {
-                    source: self.sources,
+                    source,
                     frames: feed.frames,
                     _handle: feed.handle,
                     encoding: false,
@@ -832,7 +894,10 @@ impl<W: Window> Core<W> {
                 self.media(MediaEvent::CameraStarted { label: feed.label });
             }
             CameraEvent::Failed(reason) => self.media(MediaEvent::CameraFailed(reason)),
-            CameraEvent::Ended(reason) => self.media(MediaEvent::CameraEnded(reason)),
+            CameraEvent::Ended(reason) if self.camera.as_ref().is_some_and(|c| c.source == source) => {
+                self.media(MediaEvent::CameraEnded(reason))
+            }
+            CameraEvent::Ended(_) => {}
         }
     }
 
@@ -878,6 +943,27 @@ impl<W: Window> Core<W> {
         });
     }
 
+    /// The window's camera preview runs while the camera is on, also while Jarvis is stopped.
+    fn preview_camera(&mut self) {
+        let Some(camera) = self.camera.as_ref() else {
+            return;
+        };
+        if self.last_preview.elapsed() < CAMERA_PREVIEW_EVERY {
+            return;
+        }
+        let Some(frame) = Self::latest(&camera.frames) else {
+            return;
+        };
+        self.last_preview = Instant::now();
+        let (source, tx) = (camera.source, self.tx.clone());
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(CoreEvent::PreviewEncoded {
+                source,
+                jpeg: preview_jpeg(frame.as_ref()),
+            });
+        });
+    }
+
     fn poll_camera(&mut self) {
         let now = self.now();
         let Some(camera) = self.camera.as_mut() else {
@@ -886,16 +972,6 @@ impl<W: Window> Core<W> {
         let Some(frame) = Self::latest(&camera.frames) else {
             return;
         };
-        if self.last_preview.elapsed() >= CAMERA_PREVIEW_EVERY {
-            self.last_preview = Instant::now();
-            let (source, tx, frame) = (camera.source, self.tx.clone(), frame.clone());
-            tokio::task::spawn_blocking(move || {
-                let _ = tx.send(CoreEvent::PreviewEncoded {
-                    source,
-                    jpeg: preview_jpeg(frame.as_ref()),
-                });
-            });
-        }
         if camera.encoding || !self.pacer.due(now) {
             return;
         }
@@ -1043,6 +1119,11 @@ impl<W: Window> Core<W> {
             }
         }
     }
+}
+
+/// Stop and release the voice device off the core task: tearing down the voice unit can take a while.
+fn release_audio(audio: Audio) {
+    tokio::task::spawn_blocking(move || drop(audio));
 }
 
 /// A small JPEG of a camera frame for the window's preview.

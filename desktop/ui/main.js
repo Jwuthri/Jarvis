@@ -110,6 +110,10 @@ function wire() {
   ui.noticeClose.addEventListener('click', () => act({ action: 'dismiss_notice' }));
   ui.reconnect.addEventListener('click', () => act({ action: 'reconnect' }));
   ui.restart.addEventListener('click', () => act({ action: 'restart_brain' }));
+  ui.keysRestart.addEventListener('click', async () => {
+    // A restart ends the voice session and any running job.
+    if (await ask('Restart the brain now? A running session or job ends.')) act({ action: 'restart_brain' });
+  });
   ui.jobStop.addEventListener('click', () => act({ action: 'task_stop' }));
   ui.jobUndo.addEventListener('click', async () => {
     const id = view?.job?.id ?? 'the job';

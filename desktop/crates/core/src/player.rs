@@ -10,6 +10,9 @@ use std::collections::VecDeque;
 
 use jarvis_protocol::response_newer;
 
+/// The ring holds this much audio before it has to grow (3 MB at 48 kHz): replies come faster than
+/// they play, and growing happens while the audio thread waits for the lock.
+const RING_SECONDS: usize = 16;
 /// Results kept for flushes of responses that already finished.
 const RECORDS_KEPT: usize = 32;
 /// Done events are drained every 20 ms; this many fit without the audio thread allocating.
@@ -99,8 +102,15 @@ impl Ring {
 
     fn grow(&mut self, capacity: usize) {
         let mut data = vec![0.0; capacity];
-        for i in self.read..self.write {
-            data[(i % capacity as u64) as usize] = self.data[(i % self.data.len() as u64) as usize];
+        let len = self.available() as usize;
+        let cap = self.data.len();
+        let start = (self.read % cap as u64) as usize;
+        let first = len.min(cap - start);
+        let new_start = (self.read % capacity as u64) as usize;
+        // The unread samples keep their absolute positions, so read and write counts stay valid.
+        for (offset, &sample) in self.data[start..start + first].iter().chain(&self.data[..len - first]).enumerate() {
+            let at = new_start + offset;
+            data[if at >= capacity { at - capacity } else { at }] = sample;
         }
         self.data = data;
     }
@@ -125,7 +135,7 @@ impl ResponsePlayer {
             prebuffer: u64::from(rate) * u64::from(prebuffer_ms) / 1000,
             underruns: 0,
             ring: Ring {
-                data: vec![0.0; rate as usize * 4],
+                data: vec![0.0; rate as usize * RING_SECONDS],
                 read: 0,
                 write: 0,
             },
@@ -477,7 +487,7 @@ mod tests {
     fn the_ring_grows_without_losing_samples() {
         let mut p = player();
         p.begin(1).unwrap();
-        let input: Vec<f32> = (0..500_000).map(|i| (i % 1000) as f32 / 1000.0).collect();
+        let input: Vec<f32> = (0..1_000_000).map(|i| (i % 1000) as f32 / 1000.0).collect();
         p.write(1, &input).unwrap();
         p.end(1).unwrap();
         let mut out = Vec::new();

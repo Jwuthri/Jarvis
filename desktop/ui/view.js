@@ -14,7 +14,7 @@ export function elements(doc = document) {
     job: $('job'), jobState: $('job-state'), jobGoal: $('job-goal'), jobAccess: $('job-access'), jobMeta: $('job-meta'),
     jobNotes: $('job-notes'), jobResult: $('job-result'), jobUndone: $('job-undone'), jobStop: $('job-stop'), jobUndo: $('job-undo'),
     memoryToggle: $('memory-toggle'), memory: $('memory'), memoryStatus: $('memory-status'), memoryList: $('memory-list'),
-    keysToggle: $('keys-toggle'), keys: $('keys'), keysList: $('keys-list'), keysError: $('keys-error'),
+    keysToggle: $('keys-toggle'), keys: $('keys'), keysList: $('keys-list'), keysError: $('keys-error'), keysRestart: $('keys-restart'),
     cameraPanel: $('camera-panel'), cameraPreview: $('camera-preview'), stats: $('stats'),
     ask: $('ask'), askText: $('ask-text'), askYes: $('ask-yes'), askNo: $('ask-no'),
   };

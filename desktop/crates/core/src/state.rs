@@ -126,6 +126,10 @@ pub enum MediaEvent {
     PlayerStats {
         underruns: u64,
         buffered_ms: u64,
+        /// Microphone samples the core could not take in time, since the device opened.
+        mic_dropped: u64,
+        /// Speaker buffers played as silence because the voice was being written, since the device opened.
+        render_missed: u64,
     },
     DeviceRate(u32),
     BrainStarting,
@@ -282,6 +286,8 @@ pub struct Model {
     rtt_ms: Option<f64>,
     underruns: u64,
     buffered_ms: u64,
+    mic_dropped: u64,
+    render_missed: u64,
     device_rate: Option<u32>,
     mic_light_until: u64,
     keys: Vec<KeyStatus>,
@@ -320,6 +326,8 @@ impl Default for Model {
             rtt_ms: None,
             underruns: 0,
             buffered_ms: 0,
+            mic_dropped: 0,
+            render_missed: 0,
             device_rate: None,
             mic_light_until: 0,
             keys: Vec::new(),
@@ -469,9 +477,13 @@ impl Model {
             MediaEvent::PlayerStats {
                 underruns,
                 buffered_ms,
+                mic_dropped,
+                render_missed,
             } => {
                 self.underruns = underruns;
                 self.buffered_ms = buffered_ms;
+                self.mic_dropped = mic_dropped;
+                self.render_missed = render_missed;
             }
             MediaEvent::DeviceRate(rate) => self.device_rate = Some(rate),
             MediaEvent::BrainStarting => self.link = LinkPhase::BrainStarting,
@@ -1752,6 +1764,13 @@ impl Model {
             format!("mic {device}→{} Hz", welcome.in_rate),
             format!("voice {}→{device} Hz", welcome.out_rate),
         ];
+        // Signs of an audio device in trouble (for example after the default device changed).
+        if self.mic_dropped > 0 {
+            parts.push(format!("mic samples dropped {}", self.mic_dropped));
+        }
+        if self.render_missed > 0 {
+            parts.push(format!("speaker gaps {}", self.render_missed));
+        }
         if matches!(self.share, Source::On { .. }) {
             parts.push(format!(
                 "screen ≤{} fps, {} frames",
