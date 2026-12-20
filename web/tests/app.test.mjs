@@ -4,8 +4,10 @@ import { afterEach, mock, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import {
-  App, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT, COST_WARN_RATIO, DRY_RUN_BANNER_TEXT,
-  SnapshotReason, TASK_NOTES_MAX, TOOL_NOTICE_MS, UNDO_FAILED_CODE, formatCreated, usageView,
+  App, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
+  COST_WARN_RATIO, DRY_RUN_BANNER_TEXT, HALT_AFTER_RESTART_REASON, SESSION_OPTION, SnapshotReason, TASK_NOTES_MAX,
+  TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundAccessText, backgroundBannerText, formatCreated,
+  usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -31,7 +33,13 @@ const UI_KEYS = [
   'confirmList', 'taskAccess', 'taskUndo', 'taskUndone',
   'cameraButton', 'cameraChip', 'cameraPreview', 'costMeter', 'controlBanner', 'wakeButton',
   'memoryButton', 'memoryPanel', 'memoryStatus', 'memoryList',
+  'settingsButton', 'rolesLine', 'settingsPanel', 'settingsTitle', 'settingsFile', 'settingsPresets', 'settingsPresetNote',
+  'settingsKeys', 'settingsRoles', 'settingsMore', 'settingsAccess', 'settingsLimits', 'settingsProblems',
+  'settingsApplyNote', 'settingsCancel', 'settingsApply', 'settingsStatus',
+  'taskCursor', 'approvals', 'approvalList', 'approvalRevoke', 'interruptButton',
 ];
+// The settings panel builds its fields inside these elements, so they are fake nodes rather than plain objects.
+const SETTINGS_NODE_KEYS = UI_KEYS.filter((key) => key.startsWith('settings'));
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(20000).fill(1)]);
 const pace = (screenFps) => ({ screen_fps: screenFps, camera_fps: 0, heartbeat_s: 30 });
 const openShareFn = ScreenShare.open;
@@ -185,6 +193,8 @@ function makeApp({ live = false, share = null, open = true } = {}) {
   ui.taskNotes = new FakeNode();
   ui.confirmList = new FakeNode();
   ui.memoryList = new FakeNode();
+  for (const key of SETTINGS_NODE_KEYS) ui[key] = new FakeNode();
+  ui.approvalList = new FakeNode();
   ui.transcriptPanel = { scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const app = new App({ ui, url: 'ws://localhost:8791/v1/session', token: 't' });
   app.conn = fakeConnection({ open });
@@ -556,6 +566,37 @@ test('flushing the queued answer and then the preamble reports what was heard of
   assert.deepEqual(playbacks(app), [[2, 'flushed', 0], [1, 'flushed', 400]]); // nothing plays afterwards
 });
 
+test('playback reports carry the output latency, so the brain knows how long Jarvis still sounds', () => {
+  const app = makeApp({ live: true });
+  app.engine = playerEngine(app);
+  app.engine.outputLatencyMs = 45;
+  voiceResponse(app, 1, 12000);
+  app.engine.render(300);
+  voiceResponse(app, 2, 24000);
+  app.engine.render(100);
+  app.onJson({ type: 'audio.flush', response: 2 });
+  app.engine.outputLatencyMs = 5000; // a bogus value is capped at 1 s, the protocol's maximum
+  voiceResponse(app, 3, 2400);
+  app.engine.render(100);
+  const sent = app.conn.sent.filter((m) => m.type === 'playback').map((m) => [m.response, m.state, m.latency_ms]);
+  assert.deepEqual(sent, [[1, 'done', 45], [2, 'flushed', 45], [3, 'done', 1000]]);
+});
+
+test('a playback report has a whole number of milliseconds as its latency, or none when the browser gives none', () => {
+  const app = makeApp({ live: true });
+  app.engine = playerEngine(app);
+  app.engine.outputLatencyMs = 23.6;
+  voiceResponse(app, 1, 2400);
+  app.engine.render(100);
+  app.engine.outputLatencyMs = NaN;
+  voiceResponse(app, 2, 2400);
+  app.engine.render(100);
+  const [first, second] = app.conn.sent.filter((m) => m.type === 'playback');
+  assert.equal(first.latency_ms, 24);
+  assert.equal('latency_ms' in second, false);
+  assert.equal(second.state, 'done');
+});
+
 /** Rebuild the audio engine the way a click after a hidden tab does, with the old player's last stats report. */
 async function restartAudio(app, player) {
   app.onWorkletMessage('player', { type: 'stats', underruns: 0, bufferedMs: 0, playing: player.position() });
@@ -626,6 +667,25 @@ test('Start lifts a STOP pressed before the live run: resume goes out before liv
   assert.equal(app.ui.badge.textContent, 'listening');
 });
 
+test('a voice that cannot run ends the live request: the mic is released and the reason is shown', async () => {
+  const app = makeApp();
+  await clickStart(app);
+  assert.equal(app.liveRequested, true);
+  let engineClosed = false;
+  app.engine.close = async () => { engineClosed = true; };
+  const reason = 'Voice is unavailable: the openai package is not installed: pip install openai==3.42.1';
+  app.onJson({ type: 'error', code: VOICE_UNAVAILABLE_CODE, message: reason, fatal: false });
+  assert.equal(app.liveRequested, false);
+  assert.equal(app.stream, null);
+  assert.equal(app.ui.notice.textContent, reason);
+  await Promise.resolve();
+  assert.equal(engineClosed, true);
+  // A later welcome does not ask for the live run again.
+  app.conn.sent = [];
+  app.onWelcome(WELCOME);
+  assert.ok(!app.conn.sent.some((m) => m.type === 'live.start'));
+});
+
 test('Start without a STOP before it sends no resume', async () => {
   const app = makeApp();
   await clickStart(app);
@@ -663,7 +723,7 @@ test('a finished user line without words shows "(no words heard)"; a partial emp
 const TASK_PHASES = PROTOCOL.$defs.task.properties.phase.enum;
 const task = (phase, text, { jobId = 'job-1', cost = 0, ...extra } = {}) => {
   assert.ok(TASK_PHASES.includes(phase), `"${phase}" is not a task phase`);
-  for (const field of Object.keys(extra)) assert.ok(['access', 'undo', 'dry_run'].includes(field), `"${field}" is not a task field`);
+  for (const field of Object.keys(extra)) assert.ok(['access', 'undo', 'dry_run', 'app'].includes(field), `"${field}" is not a task field`);
   return { type: 'task', job_id: jobId, phase, text, cost_usd: cost, ...extra };
 };
 
@@ -1621,6 +1681,66 @@ test('a stopped page does not wake, and a wake without a connection says so', ()
   assert.match(offline.ui.notice.textContent, /Jarvis was not woken/);
 });
 
+// ---- interrupt ----
+
+const interrupts = (app) => app.conn.sent.filter((m) => m.type === 'interrupt');
+
+test('while Jarvis speaks, Interrupt and Space outside fields and buttons send interrupt', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, true);
+  app.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, false);
+
+  app.interrupt();
+  const onBody = space({ tagName: 'BODY' });
+  app.onKey(onBody);
+  assert.ok(onBody.prevented);
+  assert.deepEqual(interrupts(app), [checkMessage({ type: 'interrupt' }), checkMessage({ type: 'interrupt' })]);
+  assert.deepEqual(Object.keys(PROTOCOL.$defs.interrupt.properties), ['type']);
+  assert.deepEqual(wakes(app), []);
+
+  for (const target of [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'BUTTON' }, { tagName: 'DIV', isContentEditable: true }]) {
+    const event = space(target);
+    app.onKey(event);
+    assert.equal(event.prevented, false);
+  }
+  app.onKey(space({ tagName: 'BODY' }, true)); // a held key
+  assert.equal(interrupts(app).length, 2);
+
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  assert.equal(app.ui.interruptButton.hidden, true);
+  const listening = space({ tagName: 'BODY' });
+  app.onKey(listening);
+  app.interrupt();
+  assert.equal(listening.prevented, false);
+  assert.equal(interrupts(app).length, 2);
+});
+
+test('a stopped page does not interrupt, and an interrupt without a connection says so', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  app.halt('stop button');
+  assert.equal(app.ui.interruptButton.hidden, true);
+  app.onKey(space({ tagName: 'BODY' }));
+  app.interrupt();
+  assert.deepEqual(interrupts(app), []);
+
+  const offline = makeApp({ live: true, open: false });
+  offline.onJson({ type: 'state', live: 'speaking', worker: 'idle', halted: false });
+  offline.interrupt();
+  assert.match(offline.ui.notice.textContent, /Jarvis was not interrupted/);
+});
+
+test('the Interrupt button in index.html starts hidden and names its key', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const button = html.match(/<button id="interrupt-button"[^>]*>([^<]*)<\/button>/);
+  assert.ok(button !== null, 'index.html has no Interrupt button');
+  assert.equal(button[1], 'Interrupt');
+  assert.match(button[0], / hidden>/);
+  assert.match(button[0], /title="[^"]*\(Space\)"/);
+});
+
 test('mic audio goes to the brain in standby, so it can hear the user wake it; at a cost cap it does not', () => {
   const micFrames = (app) => app.conn.socket.sent.filter((data) => decodeFrame(data).kind === Kind.MIC).length;
   const app = makeApp({ live: true });
@@ -1774,6 +1894,29 @@ test('a dry-run control job says it only shows what it would do, in the panel an
   assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
 });
 
+test('a background control job\'s banner and panel name its app and its own cursor, also after a reload', () => {
+  assert.ok(PROTOCOL.$defs.jobSummary.properties.app !== undefined, 'the protocol has no jobSummary app');
+  const app = taskApp({ live: true });
+  app.onJson(task('waiting', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
+  const access = 'works in Notes with its own cursor';
+  assert.equal(writeView(app).access, access);
+  assert.equal(backgroundAccessText('Notes'), access);
+  app.onJson(task('started', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
+  const text = 'Jarvis is working in Notes with its own cursor. Say: Jarvis, stop, or click STOP.';
+  assert.equal(app.ui.controlBanner.hidden, false);
+  assert.equal(app.ui.controlBanner.textContent, text);
+  assert.equal(writeView(app).access, access);
+  assert.equal(backgroundBannerText('Notes'), text);
+  assert.doesNotMatch(text, /mouse/);
+  const sync = (jobs) => app.onWelcome({ ...WELCOME, resumed: false, sync: { ...WELCOME.sync, jobs } });
+  sync([{ job_id: 'job-1', state: 'running', elapsed_s: 4, goal: 'add milk to my shopping list', access: CONTROL_ACCESS, app: 'Notes' }]);
+  assert.equal(app.ui.controlBanner.textContent, text);
+  assert.equal(writeView(app).access, access);
+  sync([{ job_id: 'job-2', state: 'running', elapsed_s: 1, goal: 'open the calendar', access: CONTROL_ACCESS }]);
+  assert.equal(app.ui.controlBanner.textContent, CONTROL_BANNER_TEXT);
+  assert.equal(writeView(app).access, 'controls this Mac');
+});
+
 test('after a reload welcome.sync brings back the dry-run label and banner, and drive ones without dry_run', () => {
   assert.ok(PROTOCOL.$defs.jobSummary.properties.dry_run !== undefined, 'the protocol has no jobSummary dry_run');
   const app = taskApp({ live: true });
@@ -1849,4 +1992,325 @@ test('a refused memory request ends the waiting and says why', () => {
   app.onJson({ type: 'error', code: 'control_running', message: 'memory.delete ignored: a control job is using the mouse and keyboard; stop it first', fatal: false });
   assert.deepEqual(memoryView(app).items[0].slice(2), ['Delete', false]);
   assert.match(memoryView(app).status, /control job/);
+});
+
+// ---- settings, the roles line and Apply restarts ----
+
+const SETTINGS_EXAMPLE = PROTOCOL.$defs.settings.examples[0];
+const APPLIED = 'Applied. Jarvis restarted with the new settings.';
+
+test('a new brain session while stopped is told STOP first and gets no live.start', () => {
+  const app = makeApp({ live: true });
+  app.halt('stop button');
+  app.conn.sent = [];
+  app.onWelcome(WELCOME);
+  assert.deepEqual(app.conn.sent.map((m) => m.type), ['halt', 'media.state']);
+  assert.deepEqual(app.conn.sent[0], checkMessage({ type: 'halt', reason: HALT_AFTER_RESTART_REASON }));
+  assert.equal(HALT_AFTER_RESTART_REASON, 'STOP was pressed before the brain restarted');
+  assert.ok(HALT_AFTER_RESTART_REASON.length <= PROTOCOL.$defs.reason.maxLength);
+
+  // A resumed session still holds the halt: nothing is sent again.
+  app.conn.sent = [];
+  app.onWelcome({ ...WELCOME, resumed: true, sync: { ...WELCOME.sync, halted: true } });
+  assert.ok(!app.conn.sent.some((m) => m.type === 'halt' || m.type === 'live.start'));
+
+  // A brain that carried the halt over says so in its welcome: no live.start either.
+  const carried = makeApp({ live: true });
+  carried.onWelcome({ ...WELCOME, sync: { ...WELCOME.sync, halted: true } });
+  assert.deepEqual(carried.conn.sent.map((m) => m.type), ['media.state']);
+});
+
+test('a welcome whose voice cannot see images says so while the camera is on', async () => {
+  const app = makeApp({ live: true });
+  const info = mock.method(console, 'info', () => {});
+  await turnCameraOn(app);
+  info.mock.restore();
+  app.onWelcome(WELCOME);
+  assert.equal(app.ui.notice.hidden, true);
+  app.onWelcome({ ...WELCOME, caps: { video: 'none', max_fps: 0 } });
+  assert.equal(app.ui.notice.hidden, false);
+  assert.equal(app.ui.notice.textContent, BLIND_CAMERA_NOTICE);
+  assert.equal(BLIND_CAMERA_NOTICE, 'This voice model cannot see images: the camera is on, but Jarvis does not see it.');
+
+  const cameraOff = makeApp({ live: true });
+  cameraOff.onWelcome({ ...WELCOME, caps: { video: 'none', max_fps: 0 } });
+  assert.equal(cameraOff.ui.notice.hidden, true);
+});
+
+test('a settings message draws the roles line; an Apply restart ends the live session, and the badge says restarting', () => {
+  const app = makeApp({ live: true });
+  app.onJson(SETTINGS_EXAMPLE);
+  assert.equal(app.ui.rolesLine.textContent, 'Zoom: Claude Haiku 5.5');
+  assert.equal(app.ui.settingsFile.textContent, 'Saved in ~/.jarvis/settings.json · revision 2');
+
+  app.settings.draft.language = 'fr-FR';
+  app.settings.apply();
+  const apply = app.conn.sent.at(-1);
+  assert.deepEqual([apply.type, apply.base_revision, apply.confirmed, apply.values.language], ['settings.apply', 2, false, 'fr-FR']);
+  checkMessage(apply);
+
+  app.onJson({ type: 'settings.result', status: 'restarting', revision: 3 });
+  assert.equal(app.liveRequested, false);
+  assert.ok(app.conn.sent.some((m) => m.type === 'live.stop'));
+  assert.equal(app.ui.startButton.textContent, 'Start');
+
+  app.onSocketLost();
+  app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });
+  assert.equal(app.ui.badge.textContent, 'restarting');
+  assert.equal(app.ui.badge.dataset.state, 'restarting');
+  app.onLinkStatus('reconnecting', { inMs: 1000, code: 1006 });
+  assert.equal(app.ui.badge.textContent, 'reconnecting');
+
+  app.conn.sent = [];
+  app.onLinkStatus('open', WELCOME);
+  assert.ok(!app.conn.sent.some((m) => m.type === 'live.start'));
+  app.onJson({ ...SETTINGS_EXAMPLE, revision: 3, last_apply: { ok: true, revision: 3, message: APPLIED } });
+  assert.match(app.ui.transcript.textContent, /Applied\. Jarvis restarted with the new settings\./);
+  assert.equal(app.ui.settingsPanel.hidden, true);
+});
+
+test('a control_running refusal of settings.apply ends the wait and shows the brain\'s message', () => {
+  const app = makeApp();
+  app.onJson(SETTINGS_EXAMPLE);
+  app.settings.draft.limits.memory = false;
+  app.settings.apply();
+  const refusal = 'settings.apply ignored: a control job is using the mouse and keyboard; stop it first';
+  app.onJson({ type: 'error', code: 'control_running', message: refusal, fatal: false });
+  assert.equal(app.ui.settingsProblems.hidden, false);
+  assert.equal(app.ui.settingsProblems.textContent, refusal);
+  assert.equal(app.ui.settingsApply.disabled, false);
+});
+
+test('Space on a select or a summary of the settings panel does not wake Jarvis', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'standby', worker: 'idle', halted: false });
+  for (const tagName of ['SELECT', 'SUMMARY', 'INPUT', 'BUTTON']) {
+    const event = space({ tagName });
+    app.onKey(event);
+    assert.equal(event.prevented, false, `Space on ${tagName} was taken`);
+  }
+  assert.deepEqual(wakes(app), []);
+});
+
+test('the settings markup: ids for every ui key, no form, plain buttons, a roles line that is no live region, the same policy', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
+  const mainKeys = [...main.matchAll(/^ {2}(\w+): document\./gm)].map((match) => match[1]);
+  for (const key of UI_KEYS) assert.ok(mainKeys.includes(key), `main.js has no ui key ${key}`);
+  for (const id of ['settings-button', 'roles-line', 'settings-panel', 'settings-title', 'settings-more', 'settings-apply', 'settings-status']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html has no element with id "${id}"`);
+  }
+  assert.match(html, /<button id="settings-button" type="button" aria-expanded="false" aria-controls="settings-panel">Settings<\/button>/);
+  const section = html.match(/<section id="settings-panel"[\s\S]*?<\/section>/)[0];
+  assert.ok(!section.includes('<form'));
+  for (const button of section.match(/<button[^>]*>/g)) assert.match(button, /type="button"/);
+  assert.ok(html.indexOf('id="confirm-list"') < html.indexOf('id="settings-panel"'), 'a pending Allow card must stay above the settings');
+  const rolesLineTag = html.match(/<p id="roles-line"[^>]*>/)[0];
+  assert.ok(!/\brole=|aria-live/.test(rolesLineTag), '#roles-line must not be a live region');
+  assert.ok(!/\sstyle=/.test(html), 'no inline style');
+  assert.deepEqual(html.match(/<script[^>]*>/g), ['<script type="module" src="main.js">']);
+  assert.match(html, /content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws:\/\/localhost:\* ws:\/\/127\.0\.0\.1:\*; img-src 'self' data:; base-uri 'none'; form-action 'none'"/);
+});
+
+// ---- approvals for this session ----
+
+/** A control confirm.request that offers Allow for this session, as a background-mode brain sends it. */
+function sessionRequest(confirmId, extra = {}) {
+  const message = { ...confirmRequest(confirmId), options: ['once', SESSION_OPTION], ...extra };
+  assert.deepEqual(PROTOCOL.$defs.confirmOptions.items.enum, message.options);
+  return message;
+}
+
+test('a card with the session option has Allow once and Allow for this session; only the second sends remember', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(sessionRequest('c-40'));
+  assert.equal(button(app, 'allow').textContent, 'Allow once');
+  assert.equal(button(app, 'session').textContent, 'Allow for this session');
+  // The arm delay holds for both allow buttons; Deny can be pressed at once.
+  assert.equal(button(app, 'session').disabled, true);
+  button(app, 'session').dispatch('click', { isTrusted: true, detail: 1 });
+  mock.timers.tick(CONFIRM_ARM_MS);
+  assert.equal(button(app, 'session').disabled, false);
+  // A scripted click answers nothing, and the page never focuses either button.
+  button(app, 'session').dispatch('click', { isTrusted: false, detail: 1 });
+  assert.ok(![button(app, 'allow'), button(app, 'session')].some((b) => b.focused));
+  assert.deepEqual(replies(app), []);
+  button(app, 'session').click();
+  assert.deepEqual(replies(app).map(checkMessage), [{ type: 'confirm.reply', confirm_id: 'c-40', yes: true, via: 'click', remember: 'session' }]);
+  assert.deepEqual([button(app, 'allow').disabled, button(app, 'session').disabled], [true, true]);
+  button(app, 'allow').dispatch('click', { isTrusted: true, detail: 1 }); // an answered card takes no second answer
+  assert.equal(replies(app).length, 1);
+
+  app.onJson({ type: 'confirm.closed', confirm_id: 'c-40', outcome: 'yes', by: 'click' });
+  app.onJson(sessionRequest('c-41'));
+  mock.timers.tick(CONFIRM_ARM_MS);
+  button(app, 'allow').click({ detail: 0 });
+  assert.deepEqual(replies(app).slice(1).map(checkMessage), [{ type: 'confirm.reply', confirm_id: 'c-41', yes: true, via: 'key' }]);
+});
+
+test('a card without options has one Allow; a control card keeps its label next to Allow for this session', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(confirmRequest('c-42'));
+  assert.equal(button(app, 'allow').textContent, 'Allow');
+  assert.equal(button(app, 'session'), null);
+
+  app.onJson(sessionRequest('c-43', { question: CONTROL_QUESTION, action: CONTROL_ACTION }));
+  assert.deepEqual(controlCard(app, 1), { title: 'Jarvis asks to control this Mac', allow: 'Allow control', className: 'confirm-card control' });
+  assert.equal(button(app, 'session', 1).textContent, 'Allow for this session');
+
+  // Without a connection both allow buttons are disabled, even once armed.
+  mock.timers.tick(CONFIRM_ARM_MS);
+  app.onLinkStatus('reconnecting');
+  assert.deepEqual([button(app, 'allow', 1).disabled, button(app, 'session', 1).disabled], [true, true]);
+});
+
+test('after a reconnect a synced card keeps its session option', () => {
+  const app = confirmApp({ live: true });
+  const { type: _type, ...pending } = sessionRequest('c-44', { expires_ms: 21_000 });
+  app.onWelcome({ ...WELCOME, resumed: true, sync: { ...WELCOME.sync, confirms: [pending] } });
+  assert.equal(button(app, 'session').textContent, 'Allow for this session');
+  assert.equal(button(app, 'session').disabled, true);
+  mock.timers.tick(CONFIRM_ARM_MS);
+  button(app, 'session').click();
+  assert.equal(replies(app)[0].remember, 'session');
+});
+
+const NOTES_APPROVAL = { access: 'control', until: 'brain_stop', text: 'work in Notes in the background with its own cursor', app: 'Notes' };
+const WRITE_APPROVAL = { access: 'write', until: 'setting', text: 'change files in /Users/me/proj' };
+
+/** What the approvals line shows: null while hidden. */
+function approvalsView(app) {
+  const ui = app.ui;
+  if (ui.approvals.hidden) return null;
+  return {
+    items: ui.approvalList.children.map((item) => item.textContent),
+    revoke: { text: ui.approvalRevoke.textContent, disabled: ui.approvalRevoke.disabled },
+  };
+}
+
+test('the approvals in force show on one quiet line with Take back, which sends approval.revoke; empty hides it', () => {
+  const app = makeApp({ live: true });
+  app.render();
+  assert.equal(approvalsView(app), null);
+  app.onJson({ type: 'approvals', approvals: [NOTES_APPROVAL, WRITE_APPROVAL] });
+  assert.deepEqual(approvalsView(app), {
+    items: [
+      'Allowed for this session: work in Notes in the background with its own cursor',
+      'Allowed by the approval setting: change files in /Users/me/proj',
+    ],
+    revoke: { text: 'Take back', disabled: false },
+  });
+  app.approvals.revoke();
+  assert.deepEqual(app.conn.sent.filter((m) => m.type === 'approval.revoke').map(checkMessage), [{ type: 'approval.revoke' }]);
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Taking back...', disabled: true });
+  app.approvals.revoke(); // one is on its way
+  assert.equal(app.conn.sent.filter((m) => m.type === 'approval.revoke').length, 1);
+  app.onJson({ type: 'approvals', approvals: [] });
+  assert.equal(approvalsView(app), null);
+});
+
+test('an approval text with markup is literal text; Take back without a connection says so', () => {
+  const markup = 'work in <b>Notes</b><img src=x onerror="alert(1)">';
+  const app = makeApp({ live: true, open: false });
+  app.onJson({ type: 'approvals', approvals: [{ ...NOTES_APPROVAL, text: markup }] });
+  assert.equal(approvalsView(app).items[0], `Allowed for this session: ${markup}`);
+  assert.equal(app.ui.approvalList.children[0].children.length, 0);
+  app.approvals.revoke();
+  assert.match(app.ui.notice.textContent, /nothing was taken back/);
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Take back', disabled: false });
+  app.onLinkStatus('reconnecting');
+  assert.equal(approvalsView(app).revoke.disabled, true);
+});
+
+test('welcome.sync brings the approvals back, an absent list hides them, and a lost socket offers Take back again', () => {
+  const app = makeApp({ live: true });
+  const welcome = (approvals) => app.onWelcome({ ...WELCOME, resumed: false, sync: { ...WELCOME.sync, ...(approvals === undefined ? {} : { approvals }) } });
+  welcome([NOTES_APPROVAL]);
+  assert.deepEqual(approvalsView(app).items, ['Allowed for this session: work in Notes in the background with its own cursor']);
+  app.approvals.revoke();
+  app.onSocketLost();
+  assert.deepEqual(approvalsView(app).revoke, { text: 'Take back', disabled: false });
+  welcome(undefined);
+  assert.equal(approvalsView(app), null);
+});
+
+test('an Apply restart drops the approvals given for the old session; the new welcome lists only those that still hold', () => {
+  const app = makeApp({ live: true });
+  const settingApproval = { access: 'write', until: 'setting', text: 'every write job starts without asking' };
+  app.onJson({ type: 'approvals', approvals: [NOTES_APPROVAL, settingApproval] });
+  app.onJson(SETTINGS_EXAMPLE);
+  app.settings.draft.language = 'fr-FR';
+  app.settings.apply();
+  app.onJson({ type: 'settings.result', status: 'restarting', revision: 3 });
+  assert.equal(approvalsView(app), null); // the old session's list no longer says what holds
+  app.onSocketLost();
+  app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });
+  assert.equal(approvalsView(app), null);
+
+  // The approval setting is a start flag, so the restarted brain still lists it; the session approval is gone.
+  app.onLinkStatus('open', { ...WELCOME, session_id: 's-2', sync: { ...WELCOME.sync, approvals: [settingApproval] } });
+  assert.deepEqual(approvalsView(app), {
+    items: ['Allowed by the approval setting: every write job starts without asking'],
+    revoke: { text: 'Take back', disabled: false },
+  });
+
+  // A restarted brain with no approval in force: the line is gone.
+  app.onJson({ type: 'approvals', approvals: [NOTES_APPROVAL] });
+  app.onSocketLost();
+  app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });
+  app.onLinkStatus('open', { ...WELCOME, session_id: 's-3', sync: { ...WELCOME.sync, approvals: [] } });
+  assert.equal(approvalsView(app), null);
+});
+
+test('an Apply restart that never comes back shows no permission of the old session', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'approvals', approvals: [NOTES_APPROVAL] });
+  app.onJson(SETTINGS_EXAMPLE);
+  app.settings.draft.language = 'fr-FR';
+  app.settings.apply();
+  app.onJson({ type: 'settings.result', status: 'restarting', revision: 3 });
+  app.onSocketLost();
+  app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });
+  app.onLinkStatus('failed', 'The brain is gone.');
+  assert.equal(approvalsView(app), null);
+});
+
+// ---- Jarvis's cursor ----
+
+/** A cursor message, checked against the protocol's required fields. */
+function cursor(phase, label, { jobId = 'job-1', mode = 'background', window: target, ...extra } = {}) {
+  const message = { type: 'cursor', job_id: jobId, phase, mode, x: 812, y: 344, label, ...extra };
+  if (target !== undefined) message.window = target;
+  for (const field of PROTOCOL.$defs.cursor.required) assert.ok(field in message, `cursor lacks ${field}`);
+  return message;
+}
+
+const NOTES_WINDOW = { id: 4711, app: 'Notes', bundle_id: 'com.apple.Notes', x: 300, y: 80, w: 900, h: 640 };
+const cursorLine = (app) => (app.ui.taskCursor.hidden ? null : app.ui.taskCursor.textContent);
+
+test('the cursor line shows the action begun and its app, replaces itself, and clears when the job ends', () => {
+  const app = taskApp({ live: true });
+  app.onJson(task('started', 'add milk to my shopping list', { access: CONTROL_ACCESS, app: 'Notes' }));
+  assert.equal(cursorLine(app), null);
+  app.onJson(cursor('begin', 'click at 512, 300', { window: NOTES_WINDOW }));
+  assert.equal(cursorLine(app), 'Jarvis: click at 512, 300 in Notes');
+  app.onJson(cursor('end', 'click at 512, 300', { window: NOTES_WINDOW, outcome: 'done' }));
+  assert.equal(cursorLine(app), 'Jarvis: click at 512, 300 in Notes');
+  app.onJson(cursor('begin', 'type 12 characters', { window: NOTES_WINDOW }));
+  assert.equal(cursorLine(app), 'Jarvis: type 12 characters in Notes');
+  assert.equal(app.ui.transcript.children.length, 0); // a status line, not a transcript line per action
+  app.onJson(task('done', 'Added milk.'));
+  assert.equal(cursorLine(app), null);
+
+  // A dry run has no window; a cursor for a job that is not running changes nothing.
+  app.onJson(task('started', 'open the calendar', { jobId: 'job-2', access: CONTROL_ACCESS, dry_run: true }));
+  app.onJson(cursor('begin', 'would click at 640, 415', { jobId: 'job-2', mode: 'dry-run' }));
+  assert.equal(cursorLine(app), 'Jarvis: would click at 640, 415');
+  const info = mock.method(console, 'info', () => {});
+  app.onJson(cursor('begin', 'click at 1, 1', { jobId: 'job-1' }));
+  info.mock.restore();
+  assert.equal(info.mock.callCount(), 1);
+  assert.equal(cursorLine(app), 'Jarvis: would click at 640, 415');
+  app.onJson(task('stopped', 'Stopped: you moved the mouse.', { jobId: 'job-2' }));
+  assert.equal(cursorLine(app), null);
 });

@@ -1,6 +1,7 @@
 """JobManager: ids, one job at a time, the task messages in order, notes, elapsed time, stop, failures and callbacks."""
 
 import asyncio
+import itertools
 import logging
 import threading
 import unittest
@@ -8,8 +9,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from jarvis import schema
+from jarvis.control.dry_run import ControlMode
 from jarvis.control.guards import TAKEOVER_REASON
-from jarvis.control.loop import ControlStopped, UserTookOver
+from jarvis.control.loop import ControlStopped, OnCursor, UserTookOver
+from jarvis.control.target import ControlTarget
 from jarvis.worker.agent import (
     UNEXPECTED_FAILURE,
     Access,
@@ -33,6 +36,7 @@ from jarvis.worker.jobs import (
     TaskEvent,
     UndoRunning,
 )
+from jarvis.worker.approval import Approved
 from jarvis.worker.undo import Restored, UndoError
 
 from tests.unit.test_tools import until
@@ -344,10 +348,10 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
     async def on_finished(self, snapshot: JobSnapshot) -> None:
         self.finished.append(snapshot)
 
-    async def consent(self, snapshot: JobSnapshot) -> bool:
+    async def consent(self, snapshot: JobSnapshot) -> Approved | None:
         self.asked.append(snapshot)
         self.answer = asyncio.get_running_loop().create_future()
-        return await self.answer
+        return "click" if await self.answer else None
 
     def messages(self) -> list[dict[str, Any]]:
         return [event.message() for event in self.events]
@@ -356,6 +360,25 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
         job_id = self.jobs.start(goal, "write")
         await until(lambda: self.answer is not None)
         return job_id
+
+    async def test_a_manager_of_the_next_session_numbers_on_and_each_write_job_has_its_own_snapshot(self) -> None:
+        numbers = itertools.count(1)
+        self.jobs = JobManager(self.worker, on_task=self.on_task, on_finished=self.on_finished, consent=self.consent, clock=self.clock, job_numbers=numbers)
+        self.assertEqual(await self.waiting(), "job-1")
+        self.answer.set_result(True)
+        await until(lambda: len(self.finished) == 1)
+        self.assertTrue(self.finished[0].undo)
+        # The settings are applied: a new session, a new manager, the same counter.
+        self.jobs = JobManager(self.worker, on_task=self.on_task, on_finished=self.on_finished, consent=self.consent, clock=self.clock, job_numbers=numbers)
+        self.answer = None
+        self.worker.snapshot_taken = False  # this job fails before its snapshot
+        self.worker.error = WorkerFailed("the sandbox failed", cost_usd=0.0)
+        self.assertEqual(await self.waiting(), "job-2")
+        self.answer.set_result(True)
+        await until(lambda: len(self.finished) == 2)
+        self.assertEqual((self.finished[1].job_id, self.finished[1].state, self.finished[1].undo), ("job-2", "failed", False))
+        self.worker.snapshot_taken = True
+        self.assertEqual(self.worker.undo_id("job-1"), "undo-job-1")
 
     async def test_an_allowed_job_waits_then_runs_and_offers_undo(self) -> None:
         self.worker.steps = [Step("run_command", "run: make test", 0.02)]
@@ -371,7 +394,7 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.worker.accesses, ["write"])
         self.assertEqual(self.messages(), [
             {"type": "task", "job_id": "job-1", "phase": "waiting", "text": "fix the failing test", "cost_usd": 0.0, "access": "write"},
-            {"type": "task", "job_id": "job-1", "phase": "started", "text": "fix the failing test", "cost_usd": 0.0, "access": "write"},
+            {"type": "task", "job_id": "job-1", "phase": "started", "text": "fix the failing test", "cost_usd": 0.0, "access": "write", "approval": "click"},
             {"type": "task", "job_id": "job-1", "phase": "note", "text": "run: make test", "cost_usd": 0.02},
             {"type": "task", "job_id": "job-1", "phase": "done", "text": self.worker.summary, "cost_usd": 0.042, "undo": True},
         ])
@@ -506,10 +529,24 @@ class WriteJobsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(access=access), self.assertRaises(UndoRunning) as raised:
                 self.jobs.start("look again", access)
             self.assertEqual(raised.exception.job_id, "job-1")
+        self.assertTrue(self.jobs.undoing)
         self.worker.undo_gate.set()
         await undo
+        self.assertFalse(self.jobs.undoing)
         self.assertEqual(self.events[-1].phase, "undone")  # the last job's answer, not a new job's
         self.jobs.start("look again", "read")
+
+    async def test_job_numbers_come_from_the_given_counter(self) -> None:
+        numbers = itertools.count(1)
+        first = JobManager(FakeWorker(), on_task=self.on_task, on_finished=self.on_finished, clock=self.clock, job_numbers=numbers)
+        self.assertEqual(first.start("one"), "job-1")
+        await until(lambda: len(self.finished) == 1)
+        # A manager of the next session goes on from the same counter, so no id repeats in the process.
+        second = JobManager(FakeWorker(), on_task=self.on_task, on_finished=self.on_finished, clock=self.clock, job_numbers=numbers)
+        self.assertEqual(second.start("two"), "job-2")
+        await until(lambda: len(self.finished) == 2)
+        self.assertEqual(second.start("three"), "job-3")
+        await second.close()
 
     async def test_a_failed_restore_keeps_the_undo_offer(self) -> None:
         await self.waiting()
@@ -539,15 +576,28 @@ if __name__ == "__main__":
 class FakeControl:
     """ControlRunner for tests: reports its steps, then waits until released, ends as scripted, or watches the stop flag."""
 
-    def __init__(self, *, dry_run: bool = False) -> None:
+    def __init__(self, *, dry_run: bool = False, mode: ControlMode | None = None) -> None:
         self.dry_run = dry_run
+        self.mode: ControlMode = mode or ("dry-run" if dry_run else "drive")
+        self.targets: list[str | None] = []  # the app names resolve_target was asked for
+        self.cursor: OnCursor | None = None
         self.steps: list[Step] = []
         self.hold: asyncio.Event | None = None
         self.error: Exception | None = None
         self.stop_flags: list[threading.Event] = []
         self.flag_at_cancel: bool | None = None
 
-    async def run(self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event) -> WorkerResult:
+    async def resolve_target(self, app: str | None) -> ControlTarget | None:
+        self.targets.append(app)
+        if self.mode != "background":
+            return None
+        return ControlTarget("com.example.Notes" if app is None else f"com.example.{app}", app or "Notes", 501)
+
+    async def run(
+        self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event, target: ControlTarget | None, on_cursor: OnCursor | None,
+    ) -> WorkerResult:
+        assert (self.mode == "background") == (target is not None)
+        self.cursor = on_cursor
         self.stop_flags.append(stop)
         for step in self.steps:
             await on_step(step)
@@ -585,9 +635,9 @@ class ControlJobsTest(unittest.IsolatedAsyncioTestCase):
     async def on_finished(self, snapshot: JobSnapshot) -> None:
         self.finished.append(snapshot)
 
-    async def consent(self, snapshot: JobSnapshot) -> bool:
+    async def consent(self, snapshot: JobSnapshot) -> Approved | None:
         self.answer = asyncio.get_running_loop().create_future()
-        return await self.answer
+        return "click" if await self.answer else None
 
     async def allowed(self) -> None:
         job_id = self.jobs.start("fill in the form", "control")
