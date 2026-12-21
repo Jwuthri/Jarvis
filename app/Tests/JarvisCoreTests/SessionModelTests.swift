@@ -268,7 +268,7 @@ private final class Harness {
         h.receive(#"{"type":"task","job_id":"job-7","phase":"waiting","text":"g","cost_usd":0,"access":"control","dry_run":true}"#)
         h.receive(#"{"type":"confirm.request","confirm_id":"c-1","job_id":"job-7","action":"worker.control","detail":"g","question":"Allow?","tier":"click","expires_ms":60000}"#)
         let card = h.m.confirms[0]
-        #expect(card.title == "Jarvis asks to look at your screen (dry run)" && card.allowLabel == "Allow dry run")
+        #expect(card.title == "Look at your screen? Dry run: nothing is clicked." && card.allowLabel == "Allow dry run")
         h.m.answerConfirm("c-1", yes: true, via: "click")
         #expect(h.m.confirms[0].answer == nil, "Allow is not armed in the first second")
         h.clock += 1
@@ -790,7 +790,8 @@ private final class Harness {
 
     @Test func levelsMapDecibelsAndHistoryKeepsTheLast() {
         #expect(AudioLevel.level(rms: 0) == 0)
-        #expect(AudioLevel.level(rms: 0.001) == 0, "-60 dBFS is the floor")
+        #expect(AudioLevel.level(rms: 0.0005) == 0, "below -60 dBFS is 0")
+        #expect(AudioLevel.level(rms: 0.001) < 1e-6, "-60 dBFS is the floor")
         #expect(AudioLevel.level(rms: 1) == 1)
         #expect(abs(AudioLevel.level(rms: 0.01) - 0.4167) < 0.001, "-40 dBFS")
         #expect(AudioLevel.follow(0, toward: 1) == 0.6 && abs(AudioLevel.follow(1, toward: 0) - 0.85) < 1e-9)

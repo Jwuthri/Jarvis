@@ -28,7 +28,11 @@ final class SurfacePanels {
     init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState) {
         self.model = model
         capsule = SurfacePanel.make(canBecomeKey: false)
-        capsuleHost = FirstClickHostingView(rootView: AnyView(CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize().jarvisRoot()))
+        // Top-centred at its ideal size, so while the panel is larger during a morph the capsule hangs from the top.
+        capsuleHost = FirstClickHostingView(rootView: AnyView(
+            CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).jarvisRoot()
+        ))
         capsuleHost.sizingOptions = []
         capsule.contentView = capsuleHost
         console = SurfacePanel.make(canBecomeKey: true)

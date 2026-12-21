@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import ImageIO
@@ -118,27 +119,62 @@ private final class Clock {
 
 @MainActor
 @Suite(.serialized) struct SnapshotTests {
-    private static var folder: URL {
+    static var folder: URL {
         if let path = ProcessInfo.processInfo.environment["JARVIS_SNAPSHOT_DIR"], !path.isEmpty {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         return FileManager.default.temporaryDirectory.appending(path: "jarvis-ui-snapshots", directoryHint: .isDirectory)
     }
 
-    /// Renders `view` at 2x on the app's background and writes `name`.png.
-    private func render(_ name: String, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) throws {
-        let content = view()
+    /// The sample's choices, in a defaults suite of their own: background control, speakers.
+    private static let choices: UserDefaults = {
+        let defaults = UserDefaults(suiteName: "dev.jarvis.app.snapshots")!
+        defaults.set(ControlChoice.background.rawValue, forKey: BrainSettings.controlKey)
+        defaults.set(EchoChoice.speakers.rawValue, forKey: BrainSettings.echoKey)
+        return defaults
+    }()
+
+    private func framed(_ view: some View, width: CGFloat, height: CGFloat?) -> some View {
+        view
             .padding(24)
             .frame(width: width, height: height, alignment: .topLeading)
             .background(Palette.background)
             .environment(\.jarvisAnimates, false)
             .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: content)
+            .defaultAppStorage(Self.choices)
+    }
+
+    /// Renders `view` at 2x on the app's background and writes `name`.png.
+    private func render(_ name: String, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) throws {
+        let renderer = ImageRenderer(content: framed(view(), width: width, height: height))
         renderer.scale = 2
         let image = try #require(renderer.cgImage, "\(name) did not render")
         #expect(image.width >= Int(width) * 2)
-        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let url = Self.folder.appending(path: "\(name).png")
+        try Self.write(image, name)
+    }
+
+    /// Renders through an offscreen window, for views with AppKit parts (a scroll view, text fields)
+    /// that ImageRenderer leaves out.
+    private func renderInWindow(_ name: String, width: CGFloat, height: CGFloat, @ViewBuilder _ view: () -> some View) throws {
+        let host = NSHostingView(rootView: framed(view(), width: width, height: height))
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = frame
+        host.layoutSubtreeIfNeeded()
+        // Let SwiftUI finish its first passes before the picture is taken.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds), "\(name) has no bitmap")
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let image = try #require(bitmap.cgImage, "\(name) did not render")
+        try Self.write(image, name)
+        window.close()
+    }
+
+    static func write(_ image: CGImage, _ name: String) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "\(name).png")
         let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
         #expect(CGImageDestinationFinalize(destination), "\(name).png was not written")
@@ -201,7 +237,7 @@ private final class Clock {
 
     @Test func transcriptWindow() async throws {
         let sample = await Sample()
-        try render("transcript", width: 1100, height: 820) {
+        try renderInWindow("transcript", width: 1100, height: 820) {
             TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
                 .padding(-24)
         }
@@ -215,6 +251,51 @@ private final class Clock {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let pipeline = try OrbGPU.pipeline(device: device)
         #expect(pipeline.device === device)
+    }
+
+    /// The live orb as the shader draws it, one picture per mood at a fixed time, so its look can be
+    /// checked without the app.
+    @MainActor
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
+    func liveOrbPictures() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let pipeline = try OrbGPU.pipeline(device: device)
+        let queue = try #require(device.makeCommandQueue())
+        let side = 440
+        for mood in OrbMood.allCases {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .shared
+            let texture = try #require(device.makeTexture(descriptor: descriptor))
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.039, green: 0.039, blue: 0.043, alpha: 1)
+            pass.colorAttachments[0].storeAction = .store
+            let commands = try #require(queue.makeCommandBuffer())
+            let encoder = try #require(commands.makeRenderCommandEncoder(descriptor: pass))
+            var uniforms = OrbShader.style(mood)
+            uniforms.time = 7.5
+            uniforms.level = mood == .listening || mood == .speaking ? 0.7 : 0
+            uniforms.size = SIMD2(Float(side), Float(side))
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbShader.Uniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: side * side * 4)
+            texture.getBytes(&bytes, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+            #expect(bytes.contains { $0 > 0 }, "the \(mood) orb drew nothing")
+            let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
+            let image = try #require(CGImage(
+                width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
+                decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            ))
+            try SnapshotTests.write(image, "orb-live-\(mood.rawValue)")
+        }
     }
 
     @Test func uniformsMatchTheShaderLayout() {

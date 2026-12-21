@@ -45,12 +45,12 @@ public struct ConsoleView: View {
             }
             divider
             HStack(spacing: 4) {
-                Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30))
-                Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30))
+                Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
+                Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
                 Spacer()
                 HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true)
                 Button("STOP") { model.halt(reason: "console") }
-                    .buttonStyle(JarvisButtonStyle(.stop, height: 30))
+                    .buttonStyle(JarvisButtonStyle(.stop, height: 30, compact: true))
                     .accessibilityLabel("Stop everything")
                     .help("Stops speech, tools and jobs. Also Esc twice.")
             }
@@ -84,13 +84,13 @@ private struct SeeRow: View {
             switch model.share {
             case .on:
                 Button("Change") { Task { model.stopSharing(); await model.startSharing() } }
-                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28)).disabled(!model.canStartSource)
-                Button("Stop") { model.stopSharing() }.buttonStyle(JarvisButtonStyle(.quiet, height: 28))
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).disabled(!model.canStartSource)
+                Button("Stop") { model.stopSharing() }.buttonStyle(JarvisButtonStyle(.quiet, height: 28, compact: true))
             case .starting:
                 Text("Choosing…").font(Typeface.small).foregroundStyle(Palette.secondary)
             case .off:
                 Button("Share a window") { Task { await model.startSharing() } }
-                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28)).disabled(!model.canStartSource)
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).disabled(!model.canStartSource)
             }
         }
     }

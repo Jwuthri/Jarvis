@@ -148,30 +148,35 @@ public struct JarvisButtonStyle: ButtonStyle {
     public enum Kind: Sendable { case primary, secondary, quiet, stop }
 
     let kind: Kind
-    var height: CGFloat = Metrics.buttonHeight
+    let height: CGFloat
+    /// The small size of footers and rows: 12 pt type, less padding.
+    let compact: Bool
 
-    public init(_ kind: Kind, height: CGFloat = Metrics.buttonHeight) {
+    public init(_ kind: Kind, height: CGFloat = Metrics.buttonHeight, compact: Bool = false) {
         self.kind = kind
         self.height = height
+        self.compact = compact
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        StyledButton(kind: kind, height: height, configuration: configuration)
+        StyledButton(kind: kind, height: height, compact: compact, configuration: configuration)
     }
 
     private struct StyledButton: View {
         let kind: Kind
         let height: CGFloat
+        let compact: Bool
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
-                .font(kind == .stop ? Font.system(size: 13, weight: .bold) : Typeface.bodyStrong)
+                .font(.system(size: compact ? 12 : 13, weight: kind == .stop ? .bold : .semibold))
                 .tracking(kind == .stop ? 0.5 : 0)
                 .foregroundStyle(foreground)
                 .lineLimit(1)
-                .padding(.horizontal, kind == .quiet ? 12 : 16)
+                .fixedSize()
+                .padding(.horizontal, compact ? (kind == .quiet ? 8 : 12) : (kind == .quiet ? 12 : 16))
                 .frame(height: height)
                 .background(background, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: Radius.button, style: .continuous))

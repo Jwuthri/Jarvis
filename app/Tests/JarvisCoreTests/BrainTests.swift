@@ -70,7 +70,8 @@ import Testing
         #expect(arguments("half-duplex") == ["--echo-guard", "half-duplex"])
         #expect(arguments("off") == ["--echo-guard", "off"])
         #expect(arguments("loud") == ["--echo-guard", "auto"])
-        #expect(EchoChoice.allCases.map(\.title) == ["Speakers (Jarvis ignores its own echo)", "Speakers, no talking over Jarvis", "Headset"])
+        #expect(EchoChoice.allCases.map(\.title) == ["Speakers", "No talk-over", "Headset"])
+        #expect(ControlChoice.allCases.map(\.title) == ["Off", "Dry run", "Background", "My mouse"])
     }
 
     @Test func oldMouseSwitchMigratesOnce() {

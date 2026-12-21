@@ -30,7 +30,6 @@ public struct CapsuleRoot: View {
             )
         }
         .animation(animates ? .easeInOut(duration: 0.3) : .easeInOut(duration: 0.2), value: state.kind)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func needsClock(_ state: CapsuleState) -> Bool {
@@ -120,7 +119,7 @@ public struct CapsuleView: View {
         case .paused(let text, let action):
             Text(text).font(Typeface.body).foregroundStyle(Palette.secondary).lineLimit(1)
             if let action {
-                Button(action.title) { perform(action) }.buttonStyle(JarvisButtonStyle(.secondary, height: 28))
+                Button(action.title) { perform(action) }.buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true))
             }
         case .asking:
             EmptyView()
