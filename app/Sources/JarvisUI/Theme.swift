@@ -22,8 +22,8 @@ public enum Palette {
     public static let meterEmpty = Color(hex: 0x2E2E33)
     /// The off mark of a reach slot.
     public static let slotMark = Color(hex: 0x3A3A40)
-    /// The scope's face.
-    public static let scopeFace = Color(hex: 0x0E0F14)
+    /// The sonar's face (for the shape fallback).
+    public static let sonarFace = Color(hex: 0x0E0F14)
 }
 
 public enum Radius {
@@ -38,6 +38,9 @@ public enum Radius {
 
 public enum Metrics {
     public static let heroOrb: CGFloat = 220
+    public static let consoleOrb: CGFloat = 120
+    public static let sonar: CGFloat = 200
+    public static let marginSonar: CGFloat = 136
     public static let miniOrb: CGFloat = 22
     public static let cardOrb: CGFloat = 28
     public static let capsuleHeight: CGFloat = 44
@@ -76,7 +79,7 @@ private struct AnimatesKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// False with Reduce Motion on, and in still renders: the orb and the scope stand still and state
+    /// False with Reduce Motion on, and in still renders: the orb and the sonar stand still and state
     /// changes cross-fade.
     public var jarvisAnimates: Bool {
         get { self[AnimatesKey.self] }

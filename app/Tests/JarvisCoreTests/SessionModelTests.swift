@@ -680,7 +680,7 @@ private final class Harness {
     }
 }
 
-/// What the capsule, the meter, the scope and the transcript's margin show.
+/// What the capsule, the console, the meter, the sonar and the transcript's margin show.
 @MainActor
 @Suite struct PresentationTests {
     @Test func capsuleFollowsTheSession() async {
@@ -769,25 +769,69 @@ private final class Harness {
         #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 6, capHourUsd: 0, capDayUsd: 5, estimated: false)).percentText == "120%")
     }
 
-    @Test func scopePlacesThePointerInsideTheWindowOnly() async {
+    private func cursor(_ phase: String, x: Double, y: Double, label: String = "click", job: String = "job-9", window: Bool = true) -> String {
+        let frame = window ? #","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}"# : ""
+        return #"{"type":"cursor","job_id":"\#(job)","phase":"\#(phase)","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
+    }
+
+    @Test func sonarModeFollowsTheSession() async {
+        let h = Harness()
+        #expect(SonarReading.mode(h.m) == .idle, "not connected: idle")
+        await h.live()
+        #expect(SonarReading.mode(h.m) == .pulse, "listening: pulse")
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .pulse, title: "Listening", line: "Waiting for your voice.", contacts: [], frame: nil))
+        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
+        #expect(SonarReading.mode(h.m) == .idle, "speaking without a job: idle")
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        #expect(SonarReading.mode(h.m) == .sweep, "a control job runs: sweep")
+        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .sweep, title: "Working in Notes", line: "Getting ready.", contacts: [], frame: nil), "no pointer yet, no contact")
+    }
+
+    @Test func sonarPlacesContactsInsideTheWindowNewestBrightest() async throws {
         let h = Harness()
         await h.live()
-        #expect(ScopeReading.reading(job: h.m.job, cursor: h.m.cursor) == nil)
         h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        let waiting = ScopeReading.reading(job: h.m.job, cursor: h.m.cursor)
-        #expect(waiting == ScopeReading(title: "Working in Notes", line: "Getting ready.", contact: nil), "no pointer yet, no contact")
-        h.receive(#"""
-        {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":750.0,"y":400.0,"label":"click at 450, 320","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
-        """#)
-        let reading = ScopeReading.reading(job: h.m.job, cursor: h.m.cursor)
-        #expect(reading?.line == "Click at 450, 320. Your pointer stays free.")
-        let k = ScopeReading.inscribed
-        #expect(reading?.contact == CGPoint(x: 0, y: 0), "the window's centre is the dial's centre")
-        let corner = JarvisCursor(jobId: "job-9", mode: "background", x: 300, y: 80, label: "", window: CursorWindow(id: 1, app: "Notes", bundleId: "b", x: 300, y: 80, w: 900, h: 640))
-        #expect(ScopeReading.contact(corner) == CGPoint(x: -k, y: -k))
-        let outside = JarvisCursor(jobId: "job-9", mode: "background", x: 5000, y: 5000, label: "", window: corner.window)
-        #expect(ScopeReading.contact(outside) == CGPoint(x: k, y: k), "clamped to the window")
-        #expect(ScopeReading.contact(JarvisCursor(jobId: "job-9", mode: "drive", x: 1, y: 1, label: "")) == nil, "no window, no contact")
+        h.receive(cursor("begin", x: 750, y: 400, label: "click at 450, 320"))
+        let one = SonarReading.reading(h.m, screen: nil)
+        #expect(one.line == "Click at 450, 320. Your pointer stays free.")
+        #expect(one.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "the window's centre is the dial's centre; one contact is full strength")
+        let k = SonarReading.inscribed
+        let frame = try #require(one.frame)
+        #expect(abs(frame.width - 2 * k) < 1e-9 && abs(frame.height - 2 * k * 640 / 900) < 1e-9, "the window's shape, fitted to the inscribed square")
+        h.receive(cursor("end", x: 750, y: 400))
+        #expect(h.m.cursorTrail.count == 1, "the end of an action where it began replaces its begin")
+        h.receive(cursor("begin", x: 300, y: 80))
+        h.receive(cursor("begin", x: 5000, y: 5000))
+        let three = SonarReading.reading(h.m, screen: nil)
+        #expect(three.contacts.map(\.strength) == [SonarReading.oldestStrength, (1 + SonarReading.oldestStrength) / 2, 1], "oldest faintest, newest brightest")
+        #expect(three.contacts[1].x == frame.minX && three.contacts[1].y == frame.minY, "the window's corner is the frame's corner")
+        #expect(three.contacts[2].x == frame.maxX && three.contacts[2].y == frame.maxY, "clamped to the window")
+    }
+
+    @Test func sonarKeepsTwelveContactsAndUsesTheScreenInDriveMode() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        for step in 0..<15 { h.receive(cursor("begin", x: Double(400 + step * 10), y: 300)) }
+        #expect(h.m.cursorTrail.count == SonarReading.maxContacts)
+        #expect(h.m.cursorTrail.first?.x == 430, "the oldest go first")
+        h.receive(cursor("begin", x: 960, y: 540, window: false))
+        let screen = SonarReading.contacts(Array(h.m.cursorTrail.suffix(1)), screen: CGSize(width: 1920, height: 1080))
+        #expect(screen.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "drive mode: the screen's centre is the dial's centre")
+        #expect(screen.frame == SonarReading.frame(for: CGSize(width: 1920, height: 1080)))
+        #expect(SonarReading.contacts(Array(h.m.cursorTrail.suffix(1)), screen: nil).contacts.isEmpty, "no window and no screen: no contact")
+        h.receive(#"{"type":"task","job_id":"job-10","phase":"started","text":"next","cost_usd":0,"access":"control","app":"Mail","approval":"click"}"#)
+        #expect(h.m.cursorTrail.isEmpty, "a new job starts with no contacts")
+    }
+
+    @Test func consoleHeadingSaysWhatJarvisDoes() {
+        #expect(ConsoleHeading.of(.standby("Standby. Say something.")) == ConsoleHeading(word: "Standby", line: "Say something."))
+        #expect(ConsoleHeading.of(.standby("Thinking…")).word == "Thinking")
+        #expect(ConsoleHeading.of(.speaking(caption: "…the milk is on the list")) == ConsoleHeading(word: "Speaking", line: "…the milk is on the list"))
+        let working = CapsuleState.working(jobId: "j", app: "Notes", step: "Typing the item", startedAt: 0, elapsedS: 3, stopping: false)
+        #expect(ConsoleHeading.of(working) == ConsoleHeading(word: "Working in Notes", line: "Typing the item"))
+        #expect(ConsoleHeading.of(.paused("Not listening.", action: .start)) == ConsoleHeading(word: "Paused", line: "Not listening."))
     }
 
     @Test func levelsMapDecibelsAndHistoryKeepsTheLast() {

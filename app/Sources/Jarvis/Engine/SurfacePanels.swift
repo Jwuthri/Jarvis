@@ -40,7 +40,7 @@ final class SurfacePanels {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .jarvisRoot()
         capsule.contentView = Self.host(capsuleRoot)
-        let consoleRoot = ConsoleView(model: model, commands: commands, ui: ui)
+        let consoleRoot = ConsoleView(model: model, levels: levels, commands: commands, ui: ui)
             .fixedSize()
             .reportingSize { [weak self] size in self?.consoleChanged(size) }
             .padding(Self.margin)

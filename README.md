@@ -173,7 +173,7 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 itself, so there is no terminal and no URL. The web page stays and keeps working.
 
 > **Status: early.** The app builds with the Command Line Tools, and its logic (protocol, audio
-> accounting, pacing, the screen model, the capsule's states, the meter, the scope, the control and echo
+> accounting, pacing, the screen model, the capsule's states, the meter, the sonar, the control and echo
 > choices, cursor placement) has unit tests; its views are rendered to pictures on every CI run. It has
 > started and run voice on one Mac. The capsule, the console, the orb and the newer choices have **not
 > yet run on a real Mac**: see [Not yet run on a real Mac](#not-yet-run-on-a-real-mac).
@@ -261,7 +261,7 @@ state. The capsule and the console ask to be left out of screen captures, like J
 | | **No talk-over** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
 | | **Headset** | `--echo-guard off` |
 | Cost | Today's share of the day cap as a ring, then **Today** and **This hour** against their caps ("no cap" when a cap is 0, "est." when the brain estimates) | |
-| Scope | While a control job runs: a dial with one contact where Jarvis's own pointer is in the target window, from the brain's `cursor` messages | |
+| Sonar | Under the console's orb, and in the transcript margin while a control job runs. Our own Metal shader: a beam sweeps while a job uses an app and lights up to 12 contacts, the places Jarvis's own pointer acted in the target window (or on the screen in drive mode), newest brightest, from the brain's `cursor` messages; rings pulse from the centre while Jarvis listens. A still frame with Reduce Motion | |
 | Footer | **Transcript**, **Settings**, and **STOP** (also Esc twice) | |
 
 How the echo guard works, how loud you must speak over Jarvis and what its log line says:

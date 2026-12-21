@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// What the capsule, the orb, the meter and the scope show, worked out from the session as plain values.
+// What the capsule, the console's top and the meter show, worked out from the session as plain values.
 // The views only draw these, so every rule here is unit tested.
 
 /// Jarvis's face: how the orb moves.
@@ -100,6 +100,32 @@ extension SessionModel {
     }
 }
 
+/// The top of the console: one word for the state and one line under it.
+public struct ConsoleHeading: Equatable, Sendable {
+    public let word: String
+    public let line: String
+
+    public init(word: String, line: String) {
+        self.word = word
+        self.line = line
+    }
+
+    /// The caption while Jarvis speaks, the step while a job works, "Say something." in standby.
+    public static func of(_ capsule: CapsuleState) -> ConsoleHeading {
+        switch capsule {
+        case .standby(let text):
+            text == "Thinking…" ? ConsoleHeading(word: "Thinking", line: "Working out a reply.")
+                : ConsoleHeading(word: "Standby", line: text == "Standby. Say something." ? "Say something." : text)
+        case .listening: ConsoleHeading(word: "Listening", line: "Go ahead, I am listening.")
+        case .speaking(let caption): ConsoleHeading(word: "Speaking", line: caption.isEmpty ? "…" : caption)
+        case .working(_, let app, let step, _, _, let stopping):
+            ConsoleHeading(word: stopping ? "Stopping" : app.map { "Working in \($0)" } ?? "Working", line: step)
+        case .asking(let card): ConsoleHeading(word: "Asking", line: card.title ?? card.question)
+        case .paused(let text, _): ConsoleHeading(word: "Paused", line: text)
+        }
+    }
+}
+
 /// The one line of live caption in the capsule.
 public enum Caption {
     public static let maxCharacters = 64
@@ -190,42 +216,6 @@ public enum Meter {
     public static func litSegments(_ fraction: Double?, count: Int = segments) -> Int {
         guard let fraction, fraction > 0 else { return 0 }
         return min(count, max(1, Int((fraction * Double(count)).rounded(.down))))
-    }
-}
-
-/// The scope: while a control job runs, a dial with one contact where Jarvis's own pointer is inside
-/// the target window.
-public struct ScopeReading: Equatable, Sendable {
-    public let title: String
-    public let line: String
-    /// The contact in the dial, both axes in -1...1 from the centre (y down), or nil when the pointer's
-    /// place in a window is not known. Never a guess.
-    public let contact: CGPoint?
-
-    /// The window is drawn as the square inscribed in the dial, so every contact stays inside the circle.
-    public static let inscribed = 1 / 2.0.squareRoot()
-
-    /// The scope for the running control job, or nil when none runs.
-    public static func reading(job: JobView?, cursor: JarvisCursor?) -> ScopeReading? {
-        guard let job, job.isControl, job.state == .running else { return nil }
-        let title = job.app.map { "Working in \($0)" } ?? (job.dryRun ? "Looking at your screen" : "Working on your screen")
-        let pointer = cursor.flatMap { $0.jobId == job.id ? $0 : nil }
-        let line: String
-        if let pointer {
-            let action = pointer.text.prefix(1).uppercased() + pointer.text.dropFirst()
-            line = pointer.mode == "background" ? "\(action). Your pointer stays free." : String(action)
-        } else {
-            line = "Getting ready."
-        }
-        return ScopeReading(title: title, line: line, contact: pointer.flatMap(contact))
-    }
-
-    /// Where `cursor` sits in the dial: its point relative to the target window, in the inscribed square.
-    public static func contact(_ cursor: JarvisCursor) -> CGPoint? {
-        guard let window = cursor.window, window.w > 0, window.h > 0 else { return nil }
-        let rx = min(1, max(0, (cursor.x - window.x) / window.w))
-        let ry = min(1, max(0, (cursor.y - window.y) / window.h))
-        return CGPoint(x: (rx * 2 - 1) * inscribed, y: (ry * 2 - 1) * inscribed)
     }
 }
 

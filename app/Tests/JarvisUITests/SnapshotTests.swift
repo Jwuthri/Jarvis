@@ -89,9 +89,12 @@ private struct Sample {
             for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
                 receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
             }
-            receive(#"""
-            {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":812.0,"y":380.0,"label":"type 4 characters","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
-            """#)
+            // Four places the pointer acted in the Notes window, the last one now.
+            for (x, y, label) in [(410.0, 150.0, "click the list Shopping"), (980.0, 230.0, "click New Note"), (560.0, 560.0, "click at 512, 300"), (812.0, 380.0, "type 4 characters")] {
+                receive(#"""
+                {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
+                """#)
+            }
             receive(#"{"type":"state","live":"listening","worker":"running","halted":false}"#)
         }
     }
@@ -213,12 +216,12 @@ private final class Clock {
 
     @Test func console() async throws {
         let sample = await Sample()
-        try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+        try render("console", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
     }
 
     @Test func calmConsoleAndTranscript() async throws {
         let sample = await Sample(controlRunning: false)
-        try render("console-calm", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+        try render("console-calm", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
         try renderInWindow("transcript-calm", width: 1100, height: 820) {
             TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
                 .padding(-24)
@@ -234,12 +237,22 @@ private final class Clock {
         }
     }
 
-    @Test func meterAndScope() async throws {
+    @Test func meter() async throws {
         let sample = await Sample()
         let reading = MeterReading(try #require(sample.model.usage))
         try render("meter", width: 420) { MeterView(reading: reading).padding(18).card() }
-        let scope = try #require(ScopeReading.reading(job: sample.model.job, cursor: sample.model.cursor))
-        try render("scope", width: 420) { ScopeView(reading: scope).padding(18).card() }
+    }
+
+    /// The sonar sweeping over the Notes job's four contacts, and pulsing while Jarvis listens.
+    @Test func sonar() async throws {
+        let working = await Sample()
+        let sweep = SonarReading.reading(working.model, screen: nil)
+        #expect(sweep.mode == .sweep && sweep.contacts.count == 4)
+        try render("sonar-sweep", width: 320) { SonarPanel(reading: sweep).padding(18).card() }
+        let calm = await Sample(controlRunning: false)
+        let pulse = SonarReading.reading(calm.model, screen: nil)
+        #expect(pulse.mode == .pulse && pulse.contacts.isEmpty)
+        try render("sonar-pulse", width: 320) { SonarPanel(reading: pulse).padding(18).card() }
     }
 
     @Test func orbMoods() throws {
@@ -295,7 +308,7 @@ private final class Clock {
     @Test func onThisMac() async throws {
         let sample = await Sample(controlRunning: false)
         sample.model.receive(try MessageCoding.decode(Self.localSettings))
-        try render("console-local", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+        try render("console-local", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
 
         let draft = AgreementDraft()
         draft.reload(BrainSettings(repository: nil, backend: "local", extraArguments: [], control: .dryRun, echo: .speakers, offline: true))
@@ -336,7 +349,7 @@ private final class Clock {
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
     func shaderCompiles() throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let pipeline = try OrbGPU.pipeline(device: device)
+        let pipeline = try ShaderProgram.compile(device: device, source: OrbShader.source, vertex: OrbShader.vertexFunction, fragment: OrbShader.fragmentFunction)
         #expect(pipeline.device === device)
     }
 
@@ -345,42 +358,11 @@ private final class Clock {
     @MainActor
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
     func liveOrbPictures() throws {
-        let device = try #require(MTLCreateSystemDefaultDevice())
-        let pipeline = try OrbGPU.pipeline(device: device)
-        let queue = try #require(device.makeCommandQueue())
-        let side = 440
+        let program = try #require(ShaderProgram.orb)
         for mood in OrbMood.allCases {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
-            descriptor.usage = [.renderTarget, .shaderRead]
-            descriptor.storageMode = .shared
-            let texture = try #require(device.makeTexture(descriptor: descriptor))
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = texture
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.039, green: 0.039, blue: 0.043, alpha: 1)
-            pass.colorAttachments[0].storeAction = .store
-            let commands = try #require(queue.makeCommandBuffer())
-            let encoder = try #require(commands.makeRenderCommandEncoder(descriptor: pass))
-            var uniforms = OrbShader.style(mood)
-            uniforms.time = 7.5
-            uniforms.level = mood == .listening || mood == .speaking ? 0.7 : 0
-            uniforms.size = SIMD2(Float(side), Float(side))
-            encoder.setRenderPipelineState(pipeline)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbShader.Uniforms>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            encoder.endEncoding()
-            commands.commit()
-            commands.waitUntilCompleted()
-            var bytes = [UInt8](repeating: 0, count: side * side * 4)
-            texture.getBytes(&bytes, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
-            #expect(bytes.contains { $0 > 0 }, "the \(mood) orb drew nothing")
-            let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
-            let image = try #require(CGImage(
-                width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
-                decode: nil, shouldInterpolate: false, intent: .defaultIntent
-            ))
+            let level = mood == .listening || mood == .speaking ? 0.7 : 0
+            let image = try #require(OrbStill.image(program, mood: mood, level: level, side: 440, time: 7.5))
+            #expect(image.width == 440)
             try SnapshotTests.write(image, "orb-live-\(mood.rawValue)")
         }
     }
@@ -441,5 +423,45 @@ private final class Clock {
         #expect(AgreementView.controlWords(.off) == "never use your apps")
         #expect(Set(ControlChoice.allCases.map(AgreementView.controlWords)).count == ControlChoice.allCases.count)
         #expect(Set(EchoChoice.allCases.map(AgreementView.echoWords)).count == EchoChoice.allCases.count)
+    }
+}
+
+@Suite struct SonarShaderTests {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
+    func shaderCompiles() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let pipeline = try ShaderProgram.compile(device: device, source: SonarShader.source, vertex: SonarShader.vertexFunction, fragment: SonarShader.fragmentFunction)
+        #expect(pipeline.device === device)
+    }
+
+    @Test func uniformsMatchTheShaderLayout() {
+        // SonarUniforms: four floats, a float4 at 16, a float2 at 32 and its padding.
+        #expect(MemoryLayout<SonarShader.Uniforms>.stride == 48)
+        #expect(MemoryLayout<SonarShader.Uniforms>.offset(of: \.frame) == 16)
+        #expect(MemoryLayout<SonarShader.Uniforms>.offset(of: \.size) == 32)
+    }
+
+    @Test func readingBecomesTheShaderBytes() {
+        let frame = SonarReading.frame(for: CGSize(width: 900, height: 640))
+        let reading = SonarReading(mode: .sweep, title: "", line: "", contacts: [SonarContact(x: 0.1, y: -0.2, strength: 1)], frame: frame)
+        let uniforms = SonarUniformsBuilder.uniforms(reading, time: 7.5, side: 400)
+        #expect(uniforms.mode == 1 && uniforms.contactCount == 1 && uniforms.hasFrame == 1)
+        #expect(uniforms.frame == SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.maxX), Float(frame.maxY)))
+        let contacts = SonarUniformsBuilder.contacts(reading)
+        #expect(contacts.count == SonarShader.maxContacts)
+        #expect(contacts[0] == SIMD4<Float>(0.1, -0.2, 1, 0) && contacts[1] == SIMD4<Float>())
+        let pulse = SonarUniformsBuilder.uniforms(SonarReading(mode: .pulse, title: "", line: "", contacts: [], frame: nil), time: 0, side: 400)
+        #expect(pulse.mode == 2 && pulse.hasFrame == 0 && pulse.contactCount == 0)
+    }
+
+    /// Two moments of the sweep differ: the beam turns.
+    @MainActor
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
+    func beamTurns() throws {
+        let program = try #require(ShaderProgram.sonar)
+        let reading = SonarReading(mode: .sweep, title: "", line: "", contacts: [], frame: nil)
+        let early = try #require(SonarStill.image(program, reading: reading, side: 64, time: 1))
+        let late = try #require(SonarStill.image(program, reading: reading, side: 64, time: 2))
+        #expect(early.dataProvider?.data as Data? != late.dataProvider?.data as Data?)
     }
 }

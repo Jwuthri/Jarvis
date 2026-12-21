@@ -3,8 +3,8 @@ import MetalKit
 import os
 import SwiftUI
 
-/// Jarvis's face. A living cloud inside a blue sphere when motion is allowed and Metal works; a still
-/// gradient sphere otherwise, and always for the small orbs, which stay cheap.
+/// Jarvis's face. A living cloud inside a blue sphere where Metal works (one still frame of it with
+/// Reduce Motion); a gradient sphere otherwise, and always for the small orbs, which stay cheap.
 public struct OrbView: View {
     let mood: OrbMood
     let level: Double
@@ -12,6 +12,8 @@ public struct OrbView: View {
     /// The small orbs of the capsule and the cards never animate.
     let live: Bool
     @Environment(\.jarvisAnimates) private var animates
+    @Environment(\.jarvisStillTime) private var stillTime
+    @Environment(\.displayScale) private var scale
 
     public init(mood: OrbMood, level: Double = 0, size: CGFloat, live: Bool = false) {
         self.mood = mood
@@ -20,14 +22,23 @@ public struct OrbView: View {
         self.live = live
     }
 
-    /// Make the Metal pipeline now (it compiles the shader), so the first live orb does not wait for it.
-    public static func prepare() { _ = OrbGPU.shared }
+    /// Compile the shaders now, so the first live orb and sonar do not wait for them.
+    public static func prepare() {
+        _ = ShaderProgram.orb
+        _ = ShaderProgram.sonar
+    }
 
     public var body: some View {
         Group {
-            if live, animates, OrbGPU.shared != nil {
+            if live, let program = ShaderProgram.orb {
                 // The shader draws the disc at 84 % of the view and its glow around it.
-                LiveOrb(mood: mood, level: level)
+                if animates {
+                    LiveOrb(program: program, mood: mood, level: level)
+                } else if let image = OrbStill.image(program, mood: mood, level: level, side: Int(size * scale), time: stillTime) {
+                    Image(decorative: image, scale: scale)
+                } else {
+                    StillOrb(mood: mood, small: false).padding(size * 0.08)
+                }
             } else if live {
                 // The same disc and glow, still.
                 StillOrb(mood: mood, small: false)
@@ -92,61 +103,12 @@ struct StillOrb: View {
     }
 }
 
-/// The Metal device and the compiled orb pipeline, made once. Nil without a Metal device, or when the
-/// shader does not compile; the reason is logged and the orb stays still.
-@MainActor
-final class OrbGPU {
-    static let shared: OrbGPU? = OrbGPU.make()
-
-    let device: MTLDevice
-    let queue: MTLCommandQueue
-    let pipeline: MTLRenderPipelineState
-
-    private init(device: MTLDevice, queue: MTLCommandQueue, pipeline: MTLRenderPipelineState) {
-        self.device = device
-        self.queue = queue
-        self.pipeline = pipeline
-    }
-
-    private static func make() -> OrbGPU? {
-        let log = Logger(subsystem: "dev.jarvis.app", category: "orb")
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
-            log.error("no Metal device: the orb stays still")
-            return nil
-        }
-        do {
-            let pipeline = try OrbGPU.pipeline(device: device)
-            return OrbGPU(device: device, queue: queue, pipeline: pipeline)
-        } catch {
-            log.error("the orb shader failed: \(error.localizedDescription, privacy: .public); the orb stays still")
-            return nil
-        }
-    }
-
-    /// Compiles the shader and builds the pipeline (also used by the shader's unit test).
-    nonisolated static func pipeline(device: MTLDevice) throws -> MTLRenderPipelineState {
-        let library = try device.makeLibrary(source: OrbShader.source, options: nil)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: OrbShader.vertexFunction)
-        descriptor.fragmentFunction = library.makeFunction(name: OrbShader.fragmentFunction)
-        let attachment = descriptor.colorAttachments[0]!
-        attachment.pixelFormat = .bgra8Unorm
-        attachment.isBlendingEnabled = true
-        attachment.sourceRGBBlendFactor = .one
-        attachment.sourceAlphaBlendFactor = .one
-        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        return try device.makeRenderPipelineState(descriptor: descriptor)
-    }
-}
-
 private struct LiveOrb: NSViewRepresentable {
+    let program: ShaderProgram
     let mood: OrbMood
     let level: Double
 
-    func makeNSView(context: Context) -> OrbMetalView {
-        OrbMetalView(gpu: OrbGPU.shared!)
-    }
+    func makeNSView(context: Context) -> OrbMetalView { OrbMetalView(program: program) }
 
     func updateNSView(_ view: OrbMetalView, context: Context) {
         view.target = OrbShader.style(mood)
@@ -154,67 +116,36 @@ private struct LiveOrb: NSViewRepresentable {
     }
 }
 
-/// Draws the orb shader. It renders only while its window is on screen and not covered.
-final class OrbMetalView: MTKView {
-    private let gpu: OrbGPU
-    private let start = CACurrentMediaTime()
+/// Draws the orb shader, easing from one mood's style to the next.
+final class OrbMetalView: PausingMetalView {
     private var current = OrbShader.style(.standby)
     var target = OrbShader.style(.standby)
     var level: Float = 0
     private var shownLevel: Float = 0
 
-    init(gpu: OrbGPU) {
-        self.gpu = gpu
-        super.init(frame: .zero, device: gpu.device)
-        colorPixelFormat = .bgra8Unorm
-        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        layer?.isOpaque = false
-        framebufferOnly = true
-        preferredFramesPerSecond = 60
-        enableSetNeedsDisplay = false
-        isPaused = true
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
-        if let window {
-            NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        }
-        visibilityChanged()
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        visibilityChanged()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        visibilityChanged()
-    }
-
-    @objc private func visibilityChanged() {
-        isPaused = window.map { !$0.occlusionState.contains(.visible) || isHiddenOrHasHiddenAncestor } ?? true
-    }
-
     override func draw(_ dirtyRect: NSRect) {
-        guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-              let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         current = OrbShader.approach(current, target, rate: 0.06)
         shownLevel = Float(AudioLevel.follow(Double(shownLevel), toward: Double(level), attack: 0.35, release: 0.08))
         var uniforms = current
-        uniforms.time = Float(CACurrentMediaTime() - start)
+        uniforms.time = time
         uniforms.level = shownLevel
         uniforms.size = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
-        encoder.setRenderPipelineState(gpu.pipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbShader.Uniforms>.stride, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        encoder.endEncoding()
-        commands.present(drawable)
-        commands.commit()
+        frame { encoder in
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbShader.Uniforms>.stride, index: 0)
+        }
+    }
+}
+
+/// One frame of the orb shader, for Reduce Motion and the pictures.
+enum OrbStill {
+    @MainActor
+    static func image(_ program: ShaderProgram, mood: OrbMood, level: Double, side: Int, time: Double) -> CGImage? {
+        var uniforms = OrbShader.style(mood)
+        uniforms.time = Float(time)
+        uniforms.level = Float(level)
+        uniforms.size = SIMD2(Float(side), Float(side))
+        return program.still("orb \(side) \(time) \(mood) \(level)", side: side) { encoder in
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbShader.Uniforms>.stride, index: 0)
+        }
     }
 }

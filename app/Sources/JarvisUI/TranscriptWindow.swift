@@ -117,7 +117,7 @@ private struct NoticeLine: View {
     }
 }
 
-/// One slim line for what a running control job means (the capsule and the scope show it too).
+/// One slim line for what a running control job means (the capsule and the sonar show it too).
 private struct QuietLine: View {
     let text: String
 
@@ -272,6 +272,10 @@ private struct JobNote: View {
                             }
                         }
                     }
+                }
+                if current, job.isControl, job.state == .running {
+                    SonarView(reading: SonarReading.reading(model, screen: NSScreen.screens.first?.frame.size), size: Metrics.marginSonar)
+                        .frame(maxWidth: .infinity)
                 }
                 Text(job.accessText).font(Typeface.small).foregroundStyle(Palette.secondary)
                 if let approval = job.approvalText { Text(approval).font(Typeface.small).foregroundStyle(Palette.accent) }

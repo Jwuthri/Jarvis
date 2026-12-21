@@ -87,6 +87,8 @@ public final class SessionModel {
     public private(set) var brainStatus: BrainStatus?
     /// Jarvis's own cursor while a control job acts.
     public private(set) var cursor: JarvisCursor?
+    /// The places Jarvis's pointer acted in the current job, oldest first, for the sonar.
+    public private(set) var cursorTrail: [JarvisCursor] = []
     public private(set) var memory = MemoryPanelState()
     public private(set) var notice: String?
     public var stats = LinkStats()
@@ -356,6 +358,7 @@ public final class SessionModel {
     private func replaceJob(with id: String) {
         guard job?.id != id else { return }
         retireJob()
+        cursorTrail = []
         // A job that comes back (a later phase, a resync) leaves the history: it is shown once.
         if jobHistory.contains(where: { $0.id == id }) {
             jobHistory.removeAll { $0.id == id }
@@ -446,10 +449,18 @@ public final class SessionModel {
     private func onCursor(_ event: CursorEvent) {
         // Only for the control job that runs now: a late message of an ended job draws nothing.
         guard !halted, let job, job.id == event.jobId, job.isControl, job.state == .running else { return }
-        setCursor(JarvisCursor(
+        let new = JarvisCursor(
             jobId: event.jobId, mode: event.mode, x: event.x, y: event.y, label: event.label,
             outcome: event.phase == "end" ? event.outcome ?? "done" : nil, window: event.window
-        ))
+        )
+        setCursor(new)
+        // One contact per place: the end of an action at the place it began replaces its begin.
+        if let last = cursorTrail.last, last.x == new.x, last.y == new.y, last.jobId == new.jobId {
+            cursorTrail[cursorTrail.count - 1] = new
+        } else {
+            cursorTrail.append(new)
+            if cursorTrail.count > SonarReading.maxContacts { cursorTrail.removeFirst(cursorTrail.count - SonarReading.maxContacts) }
+        }
     }
 
     private func setCursor(_ new: JarvisCursor?) {
