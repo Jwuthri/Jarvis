@@ -22,6 +22,7 @@ The only things that leave the machine are the calls to the model providers you 
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Mac app (native)](#mac-app-native)
+- [Desktop app (macOS)](#desktop-app-macos)
 - [Using Jarvis](#using-jarvis)
 - [Settings](#settings)
 - [Jobs: read, write, control](#jobs-read-write-control)
@@ -386,6 +387,53 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 | Apple's speech model | On macOS 26: choose this Mac in the letter, click **Install Apple's speech model for ...**, wait until it says the model is on this Mac, then Start and speak; the brain log shows `speech helper: ready (speech-analyzer, ...)` |
 | Offline mode | Turn Offline on with every role on this Mac: the console shows the Offline mark and "What leaves your Mac: nothing (offline mode: ...)" from the brain |
 | Kept out of screenshots | Take a screenshot (⇧⌘3) while the capsule and Jarvis's pointer show: neither should be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
+
+## Desktop app (macOS)
+
+A desktop app replaces the Chrome page: one window and a menu-bar item. It starts the brain itself,
+so there is no terminal and no URL. It is new: its echo, Interrupt, mouse-and-keyboard choices and
+its own cursor **have not run on a real Mac yet**; the Chrome page keeps working. Details, decisions
+and limits: [`desktop/README.md`](desktop/README.md).
+
+Build it once on your Mac:
+
+1. Xcode's command-line tools, Rust and the Tauri command-line tool (pinned version):
+
+   ```bash
+   xcode-select --install
+   ```
+
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+   ```bash
+   cargo install tauri-cli --version "=2.13.1" --locked
+   ```
+
+2. The Python environment of [Quick start](#steps), step 2 (the app runs the brain from `.venv`).
+
+3. Build the app:
+
+   ```bash
+   cd desktop/app && cargo tauri build --bundles app
+   ```
+
+4. Open `desktop/target/release/bundle/macos/Jarvis.app`. In the **Keys** panel, save your OpenAI and
+   Anthropic keys (they go to the macOS Keychain and only to the brain), click **Restart brain**, then
+   **Start**.
+
+Check first, in this order: the badge leaves "starting the brain"; the Keys panel shows your keys;
+Start asks for the microphone; with **Sound** on "Speakers" Jarvis does not interrupt itself, and
+talking over it, **Interrupt** or Space stops it; STOP works. To measure the echo on your Mac, run
+`desktop/target/release/bundle/macos/Jarvis.app/Contents/MacOS/jarvis --echo-probe` and keep the table
+it prints. The full list is
+in [`desktop/README.md`](desktop/README.md#first-launch-what-to-check).
+
+A locally built app is signed ad hoc, so macOS may ask again for the microphone, the camera and the
+Keychain after each rebuild. For **Mouse and keyboard** (in the background or with your mouse), grant
+Screen Recording and Accessibility to **Jarvis**, which starts the brain, not to the terminal (to
+verify on your Mac).
 
 ## Using Jarvis
 
@@ -1089,6 +1137,7 @@ brain/jarvis/
 protocol/jarvis.v1.json      every message between page and brain
 web/                         the Chrome page (plain JavaScript)
 app/                         the native Mac app (Swift package; app/scripts/build-app.sh)
+desktop/                     the desktop app: Rust core (Tauri) and its window
 scripts/jarvis-local.sh      start script
 tests/                       unit, integration and live scripts
 ```

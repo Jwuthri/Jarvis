@@ -1,0 +1,11 @@
+[package]
+name = "jarvis-protocol"
+description = "Messages and binary frames of the Jarvis client-brain protocol v1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
