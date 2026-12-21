@@ -30,7 +30,8 @@ public struct BrainSettingsMessage: Sendable, Equatable {
         case "voice":
             values = values.setting(["roles", "voice", "voice"], .string(model.id))
         case "llm":
-            for role in Self.textRoles {
+            // Control keeps its own model: it needs a vision model that calls tools.
+            for role in Self.textRoles where role != "control" {
                 values = values.setting(["roles", role, "provider"], .string("local"))
                 values = values.setting(["roles", role, "model"], .string(model.id))
             }
@@ -66,7 +67,7 @@ public struct BrainSettingsMessage: Sendable, Equatable {
 
 /// One model of this Mac in the download lists of Settings (catalog.local.models).
 public struct LocalModel: Sendable, Equatable, Identifiable {
-    /// "speech", "voice", "llm" or "decision".
+    /// "speech", "voice" or "llm"; a kind Settings does not title is listed after these under its own name.
     public let kind: String
     public let id: String
     public let label: String
@@ -103,9 +104,23 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
     }
 
     /// The list titles of Settings, in order.
-    public static let kinds: [(kind: String, title: String)] = [
-        ("speech", "Speech to text"), ("voice", "Text to speech"), ("llm", "Answers, zoom and jobs"), ("decision", "Decisions"),
+    public static let titles: [(kind: String, title: String)] = [
+        ("speech", "Speech to text"), ("voice", "Text to speech"), ("llm", "Answers, zoom and jobs"),
     ]
+
+    /// The lists to show for ``models``: the titled kinds first, then any other kind the brain sends, in its order.
+    public static func kinds(of models: [LocalModel]) -> [(kind: String, title: String)] {
+        var out = titles.filter { title in models.contains { $0.kind == title.kind } }
+        for model in models where !out.contains(where: { $0.kind == model.kind }) {
+            out.append((model.kind, model.kind.prefix(1).uppercased() + model.kind.dropFirst()))
+        }
+        return out
+    }
+
+    /// The approval a preset of the catalogue asks for ("each"), or nil.
+    public static func presetApproval(_ id: String, in raw: JSONValue?) -> String? {
+        raw?["catalog"]?["presets"]?.arrayValue?.first { $0["id"]?.stringValue == id }?["approval"]?.stringValue
+    }
 }
 
 extension JSONValue {
@@ -231,7 +246,7 @@ public struct BrainStatus: Sendable, Equatable {
         switch model.kind {
         case "speech": return voice?.provider == "local" && voice?.model == model.id
         case "voice": return voice?.provider == "local" && voice?.voice == model.id
-        case "llm": return BrainSettingsMessage.textRoles.contains { roles[$0]?.provider == "local" && roles[$0]?.model == model.id }
+        case "llm": return BrainSettingsMessage.textRoles.filter { $0 != "control" }.contains { roles[$0]?.provider == "local" && roles[$0]?.model == model.id }
         default: return false
         }
     }

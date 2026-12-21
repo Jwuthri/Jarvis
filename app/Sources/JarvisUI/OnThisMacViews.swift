@@ -241,7 +241,7 @@ public struct LocalModelsSection: View {
             HStack(spacing: 12) {
                 Button("Use All on this Mac") { action(.usePreset("on_this_mac")) }
                     .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
-                Text("Every role on these models, and offline mode on.").font(Typeface.small).foregroundStyle(Palette.secondary)
+                Text("Every role on these models, offline mode on, and every job asks first.").font(Typeface.small).foregroundStyle(Palette.secondary)
             }
             if let confirm {
                 VStack(alignment: .leading, spacing: 6) {
@@ -257,7 +257,7 @@ public struct LocalModelsSection: View {
             if let note {
                 Text(note).font(Typeface.small).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(LocalModel.kinds, id: \.kind) { kind in
+            ForEach(LocalModel.kinds(of: status.models), id: \.kind) { kind in
                 let rows = status.models.filter { $0.kind == kind.kind }
                 if !rows.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -296,12 +296,12 @@ struct LocalModelRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: model.kind == "llm" || model.kind == "decision" ? "cpu" : "waveform")
+            Image(systemName: model.kind == "speech" || model.kind == "voice" ? "waveform" : "cpu")
                 .foregroundStyle(Palette.secondary).frame(width: 18).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(model.label).font(Typeface.bodyStrong).foregroundStyle(Palette.text)
-                    Text(([model.recommended ? "Recommended" : nil, model.kind == "decision" ? model.sizeText.map { "\($0) more" } : model.sizeText]
+                    Text(([model.recommended ? "Recommended" : nil, model.sizeText]
                         .compactMap { $0 }).joined(separator: " · "))
                         .font(Typeface.small).foregroundStyle(Palette.secondary)
                 }

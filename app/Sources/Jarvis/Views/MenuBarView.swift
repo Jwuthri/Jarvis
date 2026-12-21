@@ -122,7 +122,13 @@ struct AgreementScreen: View {
                         switch action {
                         case .download(let id): model.downloadModel(id)
                         case .use(let local): model.useModel(local)
-                        case .usePreset(let id): model.usePreset(id)
+                        case .usePreset(let id):
+                            // Every job asks first from the next start too ("Before every job").
+                            if LocalModel.presetApproval(id, in: model.settingsMessage?.raw) == "each" {
+                                controller.agreement.ask = .each
+                                UserDefaults.standard.set(AskChoice.each.rawValue, forKey: BrainSettings.askKey)
+                            }
+                            model.usePreset(id)
                         case .confirm: model.confirmSettings()
                         case .cancel: model.cancelSettings()
                         }

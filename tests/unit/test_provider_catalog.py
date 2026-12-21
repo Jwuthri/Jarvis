@@ -140,8 +140,13 @@ class ChoicesTest(unittest.TestCase):
         self.assertEqual(preset["roles"], {
             # The first proposed speech model once the speech engines accept it; until then the first engine.
             "voice": {"provider": "local", "model": catalog._LOCAL_SPEECH[0], "voice": "default"},
-            "talk": llm, "vision": llm, "worker": llm, "control": llm, "summary": llm,
+            "talk": llm, "vision": llm, "worker": llm, "summary": llm,
+            # Control keeps its vision model of today.
+            "control": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
         })
+        # Small local models start jobs you did not ask for: every job asks first. Only this preset says so.
+        self.assertEqual(preset["approval"], "each")
+        self.assertEqual([p["id"] for p in message()["presets"] if "approval" in p], ["on_this_mac"])
         self.assertLessEqual(len(preset["note"]), 300)
 
     def test_a_voice_on_vertex_lists_only_the_live_models_of_that_platform(self) -> None:
@@ -232,7 +237,7 @@ class OnThisMacTest(unittest.TestCase):
         self.assertEqual(curated("voice", "local"), ["whisper-server", "mlx-whisper", "parakeet-mlx", "apple-speech"])
         self.assertEqual(curated("vision", "local"), ["qwen3-vl:4b-instruct", "qwen3-vl:8b", "qwen3.5-4b-selfjev"])
         self.assertEqual(curated("worker", "local"), ["qwen3:8b", "qwen3:30b-a3b-instruct-2507", "qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev"])
-        self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct", "qwen3.5-4b-selfjev"])
+        self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct"])
         self.assertEqual(curated("summary", "local"), ["qwen3:4b-instruct-2507", "qwen3:8b", "qwen3.5-4b-selfjev"])
         self.assertEqual([catalog.default_model(role, "local") for role in catalog.TEXT_ROLES], [
             "qwen3-vl:4b-instruct", "qwen3:8b", "qwen3-vl:8b", "qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507",
@@ -347,7 +352,8 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
     def test_the_lists_their_defaults_and_states(self) -> None:
         rows = message()["local"]["models"]
         defaults = [r["id"] for r in rows if r["default"]]
-        self.assertEqual(defaults, ["qwen3-asr-0.6b", "qwen3-tts:Ryan", "qwen3.5-4b-selfjev", "selfjev-4b-vision"])
+        self.assertEqual(defaults, ["qwen3-asr-0.6b", "qwen3-tts:Ryan", "qwen3.5-4b-selfjev"])
+        self.assertEqual({r["kind"] for r in rows}, {"speech", "voice", "llm"})  # the decision row comes from another change
         by_id = {r["id"]: r for r in rows}
         self.assertEqual(by_id["qwen3-asr-0.6b"]["state"], "missing")
         self.assertEqual(by_id["qwen3-asr-0.6b"]["command"], "hf download mlx-community/Qwen3-ASR-0.6B-8bit")
@@ -355,7 +361,6 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("command", by_id["apple-speech"])
         self.assertEqual(by_id["qwen3:8b"]["command"], "ollama pull qwen3:8b")
         self.assertTrue(by_id["qwen3.5-4b-selfjev"]["selectable"])
-        self.assertFalse(by_id["selfjev-4b-vision"]["selectable"])
         self.assertEqual(by_id["apple-speech"]["selectable"], True)
         for row in rows:
             self.assertLessEqual(len(row["note"]), 200)

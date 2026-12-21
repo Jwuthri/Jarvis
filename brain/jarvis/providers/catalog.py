@@ -178,7 +178,7 @@ _QWEN_VL_SMALL = "qwen3-vl:4b-instruct"
 _QWEN_VL = "qwen3-vl:8b"
 # The default model of every role on this Mac: Qwen3.5-4B in the brain through MLX, with the SelfJev adapter
 # for decisions (docs/offline-models.md, "The models we propose"). Settings marks it Recommended and the
-# "All on this Mac" preset uses it.
+# "All on this Mac" preset uses it for every text role but control, which keeps its vision model.
 # ponytail: it is listed last for each role, so default_model stays an Ollama model until the in-process engine
 # is registered in providers/registry.py; move it first then.
 LOCAL_LLM = "qwen3.5-4b-selfjev"
@@ -218,7 +218,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "openai": ("gpt-6.1-terra", "gpt-6.2-sol"),
         "gemini": ("gemini-4-hydrogen", "gemini-4-neon"),
         "openrouter": ("anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
-        "local": (_QWEN_VL, _QWEN_VL_SMALL, LOCAL_LLM),
+        "local": (_QWEN_VL, _QWEN_VL_SMALL),
     },
     "summary": {
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5"),
@@ -269,6 +269,7 @@ class Preset:
     note: str
     roles: Mapping[Role, Mapping[str, str]]  # a role left out stays as it is
     offline: bool = False  # the value the preset gives limits.offline
+    approval: str | None = None  # "each": the client takes approvals back so every job asks (approval.revoke)
 
 
 def _role(provider: str, model: str, voice: str | None = None) -> Mapping[str, str]:
@@ -324,20 +325,21 @@ PRESETS: tuple[Preset, ...] = (
     Preset(
         "on_this_mac", "All on this Mac",
         "Every model runs on this Mac and Jarvis refuses other connections. Answers, images and jobs: Qwen3.5-4B in the "
-        "brain (about 3.3 GB of disk, 3 to 4 GB of memory); speech: the first speech model the voice can run. Download the "
-        "models below first. Not tested yet.",
+        "brain (about 3.3 GB of disk, 3 to 4 GB of memory). Every job asks first: small models start jobs you did not ask "
+        "for. Download the models first. Not tested yet.",
         MappingProxyType({
             "voice": _role("local", _LOCAL_SPEECH[0], "default"), "talk": _role("local", LOCAL_LLM),
             "vision": _role("local", LOCAL_LLM), "worker": _role("local", LOCAL_LLM),
-            "control": _role("local", LOCAL_LLM), "summary": _role("local", LOCAL_LLM),
+            "control": _role("local", _QWEN_VL_SMALL), "summary": _role("local", LOCAL_LLM),
         }),
-        offline=True,
+        offline=True, approval="each",
     ),
 )
 
 
 # The models of this Mac that Settings lists for download, per list, default first (docs/offline-models.md,
 # "The models we propose"; sizes are the files of each Hugging Face repo, read on 2026-12-21).
+# More kinds (a decision model) are added by appending to OFFLINE_MODELS; the app lists kinds in its own order.
 OfflineKind = Literal["speech", "voice", "llm", "decision"]
 HF_QWEN35_4B = "mlx-community/Qwen3.5-4B-MLX-4bit"
 HF_SELFJEV = "Jwuthrich/selfjev-4b-vision"
@@ -346,7 +348,7 @@ HF_SELFJEV = "Jwuthrich/selfjev-4b-vision"
 @dataclass(frozen=True, slots=True)
 class OfflineModel:
     kind: OfflineKind
-    id: str  # speech: voice.model; voice: voice.voice; llm: a role's model; decision: none yet
+    id: str  # speech: voice.model; voice: voice.voice; llm: a role's model
     label: str
     mb: int  # on disk; 0: nothing to download
     note: str  # one line of trade-offs
@@ -375,8 +377,6 @@ OFFLINE_MODELS: tuple[OfflineModel, ...] = (
     OfflineModel("llm", _QWEN, "Qwen3 8B (Ollama)", 5200, "Better text answers, slower; no images.", ollama=True),
     OfflineModel("llm", _QWEN_VL_SMALL, "Qwen3-VL 4B (Ollama)", 3300, "Reads images.", ollama=True),
     OfflineModel("llm", _QWEN_VL, "Qwen3-VL 8B (Ollama)", 6100, "Reads images better; needs more memory.", ollama=True),
-    OfflineModel("decision", "selfjev-4b-vision", "SelfJev-4B Vision", 230,
-                 "Decides whether to answer, start a job or zoom: an adapter on the same Qwen3.5-4B weights.", (HF_QWEN35_4B, HF_SELFJEV)),
 )
 OFFLINE_BY_ID: Mapping[str, OfflineModel] = MappingProxyType({m.id: m for m in OFFLINE_MODELS})
 DOWNLOAD_OFFLINE = "Offline mode is on, so Jarvis downloads nothing. Turn offline mode off to download this model."
@@ -754,7 +754,7 @@ def catalog_message(
         "presets": [
             {"id": preset.id, "label": preset.label, "note": preset.note,
              "roles": {role: _on_platform(role, fields, voice_platform) for role, fields in preset.roles.items()},
-             "limits": {"offline": preset.offline}}
+             "limits": {"offline": preset.offline}, **({"approval": preset.approval} if preset.approval else {})}
             for preset in PRESETS
         ],
         "control_apps": [{"id": bundle_id, "name": name} for bundle_id, name in DENIED_APPS.items()],

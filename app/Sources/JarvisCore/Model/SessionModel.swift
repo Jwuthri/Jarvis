@@ -872,9 +872,14 @@ public final class SessionModel {
         if let message = settingsMessage?.applyUsing(model) { sendApply(message) }
     }
 
-    /// Apply a preset of the catalogue, such as "on_this_mac".
+    /// Apply a preset of the catalogue, such as "on_this_mac". A preset that asks for approval "each" first
+    /// takes approvals back, which the brain keeps across the restart the settings bring.
     public func usePreset(_ id: String) {
-        if let message = settingsMessage?.applyPreset(id) { sendApply(message) }
+        guard let message = settingsMessage?.applyPreset(id) else { return }
+        if LocalModel.presetApproval(id, in: settingsMessage?.raw) == "each" {
+            _ = send(.approvalRevoke(ApprovalRevoke(access: nil)), failure: "approvals were not taken back")
+        }
+        sendApply(message)
     }
 
     /// The user's yes to the brain's confirmation of a settings change.

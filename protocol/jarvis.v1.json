@@ -1649,7 +1649,7 @@
     },
     "settingsPreset": {
       "title": "settingsPreset (part of settings.catalog)",
-      "description": "One click fills every role that no start flag locks, and offline mode unless a start flag locks it. A role absent from roles stays as it is.",
+      "description": "One click fills every role that no start flag locks, and offline mode unless a start flag locks it. A role absent from roles stays as it is. approval, when present, is the job approval the preset asks for.",
       "type": "object",
       "properties": {
         "id": {
@@ -1711,6 +1711,10 @@
           "required": [
             "offline"
           ]
+        },
+        "approval": {
+          "description": "each: every job asks first. The client sends approval.revoke (no access) before the settings.apply of the preset, and starts the brain with each approval from then on.",
+          "enum": ["each"]
         }
       },
       "required": [

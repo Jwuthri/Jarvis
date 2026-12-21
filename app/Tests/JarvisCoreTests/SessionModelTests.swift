@@ -977,3 +977,50 @@ private final class Harness {
         #expect(blocks[1].jobs.map(\.id) == ["j1"] && blocks[2].jobs.isEmpty)
     }
 }
+
+@MainActor
+@Suite struct LocalModelsTests {
+    static let settings = #"""
+    {"type":"settings","revision":4,"values":{"roles":{"voice":{"provider":"openai","model":"gpt-realtime-2.1","voice":"marin"},
+     "talk":{"provider":"openai","model":"gpt-6-luna"},"control":{"provider":"anthropic","model":"claude-sonnet-5-5"}},"limits":{"offline":false}},
+     "catalog":{"presets":[{"id":"on_this_mac","label":"All on this Mac","note":"n","approval":"each","limits":{"offline":true},
+       "roles":{"talk":{"provider":"local","model":"qwen3.5-4b-selfjev"},"control":{"provider":"local","model":"qwen3-vl:4b-instruct"}}}],
+      "local":{"models":[{"kind":"llm","id":"qwen3.5-4b-selfjev","label":"Qwen3.5-4B","size_mb":3291,"note":"n","default":true,"state":"missing","selectable":true}]}}}
+    """#
+
+    @Test func thePresetTakesApprovalsBackThenAppliesItsRolesAndOfflineMode() throws {
+        let h = Harness()
+        h.open()
+        h.receive(Self.settings)
+        h.effects.sent = []
+        h.m.usePreset("on_this_mac")
+        #expect(h.effects.sentTypes() == ["approval.revoke", "settings.apply"])
+        #expect(h.effects.sent.first == .approvalRevoke(ApprovalRevoke(access: nil)))
+        guard case .settingsApply(let apply) = h.effects.sent.last else { Issue.record("no settings.apply"); return }
+        #expect(apply["base_revision"] == .number(4) && apply["confirmed"] == .bool(false))
+        #expect(apply["values"]?["roles"]?["talk"]?["model"]?.stringValue == "qwen3.5-4b-selfjev")
+        #expect(apply["values"]?["limits"]?["offline"] == .bool(true))
+        // A confirmation is accepted with the same values and its id.
+        h.receive(#"{"type":"settings.result","status":"confirm","confirm_id":"c-9","lines":["Offline mode turns on."]}"#)
+        #expect(h.m.settingsConfirm?.lines == ["Offline mode turns on."])
+        h.m.confirmSettings()
+        guard case .settingsApply(let yes) = h.effects.sent.last else { Issue.record("no confirmed apply"); return }
+        #expect(yes["confirm_id"] == .string("c-9") && yes["values"] == apply["values"])
+    }
+
+    @Test func usingTheModelLeavesControlAndDownloadAsks() throws {
+        let h = Harness()
+        h.open()
+        h.receive(Self.settings)
+        h.effects.sent = []
+        let model = try #require(h.m.brainStatus?.models.first)
+        h.m.useModel(model)
+        guard case .settingsApply(let apply) = h.effects.sent.last else { Issue.record("no settings.apply"); return }
+        #expect(apply["values"]?["roles"]?["talk"]?["provider"]?.stringValue == "local")
+        #expect(apply["values"]?["roles"]?["control"]?["provider"]?.stringValue == "anthropic")
+        h.m.downloadModel(model.id)
+        #expect(h.effects.sent.last == .modelDownload(ModelRef(id: model.id)))
+        h.receive(#"{"type":"model.progress","id":"qwen3.5-4b-selfjev","state":"failed","message":"Offline mode is on."}"#)
+        #expect(h.m.downloads[model.id]?.message == "Offline mode is on.")
+    }
+}
