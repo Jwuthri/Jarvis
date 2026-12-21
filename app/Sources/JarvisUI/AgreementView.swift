@@ -14,6 +14,8 @@ public final class AgreementDraft {
     public var memory = true
     /// nil leaves the cap to the brain's settings file; 0 is no cap.
     public var dayCap: Double?
+    /// Offline mode: every model on this Mac, and the brain refuses other connections.
+    public var offline = false
     /// The word whose menu is open.
     var open: String?
 
@@ -27,6 +29,7 @@ public final class AgreementDraft {
         ask = settings.ask
         memory = settings.memory
         dayCap = settings.dayCap
+        offline = settings.offline
         open = nil
     }
 
@@ -38,13 +41,14 @@ public final class AgreementDraft {
         defaults.set(ask.rawValue, forKey: BrainSettings.askKey)
         defaults.set(memory, forKey: BrainSettings.memoryKey)
         if let dayCap { defaults.set(dayCap, forKey: BrainSettings.dayCapKey) } else { defaults.removeObject(forKey: BrainSettings.dayCapKey) }
+        defaults.set(offline, forKey: BrainSettings.offlineKey)
         defaults.set(true, forKey: BrainSettings.agreedKey)
         return differs(from: current)
     }
 
     public func differs(from settings: BrainSettings) -> Bool {
         backend.rawValue != settings.backend || echo != settings.echo || control != settings.control
-            || ask != settings.ask || memory != settings.memory || dayCap != settings.dayCap
+            || ask != settings.ask || memory != settings.memory || dayCap != settings.dayCap || offline != settings.offline
     }
 }
 
@@ -92,6 +96,12 @@ public struct AgreementView: View {
     /// The brain's daily cap as it reported it, for the words of "my settings".
     let reportedDayCap: Double?
     let locked: Bool
+    /// The brain's last report, and whether the letter's choices differ from what it runs now.
+    let status: BrainStatus?
+    let changed: Bool
+    /// Apple's speech model and permission, for the voice on this Mac; nil where they do not apply.
+    let speech: SpeechSetup?
+    let speechAction: (SpeechSetup.Action) -> Void
     let openSense: (Sense) -> Void
     let manageKeys: () -> Void
     let agree: () -> Void
@@ -99,6 +109,7 @@ public struct AgreementView: View {
 
     public init(
         draft: AgreementDraft, senses: [Sense], keys: [KeyRow], reportedDayCap: Double?, locked: Bool,
+        status: BrainStatus?, changed: Bool, speech: SpeechSetup?, speechAction: @escaping (SpeechSetup.Action) -> Void,
         openSense: @escaping (Sense) -> Void, manageKeys: @escaping () -> Void, agree: @escaping () -> Void, dryRunFirst: @escaping () -> Void
     ) {
         self.draft = draft
@@ -106,6 +117,10 @@ public struct AgreementView: View {
         self.keys = keys
         self.reportedDayCap = reportedDayCap
         self.locked = locked
+        self.status = status
+        self.changed = changed
+        self.speech = speech
+        self.speechAction = speechAction
         self.openSense = openSense
         self.manageKeys = manageKeys
         self.agree = agree
@@ -191,6 +206,9 @@ public struct AgreementView: View {
                     })
                     words("For looking, jobs and apps I use the providers in my settings file.")
                 }
+                if draft.backend == .local, let speech {
+                    SpeechSetupRow(setup: speech, action: speechAction, enabled: !locked).padding(.vertical, 2)
+                }
                 Paragraph {
                     words("I hear you on your Mac's default microphone and answer on")
                     pill("echo", echoWords + ".", options: EchoChoice.allCases.map { choice in
@@ -243,8 +261,8 @@ public struct AgreementView: View {
                 Text("A job is running: these choices wait until it ends.").font(Typeface.body).foregroundStyle(Palette.secondary).padding(.top, 12)
             }
             Rectangle().fill(Palette.hairline).frame(height: 1).padding(.top, 28)
-            (Text("What leaves your Mac: ").bold() + Text(Self.leaves(draft.backend)))
-                .font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+            leavesBlock.padding(.top, 14)
+            OfflineSwitch(on: draft.offline, enabled: !locked, offThisMac: changed ? [] : status?.rolesOffThisMac ?? []) { draft.offline = $0 }
                 .padding(.top, 14)
             HStack(spacing: 8) {
                 Button("Sounds good", action: agree).buttonStyle(JarvisButtonStyle(.primary, height: 44)).disabled(locked)
@@ -289,12 +307,29 @@ public struct AgreementView: View {
         }
     }
 
-    /// Where the voice and the shared window go for each voice provider.
+    /// What leaves the Mac: the brain's own lines while they describe the choices in force, else what the
+    /// chosen voice means.
+    @ViewBuilder private var leavesBlock: some View {
+        if !changed, let status, let heading = status.egressHeading, let egress = status.egress {
+            EgressLines(heading: heading, lines: egress.lines, offline: egress.offline)
+        } else {
+            (Text("What leaves your Mac: ").bold() + Text(Self.leaves(draft.backend)))
+                .font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Where the voice and the shared window go for each voice provider, before the brain reports it.
     static func leaves(_ backend: VoiceBackend) -> String {
         let jobs = "The files and app window of a job go to the job provider in my settings file."
-        return backend == .fake
-            ? "the test voice runs on this Mac, so your voice and the shared window stay here. \(jobs)"
-            : "your voice and the shared window go to \(backend.title). \(jobs)"
+        switch backend {
+        case .fake:
+            return "the test voice runs on this Mac, so your voice and the shared window stay here. \(jobs)"
+        case .local:
+            return "your voice stays on this Mac. What you say goes as text to the talk model in your settings, and job files to the job provider; "
+                + "with offline on, Jarvis connects only to programs on this Mac."
+        case .openai, .gemini, .xai:
+            return "your voice and the shared window go to \(backend.title). \(jobs)"
+        }
     }
 
     private func words(_ text: String) -> some View {

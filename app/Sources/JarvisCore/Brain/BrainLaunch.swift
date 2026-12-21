@@ -52,12 +52,28 @@ public enum BrainLaunch {
 
     /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
     public static func arguments(_ settings: BrainSettings) -> [String] {
-        ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
-            + settings.control.arguments(ask: settings.ask)
-            + settings.echo.arguments
-            + (settings.memory ? [] : ["--no-memory"])
-            + (settings.dayCap.map { ["--cap-day-usd", DayCap.flag($0)] } ?? [])
-            + settings.extraArguments
+        var arguments = ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
+        arguments += localVoiceArguments(settings)
+        arguments += settings.control.arguments(ask: settings.ask)
+        arguments += settings.echo.arguments
+        if !settings.memory { arguments.append("--no-memory") }
+        if let cap = settings.dayCap { arguments += ["--cap-day-usd", DayCap.flag(cap)] }
+        if settings.offline { arguments.append("--offline") }
+        arguments += settings.extraArguments
+        return arguments
+    }
+
+    /// The voice on this Mac: Apple's speech recognition through the helper inside the app. Without a helper
+    /// the flag is left out and the brain reports that none is set.
+    static func localVoiceArguments(_ settings: BrainSettings) -> [String] {
+        guard settings.backend == VoiceBackend.local.rawValue else { return [] }
+        return ["--model", "apple-speech"] + (settings.speechHelper.map { ["--speech-helper", $0] } ?? [])
+    }
+
+    /// The Apple speech helper inside the app bundle, or nil when the bundle holds none (a build without it).
+    public static func speechHelper(bundle: URL, isExecutable: (String) -> Bool) -> String? {
+        let path = bundle.appending(path: "Contents/Helpers/jarvis-speech", directoryHint: .notDirectory).path
+        return isExecutable(path) ? path : nil
     }
 
     /// The brain's environment: the app's own (the provider packages find their credentials there; the
@@ -132,6 +148,8 @@ public struct BrainSettings: Sendable, Equatable {
     public static let dayCapKey = "JarvisDayCap"
     /// Set once the user agreed to the letter of the first launch.
     public static let agreedKey = "JarvisAgreed"
+    /// Offline mode: the brain connects only to programs on this Mac.
+    public static let offlineKey = "JarvisOffline"
     /// The switch "Let Jarvis use the mouse and keyboard" of earlier versions (true meant drive).
     public static let legacyDriveControlKey = "JarvisDriveControl"
 
@@ -146,10 +164,14 @@ public struct BrainSettings: Sendable, Equatable {
     public var memory: Bool
     /// The daily spending cap in USD (0: no cap), or nil to leave it to the brain's settings file.
     public var dayCap: Double?
+    /// Offline mode (--offline): every model on this Mac, and the brain refuses other connections.
+    public var offline: Bool
+    /// The Apple speech helper inside the app, for the voice on this Mac; nil when the app has none.
+    public var speechHelper: String?
 
     public init(
         repository: String?, backend: String, extraArguments: [String], control: ControlChoice = .off, echo: EchoChoice = .speakers,
-        ask: AskChoice = .session, memory: Bool = true, dayCap: Double? = nil
+        ask: AskChoice = .session, memory: Bool = true, dayCap: Double? = nil, offline: Bool = false, speechHelper: String? = nil
     ) {
         self.repository = repository
         self.backend = backend
@@ -159,12 +181,14 @@ public struct BrainSettings: Sendable, Equatable {
         self.ask = ask
         self.memory = memory
         self.dayCap = dayCap
+        self.offline = offline
+        self.speechHelper = speechHelper
     }
 
     /// Read the settings: the user's defaults first, then the repository folder the build script wrote
     /// into Info.plist, then openai as the backend (the web page's start script uses it too). A control
     /// or echo value this version does not know reads as the safest choice (control off, speakers).
-    public static func load(defaults: [String: Any], infoPlist: [String: Any]) -> BrainSettings {
+    public static func load(defaults: [String: Any], infoPlist: [String: Any], speechHelper: String? = nil) -> BrainSettings {
         let repository = (defaults[repositoryKey] as? String) ?? (infoPlist[repositoryKey] as? String)
         let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "openai"
         let extra = defaults[extraArgumentsKey] as? [String] ?? []
@@ -175,7 +199,7 @@ public struct BrainSettings: Sendable, Equatable {
         let dayCap = (defaults[dayCapKey] as? Double).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
         return BrainSettings(
             repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo,
-            ask: ask, memory: memory, dayCap: dayCap
+            ask: ask, memory: memory, dayCap: dayCap, offline: defaults[offlineKey] as? Bool ?? false, speechHelper: speechHelper
         )
     }
 
@@ -250,7 +274,7 @@ public enum AskChoice: String, Sendable, CaseIterable, Identifiable {
 
 /// The voice providers the brain can start with (`--backend`).
 public enum VoiceBackend: String, Sendable, CaseIterable, Identifiable {
-    case openai, gemini, xai, fake
+    case openai, gemini, xai, local, fake
 
     public var id: String { rawValue }
 
@@ -259,6 +283,7 @@ public enum VoiceBackend: String, Sendable, CaseIterable, Identifiable {
         case .openai: "OpenAI"
         case .gemini: "Gemini"
         case .xai: "xAI"
+        case .local: "this Mac"
         case .fake: "a test voice"
         }
     }
