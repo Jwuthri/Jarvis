@@ -41,8 +41,8 @@ final class SpeechSetupModel {
             install(language: language)
         case .allowRecognition:
             // The system asks the user once; the usage description is in the app's Info.plist.
-            SFSpeechRecognizer.requestAuthorization { _ in
-                Task { @MainActor [weak self] in await self?.refresh(language: language) }
+            SFSpeechRecognizer.requestAuthorization { [weak self] _ in
+                Task { @MainActor in await self?.refresh(language: language) }
             }
         case .openPrivacySettings:
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")!)
