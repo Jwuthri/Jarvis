@@ -328,6 +328,21 @@ private final class Clock {
             TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
                 .padding(-24)
         }
+        try renderInWindow("transcript-wide", width: 1600, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+    }
+
+    /// The smallest window, stopped: STOP is grey, Resume leads, nothing clips.
+    @Test func transcriptNarrowStopped() async throws {
+        let sample = await Sample(controlRunning: false)
+        sample.model.halt(reason: "test")
+        #expect(sample.model.showsResume)
+        try renderInWindow("transcript-narrow-stopped", width: 760, height: 600) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
     }
 }
 
