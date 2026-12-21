@@ -63,7 +63,7 @@ struct MenuBarLabel: View {
     }
 }
 
-/// The agreement letter with live permission and key states, as the first-launch window and as Settings.
+/// The settings form with live permission and key states, as the first-launch window and as Settings.
 struct AgreementScreen: View {
     let controller: AppController
     let keys: KeysModel
@@ -96,7 +96,7 @@ struct AgreementScreen: View {
         } }
         .background(Palette.background)
         .background(ResizableWindow())
-        .frame(minWidth: 900, idealWidth: 1000, minHeight: 520, idealHeight: 760)
+        .frame(minWidth: 560, idealWidth: 720, minHeight: 520, idealHeight: 820)
         .sheet(isPresented: Binding(get: { controller.ui.showKeys }, set: { controller.ui.showKeys = $0 })) {
             VStack(alignment: .trailing, spacing: 16) {
                 KeysView(keys: keys, controller: controller)
