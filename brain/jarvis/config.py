@@ -145,9 +145,10 @@ _WITH_WRITE = (
 )
 # One more sentence when run_task offers access "control".
 _WITH_CONTROL = (
-    ' Jobs that must use apps on the screen with the mouse and keyboard need access "control" and the user\'s '
-    'approval: say so when you start one, tell the user they can stop it by moving the mouse or saying '
-    '"Jarvis, stop", and never claim it did something unless a "[task" line or task_status says so.'
+    ' Jobs that must use apps on the screen need access "control" and the user\'s approval. They work in the app '
+    'in front, where the user watches, with Jarvis\'s own cursor, while the user keeps their mouse and keyboard. '
+    'Say so when you start one, tell the user they can stop it by saying "Jarvis, stop" or with STOP, and never '
+    'claim it did something unless a "[task" line or task_status says so.'
 )
 # The same sentence when control jobs work in one app in the background.
 _WITH_CONTROL_BACKGROUND = (

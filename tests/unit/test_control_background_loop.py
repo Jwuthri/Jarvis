@@ -151,7 +151,7 @@ class BackgroundRunTest(BackgroundFixture):
         self.assertEqual((self.background.ended, self.background.released), (1, 1))
         system = model.requests[0][0]
         self.assertEqual(system[0]["text"], system_prompt(ControlLimits(), mode="background"))
-        self.assertIn("moving the mouse", system_prompt(ControlLimits(), mode="drive"))
+        self.assertIn("moving the mouse", system_prompt(ControlLimits(), mode="dry-run"))
         self.assertNotIn("moving the mouse", system[0]["text"])
         self.assertEqual(system[1]["text"], "The app this job works in: Notes (com.apple.Notes).\nThe goal, in the user's words:\nadd milk to the list")
         for block in self.results(model, 2):

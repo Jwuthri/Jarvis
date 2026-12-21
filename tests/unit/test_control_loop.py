@@ -367,43 +367,27 @@ class GuardTest(ControlFixture):
                 self.assertEqual(self.actions()[-1]["verdict"], "denied")
         self.assertEqual(self.inputs(), [])
 
-    async def test_the_user_moving_the_mouse_ends_the_job(self) -> None:
+    async def test_the_user_moving_the_mouse_does_not_end_the_job(self) -> None:
+        # Drive mode leaves the pointer to the user: Jarvis acts where its own cursor is.
         model = ScriptedModel([
             tool_turn(shot()),
             tool_turn(("mouse_move", {"coordinate": [100, 100]})),
-            lambda: setattr(self.driver, "position", Point(self.driver.position.x + 9.0, self.driver.position.y)) or tool_turn(("left_click", {})),
+            lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("left_click", {})),
+            text_turn(SUMMARY),
         ])
-        with self.assertRaises(UserTookOver) as caught:
-            await self.run_job(model)
-        self.assertEqual(caught.exception.reason, TAKEOVER_REASON)
-        self.assertEqual([event[0] for event in self.inputs()], ["move"])
-        self.assertEqual(self.driver.released, 1)
-        lines = self.audit_lines()
-        self.assertEqual((lines[-2]["kind"], lines[-2]["verdict"], lines[-2]["error"]), ("left_click", "denied", TAKEOVER_REASON))
-        self.assertEqual((lines[-1]["state"], lines[-1]["error"]), ("stopped", TAKEOVER_REASON))
+        result = await self.run_job(model)
+        self.assertEqual(result.summary, "I opened the page and filled in the form.")
+        moved, clicked = self.inputs()
+        self.assertEqual((moved[0], clicked[0], clicked[1:3]), ("move", "click", moved[1:3]))
+        self.assertNotIn(TAKEOVER_REASON, (self.audit_dir / "2026-12-19.jsonl").read_text())
 
-    async def test_a_small_drift_is_tolerated_and_the_first_action_compares_with_the_start(self) -> None:
+    async def test_a_click_without_coordinate_acts_where_the_job_started(self) -> None:
         model = ScriptedModel([
             lambda: setattr(self.driver, "position", Point(706.0, 405.0)) or tool_turn(("left_click", {})),
             text_turn(SUMMARY),
         ])
         await self.run_job(model)
-        self.assertEqual(self.inputs(), [("click", 700.0, 400.0, "left", 1, ())])  # a click without coordinate is where Jarvis left the pointer
-
-    async def test_moving_the_mouse_before_the_first_action_does_not_end_the_job(self) -> None:
-        # The user's hand is still on the mouse after clicking Allow; only a move after Jarvis starts counts.
-        model = ScriptedModel([lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("key", {"text": "a"})), text_turn(SUMMARY)])
-        await self.run_job(model)
-        self.assertEqual(len(self.inputs()), 1)
-
-    async def test_moving_the_mouse_after_the_first_action_ends_the_job(self) -> None:
-        model = ScriptedModel([
-            tool_turn(("key", {"text": "a"})),
-            lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("key", {"text": "b"})),
-        ])
-        with self.assertRaises(UserTookOver):
-            await self.run_job(model)
-        self.assertEqual(len(self.inputs()), 1)
+        self.assertEqual(self.inputs(), [("click", 700.0, 400.0, "left", 1, ())])
 
 
 class StepGuardTest(ControlFixture):
@@ -467,12 +451,11 @@ class StepGuardTest(ControlFixture):
         self.assertEqual(self.inputs(), [("key", "tab")] * 3)
         self.assertEqual([line["verdict"] for line in self.actions()], ["allowed"])
 
-    async def test_the_user_moving_the_mouse_while_jarvis_types_ends_the_job(self) -> None:
+    async def test_the_user_moving_the_mouse_while_jarvis_types_does_not_stop_it(self) -> None:
         self.driver.during_input = lambda: setattr(self.driver, "position", Point(0.0, 0.0))
-        model = ScriptedModel([tool_turn(shot()), tool_turn(("type", {"text": "a\nb"}))])
-        with self.assertRaises(UserTookOver):
-            await self.run_job(model)
-        self.assertEqual(self.inputs(), [("type", "a")])
+        model = ScriptedModel([tool_turn(shot()), tool_turn(("type", {"text": "a\nb"})), text_turn(SUMMARY)])
+        await self.run_job(model)
+        self.assertEqual(self.inputs(), [("type", "a"), ("type", "\n"), ("type", "b")])
 
 
 class ModelTextTest(ControlFixture):

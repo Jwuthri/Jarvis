@@ -353,13 +353,15 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
     """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
 
     A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
-    can post an input event. Background mode gets a driver that posts only to the target app's process.
+    can post an input event. Background mode gets a driver that posts only to the target app's process; drive
+    mode one that posts to the app in front's process and borrows the real pointer only where it must.
     """
     # Imported here: the real drivers load macOS frameworks when they are built.
-    from jarvis.control.macos import MacDriver, MacScreen
+    from jarvis.control.macos import MacScreen
     from jarvis.control.macos_background import MacBackgroundDriver
+    from jarvis.control.macos_watch import MacWatchDriver
 
-    driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacDriver, "background": MacBackgroundDriver}[config.control_mode]()
+    driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacWatchDriver, "background": MacBackgroundDriver}[config.control_mode]()
     limits = ControlLimits(call_timeout_s=LOCAL_CONTROL_TIMEOUT_S) if config.control_provider == "local" else ControlLimits()
     return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits)
 

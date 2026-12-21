@@ -241,7 +241,7 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         case .off: "I only talk and look. I never touch your apps."
         case .dryRun: "I look at your screen and say what I would do. Nothing is clicked or typed."
         case .background: "I work in one app with my own pointer. Your mouse and keyboard stay yours."
-        case .drive: "I move your pointer while you watch."
+        case .drive: "You watch me work in the app in front, with my own pointer. Your mouse stays yours."
         }
     }
 
@@ -251,7 +251,7 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         case .off: "Jarvis talks, looks and reads files. It does not touch your apps."
         case .dryRun: "Jarvis shows where it would click and type. Nothing happens."
         case .background: "Works in one app with its own pointer. Your mouse and keyboard stay yours."
-        case .drive: "Uses your real pointer where you can watch it."
+        case .drive: "Works in the app in front where you can watch, with its own pointer. Your mouse stays yours."
         }
     }
 

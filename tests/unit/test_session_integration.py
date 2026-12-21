@@ -224,24 +224,18 @@ class ControlJobTest(LiveCase):
         self.assertIn("not sharing a window", json.dumps(result))
         self.assertEqual(self.vision.calls, [])
 
-    async def test_the_user_moving_the_mouse_stops_the_job_and_the_model_is_told_once(self) -> None:
+    async def test_the_user_moving_the_mouse_does_not_stop_the_job(self) -> None:
         def user_moves_the_mouse() -> Any:
             self.driver.position = Point(self.driver.position.x + 40, self.driver.position.y)
             return tool_turn(("left_click", {"coordinate": [100, 100]}))
 
-        # A move before Jarvis's first step is the user's hand after clicking Allow; only a later one counts.
-        link = await self.live([tool_turn(shot()), tool_turn(("left_click", {"coordinate": [50, 50]})), user_moves_the_mouse])
+        # Drive mode leaves the pointer to the user: only STOP, esc esc or "Jarvis, stop" end the job.
+        link = await self.live([
+            tool_turn(shot()), tool_turn(("left_click", {"coordinate": [50, 50]})), user_moves_the_mouse, text_turn(SUMMARY),
+        ])
         await self.allow(link)
-        stopped = await self.ended(link, "stopped")
-        self.assertEqual(stopped["text"], TAKEN_OVER_TEXT)
-        self.assertEqual(len([e for e in self.driver.posted if e[0] != "screenshot"]), 1)
-        (notice,) = self.notices()
-        self.assertTrue(notice.startswith("[task job-1 stopped, "))
-        self.assertIn("The user moved the mouse", notice)
-        await self.text(link, {"type": "task.undo", "job_id": "job-1"})
-        await link.wait_for(lambda m: is_type("error")(m) and m["code"] == "undo_failed")
-        job = self.session._jobs.snapshot()
-        self.assertEqual((job.state, job.reason, job.access), ("stopped", TAKEOVER_REASON, "control"))
+        await self.ended(link, "done")
+        self.assertEqual(len([e for e in self.driver.posted if e[0] != "screenshot"]), 2)
 
     async def test_while_it_runs_the_page_cannot_grant_anything_and_halt_stops_it(self) -> None:
         link = await self.live([tool_turn(shot()), BLOCK])
@@ -383,6 +377,25 @@ class DryRunControlJobTest(LiveCase):
         link = await self.attach()
         await self.start_live(link)
         return link
+
+    async def test_the_user_moving_the_mouse_stops_the_job_and_the_model_is_told_once(self) -> None:
+        def user_moves_the_mouse() -> Any:
+            self.driver.position = Point(self.driver.position.x + 40, self.driver.position.y)
+            return tool_turn(("left_click", {"coordinate": [100, 100]}))
+
+        # A move before Jarvis's first step is the user's hand after clicking Allow; only a later one counts.
+        link = await self.live([tool_turn(shot()), tool_turn(("left_click", {"coordinate": [50, 50]})), user_moves_the_mouse])
+        await self.allow(link)
+        stopped = await self.ended(link, "stopped")
+        self.assertEqual(stopped["text"], TAKEN_OVER_TEXT)
+        self.assertEqual([e for e in self.driver.posted if e[0] != "screenshot"], [])
+        (notice,) = self.notices()
+        self.assertTrue(notice.startswith("[task job-1 stopped, "))
+        self.assertIn("stopped the dry run", notice)
+        await self.text(link, {"type": "task.undo", "job_id": "job-1"})
+        await link.wait_for(lambda m: is_type("error")(m) and m["code"] == "undo_failed")
+        job = self.session._jobs.snapshot()
+        self.assertEqual((job.state, job.reason, job.access), ("stopped", TAKEOVER_REASON, "control"))
 
     async def test_a_dry_run_asks_shows_and_reports_what_it_would_do(self) -> None:
         link = await self.live([

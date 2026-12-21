@@ -13,6 +13,8 @@
   sips and lsappinfo).
 - ``macos_background``: MacBackgroundDriver, the driver of background mode: one target app, its own window
   and Jarvis's own cursor. ``target``: that app; ``apps``: installed apps found by name.
+- ``macos_watch``: MacWatchDriver, the driver of drive mode: input goes to the app in front's process while
+  the user watches; the real pointer is borrowed for one action, then put back, only where it must be.
 - ``geometry``: the mapping from screenshot pixels to screen points, and image sizes.
 - ``keys``: key names, macOS key codes and the refused combinations.
 

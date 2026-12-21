@@ -13,15 +13,16 @@ tool error, never a guess.
 
 Before every input action the loop itself checks, in this order: the stop flag, the time and action
 limits, the arguments (coordinates inside the latest screenshot, known keys, no refused combination),
-the pace (at most one input action per ``min_action_interval_s``), the pointer (the user took over when
-it is more than ``TAKEOVER_DISTANCE_PT`` from where Jarvis left it: the job ends), the frontmost
+the pace (at most one input action per ``min_action_interval_s``), in a dry run the pointer (the user
+took over when it is more than ``TAKEOVER_DISTANCE_PT`` from where it was: the job ends), the frontmost
 application (not on the deny list, and known), and for typing and key presses secure keyboard entry.
 Typing and repeated key presses can move the focus or bring another application to the front part-way,
-so they are posted in steps (``type_steps``; one step per key press) and the stop flag, the pointer, the
-frontmost application and secure input are checked again before each step: a line break or a tab is a
-step of its own, so it is never posted unchecked after the text before it.
-A refusal is a tool error the model can read; a stop, a takeover, a limit or a driver failure ends the
-job. Audit lines and the brain's log never quote the model's arguments (``KeyRefused.logged``). Screenshots go only into the model's messages, held in memory; the audit log gets one line per
+so they are posted in steps (``type_steps``; one step per key press) and the stop flag, the frontmost
+application and secure input are checked again before each step: a line break or a tab is a step of its
+own, so it is never posted unchecked after the text before it. Drive mode leaves the user's pointer to
+them (``macos_watch``): moving it ends nothing; STOP, esc esc and "Jarvis, stop" end the job.
+A refusal is a tool error the model can read; a stop, a takeover (dry run), a limit or a driver failure
+ends the job. Audit lines and the brain's log never quote the model's arguments (``KeyRefused.logged``). Screenshots go only into the model's messages, held in memory; the audit log gets one line per
 action with its kind, coordinates, key names, the length of typed text, the frontmost application and
 the verdict.
 
@@ -176,9 +177,11 @@ _ROLE = (
     "from the user and speaks your summary aloud.\n"
 )
 _DRIVE = (
-    "- You see the main display through screenshots and use its mouse and keyboard with the computer tools. Start "
-    "with a screenshot, and take another whenever you need to see the result of an action. Coordinates are pixels "
-    "of the latest screenshot.\n"
+    "- You see the main display through screenshots and use the apps on it with the computer tools, while the user "
+    "watches. Your clicks, scrolls, typing and key presses go to the app in front, with Jarvis's own cursor; the "
+    "user's pointer stays theirs, so hovering may do nothing. Clicking another app's window brings it to the front. "
+    "Start with a screenshot, and take another whenever you need to see the result of an action. Coordinates are "
+    "pixels of the latest screenshot.\n"
 )
 _DRY_RUN = (
     "- This job is a dry run. You see the main display through screenshots and call the computer tools as you "
@@ -231,7 +234,7 @@ _DRY_RUN_END = (
     "lists. Anything longer is cut off."
 )
 _PROMPTS: dict[ControlMode, str] = {
-    "drive": _ROLE + _DRIVE + _RULES + _TAKEOVER + _DRIVE_END,
+    "drive": _ROLE + _DRIVE + _RULES + _STOP_ONLY + _DRIVE_END,
     "dry-run": _ROLE + _DRY_RUN + _RULES + _TAKEOVER + _DRY_RUN_END,
     "background": _ROLE + _BACKGROUND + _RULES + _STOP_ONLY + _DRIVE_END,
 }
@@ -652,20 +655,22 @@ class ControlWorker:
         self, job_id: str, kind: str, plan: _Plan, state: _JobState, stop: threading.Event, deadline: float
     ) -> tuple[str | None, str | None]:
         """The checks right before a step is posted: the frontmost application's bundle id, and why the
-        step is refused (None: allowed). A stop, the time limit or the user's takeover ends the job."""
+        step is refused (None: allowed). A stop, the time limit or, in a dry run, the user's takeover ends the job."""
         _check_stop(stop)
         self._check_time(deadline)
         if self._background is not None:
             return await self._background_guards(plan, state, stop)
-        now = _read(self._driver.pointer)
-        if not state.using_input:
-            # Until Jarvis's first step the mouse is still the user's (they just clicked Allow): the
-            # takeover distance counts from where the pointer is when Jarvis starts using it.
-            state.using_input = True
-            state.pointer = state.planned = now
-        elif now.distance(state.pointer) > TAKEOVER_DISTANCE_PT:
-            self._record(job_id, state, kind, plan.note, "denied", None, plan=plan, error=TAKEOVER_REASON)
-            raise _End(TAKEOVER_REASON, UserTookOver)
+        # Drive mode leaves the pointer to the user, so moving it ends nothing; a dry run still ends then.
+        if self._dry_run:
+            now = _read(self._driver.pointer)
+            if not state.using_input:
+                # Until Jarvis's first step the mouse is still the user's (they just clicked Allow): the
+                # takeover distance counts from where the pointer is when Jarvis starts using it.
+                state.using_input = True
+                state.pointer = state.planned = now
+            elif now.distance(state.pointer) > TAKEOVER_DISTANCE_PT:
+                self._record(job_id, state, kind, plan.note, "denied", None, plan=plan, error=TAKEOVER_REASON)
+                raise _End(TAKEOVER_REASON, UserTookOver)
         frontmost = await run_to_end(self._driver.frontmost_app)
         refusal = app_refusal(frontmost, self._denied)
         if refusal is None and plan.keyboard and _read(self._driver.secure_input):

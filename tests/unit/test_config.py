@@ -17,7 +17,7 @@ from unittest import mock
 from jarvis import __main__ as cli
 from jarvis import supervisor as sup
 from jarvis.config import DEFAULT_PORT, Config, config_from, parse_start, resolve_start, voice_instructions
-from jarvis.control import macos, macos_background
+from jarvis.control import macos, macos_background, macos_watch
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.preflight import ControlStatus
 from jarvis.lifecycle.cost import LIVE_PRICES
@@ -772,7 +772,8 @@ class IntegrationInstructionsTest(unittest.TestCase):
         # Without the task tools there is no job to talk about.
         self.assertNotIn("inside an app", voice_instructions(look_closely=True))
         # The safety sentences of each mode stay as they were.
-        self.assertIn('tell the user they can stop it by moving the mouse or saying "Jarvis, stop"', drive)
+        self.assertIn('tell the user they can stop it by saying "Jarvis, stop" or with STOP', drive)
+        self.assertNotIn("moving the mouse", drive)
         self.assertIn("never claim it did something unless", background)
 
 
@@ -862,11 +863,15 @@ class IntegrationStartupTest(unittest.TestCase):
         drive = config_of(
             ["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control", "--control-mode", "drive"]
         )
-        with mock.patch.object(macos, "QuartzReader") as reader, mock.patch.object(macos, "Quartz") as quartz:
+        with (
+            mock.patch.object(macos, "QuartzReader"), mock.patch.object(macos, "Quartz") as quartz,
+            mock.patch.object(macos_watch, "PidQuartz") as pid_quartz, mock.patch.object(macos_watch, "WindowList"),
+        ):
             worker = sup.control_worker(drive, audit, agent.ClaudeWorkerModel())
         self.assertFalse(worker.dry_run)
-        self.assertIs(type(worker._driver), macos.MacDriver)
+        self.assertIs(type(worker._driver), macos_watch.MacWatchDriver)
         quartz.assert_called_once_with()
+        pid_quartz.assert_called_once_with()
 
     def test_a_background_worker_gets_the_background_driver(self) -> None:
         config = config_of(
@@ -926,9 +931,10 @@ OLD_WITH_WRITE = (
 )
 # One more sentence when run_task offers access "control".
 OLD_WITH_CONTROL = (
-    ' Jobs that must use apps on the screen with the mouse and keyboard need access "control" and the user\'s '
-    'approval: say so when you start one, tell the user they can stop it by moving the mouse or saying '
-    '"Jarvis, stop", and never claim it did something unless a "[task" line or task_status says so.'
+    ' Jobs that must use apps on the screen need access "control" and the user\'s approval. They work in the app '
+    'in front, where the user watches, with Jarvis\'s own cursor, while the user keeps their mouse and keyboard. '
+    'Say so when you start one, tell the user they can stop it by saying "Jarvis, stop" or with STOP, and never '
+    'claim it did something unless a "[task" line or task_status says so.'
 )
 # The same sentence when control jobs work in one app in the background.
 OLD_WITH_CONTROL_BACKGROUND = (
