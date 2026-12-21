@@ -87,6 +87,7 @@ final class AppController: SessionEffects, AppCommands {
             guard let self else { return }
             if let error { self.model.shareFailed(error) } else { self.model.stopSharing() }
         }
+        share.onPaused = { [weak self] app in self?.model.sharePaused(app) }
         camera = CameraCapture(hub: hub)
         camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
         hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
@@ -257,7 +258,8 @@ final class AppController: SessionEffects, AppCommands {
             }
         }
     }
-    func openShare() async throws -> ShareInfo? { try await share.open() }
+    func openShare(_ target: ShareTarget) async throws -> ShareInfo? { try await share.open(target) }
+    func shareDisplays() -> [ShareDisplay] { WindowShare.displays() }
     func closeShare() { share.close() }
     func openCamera() async throws -> String { try await camera.open() }
     func closeCamera() { camera.close() }

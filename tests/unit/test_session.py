@@ -1331,6 +1331,22 @@ class ScreenPaceTest(SessionTestCase):
 
 
 class ScreenFrameTest(SessionTestCase):
+    async def test_an_entire_screen_share_is_told_as_the_entire_screen(self) -> None:
+        self.make_session(max_fps=20)
+        link = await self.attach()
+        await self.text(link, {"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 3024, "h": 1964, "share": "screen"})
+        backend = await self.start_live(link)
+        await self.screen_frame(link, jpeg(200))
+        self.assertEqual(backend.texts, [(session_module.SCREEN_ON_NOTICE_FULL, "context")])
+        self.assertIn("entire screen", session_module.SCREEN_ON_NOTICE_FULL)
+        # Stopped, then one window shared: the window's words again.
+        await self.share(link, False)
+        await self.share(link, True)
+        await asyncio.sleep(0.06)
+        await self.screen_frame(link, jpeg(201))
+        self.assertEqual(backend.texts[-1], (SCREEN_ON_NOTICE, "context"))
+        self.assertEqual(link.invalid, [])
+
     async def test_frames_reach_the_backend_only_while_sharing_live_and_not_halted(self) -> None:
         self.make_session(max_fps=20)
         link = await self.attach()
@@ -4131,8 +4147,15 @@ class ProviderTextsTest(SessionTestCase):
         self.assertFalse([name for name in names if "setting" in name.lower()])
 
     async def test_a_voice_that_takes_no_images_is_told_about_the_shared_window_in_words(self) -> None:
-        for vision, on_notice in ((FakeVision(), SCREEN_ON_NOTICE_BLIND), (None, SCREEN_ON_NOTICE_BLIND_NO_LOOK)):
-            with self.subTest(look_closely=vision is not None):
+        cases = [
+            (vision, share, on_notice)
+            for vision, on_notice in ((FakeVision(), SCREEN_ON_NOTICE_BLIND), (None, SCREEN_ON_NOTICE_BLIND_NO_LOOK))
+            for share in ("window", "screen")
+        ]
+        for vision, share, on_notice in cases:
+            # The entire screen is told in its own words.
+            words = session_module.FULL_SCREEN_LINES if share == "screen" else {}
+            with self.subTest(look_closely=vision is not None, share=share):
                 self.backends = []
                 blind: list[FakeBackend] = []
 
@@ -4150,9 +4173,12 @@ class ProviderTextsTest(SessionTestCase):
                 await session.attach(link, HELLO)
                 await session.handle_text(link, json.dumps({"type": "live.start"}))
                 await link.wait_state("listening")
-                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 800, "h": 600}))
+                await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 800, "h": 600, "share": share}))
                 await session.handle_text(link, json.dumps({"type": "media.state", "mic": "on", "screen": "off", "camera": "off"}))
-                self.assertEqual([text for text, kind in blind[-1].texts if kind == "context"], [on_notice, SCREEN_OFF_NOTICE_BLIND])
+                self.assertEqual(
+                    [text for text, kind in blind[-1].texts if kind == "context"],
+                    [words.get(on_notice, on_notice), words.get(SCREEN_OFF_NOTICE_BLIND, SCREEN_OFF_NOTICE_BLIND)],
+                )
                 await session.close()
                 self.assertEqual(link.invalid, [])
         self.make_session()

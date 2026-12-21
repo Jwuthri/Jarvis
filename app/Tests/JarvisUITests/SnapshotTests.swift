@@ -29,7 +29,10 @@ private final class QuietEffects: SessionEffects {
     func takeSnapshot(id: UInt16, ticket: SnapshotTicket) {}
     func startAudio() async throws {}
     func stopAudio() async {}
-    func openShare() async throws -> ShareInfo? { ShareInfo(label: "Notes", width: 1512, height: 982) }
+    func openShare(_ target: ShareTarget) async throws -> ShareInfo? {
+        target == .window ? ShareInfo(label: "Notes", width: 1512, height: 982) : ShareInfo(label: "Entire screen", width: 3024, height: 1964, kind: .screen)
+    }
+    func shareDisplays() -> [ShareDisplay] { [ShareDisplay(id: 1, name: "Built-in Retina Display")] }
     func closeShare() {}
     func openCamera() async throws -> String { "Camera" }
     func closeCamera() {}
@@ -222,6 +225,23 @@ private final class Clock {
     @Test func console() async throws {
         let sample = await Sample()
         try render("console", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
+    }
+
+    @Test func shareChipStates() async throws {
+        let sample = await Sample(controlRunning: false)
+        let model = sample.model
+        #expect(model.shareTitle == "Notes window")
+        try renderInWindow("share-chip-window", width: 220, height: 56) { ShareChip(model: model) }
+        model.stopSharing()
+        #expect(model.share == .off)
+        #expect(model.shareChoices.map(\.title) == ["A window…", "Entire screen"])
+        try renderInWindow("share-chip-off", width: 220, height: 56) { ShareChip(model: model) }
+        await model.startSharing(.display(id: 1))
+        #expect(model.shareTitle == "Entire screen")
+        try renderInWindow("share-chip-screen", width: 220, height: 56) { ShareChip(model: model) }
+        model.sharePaused("1Password")
+        #expect(model.shareTitle == "Entire screen · paused")
+        try renderInWindow("share-chip-screen-paused", width: 220, height: 56) { ShareChip(model: model) }
     }
 
     @Test func calmConsoleAndBoard() async throws {

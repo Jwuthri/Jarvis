@@ -414,29 +414,47 @@ struct BoardBar: View {
     }
 }
 
-/// The shared window as a chip beside the microphone: Share a window, or the window shared, which a
-/// click stops sharing.
+/// What is shared as a chip beside the microphone. Off, a click opens a menu: a window (the system's
+/// picker) or the entire screen, one item per display when there are several. On, it names what is shared
+/// ("Notes window", "Entire screen"), and a click stops sharing.
 struct ShareChip: View {
     let model: SessionModel
 
     var body: some View {
         switch model.share {
-        case .on(let name):
-            Button { model.stopSharing() } label: { chip("\(name) window", on: true) }
+        case .on:
+            Button { model.stopSharing() } label: { chip(model.shareTitle ?? "Sharing", on: true) }
                 .buttonStyle(.plain).focusable(false)
-                .help("Jarvis sees this window. Click to stop sharing it.")
-                .accessibilityLabel("Sharing the \(name) window. Stop sharing")
+                .help(help)
+                .accessibilityLabel("Sharing: \(model.shareTitle ?? ""). Stop sharing")
                 .contextMenu {
-                    Button("Share another window") { Task { model.stopSharing(); await model.startSharing() } }.disabled(!model.canStartSource)
+                    ForEach(model.shareChoices, id: \.title) { choice in
+                        Button(choice.title) { Task { model.stopSharing(); await model.startSharing(choice.target) } }.disabled(!model.canStartSource)
+                    }
                 }
         case .starting:
             chip("Choosing…", on: false).opacity(0.6)
         case .off:
-            Button { Task { await model.startSharing() } } label: { chip("Share a window", on: false) }
-                .buttonStyle(.plain).focusable(false)
-                .disabled(!model.canStartSource)
-                .help(model.canStartSource ? "Let Jarvis see one window" : "Not while a job uses your apps or no session runs")
+            Menu {
+                ForEach(model.shareChoices, id: \.title) { choice in
+                    Button(choice.title) { Task { await model.startSharing(choice.target) } }
+                }
+            } label: {
+                chip("Share", on: false)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().focusable(false)
+            .disabled(!model.canStartSource)
+            .help(model.canStartSource ? "Let Jarvis see one window or your entire screen" : "Not while a job uses your apps or no session runs")
         }
+    }
+
+    private var help: String {
+        if let app = model.sharePausedFor {
+            return "Paused while \(app) is in front: Jarvis sees nothing until another app is in front. Click to stop sharing."
+        }
+        return model.shareKind == .screen
+            ? "Jarvis sees your entire screen, without Jarvis itself and apps like password managers and terminals. Click to stop sharing."
+            : "Jarvis sees this window. Click to stop sharing it."
     }
 
     private func chip(_ text: String, on: Bool) -> some View {

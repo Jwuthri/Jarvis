@@ -239,6 +239,27 @@ IMAGE_LABEL: dict[FrameSource, str] = {
     "screen": "The next image is from the shared window.",
     "camera": "The next image is from the user's camera.",
 }
+# The same lines when the user shares their entire screen (media.state share "screen") instead of one window.
+# The app cuts Jarvis itself and the control deny list's apps out of those frames, and sends none while one of
+# those apps is in front.
+SCREEN_ON_NOTICE_FULL = (
+    "The user is now sharing their entire screen, not one window. You receive a still image of it now and then; "
+    "the newest image is the current view. Jarvis's own windows and apps such as password managers and terminals "
+    "are left out, and no image comes while one of those apps is in front. Do not describe it until the user asks."
+)
+SCREEN_ON_NOTICE_BLIND_FULL = (
+    "The user is now sharing their entire screen. You cannot see it yourself; call look_closely when they ask about it."
+)
+SCREEN_ON_NOTICE_BLIND_NO_LOOK_FULL = "The user is now sharing their entire screen, but you cannot see it. If they ask about it, say so."
+SCREEN_OFF_NOTICE_BLIND_FULL = "The user stopped sharing their screen."
+SCREEN_IMAGE_LABEL_FULL = "The next image is from the user's shared entire screen."
+FULL_SCREEN_LINES: dict[str, str] = {
+    SCREEN_ON_NOTICE: SCREEN_ON_NOTICE_FULL,
+    SCREEN_ON_NOTICE_BLIND: SCREEN_ON_NOTICE_BLIND_FULL,
+    SCREEN_ON_NOTICE_BLIND_NO_LOOK: SCREEN_ON_NOTICE_BLIND_NO_LOOK_FULL,
+    SCREEN_OFF_NOTICE_BLIND: SCREEN_OFF_NOTICE_BLIND_FULL,
+    IMAGE_LABEL["screen"]: SCREEN_IMAGE_LABEL_FULL,
+}
 # Recorded before the newest screenshot of a control job that ended, which the voice model gets so that
 # it can talk about what the job saw (the job's summary alone made it ask the user to share the window).
 JOB_VIEW_LABEL = (
@@ -1068,9 +1089,12 @@ class Session:
             feed.on = on
             if feed.source == "screen":
                 self._snapshots.forget()
+                if on:
+                    # A client without the field (the web page) shares windows only.
+                    self._screen_kind = message.get("share", "window")
             if on:
                 if feed.source == "screen":
-                    log.info("screen sharing started (%s x %s px)", message.get("w", "?"), message.get("h", "?"))
+                    log.info("screen sharing started: %s, %s x %s px", self._screen_kind, message.get("w", "?"), message.get("h", "?"))
                 else:
                     log.info("camera turned on")
                 # The start line that follows the first image supersedes a pending stop line.
@@ -1845,7 +1869,7 @@ class Session:
             # The label describes the next image, so it counts as sent even if the image is dropped:
             # an image of the other source that follows gets its own label.
             self._last_image_source = feed.source
-            await self._tell(IMAGE_LABEL[feed.source])
+            await self._tell(self._screen_text(IMAGE_LABEL[feed.source]))
         try:
             accepted = await backend.send_image(jpeg)
         except Exception as exc:
@@ -1867,7 +1891,7 @@ class Session:
         if feed.notice != "on" and backend is self._backend and feed.on and self._connected and not self._halted:
             # Told after the first image is in the conversation, so the line refers to an image it holds.
             feed.notice = "on"
-            await self._tell(ON_NOTICE[feed.source])
+            await self._tell(self._screen_text(ON_NOTICE[feed.source]))
 
     async def _release_held_frame(self, wait_s: float) -> None:
         await asyncio.sleep(wait_s)
@@ -1943,7 +1967,11 @@ class Session:
             await self._tell(self._off_notice(feed.source))
 
     def _off_notice(self, source: FrameSource) -> str:
-        return SCREEN_OFF_NOTICE_BLIND if source == "screen" and self._backend.caps.video == "none" else OFF_NOTICE[source]
+        return self._screen_text(SCREEN_OFF_NOTICE_BLIND) if source == "screen" and self._backend.caps.video == "none" else OFF_NOTICE[source]
+
+    def _screen_text(self, text: str) -> str:
+        """A screen line in the words for what is shared: one window, or the entire screen."""
+        return FULL_SCREEN_LINES.get(text, text) if self._screen_kind == "screen" else text
 
     async def _tell_blind_screen(self) -> None:
         """A voice model that takes no images never gets an image of the shared window: it is told in words
@@ -1952,7 +1980,7 @@ class Session:
         if self._backend.caps.video != "none" or not feed.on or feed.notice == "on" or not self._connected or self._halted:
             return
         feed.notice = "on"
-        await self._tell(SCREEN_ON_NOTICE_BLIND if self._has_look else SCREEN_ON_NOTICE_BLIND_NO_LOOK)
+        await self._tell(self._screen_text(SCREEN_ON_NOTICE_BLIND if self._has_look else SCREEN_ON_NOTICE_BLIND_NO_LOOK))
 
     async def _tell(self, text: str) -> None:
         """Record a line for the model as context; it never starts a response by itself."""
@@ -2277,6 +2305,7 @@ class Session:
         self._halted = False
         self._connected = False
         self._mic_on = True  # until the client's first media.state says otherwise
+        self._screen_kind: str = "window"  # media.state share: "window" or "screen" (the entire screen)
         self._last_user_input: float | None = None  # clock time the user last finished speaking or typed
         self._resume_token: str | None = None
         self._resuming = False  # the connection being opened was given a resume token

@@ -103,15 +103,15 @@ _PERSONA = (
     "Do not start it again and do not repeat what was already said. "
 )
 _SEES_SCREEN = (
-    "When the user shares a window you get a still image of it now and then: describe only what the "
-    "newest image shows, and say so when you cannot see something. "
+    "When the user shares a window or their entire screen you get a still image of it now and then, and a line "
+    "says which one it is: describe only what the newest image shows, and say so when you cannot see something. "
 )
 _BLIND = "You cannot see the user's screen yourself. "
 _NO_GUESSING = "Never guess numbers, names or code. "
 _READ_DIRECTLY = "Text you can read with certainty in the normal view you may read directly. "
 # For a voice model that takes no images: the shared window reaches it only through look_closely.
 _BLIND_LOOK_CLOSELY = (
-    "When the user asks about a window they share, call look_closely to read or check it, and never guess what it shows. "
+    "When the user asks about a window or screen they share, call look_closely to read or check it, and never guess what it shows. "
 )
 _WITH_LOOK_CLOSELY = (
     "For small or dense text, such as code, terminal output, numbers or names, call look_closely "
@@ -179,11 +179,11 @@ _JOB_VIEW_SEEN = (
     ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at end]" '
     "line: it is a real image of the user's screen, and you may describe it. When the user asks what you see or what "
     "the job showed, describe that image. While you have it, never say you cannot see the screen, never say you only "
-    "see shared windows, and never ask the user to share a window."
+    "see shared windows, and never ask the user to share a window or their screen."
 )
 _JOB_VIEW_LOOK = (
-    " When no window is shared, look_closely reads the screen as the last control job left it: use it when the "
-    "user asks what the job showed, and never ask the user to share a window for that."
+    " When nothing is shared, look_closely reads the screen as the last control job left it: use it when the "
+    "user asks what the job showed, and never ask the user to share a window or their screen for that."
 )
 _NOT_SHARED_TAB = " the user does not share"
 _APPS_WITHOUT_CONTROL = (
@@ -195,12 +195,12 @@ _APPS_IN_A_DRY_RUN = (
     'Notes or a browser tab; a job with access "read" reads files and folders only. When the user asks about one, say '
     "plainly that you cannot open that app{options}."
 )
-_SHARE_IT = "share its window"
+_SHARE_IT = "share its window or their entire screen"
 # The settings screen's own words: the "Allow control jobs" box and the control modes.
 _TURN_ON_CONTROL = 'turn on "Allow control jobs" in the settings'
 _CHOOSE_A_MODE = "choose Background or Drive as the control mode in the settings"
 # A window the user shares is read by the voice model itself, never by a job.
-_SHARED_WINDOW = " A window the user shares needs no job: you read it yourself."
+_SHARED_WINDOW = " A window or entire screen the user shares needs no job: you read it yourself."
 # One sentence when the remember tool is offered; the memory block explains itself (jarvis.memory.MEMORY_PROMPT).
 _WITH_MEMORY = (
     " When the user asks you to remember something for later sessions, call remember with one short fact in "

@@ -329,7 +329,7 @@
     },
     "media.state": {
       "title": "media.state (client to brain)",
-      "description": "Current capture state. w and h are the shared window's size in pixels when the screen is on. The camera is off after every reload until the user turns it on.",
+      "description": "Current capture state. w and h are the shared window's or display's size in pixels when the screen is on. share (optional, while the screen is on) says what is shared: 'window' for one window, 'screen' for the entire screen of one display (the Mac app; its frames leave out Jarvis's own windows and the control deny list's apps, and none are sent while one of those apps is in front); without it the brain takes 'window'. The camera is off after every reload until the user turns it on.",
       "type": "object",
       "properties": {
         "type": {"const": "media.state"},
@@ -337,12 +337,14 @@
         "screen": {"enum": ["on", "off"]},
         "camera": {"enum": ["on", "off"]},
         "w": {"type": "integer", "minimum": 1},
-        "h": {"type": "integer", "minimum": 1}
+        "h": {"type": "integer", "minimum": 1},
+        "share": {"enum": ["window", "screen"]}
       },
       "required": ["type", "mic", "screen", "camera"],
       "examples": [
         {"type": "media.state", "mic": "on", "screen": "off", "camera": "off"},
-        {"type": "media.state", "mic": "muted", "screen": "on", "camera": "off", "w": 1512, "h": 982}
+        {"type": "media.state", "mic": "muted", "screen": "on", "camera": "off", "w": 1512, "h": 982},
+        {"type": "media.state", "mic": "on", "screen": "on", "camera": "off", "w": 3024, "h": 1964, "share": "screen"}
       ]
     },
     "playback": {

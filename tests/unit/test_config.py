@@ -709,7 +709,7 @@ class IntegrationInstructionsTest(unittest.TestCase):
 
     def test_what_is_inside_an_app_goes_to_a_control_job_or_is_refused_plainly(self) -> None:
         read_only = 'a job with access "read" reads files and folders only.'
-        shared = " A window the user shares needs no job: you read it yourself."
+        shared = " A window or entire screen the user shares needs no job: you read it yourself."
         drive = voice_instructions(look_closely=True, tasks=True, control=True)
         files = 'For files and folders, even ones open in Finder or an editor, use access "read"; '
         # The goal carries the reading, so the job's summary can answer the user (a job asked only to open
@@ -724,7 +724,7 @@ class IntegrationInstructionsTest(unittest.TestCase):
             ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at '
             "end]\" line: it is a real image of the user's screen, and you may describe it. When the user asks what you "
             "see or what the job showed, describe that image. While you have it, never say you cannot see the screen, "
-            "never say you only see shared windows, and never ask the user to share a window."
+            "never say you only see shared windows, and never ask the user to share a window or their screen."
         )
         self.assertIn(
             " To see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab the user does not "
@@ -734,23 +734,23 @@ class IntegrationInstructionsTest(unittest.TestCase):
         self.assertIn(f'start a job with access "control" on that app, with its name in "app". {whole}{files}{read_only}', background)
         # A voice that takes no images reads the job's screen through look_closely; without it, it is not told of one.
         blind_look = voice_instructions(look_closely=True, tasks=True, control=True, sees_screen=False)
-        self.assertIn(" When no window is shared, look_closely reads the screen as the last control job left it", blind_look)
+        self.assertIn(" When nothing is shared, look_closely reads the screen as the last control job left it", blind_look)
         self.assertNotIn(seen, blind_look)
         self.assertNotIn("last screenshot", voice_instructions(look_closely=False, tasks=True, control=True, sees_screen=False))
         off = voice_instructions(look_closely=True, tasks=True, write=True)
         self.assertIn(
             " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "
             "files and folders only. When the user asks about one, say plainly that you cannot open that app, and that they "
-            f'can share its window, or turn on "Allow control jobs" in the settings.{shared}', off,
+            f'can share its window or their entire screen, or turn on "Allow control jobs" in the settings.{shared}', off,
         )
         dry_run = voice_instructions(look_closely=True, tasks=True, control=True, control_dry_run=True)
         self.assertIn("Because control jobs are a dry run, no job can open an app to read what is inside it", dry_run)
-        self.assertIn("they can share its window, or choose Background or Drive as the control mode in the settings.", dry_run)
+        self.assertIn("they can share its window or their entire screen, or choose Background or Drive as the control mode in the settings.", dry_run)
         # A voice that cannot read a shared window is never told to read one, nor to ask for one, and a browser tab
         # is not called one the user does not share.
         blind = voice_instructions(look_closely=False, tasks=True, sees_screen=False)
         self.assertIn('say plainly that you cannot open that app, and that they can turn on "Allow control jobs" in the settings.', blind)
-        self.assertNotIn("share its window", blind)
+        self.assertNotIn("share its window or their entire screen", blind)
         self.assertNotIn(shared, blind)
         blind_drive = voice_instructions(look_closely=False, tasks=True, control=True, sees_screen=False)
         self.assertIn('such as Calendar, Mail, Notes or a browser tab, start a job with access "control"', blind_drive)
@@ -759,13 +759,13 @@ class IntegrationInstructionsTest(unittest.TestCase):
         for choice in ("locked", "unavailable"):
             with self.subTest(choice=choice):
                 text = voice_instructions(look_closely=True, tasks=True, control_choice=choice)
-                self.assertIn(f"say plainly that you cannot open that app, and that they can share its window.{shared}", text)
+                self.assertIn(f"say plainly that you cannot open that app, and that they can share its window or their entire screen.{shared}", text)
                 self.assertNotIn("settings", text)
                 self.assertIn("say plainly that you cannot open that app.", voice_instructions(
                     look_closely=False, tasks=True, sees_screen=False, control_choice=choice,
                 ))
         locked_mode = voice_instructions(look_closely=True, tasks=True, control=True, control_dry_run=True, control_choice="locked")
-        self.assertIn("say plainly that you cannot open that app, and that they can share its window.", locked_mode)
+        self.assertIn("say plainly that you cannot open that app, and that they can share its window or their entire screen.", locked_mode)
         with self.assertRaisesRegex(ValueError, "control jobs that run are not unavailable"):
             voice_instructions(look_closely=True, tasks=True, control=True, control_choice="unavailable")
         self.assertIn(shared, voice_instructions(look_closely=True, tasks=True, sees_screen=False))
@@ -894,8 +894,8 @@ OLD_PERSONA = (
     "If the user interrupted you and then says go on, continue or carry on, continue your interrupted reply "
     "from where it was cut: your last reply in the conversation ends exactly where the user stopped hearing it. "
     "Do not start it again and do not repeat what was already said. "
-    "When the user shares a window you get a still image of it now and then: describe only what the "
-    "newest image shows, and say so when you cannot see something. "
+    "When the user shares a window or their entire screen you get a still image of it now and then, and a line "
+    "says which one it is: describe only what the newest image shows, and say so when you cannot see something. "
     "Never guess numbers, names or code. "
     "Text you can read with certainty in the normal view you may read directly. "
 )
@@ -962,17 +962,17 @@ OLD_JOB_VIEW_SEEN = (
     ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at end]" '
     "line: it is a real image of the user's screen, and you may describe it. When the user asks what you see or what "
     "the job showed, describe that image. While you have it, never say you cannot see the screen, never say you only "
-    "see shared windows, and never ask the user to share a window."
+    "see shared windows, and never ask the user to share a window or their screen."
 )
 OLD_APPS_WITHOUT_CONTROL = (
     " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "
     "files and folders only. When the user asks about one, say plainly that you cannot open that app, and that they can "
-    'share its window, or turn on "Allow control jobs" in the settings.'
+    'share its window or their entire screen, or turn on "Allow control jobs" in the settings.'
 )
 OLD_APPS_IN_A_DRY_RUN = (
     " Because control jobs are a dry run, no job can open an app to read what is inside it, such as Calendar, Mail, "
     'Notes or a browser tab; a job with access "read" reads files and folders only. When the user asks about one, say '
-    "plainly that you cannot open that app, and that they can share its window, or choose Background or Drive as the "
+    "plainly that you cannot open that app, and that they can share its window or their entire screen, or choose Background or Drive as the "
     "control mode in the settings."
 )
 # The voice said "I can't act unless a job finishes and shows data I'm allowed to report" (2026-12-20).
@@ -981,7 +981,7 @@ OLD_ACT_ANY_TIME = (
     'access "control" right away. Nothing has to finish first, except a job that is still running, since one job '
     "runs at a time. Never say you cannot act or must wait for a job before acting."
 )
-OLD_SHARED_WINDOW = " A window the user shares needs no job: you read it yourself."
+OLD_SHARED_WINDOW = " A window or entire screen the user shares needs no job: you read it yourself."
 # One sentence when the remember tool is offered; the memory block explains itself (jarvis.memory.MEMORY_PROMPT).
 OLD_WITH_MEMORY = (
     " When the user asks you to remember something for later sessions, call remember with one short fact in "
@@ -1043,18 +1043,18 @@ class SeesScreenInstructionsTest(unittest.TestCase):
             self.assertNotIn("you get a still image", text)
             self.assertNotIn("Text you can read with certainty in the normal view you may read directly.", text)
         self.assertIn(
-            "When the user asks about a window they share, call look_closely to read or check it, and never guess what it "
+            "When the user asks about a window or screen they share, call look_closely to read or check it, and never guess what it "
             "shows. For small or dense text", with_look,
         )
         self.assertNotIn("look_closely", without)
         self.assertEqual(
             with_look.replace(
                 "You cannot see the user's screen yourself. Never guess numbers, names or code. When the user asks about a "
-                "window they share, call look_closely to read or check it, and never guess what it shows. ", "",
+                "window or screen they share, call look_closely to read or check it, and never guess what it shows. ", "",
             ),
             voice_instructions(look_closely=True, tasks=True).replace(
-                "When the user shares a window you get a still image of it now and then: describe only what the newest image "
-                "shows, and say so when you cannot see something. Never guess numbers, names or code. Text you can read with "
+                "When the user shares a window or their entire screen you get a still image of it now and then, and a line "
+                "says which one it is: describe only what the newest image shows, and say so when you cannot see something. Never guess numbers, names or code. Text you can read with "
                 "certainty in the normal view you may read directly. ", "",
             ),
         )

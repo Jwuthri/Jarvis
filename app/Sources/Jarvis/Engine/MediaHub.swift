@@ -51,6 +51,8 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         var encodingScreen = false
         var encodingCamera = false
         var sharing = false
+        /// A shared screen with an app on the deny list in front: no frame is kept or sent.
+        var screenPaused = false
         var cameraOn = false
         var inRate = 24000
         var outRate = 24000
@@ -332,6 +334,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     func setSharing(_ on: Bool) {
         send.with { state in
             state.sharing = on
+            state.screenPaused = false
             state.screen = nil
             state.frameGate = FrameGate()
             state.frameGate.setPace(state.pace)
@@ -350,10 +353,21 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     }
 
     /// The newest frame of the shared window (BGRA, native size), from the capture queue.
-    func screenFrame(_ buffer: CVPixelBuffer) { send.with { if $0.sharing { $0.screen = buffer } } }
+    func screenFrame(_ buffer: CVPixelBuffer) { send.with { if $0.sharing && !$0.screenPaused { $0.screen = buffer } } }
+
+    /// Stop keeping and sending screen frames (and drop the ones held), or go on.
+    func setScreenPaused(_ paused: Bool) {
+        send.with { state in
+            state.screenPaused = paused
+            if paused {
+                state.screen = nil
+                state.sender.dropFrames(.screen)
+            }
+        }
+    }
 
     /// The newest frame of the shared window, for a snapshot.
-    func latestScreenFrame() -> CVPixelBuffer? { send.with { $0.sharing ? $0.screen : nil } }
+    func latestScreenFrame() -> CVPixelBuffer? { send.with { $0.sharing && !$0.screenPaused ? $0.screen : nil } }
 
     /// The newest camera frame (BGRA, any size), from the capture queue.
     func cameraFrame(_ buffer: CVPixelBuffer) { send.with { if $0.cameraOn { $0.camera = buffer } } }
@@ -478,7 +492,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             if kind == .screen { state.encodingScreen = false } else { state.encodingCamera = false }
             guard case .success(let jpeg) = result else { return false }
             // Sharing, the session, the pace or the socket may have ended while it was encoding.
-            let on = kind == .screen ? state.sharing : state.cameraOn
+            let on = kind == .screen ? state.sharing && !state.screenPaused : state.cameraOn
             let fps = kind == .screen ? state.pace.screenFps : state.pace.cameraFps
             guard on, state.gate.frames, fps > 0, link.with({ $0?.isWelcomed }) == true else { return false }
             state.sender.enqueueFrame(kind, id: id, jpeg: jpeg)

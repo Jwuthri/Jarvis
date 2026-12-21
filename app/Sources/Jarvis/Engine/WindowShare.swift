@@ -1,10 +1,13 @@
+import AppKit
 import CoreMedia
 import JarvisCore
 import os
 import ScreenCaptureKit
 
-/// One shared window, chosen by the user in the system's own picker, which offers single windows only
-/// (never a whole screen). The stream delivers the window at native resolution (long edge at most
+/// One shared window, chosen by the user in the system's own picker (single windows only), or one whole
+/// display chosen in the app's share menu. A display's frames leave out Jarvis's own windows (the panels and
+/// the cursor overlay) and every app on the deny list (`DeniedApps`), and no frame is kept or sent while a
+/// deny-listed app is in front. The stream delivers the source at native resolution (long edge at most
 /// 3072 px) and at most 5 frames per second; the media hub keeps the newest frame, scales the frames it
 /// sends to 1024 px, and a look_closely snapshot is that newest frame, as in the web page. Pictures stay
 /// in memory and are never written to disk or a log.
@@ -13,11 +16,13 @@ final class WindowShare: NSObject {
     enum Failure: LocalizedError {
         case busy
         case pickerFailed(String)
+        case noDisplay
 
         var errorDescription: String? {
             switch self {
             case .busy: "The window picker is already open."
             case .pickerFailed(let reason): "The window picker failed: \(reason)"
+            case .noDisplay: "No display to share was found."
             }
         }
     }
@@ -33,14 +38,87 @@ final class WindowShare: NSObject {
     private var filter: SCContentFilter?
     /// The user stopped sharing from the system, or the stream failed.
     var onEnded: (@MainActor (String?) -> Void)?
+    /// A shared display paused for this deny-listed app in front, or went on (nil).
+    var onPaused: (@MainActor (String?) -> Void)?
+    /// The workspace observers while a display is shared.
+    private var watchers: [NSObjectProtocol] = []
+
+    /// The displays the user can share whole.
+    static func displays() -> [ShareDisplay] {
+        NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            return ShareDisplay(id: number.uint32Value, name: screen.localizedName)
+        }
+    }
 
     init(hub: MediaHub) {
         self.hub = hub
     }
 
-    /// Show the picker and start the stream for the chosen window. Nil when the user cancelled.
-    func open() async throws -> ShareInfo? {
+    /// Share a window (nil when the user cancelled the picker) or a whole display.
+    func open(_ target: ShareTarget) async throws -> ShareInfo? {
         guard picking == nil, stream == nil else { throw Failure.busy }
+        guard case .display(let id) = target else { return try await openWindow() }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let wanted = id == 0 ? CGMainDisplayID() : id
+        guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else { throw Failure.noDisplay }
+        displayId = display.displayID
+        let info = try await startStream(Self.screenFilter(display, content), kind: .screen)
+        watchApps()
+        return info
+    }
+
+    private var displayId: CGDirectDisplayID?
+
+    /// The whole display without Jarvis's own windows and without the deny-listed apps that run now.
+    private static func screenFilter(_ display: SCDisplay, _ content: SCShareableContent) -> SCContentFilter {
+        let own = Bundle.main.bundleIdentifier
+        let excluded = content.applications.filter { $0.bundleIdentifier == own || DeniedApps.names[$0.bundleIdentifier] != nil }
+        return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+    }
+
+    /// While a display is shared: pause when a deny-listed app comes to the front, and cut out apps launched
+    /// after the share began.
+    private func watchApps() {
+        let center = NSWorkspace.shared.notificationCenter
+        watchers = [
+            center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePause() }
+            },
+            center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshFilter() }
+            },
+        ]
+        updatePause()
+    }
+
+    private func updatePause() {
+        guard stream != nil else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let app = front.flatMap { DeniedApps.names[$0] }
+        hub.setScreenPaused(app != nil)
+        onPaused?(app)
+    }
+
+    private func refreshFilter() {
+        guard let stream, let displayId else { return }
+        Task { @MainActor [log] in
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                guard self.stream === stream, let display = content.displays.first(where: { $0.displayID == displayId }) else { return }
+                let filter = Self.screenFilter(display, content)
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    stream.updateContentFilter(filter) { error in
+                        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                    }
+                }
+            } catch {
+                log.error("updating the screen filter: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func openWindow() async throws -> ShareInfo? {
         let picker = SCContentSharingPicker.shared
         var configuration = SCContentSharingPickerConfiguration()
         configuration.allowedPickerModes = .singleWindow
@@ -67,7 +145,7 @@ final class WindowShare: NSObject {
             return nil
         }
         do {
-            return try await startStream(chosen)
+            return try await startStream(chosen, kind: .window)
         } catch {
             endPicker()
             throw error
@@ -82,6 +160,9 @@ final class WindowShare: NSObject {
         let stream = self.stream
         self.stream = nil
         filter = nil
+        displayId = nil
+        watchers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        watchers = []
         endPicker()
         guard let stream else { return }
         stream.stopCapture { @Sendable [log] error in
@@ -101,12 +182,12 @@ final class WindowShare: NSObject {
     }
 
     struct SnapshotUnavailable: LocalizedError {
-        var errorDescription: String? { "the shared window has not sent a picture yet" }
+        var errorDescription: String? { "the shared window or screen has no picture now" }
     }
 
     // MARK: - Private
 
-    private func startStream(_ chosen: SCContentFilter) async throws -> ShareInfo {
+    private func startStream(_ chosen: SCContentFilter, kind: ShareKind) async throws -> ShareInfo {
         let native = Self.pixelSize(chosen)
         let stream = SCStream(filter: chosen, configuration: Self.configuration(for: native), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
@@ -125,8 +206,9 @@ final class WindowShare: NSObject {
         }
         self.stream = stream
         filter = chosen
-        log.info("sharing a window of \(native.width)x\(native.height) px")
-        return ShareInfo(label: Self.label(chosen), width: native.width, height: native.height)
+        log.info("sharing a \(kind.rawValue, privacy: .public) of \(native.width)x\(native.height) px")
+        let label = kind == .screen ? "Entire screen" : Self.label(chosen)
+        return ShareInfo(label: label, width: native.width, height: native.height, kind: kind)
     }
 
     private func endPicker() {

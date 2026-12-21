@@ -479,7 +479,7 @@ class WideningTest(Folders):
         new["roles"]["worker"] = {"provider": "anthropic", "model": "claude-typed-1"}
         new["roles"]["control"] = {"provider": "anthropic", "model": "claude-typed-1"}  # control is off: no line
         self.assertEqual(settings.widening_lines(old, new), [
-            "What you say, and the window or camera images the voice takes, now go to Google instead of OpenAI.",
+            "What you say, and the window, screen or camera images the voice takes, now go to Google instead of OpenAI.",
             "The hourly spending cap is off while the voice model gemini-4-live has no price.",
             "Calls to claude-typed-1 (Jobs (read and write files)) are not counted in the spending caps.",
         ])
@@ -492,7 +492,7 @@ class WideningTest(Folders):
         new = copy.deepcopy(old)
         new["roles"]["voice"] = {"provider": "xai", "model": "grok-voice-3.0", "voice": "eve"}
         self.assertEqual(settings.widening_lines(old, new), [
-            "What you say, and the window or camera images the voice takes, now go to xAI instead of OpenAI.",
+            "What you say, and the window, screen or camera images the voice takes, now go to xAI instead of OpenAI.",
         ])
         same_company = copy.deepcopy(old)
         same_company["roles"]["voice"] = {"provider": "openai", "model": "gpt-realtime-2.1-mini", "voice": "cedar"}
@@ -1046,7 +1046,7 @@ class LocalWideningTest(Folders):
         self.assertEqual(settings.widening_lines(self.values(), self.local_voice("openai")), [])
 
     def test_from_the_voice_on_this_mac_to_a_realtime_voice(self) -> None:
-        line = "Your voice, and the window or camera images the voice takes, now go to OpenAI."
+        line = "Your voice, and the window, screen or camera images the voice takes, now go to OpenAI."
         self.assertEqual(settings.widening_lines(self.local_voice("openai"), self.values()), [line])
         self.assertEqual(settings.widening_lines(self.local_voice("local"), self.values()), [line])
 
@@ -1137,8 +1137,9 @@ class EgressTest(Folders):
         values["access"]["control"] = True
         values["roles"]["control"] = {"provider": "openai", "model": "gpt-6.1-terra"}
         self.assertEqual(settings.egress(values, fake=False, server=None), {"offline": False, "nothing_leaves": False, "lines": [
-            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, the window or camera images you "
+            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, the window, screen or camera images you "
             "share, the last screenshot of each control job, and the screenshots you ask Jarvis to take go to OpenAI.",
+            settings.SHARED_SCREEN_LEAVES_OUT,
             "Images you ask Jarvis to look at closely go to Anthropic, the last control job's screenshot among them.",
             "Files Jarvis reads in jobs go to Anthropic.",
             "Screenshots of control jobs go to OpenAI.",
@@ -1149,7 +1150,7 @@ class EgressTest(Folders):
         values = self.values()
         values["access"].update(control=True, control_mode="background")
         self.assertEqual(settings.egress(values, fake=False, server=None)["lines"][0], (
-            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, the window or camera images you "
+            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, the window, screen or camera images you "
             "share, and the last screenshot of each control job go to OpenAI."
         ))
 

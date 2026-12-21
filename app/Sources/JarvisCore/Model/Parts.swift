@@ -184,16 +184,56 @@ public enum SourceState: Equatable, Sendable {
     public var isOn: Bool { if case .on = self { true } else { false } }
 }
 
-/// A shared window as the capture reports it.
+/// What is shared: one window, or a whole display. Sent to the brain as media.state's `share`.
+public enum ShareKind: String, Sendable, Equatable {
+    case window
+    case screen
+}
+
+/// A display the user can share whole.
+public struct ShareDisplay: Equatable, Sendable {
+    public var id: UInt32
+    public var name: String
+
+    public init(id: UInt32, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// What the user picked in the share menu: a window (in the system's picker) or a display.
+public enum ShareTarget: Equatable, Sendable {
+    case window
+    /// id 0: the main display.
+    case display(id: UInt32)
+}
+
+/// One item of the share menu.
+public struct ShareChoice: Equatable, Sendable {
+    public var title: String
+    public var target: ShareTarget
+
+    /// "A window…", then "Entire screen", or one "Entire screen: <name>" per display when there are several.
+    public static func all(displays: [ShareDisplay]) -> [ShareChoice] {
+        let screens = displays.count > 1
+            ? displays.map { ShareChoice(title: "Entire screen: \($0.name)", target: .display(id: $0.id)) }
+            : [ShareChoice(title: "Entire screen", target: .display(id: displays.first?.id ?? 0))]
+        return [ShareChoice(title: "A window…", target: .window)] + screens
+    }
+}
+
+/// A shared window or display as the capture reports it.
 public struct ShareInfo: Equatable, Sendable {
     public var label: String
     public var width: Int?
     public var height: Int?
+    public var kind: ShareKind
 
-    public init(label: String, width: Int?, height: Int?) {
+    public init(label: String, width: Int?, height: Int?, kind: ShareKind = .window) {
         self.label = label
         self.width = width
         self.height = height
+        self.kind = kind
     }
 }
 

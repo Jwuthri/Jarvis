@@ -1025,7 +1025,7 @@ def widening_lines(
                 lines.append(f"{read} What it reads goes to a model on this Mac; {reach}.")
     memory_on = new["limits"]["memory"] and not old["limits"]["memory"]
     if on_mac(old, "voice") and not on_mac(new, "voice"):
-        lines.append(f"Your voice, and the window or camera images the voice takes, now go to {goes_to(company(new, 'voice'))}.")
+        lines.append(f"Your voice, and the window, screen or camera images the voice takes, now go to {goes_to(company(new, 'voice'))}.")
     elif on_mac(new, "voice"):
         if hears(old) != hears(new) and hears(new) != THIS_MAC:
             lines.append(
@@ -1034,7 +1034,7 @@ def widening_lines(
             )
     elif company(old, "voice") != company(new, "voice"):
         lines.append(
-            f"What you say, and the window or camera images the voice takes, now go to {goes_to(company(new, 'voice'))} "
+            f"What you say, and the window, screen or camera images the voice takes, now go to {goes_to(company(new, 'voice'))} "
             f"instead of {company(old, 'voice')}."
         )
     # A move to a model on this Mac narrows: it gets no line.
@@ -1101,6 +1101,11 @@ def widening_lines(
 # What leaves this Mac.
 
 _SERVER_NAMES = {"ollama": "Ollama", "lmstudio": "LM Studio"}
+# Said with the voice's line when it leaves this Mac: what an entire-screen share never sends.
+SHARED_SCREEN_LEAVES_OUT = (
+    "When you share your entire screen, Jarvis's own windows and the apps control jobs never use (password managers, "
+    "terminals, System Settings and others) are left out of the images, and no image is sent while one of them is in front."
+)
 CONTROL_APPS_SEND = "Control jobs can use other apps on this Mac, and those apps can send what Jarvis types into them."
 
 
@@ -1120,12 +1125,13 @@ def egress(values: Mapping[str, Any], *, fake: bool, server: ServerStatus | None
     lines: list[str] = []
     if not fake and not on_mac("voice"):
         images = (
-            "the window or camera images you share, the last screenshot of each control job, and the screenshots you "
+            "the window, screen or camera images you share, the last screenshot of each control job, and the screenshots you "
             "ask Jarvis to take" if access["control"] and access["control_mode"] != "background"
-            else "the window or camera images you share, and the last screenshot of each control job" if access["control"]
-            else "and the window or camera images you share"
+            else "the window, screen or camera images you share, and the last screenshot of each control job" if access["control"]
+            else "and the window, screen or camera images you share"
         )
         lines.append(f"What you say, what Jarvis remembers about you, the answers of zoom and jobs, {images} go to {company('voice')}.")
+        lines.append(SHARED_SCREEN_LEAVES_OUT)
     elif not fake and not on_mac("talk"):
         lines.append(
             "What you say, what Jarvis remembers about you, and the answers of zoom and jobs go to "

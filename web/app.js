@@ -1495,6 +1495,8 @@ export class App {
       message.w = this.share.width;
       message.h = this.share.height;
     }
+    // The page shares single windows only (capture.js refuses a whole screen).
+    if (this.share !== null) message.share = 'window';
     this.conn.sendJson(message);
   }
 

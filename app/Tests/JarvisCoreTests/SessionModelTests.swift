@@ -40,7 +40,10 @@ final class RecordingEffects: SessionEffects {
         calls.append("startAudio")
     }
     func stopAudio() async { calls.append("stopAudio") }
-    func openShare() async throws -> ShareInfo? { shareResult }
+    var displays: [ShareDisplay] = []
+    var shareTargets: [ShareTarget] = []
+    func openShare(_ target: ShareTarget) async throws -> ShareInfo? { shareTargets.append(target); return shareResult }
+    func shareDisplays() -> [ShareDisplay] { displays }
     func closeShare() { calls.append("closeShare") }
     func openCamera() async throws -> String { "FaceTime HD Camera" }
     func closeCamera() { calls.append("closeCamera") }
@@ -354,11 +357,46 @@ private final class Harness {
         ])
     }
 
+    @Test func theShareMenuOffersAWindowAndTheEntireScreenOfEachDisplay() {
+        #expect(ShareChoice.all(displays: []) == [
+            ShareChoice(title: "A window…", target: .window), ShareChoice(title: "Entire screen", target: .display(id: 0)),
+        ])
+        #expect(ShareChoice.all(displays: [ShareDisplay(id: 7, name: "Built-in")]).map(\.target) == [.window, .display(id: 7)])
+        let two = ShareChoice.all(displays: [ShareDisplay(id: 1, name: "Built-in"), ShareDisplay(id: 2, name: "LG UltraFine")])
+        #expect(two.map(\.title) == ["A window…", "Entire screen: Built-in", "Entire screen: LG UltraFine"])
+        #expect(two.map(\.target) == [.window, .display(id: 1), .display(id: 2)])
+    }
+
+    @Test func anEntireScreenShareIsNamedSentAsScreenAndPausesForDeniedApps() async {
+        let h = Harness()
+        h.effects.displays = [ShareDisplay(id: 1, name: "Built-in"), ShareDisplay(id: 2, name: "LG")]
+        h.effects.shareResult = ShareInfo(label: "Entire screen", width: 3024, height: 1964, kind: .screen)
+        await h.live()
+        #expect(h.m.shareChoices.count == 3)
+        await h.m.startSharing(.display(id: 2))
+        #expect(h.effects.shareTargets == [.display(id: 2)])
+        #expect(h.m.shareKind == .screen && h.m.shareTitle == "Entire screen")
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "on", camera: "off", w: 3024, h: 1964, share: "screen")))
+        h.m.sharePaused("1Password")
+        #expect(h.m.sharePausedFor == "1Password" && h.m.shareTitle == "Entire screen · paused")
+        h.m.sharePaused(nil)
+        #expect(h.m.shareTitle == "Entire screen")
+        h.m.sharePaused("1Password")
+        h.m.stopSharing()
+        #expect(h.m.sharePausedFor == nil && h.m.shareTitle == nil)
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "off", camera: "off")))
+        // A window share is never paused, and keeps the window's name.
+        h.effects.shareResult = ShareInfo(label: "Notes", width: 1512, height: 982)
+        await h.m.startSharing()
+        h.m.sharePaused("1Password")
+        #expect(h.m.sharePausedFor == nil && h.m.shareTitle == "Notes window")
+    }
+
     @Test func snapshotIsQueuedOnlyForTheSameSocketAndShare() async throws {
         let h = Harness()
         await h.live()
         await h.m.startSharing()
-        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "on", camera: "off", w: 1512, h: 982)))
+        #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "on", camera: "off", w: 1512, h: 982, share: "window")))
         h.receive(#"{"type":"snapshot.request","id":1,"source":"screen"}"#)
         let (id, ticket) = try #require(h.effects.snapshotRequests.last)
         h.m.snapshotTaken(id: id, ticket: ticket, result: .success(Data([1])))

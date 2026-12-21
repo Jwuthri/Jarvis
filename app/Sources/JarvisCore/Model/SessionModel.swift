@@ -21,8 +21,10 @@ public protocol SessionEffects: AnyObject {
     func takeSnapshot(id: UInt16, ticket: SnapshotTicket)
     func startAudio() async throws
     func stopAudio() async
-    /// Show the system window picker; nil when the user cancelled.
-    func openShare() async throws -> ShareInfo?
+    /// Share a window (the system picker; nil when the user cancelled) or a whole display.
+    func openShare(_ target: ShareTarget) async throws -> ShareInfo?
+    /// The displays the user can share whole, for the share menu.
+    func shareDisplays() -> [ShareDisplay]
     func closeShare()
     /// Open the camera; returns its name.
     func openCamera() async throws -> String
@@ -68,6 +70,10 @@ public final class SessionModel {
     public private(set) var pace = CapturePace.paused
     public private(set) var share: SourceState = .off
     public private(set) var shareSize: (width: Int, height: Int)?
+    /// A window, or the entire screen.
+    public private(set) var shareKind: ShareKind = .window
+    /// While the entire screen is shared: the app on the deny list that is in front, whose frames are not sent.
+    public private(set) var sharePausedFor: String?
     public private(set) var camera: SourceState = .off
     public private(set) var usage: Usage?
     public private(set) var transcript: [TranscriptLine] = []
@@ -689,15 +695,25 @@ public final class SessionModel {
         job?.undoing = true
     }
 
-    public func startSharing() async {
+    /// What the share chip says while sharing: "Notes window", "Entire screen", or "Entire screen · paused".
+    public var shareTitle: String? {
+        guard case .on(let name) = share else { return nil }
+        if shareKind == .window { return "\(name) window" }
+        return sharePausedFor == nil ? name : "\(name) · paused"
+    }
+
+    /// The share menu's items.
+    public var shareChoices: [ShareChoice] { ShareChoice.all(displays: effects?.shareDisplays() ?? []) }
+
+    public func startSharing(_ target: ShareTarget = .window) async {
         guard share == .off, canStartSource, let effects else { return }
         share = .starting
         let info: ShareInfo?
         do {
-            info = try await effects.openShare()
+            info = try await effects.openShare(target)
         } catch {
             share = .off
-            showNotice("Window sharing did not start: \(error.localizedDescription)")
+            showNotice("\(target == .window ? "Window" : "Screen") sharing did not start: \(error.localizedDescription)")
             return
         }
         guard let info else {
@@ -713,6 +729,8 @@ public final class SessionModel {
         clearNotice()
         shareEpoch += 1
         share = .on(label: info.label)
+        shareKind = info.kind
+        sharePausedFor = nil
         shareSize = info.width.flatMap { w in info.height.map { (w, $0) } }
         stats.screenFrames = 0
         sendMediaState()
@@ -730,7 +748,13 @@ public final class SessionModel {
     public func shareFailed(_ message: String) {
         guard share.isOn else { return }
         stopSharing()
-        showNotice("Window sharing stopped: \(message)")
+        showNotice("Sharing stopped: \(message)")
+    }
+
+    /// The capture paused (an app on the deny list came to the front of a shared screen) or went on (nil).
+    public func sharePaused(_ app: String?) {
+        guard share.isOn, shareKind == .screen else { return }
+        sharePausedFor = app
     }
 
     private func releaseShare() {
@@ -739,6 +763,7 @@ public final class SessionModel {
         effects?.closeShare()
         share = .off
         shareSize = nil
+        sharePausedFor = nil
         effects?.dropFrames(.screen)
         abandonSnapshots("not_sharing")
     }
@@ -800,6 +825,7 @@ public final class SessionModel {
             state.w = shareSize.width
             state.h = shareSize.height
         }
+        if share.isOn { state.share = shareKind.rawValue }
         _ = effects?.send(.mediaState(state))
     }
 

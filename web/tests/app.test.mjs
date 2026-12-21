@@ -225,7 +225,7 @@ test('every welcome repeats the media state, and a resumed one the live.stop the
 
   const sharing = makeApp({ live: true, share: fakeShare() });
   sharing.onWelcome({ ...WELCOME, resumed: true });
-  assert.deepEqual(sharing.conn.sent, [{ type: 'media.state', mic: 'on', screen: 'on', camera: 'off', w: 1512, h: 982 }]);
+  assert.deepEqual(sharing.conn.sent, [{ type: 'media.state', mic: 'on', screen: 'on', camera: 'off', w: 1512, h: 982, share: 'window' }]);
 
   const fresh = makeApp({ live: true });
   fresh.onWelcome(WELCOME);

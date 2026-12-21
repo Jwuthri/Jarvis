@@ -200,13 +200,16 @@ public struct MediaState: Codable, Sendable, Equatable {
     public var camera: String
     public var w: Int?
     public var h: Int?
+    /// "window" or "screen" (a whole display) while the screen is on.
+    public var share: String?
 
-    public init(mic: String, screen: String, camera: String, w: Int? = nil, h: Int? = nil) {
+    public init(mic: String, screen: String, camera: String, w: Int? = nil, h: Int? = nil, share: String? = nil) {
         self.mic = mic
         self.screen = screen
         self.camera = camera
         self.w = w
         self.h = h
+        self.share = share
     }
 }
 

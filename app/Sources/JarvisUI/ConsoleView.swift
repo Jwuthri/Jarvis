@@ -190,8 +190,7 @@ struct SeeRow: View {
     }
 
     private var label: String {
-        if case .on(let name) = model.share { return "\(name) window" }
-        return "Nothing: no window shared"
+        model.shareTitle ?? "Nothing: no window shared"
     }
 }
 
