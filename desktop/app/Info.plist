@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Jarvis listens to you while a session runs, with echo cancellation, and sends your voice to the voice model you chose.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>When you turn the camera on, Jarvis sends a still image now and then to the voice model you chose.</string>
+</dict>
+</plist>
