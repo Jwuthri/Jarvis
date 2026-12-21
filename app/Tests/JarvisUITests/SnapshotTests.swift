@@ -161,6 +161,8 @@ private final class Clock {
         let host = NSHostingView(rootView: framed(view(), width: width, height: height))
         let frame = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // Swift owns the window; closing it must not release it a second time.
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         host.frame = frame
