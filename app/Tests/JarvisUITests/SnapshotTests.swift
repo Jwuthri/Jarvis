@@ -458,14 +458,14 @@ private final class Clock {
 
     @Test func readingBecomesTheShaderBytes() {
         let frame = SonarReading.frame(for: CGSize(width: 900, height: 640))
-        let reading = SonarReading(mode: .sweep, title: "", line: "", contacts: [SonarContact(x: 0.1, y: -0.2, strength: 1)], frame: frame)
+        let reading = SonarReading(mode: .sweep, label: "", contacts: [SonarContact(x: 0.1, y: -0.2, strength: 1)], frame: frame)
         let uniforms = SonarUniformsBuilder.uniforms(reading, time: 7.5, side: 400)
         #expect(uniforms.mode == 1 && uniforms.contactCount == 1 && uniforms.hasFrame == 1)
         #expect(uniforms.frame == SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.maxX), Float(frame.maxY)))
         let contacts = SonarUniformsBuilder.contacts(reading)
         #expect(contacts.count == SonarShader.maxContacts)
         #expect(contacts[0] == SIMD4<Float>(0.1, -0.2, 1, 0) && contacts[1] == SIMD4<Float>())
-        let pulse = SonarUniformsBuilder.uniforms(SonarReading(mode: .pulse, title: "", line: "", contacts: [], frame: nil), time: 0, side: 400)
+        let pulse = SonarUniformsBuilder.uniforms(SonarReading(mode: .pulse, label: "", contacts: [], frame: nil), time: 0, side: 400)
         #expect(pulse.mode == 2 && pulse.hasFrame == 0 && pulse.contactCount == 0)
     }
 
@@ -474,7 +474,7 @@ private final class Clock {
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
     func beamTurns() throws {
         let program = try #require(ShaderProgram.sonar)
-        let reading = SonarReading(mode: .sweep, title: "", line: "", contacts: [], frame: nil)
+        let reading = SonarReading(mode: .sweep, label: "", contacts: [], frame: nil)
         let early = try #require(SonarStill.image(program, reading: reading, side: 64, time: 1))
         let late = try #require(SonarStill.image(program, reading: reading, side: 64, time: 2))
         #expect(early.dataProvider?.data as Data? != late.dataProvider?.data as Data?)

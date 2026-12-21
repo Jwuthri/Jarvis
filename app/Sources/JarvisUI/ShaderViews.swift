@@ -251,7 +251,7 @@ private struct LiveSonar: NSViewRepresentable {
 }
 
 final class SonarMetalView: PausingMetalView {
-    var reading = SonarReading(mode: .idle, title: "", line: "", contacts: [], frame: nil)
+    var reading = SonarReading(mode: .idle, label: "", contacts: [], frame: nil)
 
     override func draw(_ dirtyRect: NSRect) {
         var uniforms = SonarUniformsBuilder.uniforms(reading, time: time, side: Float(drawableSize.width))
@@ -298,7 +298,7 @@ private struct SonarShapes: View {
     }
 }
 
-/// The sonar with its words: what the job does, or that Jarvis listens.
+/// The sonar with its few words under it.
 public struct SonarPanel: View {
     let reading: SonarReading
     var size: CGFloat = Metrics.sonar
@@ -309,15 +309,12 @@ public struct SonarPanel: View {
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             SonarView(reading: reading, size: size)
-            VStack(spacing: 3) {
-                Text(reading.title).font(Typeface.bodyStrong).foregroundStyle(Palette.text)
-                Text(reading.line).font(Typeface.small).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
+            Text(reading.label).sectionLabel()
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sonar: \(reading.label)")
     }
 }

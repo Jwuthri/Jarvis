@@ -94,6 +94,8 @@ public enum OrbShader {
         // The glow around the disc, wider and brighter with the microphone while listening.
         float glowStrength = u.glow * (0.6 + 0.4 * u.level);
         float halo = exp(-max(0.0, d - edge) * (11.0 - 5.0 * glowStrength)) * glowStrength * 0.85;
+        // It reaches nothing at the view's edge, so the view's square never shows.
+        halo *= 1.0 - smoothstep(0.9, 1.0, d);
         float3 haloColor = float3(0.282, 0.471, 1.000);
 
         float3 color = float3(0.0);

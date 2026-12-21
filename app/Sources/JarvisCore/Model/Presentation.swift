@@ -211,6 +211,33 @@ public enum Meter {
 
     public static func usd(_ value: Double) -> String { String(format: "$%.2f", value) }
 
+    /// Splits `lit` segments between amounts in proportion (largest remainder), so the parts add up to
+    /// `lit`; an amount above zero keeps at least one segment while there are enough to go round.
+    public static func share(_ lit: Int, among amounts: [Double]) -> [Int] {
+        let total = amounts.reduce(0) { $0 + max(0, $1) }
+        guard lit > 0, total > 0 else { return amounts.map { _ in 0 } }
+        let exact = amounts.map { max(0, $0) / total * Double(lit) }
+        var parts = exact.map { Int($0.rounded(.down)) }
+        let spent = amounts.filter { $0 > 0 }.count
+        if lit >= spent {
+            for index in parts.indices where amounts[index] > 0 && parts[index] == 0 { parts[index] = 1 }
+        }
+        // Hand out what is left by the largest remainder; take back any excess from the largest parts.
+        var left = lit - parts.reduce(0, +)
+        let byRemainder = exact.indices.sorted { exact[$0] - Double(parts[$0]) > exact[$1] - Double(parts[$1]) }
+        var cursor = 0
+        while left > 0 {
+            parts[byRemainder[cursor % byRemainder.count]] += 1
+            cursor += 1
+            left -= 1
+        }
+        while left < 0, let largest = parts.indices.max(by: { parts[$0] < parts[$1] }) {
+            parts[largest] -= 1
+            left += 1
+        }
+        return parts
+    }
+
     /// How many of `count` ring segments are lit for a share: none for no cap, all at or past the cap,
     /// and at least one once anything was spent.
     public static func litSegments(_ fraction: Double?, count: Int = segments) -> Int {

@@ -286,8 +286,7 @@ private struct JobNote: View {
                     }
                 }
                 if current, job.isControl, job.state == .running {
-                    SonarView(reading: SonarReading.reading(model, screen: NSScreen.screens.first?.frame.size), size: Metrics.marginSonar)
-                        .frame(maxWidth: .infinity)
+                    SonarPanel(reading: SonarReading.reading(model, screen: NSScreen.screens.first?.frame.size), size: Metrics.marginSonar)
                 }
                 Text(job.accessText).font(Typeface.small).foregroundStyle(Palette.secondary)
                 if let approval = job.approvalText { Text(approval).font(Typeface.small).foregroundStyle(Palette.accent) }

@@ -137,9 +137,10 @@ public enum SonarShader {
                 since = behind(beam, contactBearing) / 1.5707963;   // seconds since the beam passed
             }
             float flash = u.mode > 0.5 && u.mode < 1.5 ? exp(-since * 1.4) : 1.0;
-            float lit = strength * (0.35 + 0.65 * flash);
-            light += exp(-d * d * 9000.0) * lit * 1.6;
-            color += hot * exp(-d * d * 1400.0) * lit * 0.45;
+            float lit = strength * (0.55 + 0.45 * flash);
+            color += hot * exp(-d * d * 2600.0) * lit * 1.4;     // the blip's white-hot core
+            light += exp(-d * d * 600.0) * lit * 0.55;          // its glow
+            light += exp(-d * d * 90.0) * lit * flash * 0.12;   // a wide bloom just after the beam passes
             float ringRadius = since * 0.09;
             light += line(abs(d - ringRadius), pixel * 1.4, pixel) * exp(-since * 2.2) * strength * step(since, 1.2) * 0.9;
         }

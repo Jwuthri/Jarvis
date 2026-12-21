@@ -774,18 +774,28 @@ private final class Harness {
         return #"{"type":"cursor","job_id":"\#(job)","phase":"\#(phase)","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
     }
 
+    @Test func meterSharesSegmentsBetweenRoles() {
+        #expect(Meter.share(30, among: [1, 1, 1]) == [10, 10, 10])
+        #expect(Meter.share(10, among: [0.7, 0.2, 0.1]) == [7, 2, 1])
+        #expect(Meter.share(10, among: [0.97, 0.02, 0.01]) == [8, 1, 1], "every role that spent keeps a segment")
+        #expect(Meter.share(2, among: [0.5, 0.3, 0.2]).reduce(0, +) == 2, "fewer segments than roles: the parts still add up")
+        #expect(Meter.share(7, among: [0, 2, 0]) == [0, 7, 0])
+        #expect(Meter.share(0, among: [1, 2]) == [0, 0] && Meter.share(5, among: [0, 0]) == [0, 0])
+        for lit in 0...48 { #expect(Meter.share(lit, among: [0.31, 0.02, 0.4, 0.27, 0.001, 0]).reduce(0, +) == lit) }
+    }
+
     @Test func sonarModeFollowsTheSession() async {
         let h = Harness()
         #expect(SonarReading.mode(h.m) == .idle, "not connected: idle")
         await h.live()
         #expect(SonarReading.mode(h.m) == .pulse, "listening: pulse")
         h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
-        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .pulse, title: "Listening", line: "Waiting for your voice.", contacts: [], frame: nil))
+        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .pulse, label: "Listening for your voice", contacts: [], frame: nil))
         h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
         #expect(SonarReading.mode(h.m) == .idle, "speaking without a job: idle")
         h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
         #expect(SonarReading.mode(h.m) == .sweep, "a control job runs: sweep")
-        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .sweep, title: "Working in Notes", line: "Getting ready.", contacts: [], frame: nil), "no pointer yet, no contact")
+        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .sweep, label: "Getting ready", contacts: [], frame: nil), "no pointer yet, no contact")
     }
 
     @Test func sonarPlacesContactsInsideTheWindowNewestBrightest() async throws {
@@ -794,7 +804,7 @@ private final class Harness {
         h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
         h.receive(cursor("begin", x: 750, y: 400, label: "click at 450, 320"))
         let one = SonarReading.reading(h.m, screen: nil)
-        #expect(one.line == "Click at 450, 320. Your pointer stays free.")
+        #expect(one.label == "1 place in Notes")
         #expect(one.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "the window's centre is the dial's centre; one contact is full strength")
         let k = SonarReading.inscribed
         let frame = try #require(one.frame)
@@ -804,7 +814,10 @@ private final class Harness {
         h.receive(cursor("begin", x: 300, y: 80))
         h.receive(cursor("begin", x: 5000, y: 5000))
         let three = SonarReading.reading(h.m, screen: nil)
-        #expect(three.contacts.map(\.strength) == [SonarReading.oldestStrength, (1 + SonarReading.oldestStrength) / 2, 1], "oldest faintest, newest brightest")
+        #expect(three.label == "3 places in Notes")
+        let strengths = three.contacts.map(\.strength)
+        #expect(strengths.first == SonarReading.oldestStrength && strengths.last == 1, "oldest faintest, newest brightest")
+        #expect(abs(strengths[1] - (1 + SonarReading.oldestStrength) / 2) < 1e-9)
         #expect(three.contacts[1].x == frame.minX && three.contacts[1].y == frame.minY, "the window's corner is the frame's corner")
         #expect(three.contacts[2].x == frame.maxX && three.contacts[2].y == frame.maxY, "clamped to the window")
     }
@@ -821,6 +834,7 @@ private final class Harness {
         #expect(screen.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "drive mode: the screen's centre is the dial's centre")
         #expect(screen.frame == SonarReading.frame(for: CGSize(width: 1920, height: 1080)))
         #expect(SonarReading.contacts(Array(h.m.cursorTrail.suffix(1)), screen: nil).contacts.isEmpty, "no window and no screen: no contact")
+        #expect(SonarReading.reading(h.m, screen: CGSize(width: 1920, height: 1080)).label == "12 places on the screen")
         h.receive(#"{"type":"task","job_id":"job-10","phase":"started","text":"next","cost_usd":0,"access":"control","app":"Mail","approval":"click"}"#)
         #expect(h.m.cursorTrail.isEmpty, "a new job starts with no contacts")
     }
