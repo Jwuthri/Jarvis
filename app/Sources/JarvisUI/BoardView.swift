@@ -47,10 +47,6 @@ public struct BoardView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
                     }
                     if !model.confirms.isEmpty || !model.questions.isEmpty { Cards(model: model, ui: ui, now: now) }
-                    if model.camera.isOn {
-                        CameraPreview(session: commands.cameraSession).frame(height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: Radius.insetCard, style: .continuous)).padding(.bottom, 8)
-                    }
                     if model.memory.open { MemoryPanel(model: model, ui: ui) }
                     TypeLine(model: model, ui: ui)
                 }
@@ -58,6 +54,12 @@ public struct BoardView: View {
                 VStack(spacing: Metrics.boardGap) {
                     MeterBlock(model: model)
                     ScopeBlock(model: model)
+                    // The camera, under Scope in the right column, as wide as the cards.
+                    if model.camera.isOn {
+                        CameraPreview(session: commands.cameraSession)
+                            .frame(width: Metrics.boardCardColumn, height: Metrics.boardCardColumn * 9 / 16)
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.insetCard, style: .continuous))
+                    }
                     Spacer(minLength: 0)
                 }
                 .frame(width: Metrics.boardCardColumn)

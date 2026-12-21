@@ -556,7 +556,7 @@ struct CameraPreview: NSViewRepresentable {
         let view = NSView()
         view.wantsLayer = true
         let layer = AVCaptureVideoPreviewLayer()
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = .resizeAspectFill
         view.layer = layer
         return view
     }
