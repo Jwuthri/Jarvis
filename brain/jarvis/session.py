@@ -21,7 +21,8 @@ its instructions; the voice tool ``remember`` adds a fact; the client lists and 
 provider connection of a live run closes, its heard turns go to ``summary_model`` for a short summary.
 
 Spending (``meter``): live usage and connected time, worker and control jobs, look_closely and summaries
-are priced into the meter. At 80 % of a cap the voice model is told once; at a cap the provider
+are priced into the meter, each under the role that spent it (the local voice's live usage is its talk
+model's). At 80 % of a cap the voice model is told once; at a cap the provider
 connection closes ("capped") until the client's resume; at the day cap a running job also stops.
 
 While a control job runs, the client messages that grant or lift something (CONTROL_BLOCKED) are
@@ -112,7 +113,7 @@ from jarvis.memory import (
     added_message,
     summarize_run,
 )
-from jarvis.providers.catalog import OPENROUTER_PASS_ON
+from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
 from jarvis.tools.look import VisionClient, cap_answer
 from jarvis.tools.registry import (
@@ -564,6 +565,8 @@ class Session:
         self._backend: LiveBackend = backend_factory()
         self._backend_task: asyncio.Task[None] | None = None
         self._provider = provider
+        # The role that spends the live backend's dollars: the local voice spends them in its talk model.
+        self._live_role: Role = "talk" if provider == "local" else "voice"
         self._model = model
         self._voice = voice
         self._language = language
@@ -681,8 +684,9 @@ class Session:
             return "halted"
         return "capped" if self._capped else self._live
 
-    def charge_claude(self, model: str, usage: ClaudeUsage) -> None:
-        """Price one response of a model other than the voice (look_closely calls it for every vision call) into the meter."""
+    def charge_claude(self, role: Role, model: str, usage: ClaudeUsage) -> None:
+        """Price one response of ``role``'s model, a model other than the voice (look_closely calls it for every
+        vision call), into the meter."""
         cost = estimate_cost(model, usage)
         if cost is None:
             if model not in self._unpriced_claude:
@@ -690,7 +694,7 @@ class Session:
                 log.warning("model %s has no price: its calls are not counted", model)
             return
         if cost > 0:
-            self._charge(lambda meter: meter.add_claude_usd(cost))
+            self._charge(lambda meter: meter.add_claude_usd(cost, role=role))
 
     async def attach(self, link: ClientLink, hello: dict[str, Any]) -> None:
         """Make ``link`` the active client after a valid hello (token and version already checked)."""
@@ -1494,7 +1498,7 @@ class Session:
                 self.usage.add(event)
                 self.run_usage.add(event)
                 tokens = event.tokens_by_modality
-                self._charge(lambda meter: meter.add_live_tokens(tokens))
+                self._charge(lambda meter: meter.add_live_tokens(tokens, role=self._live_role))
             case ToolCall():
                 if self._closing:
                     log.info("tool call %s not run: the session is closing", event.name)
@@ -1961,7 +1965,7 @@ class Session:
         assert self._summary_model is not None and self._memory is not None
         result = await summarize_run(turns, self._summary_model, self._memory)
         if result is not None:
-            self.charge_claude(result.model, result.usage)
+            self.charge_claude("summary", result.model, result.usage)
 
     async def _replay(self) -> None:
         """Give a new provider conversation the heard turns of the run, as one silent context line."""
@@ -2063,7 +2067,7 @@ class Session:
             return
         now = self._clock()
         seconds, self._billed_at = max(0.0, now - self._billed_at), now
-        self._charge(lambda meter: meter.add_live_seconds(seconds))
+        self._charge(lambda meter: meter.add_live_seconds(seconds, role=self._live_role))
 
     def _stop_billing(self) -> None:
         """The provider connection closed: charge its last seconds."""
@@ -2539,7 +2543,8 @@ class Session:
         if event.cost_usd > charged:
             added = event.cost_usd - charged
             self._job_charged = (event.job_id, event.cost_usd)
-            self._charge(lambda meter: meter.add_claude_usd(added))
+            role: Role = "control" if event.access == "control" else "worker"
+            self._charge(lambda meter: meter.add_claude_usd(added, role=role))
         await self._send(event.message())
         if event.phase != "note":
             await self._send_state()  # the worker field changes when a job starts or ends

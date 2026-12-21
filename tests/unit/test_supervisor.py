@@ -422,7 +422,7 @@ class RestartTest(SupervisorCase):
 
         async def close_and_charge(code: int, reason: str) -> None:
             await real_close(code, reason)
-            self.meter.add_claude_usd(20.0)  # the run's summary passes today's cap
+            self.meter.add_claude_usd(20.0, role="summary")  # the run's summary passes today's cap
 
         old._close = close_and_charge
         with self.assertLogs("jarvis", "INFO"):
@@ -461,7 +461,7 @@ class RestartTest(SupervisorCase):
         self.assertFalse(new.capped)
         again = await self.client()
         with self.assertLogs("jarvis", "INFO"):
-            self.meter.add_claude_usd(20.0)  # a late charge of the old session, past today's cap
+            self.meter.add_claude_usd(20.0, role="summary")  # a late charge of the old session, past today's cap
             await new.handle_text(again, json.dumps({"type": "live.start"}))
         self.assertEqual(again.errors(), ["capped"])
         self.assertTrue(new.capped)

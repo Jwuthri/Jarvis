@@ -162,9 +162,11 @@ class SessionTestCase(unittest.IsolatedAsyncioTestCase):
         clock: Any = time.monotonic,
         options: dict[str, Any] | None = None,
         scripts: list[list[dict[str, Any]] | None] | None = None,
+        provider: str = "fake",
         **fake: Any,
     ) -> Session:
-        """``options`` are further Session arguments. ``scripts`` gives the backends one script each, in
+        """``options`` are further Session arguments; ``provider`` is the voice provider the session is told
+        it runs (the backend is the fake one whatever it says). ``scripts`` gives the backends one script each, in
         the order the session creates them (None: parrot mode); the last one serves every later backend."""
         steps = load_script(write_script(script)) if script is not None else None
         per_backend = [None if s is None else load_script(write_script(s)) for s in scripts] if scripts is not None else None
@@ -178,7 +180,7 @@ class SessionTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.vision = vision if vision is not None else FakeVision()
         self.session = Session(
-            backend_factory=factory, provider="fake", model="parrot" if script is None else "script", voice="none",
+            backend_factory=factory, provider=provider, model="parrot" if script is None else "script", voice="none",
             language="en-US", instructions="test", client_grace_s=grace, pacer=pacer, vision=self.vision, sleep=sleep,
             worker=worker, clock=clock, **(options or {}),
         )

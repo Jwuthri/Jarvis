@@ -101,6 +101,18 @@ export function usageView({ usd_session: session, usd_hour: hour, usd_today: tod
   return { text: parts.join(' · '), level: ratio >= 1 ? 'over' : ratio >= COST_WARN_RATIO ? 'warn' : 'ok' };
 }
 
+const COST_METER_TITLE = 'Estimated cost at list prices, against the caps';
+
+/**
+ * The cost meter's tooltip for a usage message. When the brain splits today's dollars by the role that
+ * spent them (usd_today_by_role), a second line names each role with its amount, the largest first.
+ */
+export function costMeterTitle({ usd_today_by_role: byRole = {} }) {
+  const spent = Object.entries(byRole).sort(([, a], [, b]) => b - a);
+  if (spent.length === 0) return COST_METER_TITLE;
+  return `${COST_METER_TITLE}\ntoday by role: ${spent.map(([role, usd]) => `${role} $${usd.toFixed(2)}`).join(' · ')}`;
+}
+
 /** A memoryItem's created time (UTC ISO 8601) as "YYYY-MM-DD HH:MM UTC", or as sent when it does not parse. */
 export function formatCreated(created) {
   const time = new Date(created);
@@ -1771,13 +1783,14 @@ export class App {
     this.renderStats();
   }
 
-  /** The cost meter in the bar: hidden until the brain's first usage message, then that message's figures. */
+  /** The cost meter in the bar: hidden until the brain's first usage message, then that message's figures and split. */
   renderCost() {
     const meter = this.ui.costMeter;
     meter.hidden = this.usage === null;
     if (this.usage === null) return;
     const { text, level } = usageView(this.usage);
     setText(meter, text);
+    meter.title = costMeterTitle(this.usage);
     meter.dataset.level = level;
   }
 

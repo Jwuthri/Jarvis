@@ -942,7 +942,9 @@ panel lists the facts and deletes them; no model can delete one. At the end of a
 summary (at most five lines) is written by the Memory model (Claude Haiku 5.5 by default). Memory can
 be turned off in Settings or with `--no-memory`.
 
-**Cost.** The page shows dollars for this session, the last hour and today. Two caps stop spending:
+**Cost.** The page shows dollars for this session, the last hour and today. The meter's tooltip
+splits today by the role that spent it (voice, talk, vision, worker, control, summary); a day counted
+before the split was kept shows its earlier dollars as "unknown". Two caps stop spending:
 
 | Option | Default | Effect when reached |
 |---|---|---|
@@ -1056,8 +1058,8 @@ PYTHONPATH=brain python3 -m unittest discover -s tests -t .
 node --test web/tests/*.test.mjs
 ```
 
-`make test` runs both. Expect 2,044 Python tests, all passing (16 are skipped when neither the
-`websockets` nor the `openai` package is installed, fewer when they are), and 270 JavaScript tests.
+`make test` runs both. Expect 2,051 Python tests, all passing (16 are skipped when neither the
+`websockets` nor the `openai` package is installed, fewer when they are), and 271 JavaScript tests.
 The real sandbox tests run on macOS only and take about a minute.
 
 Scripts under `tests/live/` talk to real services or to your real machine:

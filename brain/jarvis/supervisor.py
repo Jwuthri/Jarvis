@@ -497,7 +497,7 @@ class Supervisor:
 
         def on_look_usage(model: str, usage: Usage) -> None:
             # look_closely runs only once the session below serves a client.
-            built[0].charge_claude(model, usage)
+            built[0].charge_claude("vision", model, usage)
 
         new_backend, voice_reason = voice_parts(config, status=status, say_voices=say_voices)
         await engines.retain(speech_setup(config) if config.backend == "local" else None)
