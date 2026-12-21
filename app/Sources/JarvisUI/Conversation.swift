@@ -396,9 +396,8 @@ struct BoardBar: View {
                 .disabled(!model.canInterrupt)
                 .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
             Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
-            if hints && !model.halted { HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true) }
             // Red only while there is something to stop; once stopped, Resume is the way on.
-            Button("STOP") { model.halt(reason: "stop button") }
+            Button { model.halt(reason: "stop button") } label: { StopLabel(hint: hints && !model.halted) }
                 .buttonStyle(JarvisButtonStyle(model.halted ? .secondary : .stop))
                 .disabled(model.halted)
                 .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")

@@ -161,6 +161,25 @@ public struct Keycap: View {
     }
 }
 
+/// STOP's label, with its shortcut inside the button as a quiet "esc ×2" rather than keycaps beside it.
+public struct StopLabel: View {
+    let hint: Bool
+
+    public init(hint: Bool) { self.hint = hint }
+
+    public var body: some View {
+        HStack(spacing: 7) {
+            Text("STOP")
+            if hint {
+                Text("esc ×2").font(Typeface.keycap).opacity(0.72).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: Radius.keycap, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// An app's name as a tag.
 struct AppTag: View {
     let name: String

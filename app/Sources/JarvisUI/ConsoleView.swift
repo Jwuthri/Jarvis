@@ -150,8 +150,7 @@ struct ConsoleFooter: View {
                 Button("Open Jarvis") { commands.showMainWindow() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Spacer()
-                HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true)
-                Button("STOP") { model.halt(reason: "console") }
+                Button { model.halt(reason: "console") } label: { StopLabel(hint: true) }
                     .buttonStyle(JarvisButtonStyle(.stop, height: 30, compact: true)).focusable(false)
                     .accessibilityLabel("Stop everything")
                     .help("Stops speech, tools and jobs. Also Esc twice.")
