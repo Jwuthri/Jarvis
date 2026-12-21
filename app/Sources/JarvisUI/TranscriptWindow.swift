@@ -43,7 +43,7 @@ public struct TranscriptLayoutView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            TopBar(model: model)
+            TopBar(model: model, commands: commands)
             if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() } }
             if let banner = model.controlBanner { QuietLine(text: banner) }
             Conversation(model: model, ui: ui, now: now)
@@ -73,6 +73,7 @@ public struct TranscriptLayoutView: View {
 
 private struct TopBar: View {
     let model: SessionModel
+    let commands: AppCommands
 
     var body: some View {
         HStack(spacing: 8) {
@@ -87,6 +88,9 @@ private struct TopBar: View {
                 let today = MeterReading(usage).today
                 Chip { Text("Today ").foregroundStyle(Palette.secondary) + Text(today.text).bold() }.monospacedDigit()
             }
+            Button("Settings") { commands.showSettings() }
+                .buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
+                .help("Jarvis Settings: senses, keys, what Jarvis may do")
         }
         .frame(height: 52)
         .padding(.horizontal, 20)

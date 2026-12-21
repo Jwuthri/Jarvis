@@ -26,6 +26,9 @@ final class SurfacePanels {
     private let console = SurfacePanel.make(canBecomeKey: true)
     private var capsuleSize = CGSize.zero
     private var consoleSize = CGSize.zero
+    /// Where the capsule rests once its morph is over. The console hangs from this, never from the
+    /// capsule's frame mid-morph, which is the union of the old and new frames.
+    private var capsuleTarget: NSRect?
     private var clickMonitors: [Any] = []
     private var shrink: DispatchWorkItem?
     private var hideAfterEscape: DispatchWorkItem?
@@ -148,8 +151,11 @@ final class SurfacePanels {
         let height = capsuleSize.height + 2 * Self.margin
         // The capsule's visible top sits at the anchor; the margin above it is shadow room.
         let target = NSRect(x: anchor.x - width / 2, y: anchor.y + Self.margin - height, width: width, height: height)
+        capsuleTarget = target
         shrink?.cancel()
-        guard animated, capsule.isVisible else {
+        // A panel not placed yet has the empty frame at the screen's corner: a union with it would
+        // span from that corner, and stay that large while the capsule keeps changing size.
+        guard animated, capsule.isVisible, !capsule.frame.isEmpty else {
             capsule.setFrame(target, display: true)
             return
         }
@@ -169,9 +175,19 @@ final class SurfacePanels {
         guard consoleSize.width > 0 else { return }
         let width = consoleSize.width + 2 * Self.margin
         let height = consoleSize.height + 2 * Self.margin
-        // Under the capsule's visible bottom, which is the margin above the panel's bottom.
-        let top = capsule.frame.minY + Self.margin - Self.gap + Self.margin
-        console.setFrame(NSRect(x: capsule.frame.midX - width / 2, y: top - height, width: width, height: height), display: true)
+        // Under the capsule's visible bottom, which is the margin above the panel's bottom. Before the
+        // capsule has a size, under the anchor it will hang from.
+        let top: CGFloat, midX: CGFloat
+        if let capsule = capsuleTarget {
+            top = capsule.minY + Self.margin - Self.gap + Self.margin
+            midX = capsule.midX
+        } else if let anchor = Self.anchor() {
+            top = anchor.y + Self.margin
+            midX = anchor.x
+        } else {
+            return
+        }
+        console.setFrame(NSRect(x: midX - width / 2, y: top - height, width: width, height: height), display: true)
     }
 
     @objc private func screensChanged() {

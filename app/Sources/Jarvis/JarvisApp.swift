@@ -34,6 +34,7 @@ struct JarvisApp: App {
         Settings {
             AgreementScreen(controller: delegate.controller, keys: delegate.keys) { NSApp.keyWindow?.close() }.jarvisRoot()
         }
+        .windowResizability(.contentMinSize)
     }
 }
 
