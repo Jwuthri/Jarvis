@@ -1,6 +1,7 @@
 """ControlWorker in background mode with a fake BackgroundDriver: one target app, its window alone, Jarvis's
 own cursor, and the guards of the mode. Also the cursor messages of drive mode."""
 
+import base64
 import threading
 import unittest
 from typing import Any
@@ -119,9 +120,10 @@ class BackgroundFixture(ControlFixture):
         super().setUp()
         self.background = FakeBackground()
         self.cursor: list[dict[str, Any]] = []
+        self.frames: list[dict[str, Any]] = []
 
     async def on_cursor(self, message: dict[str, Any]) -> None:
-        self.cursor.append(message)
+        (self.frames if message["type"] == "job.frame" else self.cursor).append(message)
 
     def background_worker(self, model: ScriptedModel, **kwargs: Any) -> ControlWorker:
         kwargs.setdefault("clock", self.clock)
@@ -158,6 +160,11 @@ class BackgroundRunTest(BackgroundFixture):
             self.assertEqual(block["content"], [{"type": "text", "text": VIA_RESULT["accessibility"]}])
         self.assertEqual([line.get("via") for line in self.actions()], [None, "accessibility", "accessibility", "accessibility"])
         self.assertEqual(self.actions()[1]["frontmost"], USERS_APP)
+
+    async def test_a_background_frame_shows_the_target_window_alone(self) -> None:
+        await self.run_background(ScriptedModel([tool_turn(shot()), text_turn(SUMMARY)]))
+        self.assertEqual(len(self.frames), 1)
+        self.assertEqual(self.frames[0]["area"], {"x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0})
 
     async def test_the_cursor_messages_name_the_window_and_never_the_typed_text(self) -> None:
         model = ScriptedModel([
@@ -377,6 +384,31 @@ class DriveCursorTest(BackgroundFixture):
             {"type": "cursor", "job_id": "job-1", "phase": "begin", "mode": "drive", "x": 756.0, "y": 491.0, "label": "click at 640, 415"},
             {"type": "cursor", "job_id": "job-1", "phase": "end", "mode": "drive", "x": 756.0, "y": 491.0, "label": "click at 640, 415", "outcome": "done"},
         ])
+
+    async def test_each_screenshot_goes_to_the_client_as_a_frame_of_the_whole_screen(self) -> None:
+        model = ScriptedModel([tool_turn(shot()), tool_turn(shot()), text_turn(SUMMARY)])
+        await self.worker(model).run("job-1", "goal", self.on_step, stop=self.stop, on_cursor=self.on_cursor)
+        self.assertEqual([(f["job_id"], f["step"], f["media_type"]) for f in self.frames], [("job-1", 1, "image/jpeg"), ("job-1", 2, "image/jpeg")])
+        self.assertEqual(self.frames[0]["area"], {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0})
+        self.assertEqual(base64.b64decode(self.frames[0]["data"]), self.driver.shot.data)
+
+    async def test_no_frame_while_a_denied_app_is_in_front(self) -> None:
+        self.driver.front = "com.apple.Terminal"
+        model = ScriptedModel([tool_turn(shot()), text_turn(SUMMARY)])
+        await self.worker(model).run("job-1", "goal", self.on_step, stop=self.stop, on_cursor=self.on_cursor)
+        self.assertEqual(self.frames, [])
+
+    async def test_no_frame_while_the_app_in_front_is_unknown(self) -> None:
+        self.driver.front = None
+        model = ScriptedModel([tool_turn(shot()), text_turn(SUMMARY)])
+        await self.worker(model).run("job-1", "goal", self.on_step, stop=self.stop, on_cursor=self.on_cursor)
+        self.assertEqual(self.frames, [])
+
+    async def test_frames_are_never_written_to_the_audit_log(self) -> None:
+        model = ScriptedModel([tool_turn(shot()), text_turn(SUMMARY)])
+        await self.worker(model).run("job-1", "goal", self.on_step, stop=self.stop, on_cursor=self.on_cursor)
+        written = "".join(path.read_text() for path in self.audit_dir.rglob("*") if path.is_file())
+        self.assertNotIn(self.frames[0]["data"], written)
 
     async def test_a_failing_cursor_callback_does_not_stop_the_job(self) -> None:
         async def broken(message: dict[str, Any]) -> None:

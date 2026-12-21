@@ -1,78 +1,94 @@
-import CoreGraphics
 import Foundation
 
-/// The scope card: while a control job runs, a radar with Jarvis's pointer as the bright contact and the
-/// place it acted before as the faint one, inside the target window. It shows only what the brain
-/// reported, from the `cursor` messages of the job that runs now. With no control job it has no contact.
-public struct ScopeReading: Sendable, Equatable {
+/// One action of a control job, as the Scope card shows it: where it acted (global points), what the
+/// brain called it, how it ended (nil while it runs), and the job frame it was decided on.
+public struct ScopeStep: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var label: String
+    /// "done", "refused" or "failed"; nil while the action runs.
+    public var outcome: String?
+    /// The `step` of the newest job frame when the action began, or nil before any frame.
+    public var frame: Int?
+
+    public init(x: Double, y: Double, label: String, outcome: String? = nil, frame: Int? = nil) {
+        self.x = x
+        self.y = y
+        self.label = label
+        self.outcome = outcome
+        self.frame = frame
+    }
+
+    /// The brain's label as a title: "click at 512, 300" reads "Click at 512, 300".
+    public var title: String { label.prefix(1).uppercased() + label.dropFirst() }
+
+    /// The first word of the label: "click", "type", "press", "scroll"…
+    public var kind: String { String(label.split(separator: " ").first ?? "") }
+}
+
+/// The Scope card: while a control job runs, a lens on what is under Jarvis's pointer (the job's latest
+/// frame, cropped around the action) and a strip of its steps; once it ended, the same steps to look back
+/// at until the next job starts. It shows only what the brain sent for the current job.
+public struct ScopeReading: Equatable, Sendable {
+    public enum Phase: Sendable { case idle, working, done }
+
+    public let phase: Phase
     public let title: String
     public let line: String
-    /// Jarvis's pointer now, in dial units (-1...1 from the centre, y down), or nil before it moves.
-    public let contact: CGPoint?
-    /// The place it acted before, or nil.
-    public let previous: CGPoint?
+    public let steps: [ScopeStep]
+    /// The job's frames still held, oldest first.
+    public let frames: [JobFrame]
 
-    public init(title: String, line: String, contact: CGPoint?, previous: CGPoint?) {
+    public init(phase: Phase, title: String, line: String, steps: [ScopeStep] = [], frames: [JobFrame] = []) {
+        self.phase = phase
         self.title = title
         self.line = line
-        self.contact = contact
-        self.previous = previous
+        self.steps = steps
+        self.frames = frames
     }
 
-    /// The window (or the screen) fits in the square inscribed in the dial's middle ring.
-    public static let inscribed = 0.62
-    /// The places kept: the pointer now and the one before.
-    public static let trailLength = 2
+    /// The frames kept for one job: about 150 KB each, so at most about 5 MB.
+    public static let frameLimit = 30
+    /// The steps kept for one job; older ones leave the strip.
+    public static let stepLimit = 60
 
-    /// The scope while no job uses an app: the sweep turns over an empty dial.
-    public static let idle = ScopeReading(title: "No app in use", line: "Jarvis's pointer shows here while it works in an app.", contact: nil, previous: nil)
+    public static let idle = ScopeReading(phase: .idle, title: "No app in use", line: "The lens shows what is under Jarvis's pointer while it works in an app.")
 
-    /// The scope for the session: the control job's, or the idle one when no control job runs.
-    @MainActor
-    public static func card(_ model: SessionModel, screen: CGSize?) -> ScopeReading {
-        reading(model, screen: screen) ?? idle
+    /// The frame a step was decided on, if it is still held.
+    public func frame(of step: ScopeStep) -> JobFrame? {
+        guard let number = step.frame else { return nil }
+        return frames.last { $0.step == number }
     }
 
-    /// The scope for the session, or nil when no control job runs.
+    /// The scope for the session: the current control job's, or idle.
     @MainActor
-    public static func reading(_ model: SessionModel, screen: CGSize?) -> ScopeReading? {
-        guard model.controlRunning, let job = model.job else { return nil }
-        let title = job.app.map { "Working in \($0)" } ?? "Working on your screen"
-        let trail = model.cursorTrail.filter { $0.jobId == job.id }
-        guard let now = trail.last else {
-            return ScopeReading(title: title, line: "Getting ready.", contact: nil, previous: nil)
+    public static func card(_ model: SessionModel) -> ScopeReading {
+        reading(model) ?? idle
+    }
+
+    /// The scope for the session, or nil when there is no control job to show.
+    @MainActor
+    public static func reading(_ model: SessionModel) -> ScopeReading? {
+        guard let job = model.job, job.isControl else { return nil }
+        let place = job.app.map { "in \($0)" } ?? "on your screen"
+        let steps = model.scopeSteps
+        if job.state == .running || job.state == .waiting {
+            guard let now = steps.last else {
+                return ScopeReading(phase: .working, title: "Working \(place)", line: "Getting ready.", frames: model.scopeFrames)
+            }
+            let line = now.title + (now.outcome.map { $0 == "done" ? "" : " (\($0))" } ?? "")
+            return ScopeReading(phase: .working, title: "Working \(place)", line: line, steps: steps, frames: model.scopeFrames)
         }
-        let at = position(now)
-        let line = now.mode == "background"
-            ? "Its own pointer is at \(Int(at.x.rounded())), \(Int(at.y.rounded())). Yours stays free."
-            : "Its pointer is at \(Int(at.x.rounded())), \(Int(at.y.rounded()))."
-        let before = trail.dropLast().last
+        guard !steps.isEmpty else { return nil }
+        let ended = switch job.state {
+        case .done: "Done"
+        case .stopped: "Stopped"
+        default: "Failed"
+        }
+        let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
         return ScopeReading(
-            title: title, line: line,
-            contact: contact(now, screen: screen), previous: before.flatMap { contact($0, screen: screen) }
+            phase: .done, title: "\(ended) \(place)", line: "\(count) in \(Int(job.elapsedS.rounded()))\u{00A0}s. Drag along the steps to look back.",
+            steps: steps, frames: model.scopeFrames
         )
-    }
-
-    /// The pointer inside its window (window points from the top left), or on the screen without one.
-    public static func position(_ cursor: JarvisCursor) -> CGPoint {
-        guard let window = cursor.window else { return CGPoint(x: cursor.x, y: cursor.y) }
-        return CGPoint(x: cursor.x - window.x, y: cursor.y - window.y)
-    }
-
-    /// Where a pointer shows on the dial: its place in the window (or the screen, in drive mode), the
-    /// window fitted to the inscribed square with its shape kept, clamped to the window.
-    public static func contact(_ cursor: JarvisCursor, screen: CGSize?) -> CGPoint? {
-        let rect: CGRect
-        if let window = cursor.window, window.w > 0, window.h > 0 {
-            rect = CGRect(x: window.x, y: window.y, width: window.w, height: window.h)
-        } else if let screen, screen.width > 0, screen.height > 0 {
-            rect = CGRect(origin: .zero, size: screen)
-        } else {
-            return nil
-        }
-        let scale = 2 * inscribed / max(rect.width, rect.height)
-        let rx = min(1, max(0, (cursor.x - rect.minX) / rect.width)) - 0.5
-        let ry = min(1, max(0, (cursor.y - rect.minY) / rect.height)) - 0.5
-        return CGPoint(x: rx * rect.width * scale, y: ry * rect.height * scale)
     }
 }

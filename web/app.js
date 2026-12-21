@@ -1080,6 +1080,9 @@ export class App {
       case 'cursor':
         this.tasks.onCursor(message);
         break;
+      case 'job.frame':
+        // The Mac app's Scope lens shows these; the page keeps its one cursor line and never holds frames.
+        break;
       case 'memory.items':
         this.memory.onItems(message.items);
         break;

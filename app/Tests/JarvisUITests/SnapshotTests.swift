@@ -95,14 +95,52 @@ private struct Sample {
             for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
                 receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
             }
-            // The place the pointer acted before, and where it is now: 512, 300 in the Notes window.
-            for (x, y, label) in [(560.0, 560.0, "click at 260, 480"), (812.0, 380.0, "type 4 characters")] {
-                receive(#"""
-                {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
-                """#)
+            // Two actions, each after a screenshot of the Notes window: a click on the list, then typing.
+            let window = #""window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}"#
+            for (step, (x, y, label)) in [(372.0, 180.0, "click at 72, 100"), (640.0, 272.0, "type 4 characters")].enumerated() {
+                receive(#"{"type":"job.frame","job_id":"job-9","step":\#(step + 1),"media_type":"image/jpeg","data":"\#(Sample.frame(typing: step == 1))","area":{"x":300.0,"y":80.0,"w":900.0,"h":640.0}}"#)
+                receive(#"{"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)",\#(window)}"#)
+                if step == 0 {
+                    receive(#"{"type":"cursor","job_id":"job-9","phase":"end","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)","outcome":"done",\#(window)}"#)
+                }
             }
             receive(#"{"type":"state","live":"listening","worker":"running","halted":false}"#)
         }
+    }
+
+    /// A stand-in for a job frame: a drawn Notes window of 900 x 640 points, as base64 JPEG. No real screen.
+    static func frame(typing: Bool) -> String {
+        let window = HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12, height: 12) } }
+                ForEach(["Quick Notes", "Shopping", "Work", "Recipes"], id: \.self) { name in
+                    Text(name).font(.system(size: 15)).foregroundStyle(.white.opacity(0.85)).padding(.vertical, 6).padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(name == "Shopping" ? Color(hex: 0x8A6D1E) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                }
+                Spacer()
+            }
+            .padding(16).frame(width: 240).background(Color(hex: 0x2A2A2C))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Shopping").font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
+                ForEach(["Eggs", "Bread", "Coffee beans", typing ? "Milk" : ""], id: \.self) { item in
+                    HStack(spacing: 10) {
+                        Circle().stroke(.white.opacity(0.4), lineWidth: 1.5).frame(width: 16, height: 16)
+                        Text(item).font(.system(size: 17)).foregroundStyle(.white)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.top, 60).padding(.leading, 40).frame(maxWidth: .infinity, alignment: .leading).background(Color(hex: 0x1E1E1F))
+        }
+        .frame(width: 900, height: 640)
+        let renderer = ImageRenderer(content: window)
+        renderer.scale = 1
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, renderer.cgImage!, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        return (data as Data).base64EncodedString()
     }
 
     /// A permission card as the brain asks for a background job.
@@ -260,9 +298,29 @@ private final class Clock {
         let sample = await Sample()
         let meter = MeterReading(try #require(sample.model.usage))
         try render("meter", width: 388) { MeterView(reading: meter) }
-        let scope = try #require(ScopeReading.reading(sample.model, screen: nil))
-        #expect(scope.line == "Its own pointer is at 512, 300. Yours stays free." && scope.previous != nil)
-        try render("scope", width: 388) { ScopeCard(reading: scope) }
+        try render("scope-idle", width: 388) { ScopeCard(reading: .idle) }
+        let working = try #require(ScopeReading.reading(sample.model))
+        #expect(working.phase == .working && working.steps.count == 2 && working.frames.count == 2)
+        #expect(working.title == "Working in Notes" && working.line == "Type 4 characters")
+        try render("scope", width: 388) { ScopeCard(reading: working) }
+        try render("scope-compact", width: 388) { ScopeCard(reading: working, compact: true) }
+        // The camera on: the right column's scope is the compact one, above the camera's 340 x 191.
+        try render("scope-camera-column", width: 388) {
+            VStack(spacing: Metrics.boardGap) {
+                MeterView(reading: meter)
+                ScopeCard(reading: working, compact: true)
+                RoundedRectangle(cornerRadius: Radius.insetCard).fill(Palette.raised)
+                    .frame(width: Metrics.boardCardColumn, height: Metrics.boardCardColumn * 9 / 16)
+            }
+        }
+        sample.model.receive(try MessageCoding.decode(#"{"type":"cursor","job_id":"job-9","phase":"end","mode":"background","x":640.0,"y":272.0,"label":"type 4 characters","outcome":"done"}"#))
+        sample.model.receive(try MessageCoding.decode(#"{"type":"task","job_id":"job-9","phase":"done","text":"Milk is on the list.","cost_usd":0.03}"#))
+        let done = try #require(ScopeReading.reading(sample.model))
+        #expect(done.phase == .done && done.steps.allSatisfy { $0.outcome == "done" })
+        try render("scope-done", width: 388) { ScopeCard(reading: done) }
+        // A crop near the frame's corner keeps the action at the lens's centre.
+        let corner = try #require(ScopeLens.crop(done.frames[0], step: ScopeStep(x: 300, y: 80, label: "click")))
+        #expect(abs(corner.rect.minX - 0.5) < 0.01 && abs(corner.rect.minY - 0.5) < 0.01)
     }
 
     /// The main window: just after launch, and while a job works in an app, at its default, smallest and
@@ -508,42 +566,6 @@ private final class Clock {
         #expect(Set(VoiceBackend.allCases.map(AgreementView.backendTitle)).count == VoiceBackend.allCases.count)
         #expect(Set(AskChoice.allCases.map { AgreementView.askTitle($0) }).count == AskChoice.allCases.count)
         #expect(AgreementView.askTitle(.session, control: .drive) == "Once per session")
-    }
-}
-
-@Suite struct ScopeShaderTests {
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
-    func shaderCompiles() throws {
-        let device = try #require(MTLCreateSystemDefaultDevice())
-        let pipeline = try ShaderProgram.compile(device: device, source: ScopeShader.source, vertex: ScopeShader.vertexFunction, fragment: ScopeShader.fragmentFunction)
-        #expect(pipeline.device === device)
-    }
-
-    @Test func uniformsMatchTheShaderLayout() {
-        // ScopeUniforms: four floats, a float4 at 16, a float2 at 32 and its padding.
-        #expect(MemoryLayout<ScopeShader.Uniforms>.stride == 48)
-        #expect(MemoryLayout<ScopeShader.Uniforms>.offset(of: \.contacts) == 16)
-        #expect(MemoryLayout<ScopeShader.Uniforms>.offset(of: \.size) == 32)
-    }
-
-    @Test func readingBecomesTheShaderBytes() {
-        let reading = ScopeReading(title: "", line: "", contact: CGPoint(x: 0.25, y: -0.5), previous: nil)
-        let uniforms = ScopeUniformsBuilder.uniforms(reading, time: 7.5, side: 264, points: 132)
-        #expect(uniforms.hasContact == 1 && uniforms.hasPrevious == 0)
-        #expect(uniforms.contacts == SIMD4<Float>(0.25, -0.5, 0, 0) && uniforms.points == 132 && uniforms.size == SIMD2<Float>(264, 264))
-        let both = ScopeUniformsBuilder.uniforms(ScopeReading(title: "", line: "", contact: .zero, previous: CGPoint(x: -0.5, y: 0.5)), time: 0, side: 264, points: 132)
-        #expect(both.hasPrevious == 1 && both.contacts.z == -0.5 && both.contacts.w == 0.5)
-    }
-
-    /// Two moments differ: the sweep turns.
-    @MainActor
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
-    func sweepTurns() throws {
-        let program = try #require(ShaderProgram.scope)
-        let reading = ScopeReading(title: "", line: "", contact: nil, previous: nil)
-        let early = try #require(ScopeStill.image(program, reading: reading, side: 64, time: 1))
-        let late = try #require(ScopeStill.image(program, reading: reading, side: 64, time: 2))
-        #expect(early.dataProvider?.data as Data? != late.dataProvider?.data as Data?)
     }
 }
 

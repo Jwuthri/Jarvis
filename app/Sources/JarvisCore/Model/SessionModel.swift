@@ -94,7 +94,10 @@ public final class SessionModel {
     /// Jarvis's own cursor while a control job acts.
     public private(set) var cursor: JarvisCursor?
     /// Where Jarvis's pointer is in the current job and where it acted before, oldest first, for the scope.
-    public private(set) var cursorTrail: [JarvisCursor] = []
+    /// The current control job's actions and frames for the Scope card, kept after the job ends until the
+    /// next job starts. Frames live in memory only.
+    public private(set) var scopeSteps: [ScopeStep] = []
+    public private(set) var scopeFrames: [JobFrame] = []
     public private(set) var memory = MemoryPanelState()
     public private(set) var notice: String?
     public var stats = LinkStats()
@@ -276,6 +279,8 @@ public final class SessionModel {
             brainStatus = message.status
         case .cursor(let event):
             onCursor(event)
+        case .jobFrame(let frame):
+            onFrame(frame)
         case .question(let question):
             if let card = questionCard(question) {
                 questions.removeAll { $0.id == card.id }
@@ -364,7 +369,8 @@ public final class SessionModel {
     private func replaceJob(with id: String) {
         guard job?.id != id else { return }
         retireJob()
-        cursorTrail = []
+        scopeSteps = []
+        scopeFrames = []
         // A job that comes back (a later phase, a resync) leaves the history: it is shown once.
         if jobHistory.contains(where: { $0.id == id }) {
             jobHistory.removeAll { $0.id == id }
@@ -460,13 +466,19 @@ public final class SessionModel {
             outcome: event.phase == "end" ? event.outcome ?? "done" : nil, window: event.window
         )
         setCursor(new)
-        // One contact per place: the end of an action at the place it began replaces its begin.
-        if let last = cursorTrail.last, last.x == new.x, last.y == new.y, last.jobId == new.jobId {
-            cursorTrail[cursorTrail.count - 1] = new
-        } else {
-            cursorTrail.append(new)
-            if cursorTrail.count > ScopeReading.trailLength { cursorTrail.removeFirst(cursorTrail.count - ScopeReading.trailLength) }
+        // A begin opens a step on the newest frame; its end gives the step its outcome.
+        if event.phase == "begin" {
+            scopeSteps.append(ScopeStep(x: event.x, y: event.y, label: event.label, frame: scopeFrames.last?.step))
+            if scopeSteps.count > ScopeReading.stepLimit { scopeSteps.removeFirst(scopeSteps.count - ScopeReading.stepLimit) }
+        } else if let open = scopeSteps.lastIndex(where: { $0.outcome == nil }) {
+            scopeSteps[open].outcome = new.outcome
         }
+    }
+
+    private func onFrame(_ frame: JobFrame) {
+        guard !halted, let job, job.id == frame.jobId, job.isControl, job.state == .running else { return }
+        scopeFrames.append(frame)
+        if scopeFrames.count > ScopeReading.frameLimit { scopeFrames.removeFirst(scopeFrames.count - ScopeReading.frameLimit) }
     }
 
     private func setCursor(_ new: JarvisCursor?) {

@@ -78,6 +78,7 @@
         {"$ref": "#/$defs/confirm.closed"},
         {"$ref": "#/$defs/approvals"},
         {"$ref": "#/$defs/cursor"},
+        {"$ref": "#/$defs/job.frame"},
         {"$ref": "#/$defs/question"},
         {"$ref": "#/$defs/question.closed"},
         {"$ref": "#/$defs/memory.added"},
@@ -840,6 +841,30 @@
         {"type": "cursor", "job_id": "job-9", "phase": "end", "mode": "background", "x": 812.0, "y": 344.0, "label": "click at 512, 300", "outcome": "done", "window": {"id": 4711, "app": "Notes", "bundle_id": "com.apple.Notes", "x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}},
         {"type": "cursor", "job_id": "job-8", "phase": "begin", "mode": "dry-run", "x": 640.0, "y": 415.0, "label": "would click at 640, 415"}
       ]
+    },
+    "job.frame": {
+      "title": "job.frame (brain to client)",
+      "description": "A screenshot a control job took and kept, so a client can show what Jarvis sees where it acts (the Mac app's Scope lens). The same JPEG the job's model sees, base64; step counts the job's frames from 1. area is what the image shows in global screen points: the main display in drive and dry-run modes, the target's front window in background mode. None is sent of the whole display while the app in front is on the deny list or unknown. The brain never writes frames to disk or a log; a client keeps them in memory for the current job only.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "job.frame"},
+        "job_id": {"$ref": "#/$defs/id"},
+        "step": {"type": "integer", "minimum": 1},
+        "media_type": {"const": "image/jpeg"},
+        "data": {"type": "string", "minLength": 1},
+        "area": {
+          "type": "object",
+          "properties": {
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "w": {"type": "number", "minimum": 1},
+            "h": {"type": "number", "minimum": 1}
+          },
+          "required": ["x", "y", "w", "h"]
+        }
+      },
+      "required": ["type", "job_id", "step", "media_type", "data", "area"],
+      "examples": [{"type": "job.frame", "job_id": "job-9", "step": 2, "media_type": "image/jpeg", "data": "/9j/4AAQSkZJRg==", "area": {"x": 300.0, "y": 80.0, "w": 900.0, "h": 640.0}}]
     },
     "question": {
       "title": "question (brain to client)",

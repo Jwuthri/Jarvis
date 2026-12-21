@@ -21,8 +21,8 @@ public struct ConsoleView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionCards(model: model, ui: ui, width: Metrics.consoleWidth - 40)
-            if let scope = ScopeReading.reading(model, screen: NSScreen.screens.first?.frame.size) {
-                ScopeCard(reading: scope).padding(.bottom, 4)
+            if let scope = ScopeReading.reading(model) {
+                ScopeCard(reading: scope, compact: true).padding(.bottom, 4)
             }
             SeeSection(model: model).padding(.top, 12).padding(.bottom, 16)
             ConsoleFooter(model: model, commands: commands)
@@ -117,12 +117,21 @@ struct MeterBlock: View {
     }
 }
 
-/// The scope: the control job's radar, or the idle one while no job uses an app.
+/// The scope: the control job's lens and steps, or the idle card while no job uses an app.
 struct ScopeBlock: View {
     let model: SessionModel
 
     var body: some View {
-        ScopeCard(reading: ScopeReading.card(model, screen: NSScreen.screens.first?.frame.size))
+        let reading = ScopeReading.card(model)
+        // Compact with the camera on, or when the column has no room for the whole card.
+        if model.camera.isOn {
+            ScopeCard(reading: reading, compact: true)
+        } else {
+            ViewThatFits(in: .vertical) {
+                ScopeCard(reading: reading)
+                ScopeCard(reading: reading, compact: true)
+            }
+        }
     }
 }
 

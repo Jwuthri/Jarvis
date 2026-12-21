@@ -48,7 +48,10 @@ back to the real pointer.
 
 Jarvis's cursor: ``on_cursor`` gets a "cursor" message (protocol/jarvis.v1.json) right before an input
 action is posted (phase "begin") and when it is done or stopped part-way (phase "end"), in every mode,
-so a client can draw where Jarvis acts. A callback that raises is logged; the job goes on.
+so a client can draw where Jarvis acts. The same callback gets a "job.frame" message with each screenshot
+the job keeps (never one of the whole display while a denied app, or an unknown one, is in front), so
+the client can show what Jarvis sees where it acts. Frames go to the client only: never to disk or a
+log. A callback that raises is logged; the job goes on.
 
 Stopping: set the ``stop`` flag first (it is checked before every action and step, and between the
 events of a drag and of typing) and cancel the job's task (``JobManager.stop``), which
@@ -568,8 +571,25 @@ class ControlWorker:
         # one of the whole display is kept only while the app in front is known and not on the deny list.
         keep = self._background is not None or app_refusal(frontmost, self._denied) is None
         self._last_view = (job_id, shot) if keep else None
-        image = {"type": "image", "source": {"type": "base64", "media_type": shot.media_type, "data": base64.b64encode(shot.data).decode("ascii")}}
+        data = base64.b64encode(shot.data).decode("ascii")
+        if keep:
+            await self._frame(job_id, state, shot.media_type, data, origin, screen)
+        image = {"type": "image", "source": {"type": "base64", "media_type": shot.media_type, "data": data}}
         return _result(use.id, [image])
+
+    async def _frame(self, job_id: str, state: _JobState, media_type: str, data: str, origin: Point, area: Any) -> None:
+        """Send the client the screenshot the job keeps, with the area it shows in global points."""
+        if state.on_cursor is None or area is None:
+            return
+        state.frames += 1
+        message = {
+            "type": "job.frame", "job_id": job_id, "step": state.frames, "media_type": media_type, "data": data,
+            "area": {"x": round(origin.x, 1), "y": round(origin.y, 1), "w": round(area.width, 1), "h": round(area.height, 1)},
+        }
+        try:
+            await state.on_cursor(message)
+        except Exception:
+            log.exception("job %s: the frame callback failed", job_id)
 
     def _check_reaction(self, state: _JobState, digest: bytes) -> None:
         """Background mode: end the job once the target's window looked the same in NO_REACTION_LIMIT
@@ -1007,6 +1027,7 @@ class _JobState:
         self.planned: Point | None = Point(0.0, 0.0)
         self.frame: Frame | None = None
         self.on_cursor = on_cursor
+        self.frames = 0  # job.frame messages sent
         # Background mode: the bound target, the window of the latest screenshot, and what tells that the
         # app does not react (input since that screenshot, its digest, unchanged screenshots in a row).
         self.target: ControlTarget | None = None

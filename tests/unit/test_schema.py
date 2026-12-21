@@ -17,7 +17,7 @@ CLIENT_TYPES = {
 }
 BRAIN_TYPES = {
     "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace", "snapshot.request",
-    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals", "cursor", "question", "question.closed",
+    "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals", "cursor", "job.frame", "question", "question.closed",
     "memory.added", "memory.items", "usage", "error", "pong", "client.call", "settings", "settings.result",
 }
 

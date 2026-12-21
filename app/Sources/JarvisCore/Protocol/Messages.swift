@@ -525,6 +525,28 @@ public struct CursorEvent: Codable, Sendable, Equatable {
     }
 }
 
+/// A screenshot a control job kept: the JPEG its model sees, and the area it shows in global points (the
+/// main display, or the target's window in background mode). Held in memory for the current job only.
+public struct JobFrame: Codable, Sendable, Equatable {
+    public var jobId: String
+    public var step: Int
+    public var mediaType: String
+    /// The JPEG bytes (base64 on the wire).
+    public var data: Data
+    public var area: FrameArea
+
+    enum CodingKeys: String, CodingKey {
+        case jobId = "job_id", step, mediaType = "media_type", data, area
+    }
+}
+
+public struct FrameArea: Codable, Sendable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+}
+
 /// The target app's front window of a background control job, its bounds in the same global points.
 public struct CursorWindow: Codable, Sendable, Equatable {
     public var id: Int
@@ -640,6 +662,7 @@ public enum BrainMessage: Sendable, Equatable {
     case confirmClosed(ConfirmClosed)
     case approvals(Approvals)
     case cursor(CursorEvent)
+    case jobFrame(JobFrame)
     case question(PendingQuestion)
     case questionClosed(QuestionClosed)
     case memoryAdded(MemoryAdded)
@@ -654,7 +677,7 @@ public enum BrainMessage: Sendable, Equatable {
     public static let allTypes: Set<String> = [
         "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
         "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals",
-        "cursor", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
+        "cursor", "job.frame", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
         "settings",
     ]
 
@@ -754,6 +777,7 @@ extension BrainMessage: Codable {
         case "confirm.closed": self = .confirmClosed(try ConfirmClosed(from: decoder))
         case "approvals": self = .approvals(try Approvals(from: decoder))
         case "cursor": self = .cursor(try CursorEvent(from: decoder))
+        case "job.frame": self = .jobFrame(try JobFrame(from: decoder))
         case "question": self = .question(try PendingQuestion(from: decoder))
         case "question.closed": self = .questionClosed(try QuestionClosed(from: decoder))
         case "memory.added": self = .memoryAdded(try MemoryAdded(from: decoder))
@@ -787,6 +811,7 @@ extension BrainMessage: Codable {
         case .confirmClosed(let m): ("confirm.closed", m)
         case .approvals(let m): ("approvals", m)
         case .cursor(let m): ("cursor", m)
+        case .jobFrame(let m): ("job.frame", m)
         case .question(let m): ("question", m)
         case .questionClosed(let m): ("question.closed", m)
         case .memoryAdded(let m): ("memory.added", m)

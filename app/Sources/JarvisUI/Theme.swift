@@ -51,7 +51,9 @@ public enum Radius {
 
 public enum Metrics {
     public static let heroOrb: CGFloat = 220
-    public static let scope: CGFloat = 132
+    /// The Scope card's lens, and the smaller one of its compact form.
+    public static let lens: CGFloat = 120
+    public static let compactLens: CGFloat = 96
     /// The gap between the board's blocks.
     public static let boardGap: CGFloat = 16
     /// The gap between the board's columns.

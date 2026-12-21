@@ -867,10 +867,10 @@ private final class Harness {
     @Test func theScopeIsIdleWithoutAControlJob() async {
         let h = Harness()
         await h.live()
-        #expect(ScopeReading.card(h.m, screen: nil) == ScopeReading.idle)
-        #expect(ScopeReading.idle.contact == nil && ScopeReading.idle.previous == nil)
+        #expect(ScopeReading.card(h.m) == ScopeReading.idle)
+        #expect(ScopeReading.idle.phase == .idle && ScopeReading.idle.steps.isEmpty)
         h.receive(#"{"type":"task","job_id":"job-1","phase":"started","text":"read","cost_usd":0,"access":"read"}"#)
-        #expect(ScopeReading.card(h.m, screen: nil) == ScopeReading.idle, "a job that uses no app leaves the scope idle")
+        #expect(ScopeReading.card(h.m) == ScopeReading.idle, "a job that uses no app leaves the scope idle")
     }
 
     @Test func theOrbStartsASessionOnlyWhenNoneRuns() async {
@@ -892,31 +892,47 @@ private final class Harness {
         return #"{"type":"cursor","job_id":"job-9","phase":"\#(phase)","mode":"\#(mode)","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
     }
 
-    @Test func scopeShowsThePointerAndThePlaceBefore() async throws {
+    private func frame(_ step: Int, job: String = "job-9") -> String {
+        #"{"type":"job.frame","job_id":"\#(job)","step":\#(step),"media_type":"image/jpeg","data":"/9j/4AAQ","area":{"x":300.0,"y":80.0,"w":900.0,"h":640.0}}"#
+    }
+
+    @Test func scopeKeepsTheStepsAndFramesOfTheCurrentJob() async throws {
         let h = Harness()
         await h.live()
-        #expect(ScopeReading.reading(h.m, screen: nil) == nil, "no control job, no scope")
+        #expect(ScopeReading.reading(h.m) == nil, "no control job, no scope")
         h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        #expect(ScopeReading.reading(h.m, screen: nil) == ScopeReading(title: "Working in Notes", line: "Getting ready.", contact: nil, previous: nil))
-        h.receive(cursor("begin", x: 750, y: 400))
-        let one = try #require(ScopeReading.reading(h.m, screen: nil))
-        #expect(one.line == "Its own pointer is at 450, 320. Yours stays free.", "the pointer inside the window")
-        #expect(one.contact == CGPoint(x: 0, y: 0) && one.previous == nil, "the window's centre is the dial's centre")
-        h.receive(cursor("end", x: 750, y: 400))
-        #expect(h.m.cursorTrail.count == 1, "the end of an action where it began replaces its begin")
-        h.receive(cursor("begin", x: 300, y: 80))
-        h.receive(cursor("begin", x: 5000, y: 5000))
-        #expect(h.m.cursorTrail.count == ScopeReading.trailLength)
-        let two = try #require(ScopeReading.reading(h.m, screen: nil))
-        let k = ScopeReading.inscribed, half = k * 640 / 900
-        #expect(abs(two.contact!.x - k) < 1e-9 && abs(two.contact!.y - half) < 1e-9, "clamped to the window, its shape kept")
-        #expect(abs(two.previous!.x + k) < 1e-9 && abs(two.previous!.y + half) < 1e-9, "the corner before is faint at the frame's corner")
-        h.receive(cursor("begin", x: 960, y: 540, mode: "drive", window: false))
-        let drive = try #require(ScopeReading.reading(h.m, screen: CGSize(width: 1920, height: 1080)))
-        #expect(drive.line == "Its pointer is at 960, 540." && drive.contact == CGPoint(x: 0, y: 0), "drive mode: the screen is the frame")
-        #expect(ScopeReading.reading(h.m, screen: nil)?.contact == nil, "no window and no screen: no contact")
+        #expect(ScopeReading.reading(h.m) == ScopeReading(phase: .working, title: "Working in Notes", line: "Getting ready."))
+        h.receive(frame(1))
+        h.receive(frame(1, job: "job-8"))
+        #expect(h.m.scopeFrames.map(\.step) == [1], "a frame of another job is dropped")
+        #expect(h.m.scopeFrames[0].data == Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]), "the JPEG bytes, decoded from base64")
+        h.receive(cursor("begin", x: 750, y: 400, label: "click at 450, 320"))
+        let one = try #require(ScopeReading.reading(h.m))
+        #expect(one.line == "Click at 450, 320" && one.steps == [ScopeStep(x: 750, y: 400, label: "click at 450, 320", frame: 1)])
+        #expect(one.frame(of: one.steps[0])?.step == 1)
+        h.receive(cursor("end", x: 750, y: 400, label: "click at 450, 320"))
+        #expect(h.m.scopeSteps[0].outcome == "done")
+        h.receive(frame(2))
+        h.receive(cursor("begin", x: 800, y: 300, label: "type 4 characters"))
+        h.receive(#"{"type":"cursor","job_id":"job-9","phase":"end","mode":"background","x":800.0,"y":300.0,"label":"type 4 characters","outcome":"refused"}"#)
+        #expect(ScopeReading.reading(h.m)?.line == "Type 4 characters (refused)")
+        #expect(h.m.scopeSteps.map(\.frame) == [1, 2] && h.m.scopeSteps.map(\.kind) == ["click", "type"])
+        // The job ends: its steps stay to look back at, and frames that come late are dropped.
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"done","text":"done","cost_usd":0}"#)
+        h.receive(frame(3))
+        let done = try #require(ScopeReading.reading(h.m))
+        #expect(done.phase == .done && done.title == "Done in Notes" && done.frames.count == 2)
+        // The next job frees them.
         h.receive(#"{"type":"task","job_id":"job-10","phase":"started","text":"next","cost_usd":0,"access":"control","app":"Mail","approval":"click"}"#)
-        #expect(h.m.cursorTrail.isEmpty, "a new job starts with no contacts")
+        #expect(h.m.scopeSteps.isEmpty && h.m.scopeFrames.isEmpty, "a new job starts with no steps and no frames")
+    }
+
+    @Test func scopeHoldsAtMostItsLimitOfFrames() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        for step in 1...(ScopeReading.frameLimit + 5) { h.receive(frame(step)) }
+        #expect(h.m.scopeFrames.count == ScopeReading.frameLimit && h.m.scopeFrames.first?.step == 6)
     }
 
     @Test func orbBlockSaysWhatTheBoardSays() async {
