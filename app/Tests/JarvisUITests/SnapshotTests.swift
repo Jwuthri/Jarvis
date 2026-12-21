@@ -224,6 +224,14 @@ private final class Clock {
                 .padding(-24)
         }
         try render("diagnostics", width: 560) { DiagnosticsView(model: sample.model).padding(-24) }
+        // Jarvis speaking: the Interrupt pill is live.
+        sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"model","text":"It is on your list now, next to eggs and","final":false,"turn":6}"#))
+        sample.model.receive(try MessageCoding.decode(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#))
+        #expect(sample.model.canInterrupt)
+        try renderInWindow("transcript-speaking", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
     }
 
     @Test func meterAndScope() async throws {
