@@ -695,15 +695,18 @@ public final class SessionModel {
         job?.undoing = true
     }
 
-    /// What the share chip says while sharing: "Notes window", "Entire screen", or "Entire screen · paused".
+    /// What the share chip says while sharing: "Notes window", "Whole screen", or "Whole screen · paused".
     public var shareTitle: String? {
         guard case .on(let name) = share else { return nil }
         if shareKind == .window { return "\(name) window" }
         return sharePausedFor == nil ? name : "\(name) · paused"
     }
 
+    /// The default share mode from Settings: listed first in the share menu.
+    public var shareMode: ShareKind = .screen
+
     /// The share menu's items.
-    public var shareChoices: [ShareChoice] { ShareChoice.all(displays: effects?.shareDisplays() ?? []) }
+    public var shareChoices: [ShareChoice] { ShareChoice.all(displays: effects?.shareDisplays() ?? [], preferred: shareMode) }
 
     public func startSharing(_ target: ShareTarget = .window) async {
         guard share == .off, canStartSource, let effects else { return }

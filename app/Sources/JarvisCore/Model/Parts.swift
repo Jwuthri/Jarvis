@@ -185,9 +185,27 @@ public enum SourceState: Equatable, Sendable {
 }
 
 /// What is shared: one window, or a whole display. Sent to the brain as media.state's `share`.
-public enum ShareKind: String, Sendable, Equatable {
-    case window
+public enum ShareKind: String, Sendable, Equatable, CaseIterable, Identifiable {
     case screen
+    case window
+
+    public var id: String { rawValue }
+    /// The default share mode (Settings, Privacy): listed first in the share menu.
+    public static let defaultsKey = "JarvisShareMode"
+
+    public static func saved(in defaults: UserDefaults) -> ShareKind {
+        defaults.string(forKey: defaultsKey).flatMap(ShareKind.init(rawValue:)) ?? .screen
+    }
+
+    public var title: String { self == .screen ? "Whole screen" : "One window" }
+
+    /// The one line under the choice in Settings.
+    public var note: String {
+        switch self {
+        case .screen: "Leaves out Jarvis and apps like password managers, and pauses while one is in front."
+        case .window: "Jarvis sees only the window you pick each time."
+        }
+    }
 }
 
 /// A display the user can share whole.
@@ -213,12 +231,14 @@ public struct ShareChoice: Equatable, Sendable {
     public var title: String
     public var target: ShareTarget
 
-    /// "A window…", then "Entire screen", or one "Entire screen: <name>" per display when there are several.
-    public static func all(displays: [ShareDisplay]) -> [ShareChoice] {
+    /// "Whole screen" (one "Whole screen: <name>" per display when there are several) and "One window…",
+    /// the default share mode first.
+    public static func all(displays: [ShareDisplay], preferred: ShareKind = .screen) -> [ShareChoice] {
         let screens = displays.count > 1
-            ? displays.map { ShareChoice(title: "Entire screen: \($0.name)", target: .display(id: $0.id)) }
-            : [ShareChoice(title: "Entire screen", target: .display(id: displays.first?.id ?? 0))]
-        return [ShareChoice(title: "A window…", target: .window)] + screens
+            ? displays.map { ShareChoice(title: "Whole screen: \($0.name)", target: .display(id: $0.id)) }
+            : [ShareChoice(title: "Whole screen", target: .display(id: displays.first?.id ?? 0))]
+        let window = ShareChoice(title: "One window…", target: .window)
+        return preferred == .screen ? screens + [window] : [window] + screens
     }
 }
 

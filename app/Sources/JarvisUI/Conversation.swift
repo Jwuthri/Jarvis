@@ -414,9 +414,9 @@ struct BoardBar: View {
     }
 }
 
-/// What is shared as a chip beside the microphone. Off, a click opens a menu: a window (the system's
-/// picker) or the entire screen, one item per display when there are several. On, it names what is shared
-/// ("Notes window", "Entire screen"), and a click stops sharing.
+/// What is shared as a chip beside the microphone. Off, a click opens a menu of two choices, the default
+/// share mode first: the whole screen (one item per display when there are several) or one window (the
+/// system's picker). On, it names what is shared ("Notes window", "Whole screen"), and a click stops sharing.
 struct ShareChip: View {
     let model: SessionModel
 
@@ -444,7 +444,7 @@ struct ShareChip: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().focusable(false)
             .disabled(!model.canStartSource)
-            .help(model.canStartSource ? "Let Jarvis see one window or your entire screen" : "Not while a job uses your apps or no session runs")
+            .help(model.canStartSource ? "Let Jarvis see your whole screen or one window" : "Not while a job uses your apps or no session runs")
         }
     }
 
@@ -453,7 +453,7 @@ struct ShareChip: View {
             return "Paused while \(app) is in front: Jarvis sees nothing until another app is in front. Click to stop sharing."
         }
         return model.shareKind == .screen
-            ? "Jarvis sees your entire screen, without Jarvis itself and apps like password managers and terminals. Click to stop sharing."
+            ? "Jarvis sees your whole screen, without Jarvis itself and apps like password managers and terminals. Click to stop sharing."
             : "Jarvis sees this window. Click to stop sharing it."
     }
 

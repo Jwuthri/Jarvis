@@ -92,6 +92,7 @@ final class AppController: SessionEffects, AppCommands {
         camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
         hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
         model.attach(self)
+        model.shareMode = ShareKind.saved(in: .standard)
         panels = SurfacePanels(model: model, levels: levels, commands: self, ui: ui, inCaptures: surfaceOptions.panelsInCaptures)
     }
 
@@ -289,7 +290,9 @@ final class AppController: SessionEffects, AppCommands {
     /// The user agreed to the letter: keep its choices, and restart the brain when they changed.
     func agree() {
         let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
-        if agreement.save(to: .standard, current: current) { restartBrain() }
+        let restart = agreement.save(to: .standard, current: current)
+        model.shareMode = agreement.shareMode
+        if restart { restartBrain() }
     }
 
     /// Show the letter at the first launch, before anything else is asked.

@@ -207,7 +207,7 @@ final class WindowShare: NSObject {
         self.stream = stream
         filter = chosen
         log.info("sharing a \(kind.rawValue, privacy: .public) of \(native.width)x\(native.height) px")
-        let label = kind == .screen ? "Entire screen" : Self.label(chosen)
+        let label = kind == .screen ? "Whole screen" : Self.label(chosen)
         return ShareInfo(label: label, width: native.width, height: native.height, kind: kind)
     }
 

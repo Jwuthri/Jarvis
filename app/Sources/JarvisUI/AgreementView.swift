@@ -16,11 +16,13 @@ public final class AgreementDraft {
     public var dayCap: Double?
     /// Offline mode: every model on this Mac, and the brain refuses other connections.
     public var offline = false
+    /// The default share mode; the app's own choice, so changing it never restarts the brain.
+    public var shareMode: ShareKind = .screen
 
     public init() {}
 
     /// Start again from what the brain is started with now.
-    public func reload(_ settings: BrainSettings) {
+    public func reload(_ settings: BrainSettings, defaults: UserDefaults = .standard) {
         backend = VoiceBackend(rawValue: settings.backend) ?? .openai
         echo = settings.echo
         control = settings.control
@@ -28,6 +30,7 @@ public final class AgreementDraft {
         memory = settings.memory
         dayCap = settings.dayCap
         offline = settings.offline
+        shareMode = ShareKind.saved(in: defaults)
     }
 
     /// Write the choices; true when the brain must restart to use them.
@@ -39,6 +42,7 @@ public final class AgreementDraft {
         defaults.set(memory, forKey: BrainSettings.memoryKey)
         if let dayCap { defaults.set(dayCap, forKey: BrainSettings.dayCapKey) } else { defaults.removeObject(forKey: BrainSettings.dayCapKey) }
         defaults.set(offline, forKey: BrainSettings.offlineKey)
+        defaults.set(shareMode.rawValue, forKey: ShareKind.defaultsKey)
         defaults.set(true, forKey: BrainSettings.agreedKey)
         return differs(from: current)
     }
@@ -211,6 +215,12 @@ public struct AgreementView: View {
             .disabled(locked)
 
             SettingsSection("Privacy") {
+                SettingsRow("Share", help: draft.shareMode.note) {
+                    Picker("Share", selection: $draft.shareMode) {
+                        ForEach(ShareKind.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
                 OfflineSwitch(on: draft.offline, enabled: !locked, offThisMac: changed ? [] : status?.rolesOffThisMac ?? []) { draft.offline = $0 }
                     .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
                 if !changed, let status, LocalStatusSection.showsLines(status) {
@@ -302,7 +312,7 @@ public struct AgreementView: View {
     static func senseHelp(_ sense: Sense) -> String {
         switch sense.title {
         case "Hear": "So Jarvis can hear you."
-        case "See": "So Jarvis can see the window you share."
+        case "See": "So Jarvis can see the screen or window you share."
         case "Act": "So Jarvis can click and type in your apps."
         default: sense.title
         }
@@ -328,12 +338,12 @@ public struct AgreementView: View {
         let jobs = "The files and app window of a job go to the job provider in the settings file."
         switch backend {
         case .fake:
-            return "the test voice runs on this Mac, so your voice and the shared window stay here. \(jobs)"
+            return "the test voice runs on this Mac, so your voice and what you share stay here. \(jobs)"
         case .local:
             return "your voice stays on this Mac. What you say goes as text to the talk model in your settings, and job files to the job provider; "
                 + "with offline on, Jarvis connects only to programs on this Mac."
         case .openai, .gemini, .xai:
-            return "your voice and the shared window go to \(backend.title). \(jobs)"
+            return "your voice and what you share go to \(backend.title). \(jobs)"
         }
     }
 }

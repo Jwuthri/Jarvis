@@ -357,30 +357,38 @@ private final class Harness {
         ])
     }
 
-    @Test func theShareMenuOffersAWindowAndTheEntireScreenOfEachDisplay() {
+    @Test func theShareMenuOffersTheWholeScreenAndOneWindowDefaultFirst() {
         #expect(ShareChoice.all(displays: []) == [
-            ShareChoice(title: "A window…", target: .window), ShareChoice(title: "Entire screen", target: .display(id: 0)),
+            ShareChoice(title: "Whole screen", target: .display(id: 0)), ShareChoice(title: "One window…", target: .window),
         ])
-        #expect(ShareChoice.all(displays: [ShareDisplay(id: 7, name: "Built-in")]).map(\.target) == [.window, .display(id: 7)])
+        #expect(ShareChoice.all(displays: [ShareDisplay(id: 7, name: "Built-in")], preferred: .window).map(\.target) == [.window, .display(id: 7)])
         let two = ShareChoice.all(displays: [ShareDisplay(id: 1, name: "Built-in"), ShareDisplay(id: 2, name: "LG UltraFine")])
-        #expect(two.map(\.title) == ["A window…", "Entire screen: Built-in", "Entire screen: LG UltraFine"])
-        #expect(two.map(\.target) == [.window, .display(id: 1), .display(id: 2)])
+        #expect(two.map(\.title) == ["Whole screen: Built-in", "Whole screen: LG UltraFine", "One window…"])
+        #expect(two.map(\.target) == [.display(id: 1), .display(id: 2), .window])
     }
 
-    @Test func anEntireScreenShareIsNamedSentAsScreenAndPausesForDeniedApps() async {
+    @Test func theShareModeIsSavedAndReadBack() {
+        let store = UserDefaults(suiteName: "dev.jarvis.app.share-mode-tests")!
+        store.removePersistentDomain(forName: "dev.jarvis.app.share-mode-tests")
+        #expect(ShareKind.saved(in: store) == .screen, "whole screen unless the user chose otherwise")
+        store.set("window", forKey: ShareKind.defaultsKey)
+        #expect(ShareKind.saved(in: store) == .window)
+    }
+
+    @Test func aWholeScreenShareIsNamedSentAsScreenAndPausesForDeniedApps() async {
         let h = Harness()
         h.effects.displays = [ShareDisplay(id: 1, name: "Built-in"), ShareDisplay(id: 2, name: "LG")]
-        h.effects.shareResult = ShareInfo(label: "Entire screen", width: 3024, height: 1964, kind: .screen)
+        h.effects.shareResult = ShareInfo(label: "Whole screen", width: 3024, height: 1964, kind: .screen)
         await h.live()
         #expect(h.m.shareChoices.count == 3)
         await h.m.startSharing(.display(id: 2))
         #expect(h.effects.shareTargets == [.display(id: 2)])
-        #expect(h.m.shareKind == .screen && h.m.shareTitle == "Entire screen")
+        #expect(h.m.shareKind == .screen && h.m.shareTitle == "Whole screen")
         #expect(h.effects.sent.last == .mediaState(MediaState(mic: "on", screen: "on", camera: "off", w: 3024, h: 1964, share: "screen")))
         h.m.sharePaused("1Password")
-        #expect(h.m.sharePausedFor == "1Password" && h.m.shareTitle == "Entire screen · paused")
+        #expect(h.m.sharePausedFor == "1Password" && h.m.shareTitle == "Whole screen · paused")
         h.m.sharePaused(nil)
-        #expect(h.m.shareTitle == "Entire screen")
+        #expect(h.m.shareTitle == "Whole screen")
         h.m.sharePaused("1Password")
         h.m.stopSharing()
         #expect(h.m.sharePausedFor == nil && h.m.shareTitle == nil)

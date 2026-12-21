@@ -30,7 +30,7 @@ private final class QuietEffects: SessionEffects {
     func startAudio() async throws {}
     func stopAudio() async {}
     func openShare(_ target: ShareTarget) async throws -> ShareInfo? {
-        target == .window ? ShareInfo(label: "Notes", width: 1512, height: 982) : ShareInfo(label: "Entire screen", width: 3024, height: 1964, kind: .screen)
+        target == .window ? ShareInfo(label: "Notes", width: 1512, height: 982) : ShareInfo(label: "Whole screen", width: 3024, height: 1964, kind: .screen)
     }
     func shareDisplays() -> [ShareDisplay] { [ShareDisplay(id: 1, name: "Built-in Retina Display")] }
     func closeShare() {}
@@ -234,13 +234,13 @@ private final class Clock {
         try renderInWindow("share-chip-window", width: 220, height: 56) { ShareChip(model: model) }
         model.stopSharing()
         #expect(model.share == .off)
-        #expect(model.shareChoices.map(\.title) == ["A window…", "Entire screen"])
+        #expect(model.shareChoices.map(\.title) == ["Whole screen", "One window…"])
         try renderInWindow("share-chip-off", width: 220, height: 56) { ShareChip(model: model) }
         await model.startSharing(.display(id: 1))
-        #expect(model.shareTitle == "Entire screen")
+        #expect(model.shareTitle == "Whole screen")
         try renderInWindow("share-chip-screen", width: 220, height: 56) { ShareChip(model: model) }
         model.sharePaused("1Password")
-        #expect(model.shareTitle == "Entire screen · paused")
+        #expect(model.shareTitle == "Whole screen · paused")
         try renderInWindow("share-chip-screen-paused", width: 220, height: 56) { ShareChip(model: model) }
     }
 
@@ -492,10 +492,17 @@ private final class Clock {
         draft.dayCap = nil
         _ = draft.save(to: store, current: saved)
         #expect(store.object(forKey: BrainSettings.dayCapKey) == nil, "the cap goes back to the brain's settings")
+        // The share mode is the app's own: saved, read back, and never a reason to restart the brain.
+        draft.shareMode = .window
+        #expect(!draft.save(to: store, current: BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])))
+        #expect(ShareKind.saved(in: store) == .window)
+        let again = AgreementDraft()
+        again.reload(saved, defaults: store)
+        #expect(again.shareMode == .window)
     }
 
     @Test func theLetterSaysWhereThingsGo() {
-        #expect(AgreementView.leaves(.openai).hasPrefix("your voice and the shared window go to OpenAI."))
+        #expect(AgreementView.leaves(.openai).hasPrefix("your voice and what you share go to OpenAI."))
         #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
         #expect(AgreementView.leaves(.local).hasPrefix("your voice stays on this Mac."))
         #expect(Set(VoiceBackend.allCases.map(AgreementView.backendTitle)).count == VoiceBackend.allCases.count)

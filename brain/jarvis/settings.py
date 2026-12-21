@@ -1103,7 +1103,7 @@ def widening_lines(
 _SERVER_NAMES = {"ollama": "Ollama", "lmstudio": "LM Studio"}
 # Said with the voice's line when it leaves this Mac: what an entire-screen share never sends.
 SHARED_SCREEN_LEAVES_OUT = (
-    "When you share your entire screen, Jarvis's own windows and the apps control jobs never use (password managers, "
+    "When you share your whole screen, Jarvis's own windows and the apps control jobs never use (password managers, "
     "terminals, System Settings and others) are left out of the images, and no image is sent while one of them is in front."
 )
 CONTROL_APPS_SEND = "Control jobs can use other apps on this Mac, and those apps can send what Jarvis types into them."
