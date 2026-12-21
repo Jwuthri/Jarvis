@@ -205,6 +205,16 @@ Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set
 
 Qwen3-TTS is the slow step: Jarvis asks for a whole sentence before playing it, and Qwen3-TTS makes speech at about 0.3× real time, so a long first sentence waits 1.4–2 s. Playing its chunks as they come (mlx-audio streams them) would bring first sound near Kokoro's; that needs the local voice to accept chunks within a sentence. Decisions were not in this path (not wired yet).
 
+**Decisions, measured on this Mac** (21 December 2026, main at `ff111bf`): `make_decider("local:selfjev-4b-vision")`, adapter on, through `jarvis.decide`; a frame is a 1,400 × 1,000 app screenshot (JPEG). Two fresh processes, five warm calls each.
+
+| Questions | Cold (first call, model load included) | Warm median (min–max) |
+|---|---|---|
+| `route` (quick or task), text only | 2.3–2.4 s | 100–180 ms (97–233) |
+| `addressed_to_agent` + `risk` + `step_done`, one frame | 3.1 s (vision encoder loads too) | 820–890 ms (766–1,102) |
+| `target` among 4 options, one frame | — | 560–575 ms (454–719) |
+
+The frame costs most of the time: each call encodes the screenshot again. Memory with only the decision path loaded: 3.2 GB MLX active (peak 4.2 GB). Answers were sensible: route = task for a rename job, risk 2.5/4 for "click Send", target = the Settings gear.
+
 Alternative sets for the picker:
 
 - **Smallest** (~2.2 GB disk): Parakeet q4, `say`, `qwen3.5:0.8b` for everything.
