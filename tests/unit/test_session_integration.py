@@ -161,11 +161,12 @@ class ControlJobTest(LiveCase):
             self.driver.position = Point(self.driver.position.x + 40, self.driver.position.y)
             return tool_turn(("left_click", {"coordinate": [100, 100]}))
 
-        link = await self.live([tool_turn(shot()), user_moves_the_mouse])
+        # A move before Jarvis's first step is the user's hand after clicking Allow; only a later one counts.
+        link = await self.live([tool_turn(shot()), tool_turn(("left_click", {"coordinate": [50, 50]})), user_moves_the_mouse])
         await self.allow(link)
         stopped = await self.ended(link, "stopped")
         self.assertEqual(stopped["text"], TAKEN_OVER_TEXT)
-        self.assertEqual([e for e in self.driver.posted if e[0] != "screenshot"], [])
+        self.assertEqual(len([e for e in self.driver.posted if e[0] != "screenshot"]), 1)
         (notice,) = self.notices()
         self.assertTrue(notice.startswith("[task job-1 stopped, "))
         self.assertIn("The user moved the mouse", notice)

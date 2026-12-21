@@ -640,7 +640,12 @@ class ControlWorker:
         if self._background is not None:
             return await self._background_guards(plan, state, stop)
         now = _read(self._driver.pointer)
-        if now.distance(state.pointer) > TAKEOVER_DISTANCE_PT:
+        if not state.using_input:
+            # Until Jarvis's first step the mouse is still the user's (they just clicked Allow): the
+            # takeover distance counts from where the pointer is when Jarvis starts using it.
+            state.using_input = True
+            state.pointer = state.planned = now
+        elif now.distance(state.pointer) > TAKEOVER_DISTANCE_PT:
             self._record(job_id, state, kind, plan.note, "denied", None, plan=plan, error=TAKEOVER_REASON)
             raise _End(TAKEOVER_REASON, UserTookOver)
         frontmost = await run_to_end(self._driver.frontmost_app)
@@ -973,6 +978,7 @@ class _JobState:
         self.actions = 0
         self.last_action_at: float | None = None
         self.pointer = Point(0.0, 0.0)  # where Jarvis left the pointer (at the start: where the user left it)
+        self.using_input = False  # drive mode: set at the guard check of Jarvis's first step
         # Where a click or scroll without a coordinate acts: the pointer in drive mode; in a dry run, where
         # the would-be actions would have left it; in background mode, Jarvis's own cursor (None until it acted).
         self.planned: Point | None = Point(0.0, 0.0)

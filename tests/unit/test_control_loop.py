@@ -390,11 +390,20 @@ class GuardTest(ControlFixture):
         await self.run_job(model)
         self.assertEqual(self.inputs(), [("click", 700.0, 400.0, "left", 1, ())])  # a click without coordinate is where Jarvis left the pointer
 
-    async def test_moving_the_mouse_before_the_first_action_ends_the_job(self) -> None:
-        model = ScriptedModel([lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("key", {"text": "a"}))])
+    async def test_moving_the_mouse_before_the_first_action_does_not_end_the_job(self) -> None:
+        # The user's hand is still on the mouse after clicking Allow; only a move after Jarvis starts counts.
+        model = ScriptedModel([lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("key", {"text": "a"})), text_turn(SUMMARY)])
+        await self.run_job(model)
+        self.assertEqual(len(self.inputs()), 1)
+
+    async def test_moving_the_mouse_after_the_first_action_ends_the_job(self) -> None:
+        model = ScriptedModel([
+            tool_turn(("key", {"text": "a"})),
+            lambda: setattr(self.driver, "position", Point(0.0, 0.0)) or tool_turn(("key", {"text": "b"})),
+        ])
         with self.assertRaises(UserTookOver):
             await self.run_job(model)
-        self.assertEqual(self.inputs(), [])
+        self.assertEqual(len(self.inputs()), 1)
 
 
 class StepGuardTest(ControlFixture):
