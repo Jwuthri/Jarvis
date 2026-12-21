@@ -71,16 +71,10 @@ public final class UIState {
 }
 
 extension CapsuleState {
-    /// The kind of capsule, the key its morph animates on.
+    /// The kind of capsule, the key its morph animates on; each question has its own, so a new one morphs in.
     var kind: String {
-        switch self {
-        case .standby: "standby"
-        case .listening: "listening"
-        case .speaking: "speaking"
-        case .working: "working"
-        case .asking(let card): "asking:\(card.id)"
-        case .paused: "paused"
-        }
+        if case .asking(let card) = self { return "\(kindName):\(card.id)" }
+        return kindName
     }
 }
 

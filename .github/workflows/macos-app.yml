@@ -1,7 +1,7 @@
 # Build and test the native macOS app (app/) on a macOS runner: the unit tests, the pictures of the
 # main views (artifact ui-snapshots), then the release build and the app bundle. The launch-check job
-# starts the built app with the test voice and checks that its windows come up (artifact launch-check).
-# Nothing here uses a microphone, a camera or a model.
+# starts the built app with the test voice, checks that its windows come up and runs a session with mouse
+# clicks (artifact launch-check). Nothing here uses a microphone, a camera or a model.
 name: macOS app
 
 on:
@@ -97,10 +97,15 @@ jobs:
 
   launch-check:
     # Starts the real Jarvis.app on the runner's Mac, which has a logged-in screen: once with the capsule
-    # alone, once with the console opened at launch. The app uses the test voice (no key, no model, nothing
-    # leaves the machine), so no permission is asked. A full-screen picture of each run and the app's log
-    # are uploaded; the job fails when the log does not show both panels on screen. It builds its own copy
-    # of the app, so it runs beside the tests and also when one of them fails.
+    # alone, once with the console opened at launch, and once for a session driven by mouse clicks. The app
+    # uses the test voice (no key, no model, nothing leaves the machine). The session run uses the practice
+    # audio, which opens no audio device and asks for no microphone: a tone stands for speech and the test
+    # voice repeats it. A click tool (app/scripts/ui-click.swift, compiled in that step) finds the capsule,
+    # its Start button and the main window's STOP by their accessibility labels and clicks them with the
+    # mouse (the capsule at its orb end); it needs the runner to let a command-line tool use accessibility
+    # and post events, and says whether it may. Full-screen pictures of each run and the app's log are
+    # uploaded; the job fails when the log does not show both panels on screen or the session's steps in
+    # order. It builds its own copy of the app, so it runs beside the tests and also when one of them fails.
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -124,9 +129,9 @@ jobs:
       - name: Keep the app's info-level log lines
         # macOS keeps info lines in memory only by default; the check reads them back with log show.
         run: sudo log config --subsystem dev.jarvis.app --mode "level:info,persist:info"
-      - name: Start the app, take pictures, quit it
+      - name: Start the app three times (capsule, console, a clicked session), take pictures, quit it
         run: app/scripts/launch-check.sh app/build/launch-check
-      - name: Check the panels' log
+      - name: Check the panels' and the session's log
         if: always()
         run: python3 -I app/scripts/check_launch_log.py app/build/launch-check
       - uses: actions/upload-artifact@v4

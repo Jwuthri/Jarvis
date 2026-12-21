@@ -729,6 +729,19 @@ private final class Harness {
         #expect(h.m.capsule.mood != .asking, "an answered card leaves the capsule")
     }
 
+    @Test func eachKindHasOneWordWithoutItsText() {
+        let card = ConfirmCard(
+            id: "c-1", jobId: nil, action: "worker.control", question: "May I?", deadline: 60, openedAt: 0,
+            armedAt: 0, dryRun: false, app: "Notes", offersSession: false
+        )
+        let names = [
+            CapsuleState.standby("Thinking…"), .listening, .speaking(caption: "Friday has two things"),
+            .working(jobId: "job-9", app: "Notes", step: "add milk", startedAt: 0, elapsedS: 0, stopping: false),
+            .asking(card), .paused("Not listening.", action: .start),
+        ].map(\.kindName)
+        #expect(names == ["standby", "listening", "speaking", "working", "asking", "paused"])
+    }
+
     @Test func pausedStatesOfferTheirOneAction() {
         let h = Harness()
         h.m.brainProcessChanged(.stopped("python missing"))

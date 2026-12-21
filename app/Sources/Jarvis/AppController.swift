@@ -28,6 +28,8 @@ final class AppController: SessionEffects, AppCommands {
     private var hub: MediaHub!
     private var brain: BrainProcess!
     private var audio: VoiceAudio!
+    /// Stands in for the audio devices when the practice option is on.
+    private var practice: PracticeDevices?
     private var share: WindowShare!
     private var camera: CameraCapture!
     private var hotKey: StopHotKey!
@@ -42,6 +44,8 @@ final class AppController: SessionEffects, AppCommands {
     private var restarting = false
     /// The panels' options, read once when the app starts.
     private let surfaceOptions = SurfaceOptions.load(.standard)
+    /// A session without audio devices (PracticeAudio), read once when the app starts.
+    private let practiceAudio = PracticeAudio.enabled(.standard)
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "app")
 
     init() {
@@ -77,6 +81,7 @@ final class AppController: SessionEffects, AppCommands {
             self.model.showNotice(message)
             Task { await self.model.stop() }
         }
+        if practiceAudio { practice = PracticeDevices(hub: hub) }
         share = WindowShare(hub: hub)
         share.onEnded = { [weak self] error in
             guard let self else { return }
@@ -230,12 +235,12 @@ final class AppController: SessionEffects, AppCommands {
     }
 
     func startAudio() async throws {
-        try await audio.start()
+        if let practice { practice.start() } else { try await audio.start() }
         startLevels()
     }
 
     func stopAudio() async {
-        audio.stop()
+        if let practice { practice.stop() } else { audio.stop() }
         levelTimer?.invalidate()
         levelTimer = nil
         levels.reset()

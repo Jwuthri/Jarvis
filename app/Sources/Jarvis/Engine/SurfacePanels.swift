@@ -47,6 +47,8 @@ final class SurfacePanels {
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "panels")
     private let model: SessionModel
     private var measureAfterMorph: DispatchWorkItem?
+    /// The kind of capsule last logged while it is shown; nil while it is hidden.
+    private var shownKind: String?
 
     init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, inCaptures: Bool) {
         self.model = model
@@ -103,12 +105,24 @@ final class SurfacePanels {
         }
         capsule.orderFrontRegardless()
         log.notice("capsule shown: visible \(self.capsule.isVisible, privacy: .public), frame \(Self.text(self.capsule.frame), privacy: .public), screen \(self.capsule.screen.map { Self.describe($0) } ?? "none", privacy: .public)")
+        shownKind = nil
+        logKind()
     }
 
     func hide() {
         closeConsole(because: "the panels hide")
         capsule.orderOut(nil)
+        shownKind = nil
         log.notice("capsule hidden")
+    }
+
+    /// Logs the kind of capsule when it is not the one last logged, while the capsule is shown: one word,
+    /// never its text.
+    private func logKind() {
+        let kind = model.capsule.kindName
+        guard capsule.isVisible, kind != shownKind else { return }
+        shownKind = kind
+        log.notice("capsule shows: \(kind, privacy: .public)")
     }
 
     /// Opens the console, or closes it when it is open; `source` names what asked, for the log.
@@ -228,7 +242,8 @@ final class SurfacePanels {
 
     /// A change of what the capsule or the console shows measures their content again, so a panel gets
     /// its new size even when the content's own report does not arrive; a panel left at an old size cuts
-    /// its content off. The content is measured at once and again when the capsule's morph is over.
+    /// its content off. The content is measured at once and again when the capsule's morph is over. A new
+    /// kind of capsule is logged first.
     private func followState() {
         withObservationTracking {
             _ = model.capsule
@@ -241,6 +256,7 @@ final class SurfacePanels {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.logKind()
                     self.measureAgain()
                     self.measureAfterMorph?.cancel()
                     let work = DispatchWorkItem { [weak self] in

@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""Judge the panels' log of the two runs launch-check.sh made, and summarise where the panels were.
+"""Judge the log of the three runs launch-check.sh made, and summarise where the panels were and what the
+session run's clicks did.
 
     python3 -I app/scripts/check_launch_log.py OUT_DIR
 
-OUT_DIR is launch-check.sh's folder. For both runs the capsule must have been shown with visible true and
+OUT_DIR is launch-check.sh's folder. For every run the capsule must have been shown with visible true and
 a frame that is not empty and lies on the screen, the log must say that the panels may appear in screen
 captures, and the panels' category must have no error or fault line. When the brain was ready, the capsule
 must have taken a new size after that and its panel a frame at least as wide. In the console run the console must
-also have been on screen the same way, and stayed open until the app quit. The frames, the screen, the
-brain's state and the app's exit code go to the job summary (GITHUB_STEP_SUMMARY) when it is set.
-Exits 1 with one line per failed check.
+also have been on screen the same way, and stayed open until the app quit.
+
+The session run must show its steps in this order in the log: the click on the capsule opened the console
+(on screen the same way) and the second click closed it; the click on Start started the practice audio and
+the capsule showed listening; Jarvis spoke its reply (the capsule showed speaking) and the capsule went back
+to listening; the click on STOP made the capsule show its paused kind. The capsule's kinds must include
+paused, listening, speaking, listening, paused in that order, the audio category must have no error or fault
+line either, each click's output must say that it clicked, and every picture must be there.
+
+The frames, the screen, the brain's state, the app's exit code and the session's steps go to the job summary
+(GITHUB_STEP_SUMMARY) when it is set. Exits 1 with one line per failed check.
 """
 
 from __future__ import annotations
@@ -20,8 +29,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
-RUNS = ("capsule", "console")
+RUNS = ("capsule", "console", "session")
 NUMBER = r"-?[0-9.]+(?:e[-+]?[0-9]+)?"
 RECT = rf"\(({NUMBER}), ({NUMBER}), ({NUMBER}) x ({NUMBER})\)"
 SCREEN = rf"screen (?:frame (?P<screen>{RECT}) visible (?P<visible>{RECT})|none)"
@@ -31,6 +41,38 @@ CAPSULE_PLACED = re.compile(rf"^capsule placed at (?P<frame>{RECT}) ")
 CAPSULE_SIZE = re.compile(rf"^capsule content size (?P<w>{NUMBER}) x (?P<h>{NUMBER}) from (?P<source>.+)$")
 IN_CAPTURES = "the capsule and the console may appear in screen captures"
 QUIT_CLOSE = "console closed: the panels hide"
+CAPSULE_SHOWS = re.compile(r"^capsule shows: (?P<kind>\w+)$")
+# The capsule's kinds a session goes through, in order; others (standby while it gets ready or thinks) may
+# come between them.
+SESSION_KINDS = ("paused", "listening", "speaking", "listening", "paused")
+
+
+class Step(NamedTuple):
+    """One step of the session run: what it did, the number of its click (None for a step without one), the
+    lines it must have caused after the step before, as (category, pattern), and its picture."""
+
+    title: str
+    click: int | None
+    lines: tuple[tuple[str, re.Pattern[str]], ...]
+    picture: str
+
+
+SESSION_STEPS = (
+    Step("A click on the capsule's orb end opens the console", 1, (
+        ("panels", re.compile(r"^console open asked from capsule$")),
+        ("panels", re.compile(rf"^console on screen: visible true, key \w+, frame {RECT}, {SCREEN}")),
+    ), "session-console"),
+    # Any close but the quit's, which hides the panels at the end.
+    Step("A second click on it closes the console", 2, (("panels", re.compile(r"^console closed: (?!the panels hide$)")),), ""),
+    Step("A click on the capsule's Start starts the session", 3, (
+        ("audio", re.compile(r"^practice audio: no microphone and no speaker are used")),
+        ("panels", re.compile(r"^capsule shows: listening$")),
+    ), "session-listening"),
+    Step("The test voice repeats the tone", None, (("panels", re.compile(r"^capsule shows: speaking$")),), "session-speaking"),
+    Step("The reply ends", None, (("panels", re.compile(r"^capsule shows: listening$")),), "session-reply"),
+    Step("A click on STOP in the main window stops everything", 4, (("panels", re.compile(r"^capsule shows: paused$")),), "session-stopped"),
+)
+CLICKED = re.compile(r"^clicked .+$", re.MULTILINE)
 
 
 def rect(text: str | None) -> tuple[float, float, float, float] | None:
@@ -74,9 +116,81 @@ def picture(path: Path) -> str:
     return f"{width} x {height} px"
 
 
+def cell(text: str) -> str:
+    """Text for a cell of a Markdown table."""
+    return text.replace("|", "/")
+
+
+def in_order(wanted: tuple[str, ...], seen: list[str]) -> bool:
+    """True when `seen` holds every item of `wanted` in that order, with others between them or not."""
+    rest = iter(seen)
+    return all(any(item == want for item in rest) for want in wanted)
+
+
+def click_result(out: Path, number: int, failures: list[str]) -> str:
+    """What the click tool printed for click `number`: its "clicked" line, or why there is none."""
+    path = out / f"session-click-{number}.out"
+    if not path.is_file():
+        failures.append(f"run session: no output of click {number} ({path.name} is missing: the run did not get that far)")
+        return "no click"
+    text = path.read_text(errors="replace")
+    clicked = CLICKED.search(text)
+    if clicked is None:
+        last = next((line for line in reversed(text.splitlines()) if line.strip()), "no output")
+        failures.append(f"run session: click {number} did not happen ({path.name}): {last}")
+        return f"not clicked: {last}"
+    return clicked.group(0)
+
+
+def judge_session(out: Path, entries: list[dict], failures: list[str]) -> tuple[list[dict], list[str]]:
+    """The session run's steps, each with its click, the lines it caused and its picture; and the capsule's
+    kinds in the order it showed them."""
+    for entry in entries:
+        if entry.get("category") == "audio" and entry.get("messageType") in ("Error", "Fault"):
+            failures.append(f"run session: the audio logged an error: {entry['eventMessage']}")
+    panels = [e["eventMessage"] for e in entries if e.get("category") == "panels"]
+    kinds = [m["kind"] for m in map(CAPSULE_SHOWS.match, panels) if m]
+    if not in_order(SESSION_KINDS, kinds):
+        failures.append(f"run session: the capsule's kinds ({', '.join(kinds) or 'none'}) do not include {', '.join(SESSION_KINDS)} in this order")
+
+    # The steps start from the paused capsule shown at launch; each line must come after the one before.
+    cursor = next((i for i, e in enumerate(entries) if e.get("category") == "panels" and e["eventMessage"] == "capsule shows: paused"), None)
+    if cursor is None:
+        failures.append("run session: the capsule never showed its paused kind, so the steps were not checked")
+    rows = []
+    for step in SESSION_STEPS:
+        found: list[str] = []
+        for category, pattern in step.lines:
+            if cursor is None:
+                break
+            index = next((i for i in range(cursor + 1, len(entries))
+                          if entries[i].get("category") == category and pattern.match(entries[i]["eventMessage"])), None)
+            if index is None:
+                failures.append(f"run session: {step.title[0].lower()}{step.title[1:]}: no {category} line matching \"{pattern.pattern}\" after the step before")
+                cursor = None
+                break
+            found.append(entries[index]["eventMessage"])
+            cursor = index
+        shot = "none"
+        if step.picture:
+            shot = picture(out / f"{step.picture}.png")
+            if not shot.endswith(" px"):
+                failures.append(f"run session: the picture {step.picture}.png is {shot}")
+        rows.append({
+            "step": step.title,
+            "click": "none" if step.click is None else click_result(out, step.click, failures),
+            "log": "; ".join(found) if len(found) == len(step.lines) else "not seen",
+            "picture": shot,
+        })
+    return rows, kinds
+
+
 def judge(name: str, out: Path, failures: list[str]) -> dict:
+    # The session run's pictures are in its own table.
+    shot = "in the Session table" if name == "session" else picture(out / f"{name}.png")
     row = {"run": name, "capsule": None, "console": None, "screen": None, "visible": None,
-           "brain": "no line", "followed": "brain not ready", "exit": "unknown", "picture": picture(out / f"{name}.png")}
+           "brain": "no line", "followed": "brain not ready", "exit": "unknown", "picture": shot,
+           "steps": None, "kinds": []}
     exit_file = out / f"{name}.exit"
     if exit_file.is_file():
         row["exit"] = exit_file.read_text().strip()
@@ -139,7 +253,7 @@ def judge(name: str, out: Path, failures: list[str]) -> dict:
             if frame is None or frame[2] < width:
                 failures.append(f"run {name}: the capsule's panel ({show(frame)}) is narrower than its content ({width:g} pt wide)")
 
-    if name == "console":
+    if name in ("console", "session"):
         console = next((m for m in map(CONSOLE_SHOWN.match, messages) if m), None)
         if console is None:
             failures.append(f"run {name}: no \"console on screen\" line")
@@ -154,10 +268,13 @@ def judge(name: str, out: Path, failures: list[str]) -> dict:
                 failures.append(f"run {name}: the console was on no screen")
             elif not inside(frame, screen):
                 failures.append(f"run {name}: the console's frame ({show(frame)}) is not on the screen ({show(screen)})")
-            # The console stays open until the quit hides the panels; any other close came before the picture.
+        # The console stays open until the quit hides the panels; any other close came before the picture.
+        if name == "console":
             for message in messages:
                 if message.startswith("console closed:") and message != QUIT_CLOSE:
                     failures.append(f"run {name}: the console was closed before the quit ({message})")
+    if name == "session":
+        row["steps"], row["kinds"] = judge_session(out, entries, failures)
     return row
 
 
@@ -178,11 +295,25 @@ def main() -> int:
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
-        console = show(row["console"]) if row["run"] == "console" else "not opened"
+        console = show(row["console"]) if row["console"] is not None else "not opened"
         summary.append(
             f"| {row['run']} | {show(row['capsule'])} | {console} | {show(row['screen'])} | {show(row['visible'])} "
             f"| {row['picture']} | {row['brain']} | {row['followed']} | {row['exit']} |"
         )
+    session = next(row for row in rows if row["run"] == "session")
+    summary += ["", "### Session", ""]
+    if session["steps"] is None:
+        summary.append("No log of the session run.")
+    else:
+        summary += [
+            "The click tool's points have their origin at the top-left corner of the main display.",
+            "",
+            f"The capsule's kinds, in order: {', '.join(session['kinds']) or 'none'}.",
+            "",
+            "| Step | Click | Log | Picture |",
+            "|---|---|---|---|",
+            *[f"| {cell(step['step'])} | {cell(step['click'])} | {cell(step['log'])} | {step['picture']} |" for step in session["steps"]],
+        ]
     summary += ["", "All checks passed." if not failures else "**Failed:**", *[f"- {failure}" for failure in failures]]
     text = "\n".join(summary) + "\n"
     print(text)

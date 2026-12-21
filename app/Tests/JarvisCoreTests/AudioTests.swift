@@ -304,3 +304,54 @@ private func silent(_ out: [Float]) -> Bool { out.allSatisfy { $0 == 0 } }
         #expect(fresh, "a new brain session starts from 1 again")
     }
 }
+
+@Suite struct PracticeAudioTests {
+    private let rate = 48_000.0
+
+    /// The options read from defaults of their own that hold only `values`; the defaults are removed after.
+    private func enabled(_ values: [String: Any]) -> Bool {
+        let name = "dev.jarvis.app.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        for (key, value) in values { defaults.set(value, forKey: key) }
+        return PracticeAudio.enabled(defaults)
+    }
+
+    /// A launch argument such as "-JarvisPracticeAudio YES" reaches the defaults as the text YES.
+    @Test func offUnlessSetAndALaunchArgumentTurnsItOn() {
+        #expect(!enabled([:]))
+        #expect(enabled(["JarvisPracticeAudio": true]))
+        #expect(enabled(["JarvisPracticeAudio": "YES"]))
+        #expect(!enabled(["JarvisPracticeAudio": "NO"]))
+    }
+
+    @Test func samplesComeDueInRealTime() {
+        #expect(PracticeAudio.samplesDue(after: 0, rate: rate) == 0)
+        #expect(PracticeAudio.samplesDue(after: -1, rate: rate) == 0)
+        #expect(PracticeAudio.samplesDue(after: 0.01, rate: rate) == 480)
+        #expect(PracticeAudio.samplesDue(after: 1.000_01, rate: 24_000) == 24_000)
+    }
+
+    @Test func silenceThenOneToneOfThreeSecondsTwoSecondsAfterTheStart() {
+        let start = Int(PracticeAudio.toneStart * rate), end = start + Int(PracticeAudio.toneSeconds * rate)
+        #expect(PracticeAudio.samples(at: 0, count: start, rate: rate).allSatisfy { $0 == 0 })
+        #expect(PracticeAudio.samples(at: end, count: Int(rate), rate: rate).allSatisfy { $0 == 0 })
+        let tone = PracticeAudio.samples(at: start, count: end - start, rate: rate)
+        #expect(tone.allSatisfy { abs($0) <= PracticeAudio.amplitude })
+        #expect(abs(PCM.rms(tone) - PracticeAudio.amplitude / Float(2).squareRoot()) < 0.001)
+        // Well above the test voice's speech threshold of 500 on 16-bit samples.
+        #expect(PCM.rms(tone) * 32768 > 5000)
+        // 440 Hz: 1320 rising zero crossings in 3 s.
+        let rising = zip(tone, tone.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        #expect(abs(rising - 1320) <= 1)
+    }
+
+    @Test func piecesJoinIntoTheSameStream() {
+        let start = Int(PracticeAudio.toneStart * rate)
+        let whole = PracticeAudio.samples(at: start - 300, count: 1000, rate: rate)
+        let pieces = PracticeAudio.samples(at: start - 300, count: 480, rate: rate) + PracticeAudio.samples(at: start + 180, count: 520, rate: rate)
+        #expect(pieces == whole)
+        #expect(whole[299] == 0 && whole[301] != 0)
+        #expect(PracticeAudio.samples(at: 10, count: 0, rate: rate).isEmpty)
+    }
+}

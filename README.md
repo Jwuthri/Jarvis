@@ -200,8 +200,12 @@ it (so the app finds the brain and `.venv`), and signs it ad hoc. `swift test` a
 views to PNG files with fixed sample data; set `JARVIS_SNAPSHOT_DIR` to keep them. Every CI run
 uploads them as the `ui-snapshots` artifact. CI also starts the built app on GitHub's Mac with the
 `fake` backend (`app/scripts/launch-check.sh`): once with the capsule alone, once with the console opened
-at launch. It uploads a full-screen picture of each and the app's log as the `launch-check` artifact, and
-fails when the log does not show the capsule and the console on screen.
+at launch, and once for a session driven by real mouse clicks. In that run the app uses the practice audio
+(`JarvisPracticeAudio`), and a small tool (`app/scripts/ui-click.swift`) finds controls by their
+accessibility labels and clicks them: the capsule opens and closes the console, **Start** starts the
+session, the test voice repeats a tone that stands for speech, and **STOP** in the main window ends it.
+The job uploads full-screen pictures of each step and the app's log as the `launch-check` artifact, and
+fails when the log does not show the capsule and the console on screen or the session's steps in order.
 
 **Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
 **Jarvis > Settings** (⌘,), or **Settings** in the console, click **Manage keys**, and save each key you need: OpenAI for the voice,
@@ -230,6 +234,7 @@ reads these (`defaults delete dev.jarvis.app KEY` undoes one):
 | `JarvisVoiceAGC` | `false` | Automatic gain control of Apple's voice processing. Off because it raises the echo left while nobody talks; `defaults write dev.jarvis.app JarvisVoiceAGC -bool true` turns it on. Logged at Start |
 | `JarvisConsoleAtLaunch` | `false` | Opens the console when the app starts. For one start: `app/build/Jarvis.app/Contents/MacOS/Jarvis -JarvisConsoleAtLaunch YES` |
 | `JarvisPanelsInCaptures` | `false` | Lets the capsule and the console appear in screen captures and screenshots; by default they ask to be left out. Logged at launch (Console.app, category `panels`) |
+| `JarvisPracticeAudio` | `false` | A session without audio devices, for checking the app on a Mac that has none: Start asks for no microphone and opens no device, a 440 Hz tone of 3 s, 2 s after Start, stands for speech, and Jarvis's voice is not played. Logged at Start (category `audio`). For one start: `app/build/Jarvis.app/Contents/MacOS/Jarvis -JarvisPracticeAudio YES` |
 
 The app uses the macOS default microphone and speakers; it has no device picker yet. Choose them in
 **System Settings > Sound** (Input and Output) before you click **Start**.

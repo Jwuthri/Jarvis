@@ -54,6 +54,19 @@ public enum CapsuleState: Equatable, Sendable {
         }
     }
 
+    /// One word for the kind of capsule, without its words: standby, listening, speaking, working, asking
+    /// or paused.
+    public var kindName: String {
+        switch self {
+        case .standby: "standby"
+        case .listening: "listening"
+        case .speaking: "speaking"
+        case .working: "working"
+        case .asking: "asking"
+        case .paused: "paused"
+        }
+    }
+
     /// Whether two states show the same kind of capsule (a new caption or step is not a change of state).
     public func sameKind(as other: CapsuleState) -> Bool {
         switch (self, other) {
