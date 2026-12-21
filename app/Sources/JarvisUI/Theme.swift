@@ -54,6 +54,14 @@ public enum Metrics {
     public static let scope: CGFloat = 132
     /// The gap between the board's blocks.
     public static let boardGap: CGFloat = 16
+    /// The gap between the board's columns.
+    public static let boardColumnGap: CGFloat = 32
+    /// The board's margin around its columns.
+    public static let boardPadding: CGFloat = 44
+    /// The width of the board's orb column.
+    public static let boardOrbColumn: CGFloat = 400
+    /// The width of the board's column of cards: the meter, the scope and the reach tray.
+    public static let boardCardColumn: CGFloat = 340
     public static let meterRing: CGFloat = 72
     public static let miniOrb: CGFloat = 22
     public static let cardOrb: CGFloat = 28

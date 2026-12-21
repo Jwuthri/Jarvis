@@ -65,6 +65,8 @@ public final class UIState {
     public var memoryToDelete: MemoryItem?
     /// The keys sheet of the agreement.
     public var showKeys = false
+    /// The board's height as last laid out, which the main window takes; 0 before its first layout.
+    public var boardHeight: CGFloat = 0
 
     public init() {}
 }

@@ -8,7 +8,16 @@ struct JarvisApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
+        // The window that opens at launch: the board.
         Window("Jarvis", id: "main") {
+            BoardWindow(model: delegate.controller.model, levels: delegate.controller.levels, commands: delegate.controller, ui: delegate.controller.ui) {
+                delegate.controller.startSession()
+            }
+            .jarvisRoot()
+        }
+        .windowResizability(.contentSize)
+
+        Window("Transcript", id: "transcript") {
             TranscriptWindow(model: delegate.controller.model, levels: delegate.controller.levels, commands: delegate.controller, ui: delegate.controller.ui)
                 .frame(minWidth: 760, minHeight: 560)
                 .jarvisRoot()

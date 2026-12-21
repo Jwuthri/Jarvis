@@ -262,7 +262,7 @@ state. The capsule and the console ask to be left out of screen captures, like J
 | | **No talk-over** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
 | | **Headset** | `--echo-guard off` |
 | Cost | Today's share of the day cap as a ring, then **Today** and **This hour** against their caps ("no cap" when a cap is 0, "est." when the brain estimates) | |
-| Scope | In the console while a control job runs: a 132 pt radar drawn by our own Metal shader (rings, cross lines, a sweep with a fading trail, ticks around the edge) with Jarvis's pointer as the bright contact and the place it acted before as a faint one, inside the target window, from the brain's `cursor` messages; a still frame with Reduce Motion | |
+| Scope | A 132 pt radar drawn by our own Metal shader (rings, cross lines, a sweep with a fading trail, ticks around the edge) with Jarvis's pointer as the bright contact and the place it acted before as a faint one, inside the target window, from the brain's `cursor` messages; while no job uses an app the radar sweeps with no contact and says "No app in use"; a still frame with Reduce Motion | |
 | Footer | **Transcript**, **Settings**, and **STOP** (also Esc twice) | |
 
 How the echo guard works, how loud you must speak over Jarvis and what its log line says:
@@ -274,7 +274,14 @@ since a restart would end it. Earlier versions' switch "Let Jarvis use the mouse
 **My mouse** (on) or **Off** once. The app's control choice wins over the brain's settings file; read
 and write folders stay as set there. Do not put a control option in `JarvisBrainArguments`.
 
-**The transcript window** (menu bar > **Transcript**, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
+**The main window** opens with the app (menu bar > **Jarvis** brings it back). It shows the same blocks
+as the console in two columns: on the left the orb with its state and caption, what Jarvis sees and where
+its voice plays; on the right the cost meter, the scope and **Jarvis can use apps**; **Transcript**,
+**Settings** and **STOP** across the bottom. While no session runs, a click on the orb starts one. The
+meter and the scope are always there: at zero before anything is spent, idle while no job uses an app.
+If the screen is shorter than the window, the window scrolls; so does the console.
+
+**The transcript window** (menu bar > **Transcript**, the main window, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
 words large, and what it did as notes in the margin beside the sentence that started it: the live job
 with each step and **Stop this job**; ended jobs with a check, their result and time, and **Undo
 changes** for the last write job. Approvals in force are a margin note with one **Take back** button

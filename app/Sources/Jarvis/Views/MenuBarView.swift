@@ -19,7 +19,8 @@ struct MenuBarView: View {
         Button("STOP (\(StopHotKey.description))") { model.halt(reason: "menu bar") }
         if model.showsResume, model.brainLive != "capped" { Button("Resume") { model.resume() } }
         Divider()
-        Button("Console") { controller.toggleConsole() }
+        Button("Jarvis") { controller.showMainWindow() }
+        Button("Console") { controller.toggleConsole(from: "menu bar") }
         Button("Transcript") { controller.showTranscript() }
         Button("Diagnostics") { controller.showDiagnostics() }
         Button("Quit Jarvis") { NSApp.terminate(nil) }
@@ -36,19 +37,20 @@ struct MenuBarLabel: View {
         Image(systemName: symbol)
             .onAppear {
                 // SwiftUI keeps the menu-bar label alive for the app's life, so the panels open the
-                // transcript and settings windows through it.
+                // main, transcript and settings windows through it.
                 let open = openWindow
                 let settings = openSettings
-                controller.openTranscriptWindow = { open(id: "main") }
+                controller.openMainWindow = { open(id: "main") }
+                controller.openTranscriptWindow = { open(id: "transcript") }
                 controller.openSettingsWindow = { settings() }
                 controller.openAgreementWindow = { open(id: "agreement") }
                 controller.openDiagnosticsWindow = { open(id: "diagnostics") }
                 controller.showAgreementIfNew()
             }
-            // A new job opens the window so its steps can be watched. Not for a job that uses the mouse
-            // and keyboard: the window would cover the app it works in.
+            // A new job opens the transcript window so its steps can be watched. Not for a job that uses
+            // the mouse and keyboard: the window would cover the app it works in.
             .onChange(of: model.job?.id) {
-                if let job = model.job, !job.isControl { openWindow(id: "main") }
+                if let job = model.job, !job.isControl { openWindow(id: "transcript") }
             }
     }
 

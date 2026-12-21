@@ -196,7 +196,7 @@ public struct BrainSettings: Sendable, Equatable {
         let echo = (defaults[echoKey] as? String).flatMap(EchoChoice.init(rawValue:)) ?? .speakers
         let ask = (defaults[askKey] as? String).flatMap(AskChoice.init(rawValue:)) ?? .session
         let memory = defaults[memoryKey] as? Bool ?? true
-        let dayCap = (defaults[dayCapKey] as? Double).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
+        let dayCap = DayCap.stored(defaults[dayCapKey] as? Double)
         return BrainSettings(
             repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo,
             ask: ask, memory: memory, dayCap: dayCap, offline: defaults[offlineKey] as? Bool ?? false, speechHelper: speechHelper
@@ -303,6 +303,12 @@ public enum VoiceBackend: String, Sendable, CaseIterable, Identifiable {
 public enum DayCap {
     /// The caps offered, in USD; 0 is no cap.
     public static let choices: [Double] = [2, 5, 10, 20, 0]
+
+    /// The cap the user chose, from its defaults value (0 for no cap), or nil when none is stored or the
+    /// stored value is not a cap: the cap is then left to the brain's settings file.
+    public static func stored(_ value: Double?) -> Double? {
+        value.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
+    }
 
     /// The value of --cap-day-usd.
     public static func flag(_ usd: Double) -> String {

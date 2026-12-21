@@ -789,6 +789,45 @@ private final class Harness {
         #expect(older.roles == nil, "no split from the brain: the totals stay, nothing made up")
     }
 
+    @Test func meterBeforeAnyUsageShowsNothingSpent() {
+        let capped = MeterReading.beforeUsage(dayCap: 5)
+        #expect(capped.percentText == "0%" && capped.todayText == "$0.00 of $5.00")
+        #expect(capped.roles?.map(\.title) == ["Voice", "Jobs", "Apps", "Looking"])
+        #expect(capped.roles?.map(\.text) == ["$0.00", "$0.00", "$0.00", "$0.00"] && capped.roles?.map(\.segments) == [0, 0, 0, 0])
+        #expect(Meter.litSegments(capped.today.fraction) == 0, "the ring is empty")
+        let uncapped = MeterReading.beforeUsage(dayCap: 0)
+        #expect(uncapped.percentText == "no cap" && uncapped.todayText == "$0.00, no cap")
+        let unknown = MeterReading.beforeUsage(dayCap: nil)
+        #expect(!unknown.capKnown && unknown.percentText == "$0.00" && unknown.todayText == "Nothing spent yet")
+        #expect(unknown.accessibilityLabel == "Nothing spent yet today.")
+        #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 1, capHourUsd: 0, capDayUsd: 0, estimated: false)).capKnown, "the brain's usage always has its cap")
+        #expect(DayCap.stored(5) == 5 && DayCap.stored(0) == 0)
+        #expect(DayCap.stored(nil) == nil && DayCap.stored(-1) == nil && DayCap.stored(.infinity) == nil && DayCap.stored(.nan) == nil)
+    }
+
+    @Test func theScopeIsIdleWithoutAControlJob() async {
+        let h = Harness()
+        await h.live()
+        #expect(ScopeReading.card(h.m, screen: nil) == ScopeReading.idle)
+        #expect(ScopeReading.idle.contact == nil && ScopeReading.idle.previous == nil)
+        h.receive(#"{"type":"task","job_id":"job-1","phase":"started","text":"read","cost_usd":0,"access":"read"}"#)
+        #expect(ScopeReading.card(h.m, screen: nil) == ScopeReading.idle, "a job that uses no app leaves the scope idle")
+    }
+
+    @Test func theOrbStartsASessionOnlyWhenNoneRuns() async {
+        let h = Harness()
+        #expect(!h.m.canStart, "not before the brain is connected")
+        #expect(ConsoleHeading.of(h.m, orbStarts: true) == ConsoleHeading(label: "Paused", line: "Starting…"))
+        h.open()
+        #expect(h.m.canStart && h.m.orbStarts)
+        #expect(ConsoleHeading.of(h.m, orbStarts: true) == ConsoleHeading(label: "Paused", line: ConsoleHeading.orbStartsLine))
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Paused", line: "Not listening."), "where the orb is no button")
+        h.receive(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#)
+        await h.m.start()
+        #expect(!h.m.canStart && !h.m.orbStarts, "a session runs")
+        #expect(ConsoleHeading.of(h.m, orbStarts: true) == ConsoleHeading.of(h.m))
+    }
+
     private func cursor(_ phase: String, x: Double, y: Double, label: String = "click", mode: String = "background", window: Bool = true) -> String {
         let frame = window ? #","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}"# : ""
         return #"{"type":"cursor","job_id":"job-9","phase":"\#(phase)","mode":"\#(mode)","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"

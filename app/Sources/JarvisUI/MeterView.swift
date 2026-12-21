@@ -22,7 +22,7 @@ public struct MeterView: View {
                 .accessibilityLabel(reading.accessibilityLabel)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Today").font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text)
-                    Text(reading.today.text).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
+                    Text(reading.todayText).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
                 }
             }
             VStack(spacing: 10) {

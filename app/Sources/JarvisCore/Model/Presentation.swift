@@ -94,6 +94,16 @@ extension SessionModel {
         }
     }
 
+    /// True when Start can begin a session: the brain is connected, and no session runs or is starting.
+    public var canStart: Bool { connected && !liveRequested && !starting }
+
+    /// True when a click on the orb starts a session: Start can begin one, and nothing else (a stop, a
+    /// cost limit, a question) is what the capsule shows.
+    public var orbStarts: Bool {
+        if case .paused(_, action: .start) = capsule { return canStart }
+        return false
+    }
+
     /// The words of the reply Jarvis is speaking: the newest model line.
     public var spokenText: String {
         transcript.last(where: { $0.role == .model })?.text ?? ""
@@ -113,11 +123,17 @@ public struct ConsoleHeading: Equatable, Sendable {
     /// The longest caption line: about three lines of the console's 20 pt type.
     public static let maxCharacters = 96
 
+    /// The caption while no session runs, where a click on the orb starts one.
+    public static let orbStartsLine = "Not listening. Click the orb to start."
+
     /// The board's four states: Standby, Listening (your words), Working (the job's step), Speaking
-    /// (Jarvis's words). A question and a pause keep the capsule's own words.
+    /// (Jarvis's words). A question and a pause keep the capsule's own words; where the orb is a button
+    /// (`orbStarts`), the pause of no session says that a click on the orb starts one.
     @MainActor
-    public static func of(_ model: SessionModel) -> ConsoleHeading {
+    public static func of(_ model: SessionModel, orbStarts: Bool = false) -> ConsoleHeading {
         switch model.capsule {
+        case .paused(_, action: .start) where orbStarts && model.orbStarts:
+            ConsoleHeading(label: "Paused", line: orbStartsLine)
         case .standby(let text):
             switch model.brainLive {
             case "standby": ConsoleHeading(label: "Standby", line: "Say something and I wake up.")
@@ -200,6 +216,9 @@ public struct MeterReading: Equatable, Sendable {
     /// Today's spending in the board's rows (Voice, Jobs, Apps, Looking, then any other role that spent
     /// something), or nil when the brain sends no split: the card then keeps the Today and This hour rows.
     public let roles: [MeterRole]?
+    /// False before the brain has reported, when the app does not know the day cap either: the cap is
+    /// left to the brain's settings file.
+    public private(set) var capKnown = true
 
     public init(_ usage: Usage) {
         today = MeterRow(title: "Today", used: usage.usdToday, cap: usage.capDayUsd, estimated: usage.estimated)
@@ -209,13 +228,31 @@ public struct MeterReading: Equatable, Sendable {
         roles = usage.usdTodayByRole.map { MeterRole.rows($0, today: usage.usdToday, lit: lit) }
     }
 
-    /// The ring's text: today's share of the day cap, or "no cap".
+    /// The meter before the brain has sent any usage: the same card with an empty ring and the board's
+    /// four rows at $0.00, against the day cap the user chose (`dayCap`, 0 for no cap), or against no
+    /// known cap when the cap is left to the brain's settings file (nil).
+    public static func beforeUsage(dayCap: Double?) -> MeterReading {
+        let zero = Usage(usdSession: 0, usdHour: 0, usdToday: 0, capHourUsd: 0, capDayUsd: dayCap ?? 0, estimated: false, usdTodayByRole: [:])
+        var reading = MeterReading(zero)
+        reading.capKnown = dayCap != nil
+        return reading
+    }
+
+    /// The ring's text: today's share of the day cap, "no cap", or the amount when the cap is not known.
     public var percentText: String {
+        guard capKnown else { return Meter.usd(today.used) }
         guard let fraction = today.fraction else { return "no cap" }
         return "\(Int((fraction * 100).rounded()))%"
     }
 
+    /// The line under "Today": the amount against the cap, or the words for nothing spent when the cap
+    /// is not known.
+    public var todayText: String {
+        capKnown ? today.text : "Nothing spent yet"
+    }
+
     public var accessibilityLabel: String {
+        guard capKnown else { return "Nothing spent yet today." }
         guard let fraction = today.fraction else { return "No daily cost cap. \(today.text) today." }
         return "\(Int((fraction * 100).rounded())) percent of today's cap used: \(today.text)"
     }

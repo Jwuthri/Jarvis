@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// The scope card while a control job runs: a radar with Jarvis's pointer as the bright contact and the
+/// The scope card: while a control job runs, a radar with Jarvis's pointer as the bright contact and the
 /// place it acted before as the faint one, inside the target window. It shows only what the brain
-/// reported, from the `cursor` messages of the job that runs now.
+/// reported, from the `cursor` messages of the job that runs now. With no control job it has no contact.
 public struct ScopeReading: Sendable, Equatable {
     public let title: String
     public let line: String
@@ -23,6 +23,15 @@ public struct ScopeReading: Sendable, Equatable {
     public static let inscribed = 0.62
     /// The places kept: the pointer now and the one before.
     public static let trailLength = 2
+
+    /// The scope while no job uses an app: the sweep turns over an empty dial.
+    public static let idle = ScopeReading(title: "No app in use", line: "Jarvis's pointer shows here while it works in an app.", contact: nil, previous: nil)
+
+    /// The scope for the session: the control job's, or the idle one when no control job runs.
+    @MainActor
+    public static func card(_ model: SessionModel, screen: CGSize?) -> ScopeReading {
+        reading(model, screen: screen) ?? idle
+    }
 
     /// The scope for the session, or nil when no control job runs.
     @MainActor

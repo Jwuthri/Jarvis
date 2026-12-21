@@ -62,7 +62,8 @@ private struct Sample {
     /// The moment every picture shows: 42 s into the Notes job.
     let now = start + 60
 
-    init(controlRunning: Bool = true) async {
+    /// With `session` false, the app just after launch: the brain connected, no session, no usage, no job.
+    init(session: Bool = true, controlRunning: Bool = true) async {
         let clock = Clock()
         model = SessionModel(effects: effects, now: { clock.value })
         func receive(_ json: String) { model.receive(try! MessageCoding.decode(json)) }
@@ -73,6 +74,7 @@ private struct Sample {
         """
         guard case .welcome(let w) = try! MessageCoding.decode(welcome) else { fatalError("bad welcome") }
         model.linkChanged(.open, welcome: w)
+        guard session else { return }
         receive(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#)
         await model.start()
         await model.startSharing()
@@ -249,26 +251,50 @@ private final class Clock {
         try render("scope", width: 388) { ScopeCard(reading: scope) }
     }
 
-    /// The console beside the design board's render, both at 2x, so the two can be compared.
-    @Test func compareConsoleWithTheBoard() async throws {
+    /// The main window's board: just after launch, and while a job works in an app.
+    @Test func board() async throws {
+        let off = await Sample(session: false)
+        #expect(off.model.usage == nil && off.model.job == nil && !off.model.liveRequested)
+        try render("board-off", width: BoardView.width + 48) { boardView(off) }
+        let working = await Sample()
+        #expect(working.model.controlRunning && working.model.usage?.usdTodayByRole?.count == 4)
+        try render("board-working", width: BoardView.width + 48) { boardView(working) }
+    }
+
+    private func boardView(_ sample: Sample) -> BoardView {
+        BoardView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, start: {})
+    }
+
+    /// The design board's render beside the console, and beside the main window's board, all at 2x, so
+    /// each can be compared with the board in one picture.
+    @Test func compareWithTheBoard() async throws {
         let sample = await Sample()
+        let board = try await Self.boardRender()
         let console = try render("console-for-compare", width: Metrics.consoleWidth + 48) {
             ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui)
         }
-        let board = try await Self.boardRender()
+        try Self.write(try Self.sideBySide(board, console), "compare-console")
+        let window = try render("board-for-compare", width: BoardView.width + 48) { boardView(sample) }
+        try Self.write(try Self.sideBySide(board, window), "compare-board")
+        for name in ["console-for-compare", "board-for-compare"] {
+            try FileManager.default.removeItem(at: Self.folder.appending(path: "\(name).png"))
+        }
+    }
+
+    /// Two pictures side by side, tops aligned, on the board's page colour.
+    private static func sideBySide(_ left: CGImage, _ right: CGImage) throws -> CGImage {
         let gap = 48
-        let width = board.width + gap + console.width
-        let height = max(board.height, console.height)
+        let width = left.width + gap + right.width
+        let height = max(left.height, right.height)
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.setFillColor(CGColor(srgbRed: 0.039, green: 0.039, blue: 0.043, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.draw(board, in: CGRect(x: 0, y: height - board.height, width: board.width, height: board.height))
-        context.draw(console, in: CGRect(x: board.width + gap, y: height - console.height, width: console.width, height: console.height))
-        try Self.write(try #require(context.makeImage()), "compare-console")
-        try FileManager.default.removeItem(at: Self.folder.appending(path: "console-for-compare.png"))
+        context.draw(left, in: CGRect(x: 0, y: height - left.height, width: left.width, height: left.height))
+        context.draw(right, in: CGRect(x: left.width + gap, y: height - right.height, width: right.width, height: right.height))
+        return try #require(context.makeImage())
     }
 
     /// The board (1280 x 820 CSS pixels) as WebKit draws it, at 2x.

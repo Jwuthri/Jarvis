@@ -17,8 +17,9 @@ final class AppController: SessionEffects, AppCommands {
     let speechSetup = SpeechSetupModel()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { camera.session }
-    /// Open the transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive for
-    /// the app's life.
+    /// Open the main, transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive
+    /// for the app's life.
+    var openMainWindow: (() -> Void)?
     var openTranscriptWindow: (() -> Void)?
     var openSettingsWindow: (() -> Void)?
     var openAgreementWindow: (() -> Void)?
@@ -255,18 +256,31 @@ final class AppController: SessionEffects, AppCommands {
     func closeCamera() { camera.close() }
     func cursorChanged(_ cursor: JarvisCursor?) { overlay.show(cursor) }
 
+    /// Start a session, as Start in the menu bar does (the board's orb).
+    func startSession() {
+        Task { await model.start() }
+    }
+
+    /// Open the main window, the one that opens at launch, after it was closed. Like the transcript, it
+    /// opens without bringing Jarvis to the front while a control job runs.
+    func showMainWindow() {
+        panels.closeConsole(because: "the main window opens")
+        openMainWindow?()
+        if !model.controlRunning { NSApp.activate() }
+    }
+
     // MARK: - AppCommands
 
     /// Open the transcript window. While a control job runs it opens without bringing Jarvis to the front,
     /// since a background job ends when the app in front changes.
     func showTranscript() {
-        panels.closeConsole()
+        panels.closeConsole(because: "the transcript opens")
         openTranscriptWindow?()
         if !model.controlRunning { NSApp.activate() }
     }
 
     func showSettings() {
-        panels.closeConsole()
+        panels.closeConsole(because: "Settings opens")
         openSettingsWindow?()
         if !model.controlRunning { NSApp.activate() }
     }
@@ -285,14 +299,18 @@ final class AppController: SessionEffects, AppCommands {
     }
 
     func showDiagnostics() {
-        panels.closeConsole()
+        panels.closeConsole(because: "Diagnostics opens")
         openDiagnosticsWindow?()
         if !model.controlRunning { NSApp.activate() }
     }
 
-    func toggleConsole() { panels.toggleConsole() }
-    func openConsole() { panels.openConsole() }
-    func closeConsole() { panels.closeConsole() }
+    /// The capsule's button opens and closes the console.
+    func toggleConsole() { toggleConsole(from: "capsule") }
+    /// A job's question is answered in the console.
+    func openConsole() { panels.openConsole(from: "a question") }
+    func closeConsole() { panels.closeConsole(because: "asked by a view") }
+    /// Opens or closes the console; `source` names what asked, for the log.
+    func toggleConsole(from source: String) { panels.toggleConsole(from: source) }
 
     // MARK: - Keys and lights
 
