@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
@@ -296,10 +296,14 @@ def _user_asked_recently(view: SessionView) -> str | None:
     return None
 
 
-def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callable[[], bool], *, control: bool = True) -> list[Tool]:
+def task_tools(
+    jobs: JobManager, user_inputs: Callable[[], int], capped: Callable[[], bool], *, control: bool = True,
+    before_control: Callable[[], Awaitable[None]] | None = None,
+) -> list[Tool]:
     """The three tools, all working on ``jobs``. run_task takes an access mode only when ``jobs`` can
     run write jobs (a write root is configured and the sandbox self-test passed) or control jobs (the
-    control preflight passed), unless ``control`` is False (live control: the voice acts in apps itself).
+    control preflight passed), unless ``control`` is False (live control without a control model).
+    ``before_control`` runs before a control job starts (live control: an idle live job makes room).
     ``capped`` tells whether a spending cap holds; run_task is refused then.
 
     ``user_inputs`` counts the user's finished utterances and typed texts. A task_status call for an
@@ -348,6 +352,8 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
                 # line and the cursor line: one line, no brackets or quotes, cut.
                 target = replace(target, name=quotable(target.name))
         asks = access in CONSENT_ACCESS and jobs.would_ask(access, target)
+        if access == "control" and before_control is not None:
+            await before_control()
         try:
             job_id = jobs.start(goal, access, target)
         except JobBusy as exc:

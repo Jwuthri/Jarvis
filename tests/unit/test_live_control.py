@@ -18,7 +18,8 @@ from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
-from jarvis.control.live import DENIED_FRONT, FINISHED, NOT_STARTED, LiveControl, LiveModel
+from jarvis.control.live import DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
+from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
 from jarvis.tools.act import act_tools
@@ -28,10 +29,11 @@ from jarvis.worker.audit import AuditLog
 from jarvis.worker.jobs import JobManager
 
 from tests.unit.test_control_geometry import jpeg
-from tests.unit.test_control_loop import FakeDriver
+from tests.unit.test_control_loop import FakeDriver, shot
 from tests.unit.test_session import is_type
 from tests.unit.test_session_integration import READY, LiveCase, temporary_folder
 from tests.unit.test_tools import until
+from tests.unit.test_worker_agent import BLOCK, ScriptedModel, text_turn, tool_turn
 from tests.unit.test_worker_jobs import FakeWorker
 
 SEND = Element("AXButton", "Send", 100.0, 100.0, 80.0, 30.0)
@@ -65,6 +67,8 @@ class FakeDecider:
         self.risk = 0.0
         self.addressed = 0.9
         self.choice: str | None = None
+        self.route = "quick"
+        self.replan = 0.1
         self.malformed = False
         self.asked: list[tuple[str, str]] = []
 
@@ -77,15 +81,32 @@ class FakeDecider:
             answer = decide.Answer(q.name, q.kind, backend=self.name)
             if q.kind == "score":
                 answer.score = self.risk
+            elif q.name == "route":
+                answer.choice, answer.probability = self.route, 0.8
             elif q.kind == "choice":
                 answer.choice = self.choice or q.options[0]
             else:
-                answer.probability = self.addressed if q.name == "addressed_to_agent" else 0.9 if q.name == "step_done" else 0.1
+                answer.probability = {"addressed_to_agent": self.addressed, "step_done": 0.9, "needs_replan": self.replan}[q.name]
             out.append(answer)
         return out
 
 
+class FakePointer:
+    name = "fake"
+
+    def __init__(self, point: list[int] | None = None) -> None:
+        self.at = point
+        self.asked: list[str] = []
+
+    async def point(self, jpeg: bytes, width: int, height: int, description: str) -> list[int] | None:
+        self.asked.append(description)
+        return self.at
+
+
 class LiveTestCase(unittest.IsolatedAsyncioTestCase):
+    LOOP_SCRIPT: list[Any] | None = None  # a full control job's model turns; None: no full control jobs
+    OPTIONS: dict[str, Any] = {}
+
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -98,12 +119,22 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
         self.shown: list[str] = []
         self.ran: list[list[str]] = []
         self.model = LiveModel(idle_s=30.0, stream_s=0.05)
-        self.worker = ControlWorker(self.model, self.driver, AuditLog(Path(self.tmp.name)), limits=ControlLimits(min_action_interval_s=0.0))
-        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=self.worker)
+        self.pointer = FakePointer()
+        audit = AuditLog(Path(self.tmp.name))
+        self.worker = ControlWorker(self.model, self.driver, audit, limits=ControlLimits(min_action_interval_s=0.0))
+        control: Any = self.worker
+        self.loop_model: ScriptedModel | None = None
+        if self.LOOP_SCRIPT is not None:
+            self.loop_model = ScriptedModel(list(self.LOOP_SCRIPT))
+            loop = ControlWorker(self.loop_model, self.driver, audit, limits=ControlLimits(min_action_interval_s=0.0), gate=loop_gate(self.decider))
+            control = TwoPaths(self.worker, loop)
+        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=control)
         self.live = LiveControl(
             self.jobs, self.model, self.decider, mode="drive", denied=deny_list(), elements=self.elements, show=self.show,
             user_inputs=lambda: self.inputs, last_user_text=lambda: self.text, audit=self.worker.audit_action,
-            run=self.run_command, installed=self.installed, allow_wait_s=2.0,
+            run=self.run_command, installed=self.installed, allow_wait_s=2.0, pointer=self.pointer,
+            mark_live=getattr(control, "mark_live", lambda job_id: None), can_escalate=self.LOOP_SCRIPT is not None,
+            **self.OPTIONS,
         )
 
     async def asyncTearDown(self) -> None:
@@ -200,6 +231,45 @@ class ActionTest(LiveTestCase):
         self.assertEqual((snapshot.state, snapshot.summary), ("done", FINISHED.removeprefix("SUMMARY: ")))
 
 
+class FindTest(LiveTestCase):
+    async def test_one_element_matching_by_its_words_needs_no_model(self) -> None:
+        result, _ = await self.live.act("find", {"target": "the Send button"})
+        self.assertEqual((result["found"], result["element"], result["via"]), (True, 1, "accessibility"))
+        self.assertNotIn("target", [name for name, _ in self.decider.asked])
+        self.assertEqual(self.pointer.asked, [])
+
+    async def test_several_matches_go_to_the_decider(self) -> None:
+        self.elements.elements = [SEND, Element("AXButton", "Send later", 300.0, 100.0, 80.0, 30.0), TO]
+        self.decider.choice = '#2 button "Send later"'
+        result, _ = await self.live.act("find", {"target": "send later"})
+        self.assertEqual(result["element"], 2)  # "later" matches one element only: no question
+        result, _ = await self.live.act("find", {"target": "send"})
+        self.assertEqual(result["element"], 2)
+        target = [text for name, text in self.decider.asked if name == "target"]
+        self.assertEqual(target, ["send"])
+
+    async def test_what_the_elements_lack_the_pointer_finds_in_the_image(self) -> None:
+        self.decider.choice = "none of these"
+        self.pointer.at = [300, 200]
+        result, _ = await self.live.act("click", {"target": "the red dot in the drawing"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.pointer.asked, ["the red dot in the drawing"])
+        self.assertEqual(self.live.via, {"pointer": 1})
+
+    async def test_raw_pixels_are_the_last_resort_and_logged(self) -> None:
+        with self.assertLogs("jarvis.control.live", "WARNING") as logs:
+            await self.live.act("click", {"x": 10, "y": 20})
+        self.assertIn("raw pixels from the voice model at 10, 20", logs.output[0])
+        self.assertEqual(self.live.via, {"pixels": 1})
+
+    def test_the_pointer_answer_and_the_match_score(self) -> None:
+        self.assertEqual(parse_point("412, 87", 1280, 831), [412, 87])
+        self.assertIsNone(parse_point("none", 1280, 831))
+        self.assertIsNone(parse_point("2000,10", 1280, 831))
+        self.assertEqual(match_score("the To field", TO), 1.5)
+        self.assertEqual(match_score("the To field", SEND), 0.0)
+
+
 class RiskGateTest(LiveTestCase):
     async def test_a_risky_action_waits_for_the_users_own_yes(self) -> None:
         self.decider.risk = 4.0
@@ -241,6 +311,121 @@ class RiskGateTest(LiveTestCase):
         self.assertEqual(risk, ['App: com.google.Chrome. Action: type 5 characters. On the element: textfield "To". Text typed: hello'])
 
 
+DONE = "SUMMARY: The whole request is done."
+
+
+class RouteTest(LiveTestCase):
+    LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
+
+    async def handed(self, result: dict[str, Any]) -> str:
+        self.assertTrue(result.get("escalated"), result)
+        await until(lambda: (snap := self.jobs.snapshot()) is not None and snap.state == "done" and snap.job_id == result["job_id"])
+        snapshot = self.jobs.snapshot()
+        assert snapshot is not None
+        return snapshot.goal
+
+    async def test_a_long_request_goes_to_a_full_control_job(self) -> None:
+        self.decider.route, self.text = "task", "reply to every email from Ana"
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertEqual(await self.handed(result), "reply to every email from Ana")
+        self.assertEqual(self.clicks(), [])
+        self.assertEqual((self.live.routes, self.live.escalations), ({"task": 1}, {"the decision model judged it a long task": 1}))
+        self.assertFalse(self.live.owns(result["job_id"]))
+
+    async def test_a_quick_request_is_routed_once_and_the_voice_acts(self) -> None:
+        await self.live.act("click", {"element": 1})
+        await self.live.act("click", {"element": 2})
+        self.assertEqual([name for name, _ in self.decider.asked].count("route"), 1)
+        self.assertEqual(len(self.clicks()), 2)
+        self.assertEqual(self.live.routes, {"quick": 1})
+
+    async def test_the_users_words_override_the_decider(self) -> None:
+        self.decider.route, self.text = "task", "just click send"
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["ok"])
+        self.inputs, self.text = 2, "now do it step by step please"
+        self.decider.route = "quick"
+        result, _ = await self.live.act("click", {"element": 1})
+        await self.handed(result)
+        self.assertNotIn("route", [name for name, _ in self.decider.asked])
+
+    async def test_the_same_step_failing_twice_hands_over_with_what_was_done(self) -> None:
+        self.text = "rename the file"
+        await self.live.act("click", {"element": 1})
+        first, _ = await self.live.act("press", {"keys": "notakey"})
+        self.assertFalse(first.get("escalated"))
+        second, _ = await self.live.act("press", {"keys": "notakey"})
+        goal = await self.handed(second)
+        self.assertEqual(goal, "rename the file\n\nAlready done by Jarvis's voice, in order: click at 118, 97.")
+        self.assertEqual(self.live.escalations, {"the same step failed twice": 1})
+
+    async def test_an_unexpected_screen_hands_over(self) -> None:
+        self.decider.replan = 0.9
+        result, _ = await self.live.act("click", {"element": 1, "expect": "the message is sent"})
+        await self.handed(result)
+        self.assertEqual(len(self.clicks()), 1)  # the step was done, then the request was handed over
+
+    async def test_a_target_found_nowhere_hands_over(self) -> None:
+        self.decider.choice = "none of these"
+        result, _ = await self.live.act("click", {"target": "the frobnicator"})
+        await self.handed(result)
+        self.assertEqual(self.pointer.asked, ["the frobnicator"])
+
+    async def test_while_a_full_control_job_runs_the_voice_waits(self) -> None:
+        assert self.loop_model is not None
+        self.loop_model.script = [tool_turn(shot()), BLOCK]
+        self.decider.route = "task"
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["escalated"])
+        busy, _ = await self.live.act("click", {"element": 1})
+        self.assertEqual(busy["result"], LOOP_BUSY)
+
+    async def test_the_full_control_job_passes_the_risk_gate_too(self) -> None:
+        assert self.loop_model is not None
+        self.loop_model.script = [tool_turn(shot()), tool_turn(("left_click", {"coordinate": [118, 97]})), text_turn(DONE)]
+        self.decider.route, self.decider.risk = "task", 4.0
+        result, _ = await self.live.act("click", {"element": 1})
+        await self.handed(result)
+        self.assertEqual(self.clicks(), [])
+        refused = self.loop_model.requests[2][1][-1]["content"][0]
+        self.assertTrue(refused["is_error"])
+        self.assertIn("Jarvis does not send, delete, pay or enter credentials in a control job", refused["content"])
+
+
+class StepLimitTest(LiveTestCase):
+    LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
+    OPTIONS = {"max_fast_steps": 2}
+
+    async def test_a_request_past_its_quick_steps_hands_over(self) -> None:
+        for _ in range(2):
+            result, _ = await self.live.act("click", {"element": 1})
+            self.assertTrue(result["ok"])
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertEqual(result["result"].split(" (")[0], "Handed to a full control job")
+        self.assertEqual(self.live.escalations, {"the request needed more than 2 quick steps": 1})
+        self.assertEqual(len(self.clicks()), 2)
+
+
+class SettingRouteTest(LiveTestCase):
+    LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
+    OPTIONS = {"route": "agent"}
+
+    async def test_always_full_agent(self) -> None:
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["escalated"])
+        self.assertNotIn("route", [name for name, _ in self.decider.asked])
+
+
+class FastSettingTest(LiveTestCase):
+    LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
+    OPTIONS = {"route": "fast"}
+
+    async def test_always_fast(self) -> None:
+        self.decider.route = "task"
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["ok"])
+
+
 class OpenAppTest(LiveTestCase):
     async def test_an_app_is_opened_by_its_bundle_id_and_audited(self) -> None:
         result, _ = await self.live.act("open_app", {"app": "Notes"})
@@ -265,7 +450,7 @@ class VoiceToolTest(LiveTestCase):
 
     async def test_the_voice_has_the_action_tools_and_only_a_user_who_just_spoke_starts_acting(self) -> None:
         tools = {tool.name: tool for tool in act_tools(self.live)}
-        self.assertEqual(list(tools), ["click", "type_text", "press", "scroll", "open_app"])
+        self.assertEqual(list(tools), ["find", "click", "type_text", "press", "scroll", "open_app"])
         click = tools["click"]
         assert click.precondition is not None
         self.assertEqual(click.precondition(self.view(None)), NO_USER_INPUT_REASON)
@@ -382,7 +567,7 @@ class InstructionsTest(unittest.TestCase):
     def test_the_voice_says_plainly_that_it_acts_in_apps_itself(self) -> None:
         text = voice_instructions(look_closely=True, tasks=True, control=True, control_live=True, screenshot=True)
         for sentence in (
-            "You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app: never start a job for that.",
+            "You act in the user's apps yourself, right away, with find, click, type_text, press, scroll and open_app.",
             "Before an action that sends, deletes, pays or enters a password, Jarvis stops it and you must ask the user;",
             "Never claim an action worked unless its result says ok.",
         ):

@@ -224,14 +224,22 @@ _ACT_ANY_TIME = (
 # Live control (control/live.py): the voice model acts in apps itself with the action tools, never through a job.
 # The user found jobs that click through apps with another model slow and pointless (2026-12-21).
 _ACTS_ITSELF = (
-    " You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app: never start "
-    "a job for that. After each action you get an image of the screen and, in the result, the app's elements as #N "
-    "lines: name an element by its number, or describe it with target. Do one step at a time and look at the result "
+    " You act in the user's apps yourself, right away, with find, click, type_text, press, scroll and open_app. After "
+    "each action you get an image of the screen and, in the result, the app's elements as #N "
+    "lines: name an element by its number, or describe it with target and Jarvis finds it; give x and y only when "
+    "neither works. Do one step at a time and look at the result "
     "before the next. The first action may wait for the user's click on Allow. Before an action that sends, deletes, "
     "pays or enters a password, Jarvis stops it and you must ask the user; call it again with confirmed true only "
     'after they say yes. Never claim an action worked unless its result says ok. The user can stop you by saying '
     '"Jarvis, stop" or with STOP. To read what is inside an app, open it and look at the screen; for files and '
     "folders use run_task."
+)
+# One more sentence when full control jobs can take over (the control model, the escalation path).
+_ESCALATES = (
+    ' For a long request with many steps, or reading and comparing across screens, call run_task with access "control" '
+    "instead: a full control job does the whole request. Jarvis also hands a request to one by itself when quick "
+    "steps do not get there; an action result then says so, and you tell the user in one short line and wait for "
+    'the "[task" line.'
 )
 _ACTS_ITSELF_BACKGROUND = (
     " You work in one app at a time in the background, with Jarvis's own cursor, while the user keeps their mouse and "
@@ -254,7 +262,7 @@ def voice_instructions(
     *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
     memory: bool = False, camera: bool = False, sees_screen: bool = True, control_background: bool = False,
     control_choice: ControlChoice = "settings", spoken_text: bool = False, screenshot: bool = False,
-    control_live: bool = False,
+    control_live: bool = False, control_escalates: bool = False,
 ) -> str:
     """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
     offered it. ``control_dry_run``: control jobs only show what they would do; ``control_background``: they
@@ -264,7 +272,7 @@ def voice_instructions(
     settings screen, "locked" when start flags fix it, "unavailable" when control jobs are allowed but cannot
     run here. ``spoken_text``: a speech program reads the answers aloud (the local voice). ``screenshot``:
     take_screenshot is offered. ``control_live``: the voice model acts in apps itself with the action tools
-    (live control), so nothing tells it to start control jobs."""
+    (live control); ``control_escalates``: full control jobs take long requests (run_task with access "control")."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
     if control_choice == "unavailable" and control:
@@ -280,7 +288,7 @@ def voice_instructions(
     if control_live:
         return (
             _PERSONA + screen + (look if look_closely else _WITHOUT_TOOLS) + (_WITH_CAMERA if camera else "")
-            + _WITH_TASKS + (_WITH_WRITE if write else "") + _ACTS_ITSELF
+            + _WITH_TASKS + (_WITH_WRITE if write else "") + _ACTS_ITSELF + (_ESCALATES if control_escalates else "")
             + (_ACTS_ITSELF_BACKGROUND if control_background else "")
             + (_SHARED_WINDOW if sees_screen or look_closely else "")
             + (_WITH_MEMORY if memory else "") + (_WITH_SCREENSHOT if screenshot else "") + (_SPOKEN_TEXT if spoken_text else "")
@@ -391,6 +399,10 @@ class Config:
     # --control-loop: drive and background control jobs run on the old screenshot loop of the control model
     # (control/loop.py with roles.control) instead of live control, where the voice model acts itself.
     control_loop: bool = False
+    # Live control: how a request is routed between the voice's quick steps and a full control job ("auto" asks
+    # the decision model, "fast", "agent"), and how many quick steps one request may take before it hands over.
+    control_route: str = "auto"
+    control_fast_steps: int = 8
     # The local voice ("local" backend): the talk model that answers, and the silence that ends a turn (None:
     # LOCAL_END_SILENCE_MS). The model is the speech-to-text engine and the voice a say voice or "default".
     talk_provider: str = "local"
@@ -457,6 +469,10 @@ class Config:
             if not getattr(self, name):
                 raise ValueError(f"{name} must not be empty")
         self._check_local(roles)
+        if self.control_route not in ("auto", "fast", "agent"):
+            raise ValueError(f"control_route must be auto, fast or agent, got {self.control_route!r}")
+        if self.control_fast_steps < 1:
+            raise ValueError(f"control_fast_steps must be at least 1, got {self.control_fast_steps}")
         if self.echo_guard not in ECHO_GUARD_MODES:
             raise ValueError(f"echo_guard must be one of {ECHO_GUARD_MODES}, got {self.echo_guard!r}")
         if self.noise_reduction is not None and self.noise_reduction not in NOISE_REDUCTION_TYPES:
@@ -699,6 +715,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     serve.add_argument(
+        "--control-route", choices=("auto", "fast", "agent"),
+        help=(
+            "live control: how a request in your apps is carried out (default auto): auto asks the decision model "
+            "whether it is a few quick steps (the voice acts itself) or a long task (a full control job on the control "
+            "model); fast always lets the voice act; agent always starts a full control job"
+        ),
+    )
+    serve.add_argument(
+        "--control-fast-steps", type=int, metavar="N",
+        help="live control: quick steps one request may take before a full control job takes over (default 8)",
+    )
+    serve.add_argument(
         "--no-control", action="store_const", const=True,
         help=(
             "no control jobs, whatever settings.json says, and the choice is locked on the settings screen (not with "
@@ -828,6 +856,8 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         control_approval=args.control_approval,
         echo_guard=args.echo_guard,
         control_loop=bool(getattr(args, "control_loop", False)),
+        control_route=getattr(args, "control_route", None) or "auto",
+        control_fast_steps=getattr(args, "control_fast_steps", None) or 8,
         **{dest: getattr(args, dest) for _, dest in settings.VOICE_TUNING_FLAGS},
     )
     return parser, args, start
@@ -971,6 +1001,8 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         decision_provider=roles["decision"]["provider"],
         decision_model=roles["decision"]["model"],
         control_loop=start.control_loop,
+        control_route=start.control_route,
+        control_fast_steps=start.control_fast_steps,
         talk_provider=talk["provider"],
         talk_model=talk["model"],
         vad_silence_ms=vad_silence_ms,

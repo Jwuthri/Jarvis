@@ -602,8 +602,14 @@ class ApprovalsTest(SupervisorCase):
             session = await supervisor.build(self.resolved)
         self.addAsyncCleanup(session.close)
         self.assertEqual(session._jobs.control_mode, "background")
-        self.assertIsInstance(session._jobs._control._driver, FakeBackground)
+        # Live control: the voice's own steps on one worker, full control jobs (with the risk gate) on the other.
+        paths = session._jobs._control
+        self.assertIsInstance(paths.live._driver, FakeBackground)
+        self.assertIsInstance(paths.loop._driver, FakeBackground)
+        self.assertIsNotNone(paths.loop._gate)
+        self.assertIsNone(paths.live._gate)  # the live path gates in control/live.py, with the user's confirmation
         self.assertIn("with Jarvis's own cursor, while the user keeps their mouse and keyboard", session._instructions)
+        self.assertIn('call run_task with access "control"', session._instructions)
         self.assertTrue(session._approvals.offers_session("control"))
         self.assertEqual(session._approvals.setting("write"), "each")
         control = next(entry for entry in supervisor._running if entry["role"] == "control")

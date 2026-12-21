@@ -55,7 +55,7 @@ import Testing
         }
         #expect(arguments("off") == ["--no-control"])
         #expect(arguments("dry-run") == ["--allow-control", "--control-mode", "dry-run"])
-        #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session"])
+        #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session", "--control-route", "auto"])
         #expect(arguments("drive").prefix(3) == ["--allow-control", "--control-mode", "drive"])
         #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
     }
@@ -73,6 +73,16 @@ import Testing
         #expect(arguments(["JarvisDayCap": -1.0]) == ["--no-control", "--echo-guard", "auto"], "a bad cap is left to the brain")
         #expect(DayCap.words(5) == "$5 a day" && DayCap.words(2.5) == "$2.50 a day" && DayCap.words(0) == nil)
         #expect(VoiceBackend.allCases.map(\.rawValue) == ["openai", "gemini", "xai", "local", "fake"])
+    }
+
+    @Test func routeChoiceBecomesAStartFlagWhereJarvisActs() {
+        func arguments(_ defaults: [String: Any]) -> [String] {
+            Array(BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7).dropLast(2))
+        }
+        #expect(arguments(["JarvisControl": "drive", "JarvisControlRoute": "agent"]).suffix(2) == ["--control-route", "agent"])
+        #expect(arguments(["JarvisControl": "background", "JarvisControlRoute": "nonsense"]).suffix(2) == ["--control-route", "auto"])
+        #expect(!arguments(["JarvisControl": "dry-run", "JarvisControlRoute": "fast"]).contains("--control-route"))
+        #expect(RouteChoice.allCases.map(\.title) == ["Automatic", "Always fast", "Always full agent"])
     }
 
     @Test func echoChoiceArguments() {

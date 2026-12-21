@@ -11,6 +11,7 @@ public final class AgreementDraft {
     public var echo: EchoChoice = .speakers
     public var control: ControlChoice = .off
     public var ask: AskChoice = .session
+    public var route: RouteChoice = .auto
     public var memory = true
     /// nil leaves the cap to the brain's settings file; 0 is no cap.
     public var dayCap: Double?
@@ -27,6 +28,7 @@ public final class AgreementDraft {
         echo = settings.echo
         control = settings.control
         ask = settings.ask
+        route = settings.route
         memory = settings.memory
         dayCap = settings.dayCap
         offline = settings.offline
@@ -39,6 +41,7 @@ public final class AgreementDraft {
         defaults.set(echo.rawValue, forKey: BrainSettings.echoKey)
         defaults.set(control.rawValue, forKey: BrainSettings.controlKey)
         defaults.set(ask.rawValue, forKey: BrainSettings.askKey)
+        defaults.set(route.rawValue, forKey: BrainSettings.routeKey)
         defaults.set(memory, forKey: BrainSettings.memoryKey)
         if let dayCap { defaults.set(dayCap, forKey: BrainSettings.dayCapKey) } else { defaults.removeObject(forKey: BrainSettings.dayCapKey) }
         defaults.set(offline, forKey: BrainSettings.offlineKey)
@@ -49,7 +52,7 @@ public final class AgreementDraft {
 
     public func differs(from settings: BrainSettings) -> Bool {
         backend.rawValue != settings.backend || echo != settings.echo || control != settings.control
-            || ask != settings.ask || memory != settings.memory || dayCap != settings.dayCap || offline != settings.offline
+            || ask != settings.ask || route != settings.route || memory != settings.memory || dayCap != settings.dayCap || offline != settings.offline
     }
 }
 
@@ -191,6 +194,12 @@ public struct AgreementView: View {
                         : "Jarvis shows a card and waits for your OK.") {
                         Picker("Ask before using an app", selection: $draft.ask) {
                             ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    SettingsRow("How I do it", help: draft.route.help) {
+                        Picker("How I do it", selection: $draft.route) {
+                            ForEach(RouteChoice.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }

@@ -55,6 +55,7 @@ public enum BrainLaunch {
         var arguments = ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
         arguments += localVoiceArguments(settings)
         arguments += settings.control.arguments(ask: settings.ask)
+        if settings.control == .background || settings.control == .drive { arguments += ["--control-route", settings.route.rawValue] }
         arguments += settings.echo.arguments
         if !settings.memory { arguments.append("--no-memory") }
         if let cap = settings.dayCap { arguments += ["--cap-day-usd", DayCap.flag(cap)] }
@@ -144,6 +145,8 @@ public struct BrainSettings: Sendable, Equatable {
     public static let controlKey = "JarvisControl"
     public static let echoKey = "JarvisEchoGuard"
     public static let askKey = "JarvisControlApproval"
+    /// How a request in an app is carried out (--control-route).
+    public static let routeKey = "JarvisControlRoute"
     public static let memoryKey = "JarvisMemory"
     public static let dayCapKey = "JarvisDayCap"
     /// Set once the user agreed to the letter of the first launch.
@@ -160,6 +163,8 @@ public struct BrainSettings: Sendable, Equatable {
     public var echo: EchoChoice
     /// How often a background control job asks.
     public var ask: AskChoice
+    /// Quick steps by the voice, a full control job, or the decision model's choice.
+    public var route: RouteChoice = .auto
     /// False passes --no-memory; true leaves memory to the brain's settings file (on by default).
     public var memory: Bool
     /// The daily spending cap in USD (0: no cap), or nil to leave it to the brain's settings file.
@@ -197,10 +202,12 @@ public struct BrainSettings: Sendable, Equatable {
         let ask = (defaults[askKey] as? String).flatMap(AskChoice.init(rawValue:)) ?? .session
         let memory = defaults[memoryKey] as? Bool ?? true
         let dayCap = DayCap.stored(defaults[dayCapKey] as? Double)
-        return BrainSettings(
+        var settings = BrainSettings(
             repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo,
             ask: ask, memory: memory, dayCap: dayCap, offline: defaults[offlineKey] as? Bool ?? false, speechHelper: speechHelper
         )
+        settings.route = (defaults[routeKey] as? String).flatMap(RouteChoice.init(rawValue:)) ?? .auto
+        return settings
     }
 
     /// The control choice to write when the defaults still hold only the old switch, else nil. The app
@@ -278,6 +285,35 @@ public enum AskChoice: String, Sendable, CaseIterable, Identifiable {
         switch self {
         case .session: "once per app, each session"
         case .each: "before every job"
+        }
+    }
+}
+
+/// How Jarvis carries out a request in an app (`--control-route`): its voice acting step by step, or a full
+/// control job on the control model for long work.
+public enum RouteChoice: String, Sendable, CaseIterable, Identifiable {
+    /// The decision model chooses for each request; long ones go to a full control job.
+    case auto
+    /// The voice always acts itself.
+    case fast
+    /// Every request goes to a full control job.
+    case agent
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .auto: "Automatic"
+        case .fast: "Always fast"
+        case .agent: "Always full agent"
+        }
+    }
+
+    public var help: String {
+        switch self {
+        case .auto: "I act myself for quick things and hand long ones to a full agent."
+        case .fast: "I always act myself, step by step. Fastest."
+        case .agent: "A full agent does every request. Slower, for long work."
         }
     }
 }

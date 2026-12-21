@@ -31,8 +31,11 @@ import asyncio
 import hashlib
 import itertools
 import logging
+import re
 import subprocess
+import threading
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -42,11 +45,12 @@ from jarvis.claude_prices import Usage
 from jarvis.control.apps import find_installed
 from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementReader, ElementTable
+from jarvis.control.pointer import Pointer
 from jarvis.control.geometry import Frame
 from jarvis.control.guards import DENIED_APPS, ControlLimits
 from jarvis.control.target import ControlTarget, TargetError
-from jarvis.worker.agent import ModelTurn, ToolUse
-from jarvis.worker.jobs import JobBusy, JobManager, JobSnapshot
+from jarvis.worker.agent import ModelTurn, OnStep, ToolUse, WorkerResult
+from jarvis.worker.jobs import GOAL_MAX_CHARS, JobBusy, JobManager, JobSnapshot
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +85,30 @@ NOT_CONFIRMED = (
 )
 STALE = "Not done: element #{n} changed since the last look (it is no longer {what}). Use the new element list."
 NO_ELEMENT = "Not done: there is no element #{n} on the latest screen. Use the element list of the last result."
-NO_TARGET = "Not done: no element on the screen matches that description. Use x and y, or another description."
+NO_TARGET = "Not done: Jarvis could not find {what} on the screen, in the app's elements or the image."
+LOOP_BUSY = "Not done: a full control job is doing the user's request. Wait for its result, or stop it with stop_task."
+ESCALATED = (
+    "Handed to a full control job ({reason}): it does the whole request and you get a message when it ends. Tell the "
+    "user so in one short line, and do not act in the app meanwhile."
+)
+LOOP_RISKY = (
+    "Not done: this action looks irreversible ({why}). Jarvis does not send, delete, pay or enter credentials in a "
+    "control job without the user: stop, and say in your summary what the user should do or confirm."
+)
+# The route of a request: "auto" asks the Decider (after the user's own words), "fast" always lets the voice act,
+# "agent" always hands the request to a full control job (--control-route; the app's "Using your apps").
+ROUTE_SETTINGS = ("auto", "fast", "agent")
+MAX_FAST_STEPS = 8  # quick steps for one request before a full control job takes over
+_TASK_WORDS = re.compile(r"\b(step by step|take your time|carefully|thoroughly|full agent|do the whole thing)\b", re.I)
+_QUICK_WORDS = re.compile(r"\b(just (?:click|press|type|open|scroll|do it|hit)|quick(?:ly)?|right now)\b", re.I)
+_STOP_WORDS = frozenset({"the", "a", "an", "of", "my", "this", "that", "it", "please"})  # "to", "in", "on" name buttons
+# Words of a description that name a kind of element (after Freefall's live/resolve.py).
+_ROLE_WORDS = {
+    "field": {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}, "box": {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCheckBox"},
+    "button": {"AXButton", "AXMenuButton", "AXPopUpButton"}, "link": {"AXLink"}, "checkbox": {"AXCheckBox"},
+    "tab": {"AXTab", "AXRadioButton"}, "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
+}
+NONE_OF_THESE = "none of these"
 
 
 class LiveEnded(Exception):
@@ -182,6 +209,92 @@ class LiveModel:
         return ModelTurn(content, [], uses, "tool_use", Usage(cost_usd=0.0), self.model)
 
 
+class TwoPaths:
+    """The control runner of live control: a live job runs on ``live`` (the voice is its model), any other control
+    job (run_task with access "control", or an escalation) on ``loop``, the control model's screenshot loop, when
+    it is available here. JobManager sees one runner; ``mark_live`` names the live jobs before they start."""
+
+    def __init__(self, live: Any, loop: Any | None) -> None:
+        if not isinstance(live.model, LiveModel):
+            raise ValueError("the live path runs on a LiveModel")
+        self.live, self.loop = live, loop
+        self._live_jobs: set[str] = set()
+
+    @property
+    def model(self) -> LiveModel:
+        return self.live.model
+
+    @property
+    def dry_run(self) -> bool:
+        return False
+
+    @property
+    def mode(self) -> Any:
+        return self.live.mode
+
+    def mark_live(self, job_id: str) -> None:
+        self._live_jobs.add(job_id)
+
+    async def resolve_target(self, app: str | None) -> ControlTarget | None:
+        return await self.live.resolve_target(app)
+
+    async def run(
+        self, job_id: str, goal: str, on_step: OnStep, *, stop: threading.Event, target: ControlTarget | None = None,
+        on_cursor: Any = None,
+    ) -> WorkerResult:
+        runner = self.live if job_id in self._live_jobs or self.loop is None else self.loop
+        return await runner.run(job_id, goal, on_step, stop=stop, target=target, on_cursor=on_cursor)
+
+    def take_view(self, job_id: str) -> Screenshot | None:
+        return None if self.loop is None or job_id in self._live_jobs else self.loop.take_view(job_id)
+
+    def audit_action(self, *args: Any, **kwargs: Any) -> None:
+        self.live.audit_action(*args, **kwargs)
+
+
+def risk_text(front: str | None, note: str, element: Element | None, target: str | None, typed: str | None) -> str:
+    """What the risk question reads about one action (both paths word it the same)."""
+    parts = [f"App: {front or 'unknown'}.", f"Action: {note}."]
+    if element is not None:
+        parts.append(f'On the element: {element.short_role} "{element.name}".')
+    elif target:
+        parts.append(f"On: {target}.")
+    if typed:
+        parts.append(f"Text typed: {typed[:TYPED_FOR_RISK]}")
+    return " ".join(parts)
+
+
+def loop_gate(decider: decide.Decider) -> Callable[[str, dict[str, Any], str, str | None], Awaitable[str | None]]:
+    """The risk gate of the control loop (ControlWorker ``gate``): a risky action is refused, since nobody can
+    confirm it inside the job; the job says what the user should do."""
+
+    async def gate(kind: str, args: dict[str, Any], note: str, front: str | None) -> str | None:
+        if kind in ("mouse_move", "scroll"):
+            return None
+        typed = args.get("text") if kind == "type" and isinstance(args.get("text"), str) else None
+        try:
+            (answer,) = await decider.decide([decide.risk()], text=risk_text(front, note, None, None, typed))
+        except decide.MalformedDecision:
+            return LOOP_RISKY.format(why="the risk could not be judged")
+        log.info("loop risk: %s scored %.1f (%.0f ms)", answer.backend, answer.score or 0, answer.latency_ms)
+        return LOOP_RISKY.format(why="the decision model rated it high-risk") if decide.risky_score(answer) else None
+
+    return gate
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold())) - _STOP_WORDS
+
+
+def match_score(description: str, element: Element) -> float:
+    """How well a description names an element: shared words of its name, half a point for a role word."""
+    wanted = _words(description)
+    score = float(len(wanted & _words(element.name)))
+    if score and any(element.role in _ROLE_WORDS.get(word, ()) for word in wanted):
+        score += 0.5
+    return score
+
+
 Show = Callable[[Screenshot, str], Awaitable[bool]]
 Audit = Callable[[str, str, str, "str | None", "str | None"], None]  # job_id, kind, verdict, frontmost, error
 
@@ -211,9 +324,16 @@ class LiveControl:
         run: Callable[..., Any] = subprocess.run,
         installed: Callable[[str], list[ControlTarget]] = find_installed,
         allow_wait_s: float = ALLOW_WAIT_S,
+        pointer: Pointer | None = None,
+        route: str = "auto",
+        max_fast_steps: int = MAX_FAST_STEPS,
+        mark_live: Callable[[str], None] = lambda job_id: None,
+        can_escalate: bool = False,
     ) -> None:
         if mode not in ("drive", "background"):
             raise ValueError(f"live control runs in drive or background mode, not {mode}")
+        if route not in ROUTE_SETTINGS:
+            raise ValueError(f"the route must be one of {', '.join(ROUTE_SETTINGS)}, not {route}")
         self._jobs = jobs
         self._model = model
         self._decider = decider
@@ -227,6 +347,22 @@ class LiveControl:
         self._run = run
         self._installed = installed
         self._allow_wait_s = allow_wait_s
+        self._pointer = pointer
+        self._route_setting = route
+        self._max_fast_steps = max_fast_steps
+        self._mark_live = mark_live
+        self.can_escalate = can_escalate
+        self._live_ids: set[str] = set()
+        # The request being worked on: the user-input count it was routed at, its words, its quick steps so far.
+        self._routed_inputs = -1
+        self._request = ""
+        self._steps = 0
+        self._notes: list[str] = []
+        self._failures: Counter[tuple[Any, ...]] = Counter()
+        # For the bench and the log: routes chosen, escalations by reason, and how pointed steps found their target.
+        self.routes: Counter[str] = Counter()
+        self.escalations: Counter[str] = Counter()
+        self.via: Counter[str] = Counter()
         self._lock = asyncio.Lock()  # one action at a time, whatever tools the voice calls at once
         self._last_done = 0.0
         self._job_id: str | None = None
@@ -259,6 +395,15 @@ class LiveControl:
         """Whether a live job runs or waits for Allow now."""
         return self._job_id is not None and self._job_id in (self._jobs.running_job_id, self._jobs.waiting_job_id)
 
+    def owns(self, job_id: str) -> bool:
+        """Whether ``job_id`` is a live job (the voice's steps), not a full control job."""
+        return job_id in self._live_ids
+
+    async def yield_to_task(self) -> None:
+        """run_task starts a full control job: an idle live job makes room for it."""
+        if self._job_id is not None and not self._lock.locked():
+            await self._jobs.stop(self._job_id)
+
     # The session's hooks.
 
     def job_finished(self, snapshot: JobSnapshot) -> None:
@@ -276,12 +421,21 @@ class LiveControl:
         async with self._lock:
             started = time.perf_counter()
             try:
+                if self._loop_running():
+                    return {"ok": False, "result": LOOP_BUSY}, "A full control job is running"
+                if kind != "find" and args.get("confirmed") is not True:
+                    handed = await self._route()
+                    if handed is not None:
+                        return handed
                 if kind == "open_app":
                     return await self._open(args)
                 refusal = await self._ensure_job(args.get("app") if self.mode == "background" else None)
                 if refusal is not None:
                     return {"ok": False, "result": refusal}, refusal
-                return await self._input(kind, args)
+                if kind == "find":
+                    return await self._find_tool(args)
+                out, note = await self._input(kind, args)
+                return await self._after(kind, args, out, note)
             except LiveEnded as exc:
                 return {"ok": False, "result": f"Not done: {exc}"}, "The live job ended"
             finally:
@@ -291,7 +445,7 @@ class LiveControl:
     async def _input(self, kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         where, element, refusal = await self._where(args)
         if refusal is not None:
-            return {"ok": False, "result": refusal}, refusal
+            return {"ok": False, "result": refusal, "not_found": refusal.startswith(NO_TARGET[:28])}, refusal
         uses, note = self._uses(kind, args, where)
         if element is not None:
             stale = await self._recheck(element, args)
@@ -325,6 +479,8 @@ class LiveControl:
         self._table, self._shot, self._shown = None, None, None
         try:
             self._job_id = jobs.start(LIVE_GOAL, "control", target)
+            self._live_ids.add(self._job_id)
+            self._mark_live(self._job_id)  # before the job's task runs: it runs on the live path
         except JobBusy:
             return "Not done: another job is running. Stop it first with stop_task, or wait for it."
         self._target = target
@@ -347,32 +503,166 @@ class LiveControl:
         return STILL_WAITING if self._job_id == self._jobs.waiting_job_id else NO_FRAME
 
     async def _where(self, args: dict[str, Any]) -> tuple[list[int] | None, Element | None, str | None]:
-        """The pixel to act at (None: where the pointer is), the element when one was named, or a refusal."""
+        """The pixel to act at (None: where the pointer is), the element when one was named, or a refusal.
+        Counts how each pointed step found its target (``via``)."""
         number = args.get("element")
         if isinstance(number, int) and not isinstance(number, bool):
             found = None if self._table is None else self._table.get(number)
             if found is None:
                 return None, None, NO_ELEMENT.format(n=number)
+            self.via["element"] += 1
             return found[1], found[0], None
         description = args.get("target")
         if isinstance(description, str) and description.strip():
-            if self._table is None or len(self._table.items) < 2:
-                if self._table is not None and self._table.items:
-                    element, pixel = next(iter(self._table.items.values()))
-                    return pixel, element, None
-                return None, None, NO_TARGET
-            options = self._table.options()
-            (answer,) = await self._decider.decide([decide.target(options)], text=description, images=self._images())
-            number = int(answer.choice.split(" ", 1)[0].lstrip("#")) if answer.choice else -1
-            found = self._table.get(number)
-            if found is None:
-                return None, None, NO_TARGET
-            log.info("live target: %s chose #%d (%.0f ms)", answer.backend, number, answer.latency_ms)
-            return found[1], found[0], None
+            hit = await self._find(description.strip())
+            if hit is None:
+                return None, None, NO_TARGET.format(what=repr(description.strip()[:80]))
+            pixel, element, _, via = hit
+            self.via[via] += 1
+            return pixel, element, None
         x, y = args.get("x"), args.get("y")
         if isinstance(x, int) and isinstance(y, int) and not isinstance(x, bool) and not isinstance(y, bool):
+            # ponytail: the voice model's pixel accuracy on screenshots is unproven; every use is logged and counted.
+            log.warning("live: raw pixels from the voice model at %d, %d (no element, no pointer)", x, y)
+            self.via["pixels"] += 1
             return [x, y], None, None
         return None, None, None
+
+    async def _find(self, description: str) -> tuple[list[int], Element | None, int | None, str] | None:
+        """A described target: the #N table first (no model when one element matches best), the Decider when
+        several match or none matches by its words, then the pointer on the newest frame."""
+        table = self._table
+        if table is not None and table.items:
+            scores = {n: match_score(description, element) for n, (element, _) in table.items.items()}
+            best = max(scores.values())
+            top = [n for n, score in scores.items() if score == best] if best > 0 else list(scores)
+            number = top[0] if len(top) == 1 else await self._choose(description, top, allow_none=best == 0)
+            if number is not None:
+                element, pixel = table.items[number]
+                return pixel, element, number, "element"
+        if self._pointer is not None and self._shot is not None and self._frame is not None:
+            image = self._frame.image
+            pixel = await self._pointer.point(self._shot.data, image.width, image.height, description)
+            if pixel is not None:
+                log.info("live find: the %s pointer placed %r at %d, %d", self._pointer.name, description[:60], *pixel)
+                return pixel, None, None, "pointer"
+        return None
+
+    async def _choose(self, description: str, numbers: list[int], *, allow_none: bool) -> int | None:
+        """The Decider's ``target`` choice among these elements (and "none of these" when none matched by words)."""
+        assert self._table is not None
+        lines = {option: n for n, option in zip(self._table.items, self._table.options()) if n in numbers}
+        options = list(lines) + ([NONE_OF_THESE] if allow_none else [])
+        if len(options) < 2:
+            return next(iter(lines.values()), None)
+        (answer,) = await self._decider.decide([decide.target(options)], text=description, images=self._images())
+        log.info("live target: %s chose %r of %d (%.0f ms)", answer.backend, answer.choice, len(options), answer.latency_ms)
+        return lines.get(answer.choice or "")
+
+    async def _find_tool(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        description = args.get("target")
+        if not isinstance(description, str) or not description.strip():
+            return {"found": False, "result": "Say what to find in target."}, "Nothing to find"
+        hit = await self._find(description.strip())
+        if hit is None:
+            refusal = NO_TARGET.format(what=repr(description.strip()[:80]))
+            handed = await self._escalate("Jarvis could not find it in the app's elements or the image")
+            return handed if handed is not None else ({"found": False, "result": refusal}, "Not found")
+        pixel, element, number, via = hit
+        self.via[via] += 1
+        if number is not None and self._table is not None:
+            line = self._table.lines()[list(self._table.items).index(number)]
+            return {"found": True, "element": number, "line": line, "via": "accessibility"}, f"Found #{number}"
+        return {"found": True, "x": pixel[0], "y": pixel[1], "via": via}, f"Found at {pixel[0]}, {pixel[1]}"
+
+    # Routing and escalation.
+
+    def _loop_running(self) -> bool:
+        running = self._jobs.running_job_id or self._jobs.waiting_job_id
+        snapshot = self._jobs.snapshot()
+        return running is not None and running not in self._live_ids and snapshot is not None and snapshot.access == "control"
+
+    async def _route(self) -> tuple[dict[str, Any], str] | None:
+        """A new request (the user spoke or typed since the last one) is routed; a long one hands over."""
+        inputs = self._user_inputs()
+        if inputs == self._routed_inputs:
+            if self._steps >= self._max_fast_steps:
+                return await self._escalate(f"the request needed more than {self._max_fast_steps} quick steps")
+            return None
+        self._routed_inputs, self._request = inputs, self._last_user_text()
+        self._steps, self._notes, self._failures = 0, [], Counter()
+        route, why, probability = await self._choose_route(self._request)
+        self.routes[route] += 1
+        log.info("live route: %s (%s%s)", route, why, "" if probability is None else f", p {probability:.2f}")
+        if route == "task":
+            return await self._escalate(why)
+        return None
+
+    async def _choose_route(self, request: str) -> tuple[str, str, float | None]:
+        if self._route_setting == "fast":
+            return "quick", "the setting Always fast", None
+        if self._route_setting == "agent":
+            return "task", "the setting Always full agent", None
+        if _TASK_WORDS.search(request):
+            return "task", "the user asked for it step by step", None
+        if _QUICK_WORDS.search(request):
+            return "quick", "the user asked for it quickly", None
+        try:
+            (answer,) = await self._decider.decide([decide.route()], text=request or "(no words)")
+        except decide.MalformedDecision as exc:
+            log.warning("live route: %s; the voice acts itself", exc)
+            return "quick", "the route could not be judged", None
+        route = answer.choice if answer.choice in decide.ROUTES else "quick"
+        why = "the decision model judged it a long task" if route == "task" else "the decision model judged it quick"
+        return route, why, answer.probability
+
+    async def _after(self, kind: str, args: dict[str, Any], out: dict[str, Any], note: str) -> tuple[dict[str, Any], str]:
+        """The rules that hand a request to a full control job after a step, with no model."""
+        handed = None
+        if out.pop("not_found", False):
+            handed = await self._escalate("Jarvis could not find it in the app's elements or the image")
+        elif out.get("ok"):
+            self._steps += 1
+            self._notes.append(note)
+            if out.get("screen_changed_unexpectedly"):
+                handed = await self._escalate("the screen changed in a way the quick steps did not expect")
+        elif not out.get("needs_confirmation"):
+            step = (kind, args.get("element"), args.get("target"), args.get("x"), args.get("y"), args.get("keys"), args.get("text"))
+            self._failures[step] += 1
+            if self._failures[step] >= 2:
+                handed = await self._escalate("the same step failed twice")
+        if handed is None:
+            return out, note
+        result, line = handed
+        result["step_result"] = out.get("result")
+        return result, line
+
+    async def _escalate(self, reason: str) -> tuple[dict[str, Any], str] | None:
+        """Stop the live job and start a full control job on the request and what was done; None when none can run."""
+        if not self.can_escalate:
+            log.info("live: no full control job here, so the voice goes on (%s)", reason)
+            return None
+        if self._job_id is not None:
+            await self._jobs.stop(self._job_id)
+        target = None
+        if self.mode == "background":
+            try:
+                target = self._target or await self._jobs.control_target(None)
+            except TargetError as exc:
+                log.info("live: no full control job: %s", exc.reason)
+                return None
+        goal = self._request.strip() or "Finish what the user asked in their app."
+        if self._notes:
+            goal += "\n\nAlready done by Jarvis's voice, in order: " + "; ".join(self._notes[-12:]) + "."
+        try:
+            job_id = self._jobs.start(goal[:GOAL_MAX_CHARS], "control", target)
+        except (JobBusy, ValueError) as exc:
+            log.info("live: no full control job: %s", type(exc).__name__)
+            return None
+        self.escalations[reason] += 1
+        self._steps, self._notes = 0, []
+        log.info("live: request handed to full control job %s (%s)", job_id, reason)
+        return {"ok": False, "escalated": True, "job_id": job_id, "result": ESCALATED.format(reason=reason)}, f"Full control job: {reason}"
 
     def _uses(self, kind: str, args: dict[str, Any], where: list[int] | None) -> tuple[list[ToolUse], str]:
         """The computer actions of one voice action, and a short note (never the typed text)."""
@@ -411,14 +701,9 @@ class LiveControl:
         """None when the action may run; else the refusal that makes the voice ask the user first."""
         if kind == "scroll":
             return None
-        parts = [f"App: {self._front or 'unknown'}.", f"Action: {note}."]
-        if element is not None:
-            parts.append(f'On the element: {element.short_role} "{element.name}".')
-        elif isinstance(args.get("target"), str):
-            parts.append(f"On: {args['target']}.")
-        if kind == "type_text" and isinstance(args.get("text"), str):
-            parts.append(f"Text typed: {args['text'][:TYPED_FOR_RISK]}")
-        text = " ".join(parts)
+        typed = args.get("text") if kind == "type_text" and isinstance(args.get("text"), str) else None
+        target = args.get("target") if isinstance(args.get("target"), str) else None
+        text = risk_text(self._front, note, element, target, typed)
         try:
             (answer,) = await self._decider.decide([decide.risk()], text=text)
             risky, why = decide.risky_score(answer), "the decision model rated it high-risk"

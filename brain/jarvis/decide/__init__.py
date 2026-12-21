@@ -10,6 +10,8 @@ judgments around each action, in tens of milliseconds to a few hundred, never a 
 - ``risk`` (score 0..4): is the action irreversible and high-risk (send, delete, pay, credentials)? The gate
   in ``control/live.py`` asks the user before such an action.
 - ``needs_replan`` (predicate): did the screen change so the voice's next steps are wrong (a dialog, an error)?
+- ``route`` (choice quick | task): is the user's request a few direct steps (the voice acts itself) or long,
+  multi-step work (a full control job on the control model)?
 
 Every backend implements ``Decider.decide(questions, text=, images=, state=) -> list[Answer]``, answers in
 question order. Backends, by spec (the "decision" role of the settings, ``make_decider``):
@@ -77,7 +79,7 @@ class Question:
 class Answer:
     name: str
     kind: Kind
-    probability: float | None = None  # predicate
+    probability: float | None = None  # predicate; for a choice, the chosen option's probability when known
     choice: str | None = None  # choice
     score: float | None = None  # score
     backend: str = ""
@@ -133,6 +135,18 @@ def needs_replan() -> Question:
     ))
 
 
+ROUTES = ("quick", "task")
+
+
+def route() -> Question:
+    return Question("route", "choice", (
+        "How should the assistant carry out this request in the user's apps? quick: a few direct steps it can do "
+        "at once, such as clicking, typing, opening or scrolling to something named. task: long or multi-step work, "
+        "or work that needs reading, comparing or reasoning across screens, such as filling a whole form, going "
+        "through several emails or finding information across pages."
+    ), ROUTES)
+
+
 def risky_score(answer: Answer) -> bool:
     """The gate's threshold: the top half of the risk scale."""
     return answer.score is not None and answer.score >= (RISK_LEVELS - 1) / 2
@@ -154,6 +168,12 @@ _MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|close|qu
 _TO_JARVIS = re.compile(
     r"\b(jarvis|yes|yeah|yep|sure|ok(?:ay)?|go\s+ahead|do\s+it|confirm(?:ed)?|please|open|click|type|press|scroll|"
     r"send|search|find|show|go\s+to|close|stop|no|don'?t|cancel)\b",
+    re.I,
+)
+# A request with several parts or one that reads across screens: the heuristic's "task" route.
+_LONG = re.compile(
+    r"\b(and then|then|after that|every|each|all (?:the|my)|fill (?:in|out)|compare|summari[sz]e|go through|"
+    r"find out|look up|research|step by step|for each)\b",
     re.I,
 )
 _INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
@@ -190,10 +210,16 @@ class LocalDecider:
             answer = Answer(q.name, q.kind, backend=self.name)
             if q.kind == "score":
                 answer.score = risk_level(text)
+            elif q.name == "route":
+                answer.choice = "task" if _LONG.search(_plain(text)) else "quick"
             elif q.kind == "choice":
                 wanted = _words(text)
-                # Ties go to the first option: the element list is in reading order.
-                answer.choice = max(q.options, key=lambda option: len(wanted & _words(option.split(" ", 1)[-1])))
+                overlap = {option: len(wanted & _words(option.split(" ", 1)[-1])) for option in q.options}
+                # Ties go to the first option: the element list is in reading order. No word in common: "none of
+                # these" when it is offered.
+                answer.choice = max(q.options, key=overlap.__getitem__)
+                if not overlap[answer.choice] and "none of these" in q.options:
+                    answer.choice = "none of these"
             elif q.name == "addressed_to_agent":
                 answer.probability = 0.85 if _TO_JARVIS.search(_plain(text)) else 0.3
             elif q.name == "needs_replan":
@@ -257,6 +283,9 @@ def parse_answers(questions: Sequence[Question], rows: Any, backend: str, start:
             if value not in q.options:
                 raise MalformedDecision(f"unknown choice for {q.name}")
             answer.choice = value
+            confidence = row.get("confidence")
+            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and 0 <= confidence <= 1:
+                answer.probability = float(confidence)
         else:
             top = 1 if q.kind == "predicate" else q.levels - 1
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= top:
@@ -351,6 +380,7 @@ class SelfJevDecider:
             answer = Answer(q.name, q.kind, backend=self.name, latency_ms=elapsed)
             if q.kind == "choice" and getattr(reply, "choice", None) in q.options:
                 answer.choice = reply.choice  # type: ignore[union-attr]
+                answer.probability = getattr(reply, "probabilities", {}).get(reply.choice)  # type: ignore[union-attr]
             elif q.kind != "choice" and isinstance(getattr(reply, "noul", None), float):
                 p = reply.noul  # type: ignore[union-attr]
                 answer.probability, answer.score = (p, None) if q.kind == "predicate" else (None, p * (q.levels - 1))

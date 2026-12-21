@@ -37,13 +37,17 @@ def voice_tools(
     whether a spending cap holds (run_task is refused then); ``on_remembered`` runs after a fact is stored;
     ``job_views`` gives look_closely the last control job's screenshot while no window is shared;
     ``screenshot`` is take_screenshot, built by the session only where it may be offered. ``act`` is live
-    control: the voice model gets the action tools and acts in apps itself, so run_task offers no control access.
+    control: the voice model gets the action tools and acts in apps itself; run_task offers control access only
+    when a full control job can run (the escalation path).
     """
     tools: list[Tool] = []
     if vision is not None:
         tools.append(look_closely_tool(snapshots, vision, job_views))
     if jobs is not None:
-        tools.extend(task_tools(jobs, user_inputs, capped, control=act is None))
+        tools.extend(task_tools(
+            jobs, user_inputs, capped, control=act is None or act.can_escalate,
+            before_control=None if act is None else act.yield_to_task,
+        ))
     if act is not None:
         tools.extend(act_tools(act))
     if memory is not None:

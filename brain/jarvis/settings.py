@@ -194,6 +194,9 @@ class StartOptions:
     echo_guard: str = DEFAULT_ECHO_GUARD
     # --control-loop: control jobs on the old screenshot loop instead of live control (config.Config.control_loop).
     control_loop: bool = False
+    # --control-route and --control-fast-steps (config.Config.control_route, control_fast_steps).
+    control_route: str = "auto"
+    control_fast_steps: int = 8
     # The voice tuning flags, as given (None: not given).
     turn_detection: str | None = None
     vad_silence_ms: int | None = None

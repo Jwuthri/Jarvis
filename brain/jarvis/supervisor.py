@@ -40,7 +40,8 @@ from jarvis.claude_prices import Usage
 from jarvis.config import LOCAL_END_SILENCE_MS, LOCAL_VOICE_PRICE, Config, ControlChoice, config_from, voice_instructions
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import ControlLimits, deny_list
-from jarvis.control.live import LIVE_LIMITS, LiveModel
+from jarvis.control.live import LIVE_LIMITS, LiveModel, TwoPaths, loop_gate
+from jarvis.control.pointer import VisionPointer
 from jarvis.control.loop import ControlWorker
 from jarvis.decide import make_decider
 from jarvis.control.preflight import ControlStatus, preflight
@@ -351,7 +352,7 @@ def control_status(config: Config, *, worker: bool) -> ControlStatus:
     return preflight(enabled=config.allow_control, mode=config.control_mode)
 
 
-def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> ControlWorker:
+def control_worker(config: Config, audit: AuditLog, model: WorkerModel, *, gate: Any = None) -> ControlWorker:
     """The runner of control jobs; build it only after control_status passed (it loads the Quartz framework).
 
     A dry run gets the read side of the real driver alone, wrapped in a DryRunDriver: nothing it holds
@@ -368,7 +369,7 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
         limits = LIVE_LIMITS
     else:
         limits = ControlLimits(call_timeout_s=LOCAL_CONTROL_TIMEOUT_S) if config.control_provider == "local" else ControlLimits()
-    return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits)
+    return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits, gate=gate)
 
 
 def _mac_elements() -> Any:
@@ -494,6 +495,7 @@ class Supervisor:
         self._file_sha = file_sha
         self._audit = audit
         self._meter = meter
+        self._decider: Any = None  # the decision model of live control, built with the control runner
         self._clock = clock
         self.job_numbers: Iterator[int] = itertools.count(1)
         self.fatal = asyncio.Event()
@@ -584,6 +586,7 @@ class Supervisor:
                 control_choice=_control_choice(config, control, resolved.locks),
                 spoken_text=config.backend == "local", screenshot=grabber is not None,
                 control_live=control is not None and isinstance(control.model, LiveModel),
+                control_escalates=isinstance(control, TwoPaths) and control.loop is not None,
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -604,8 +607,11 @@ class Supervisor:
             approvals=self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None),
             grabber=grabber,
             denied_apps=deny_list(config.control_allow_apps),
-            decider=make_decider(f"{config.decision_provider}:{config.decision_model}") if live else None,
+            decider=self._decider if live else None,
             elements=_mac_elements() if live else None,
+            pointer=VisionPointer(vision) if live and vision is not None else None,
+            control_route=config.control_route,
+            fast_steps=config.control_fast_steps,
         )
         built.append(session)
         self._running = running
@@ -666,7 +672,7 @@ class Supervisor:
         )
         return self._approvals
 
-    def _control(self, config: Config, worker: AgentWorker | None, server: ServerStatus) -> tuple[ControlWorker | None, dict[str, Any]]:
+    def _control(self, config: Config, worker: AgentWorker | None, server: ServerStatus) -> tuple[Any, dict[str, Any]]:
         status = control_status(config, worker=worker is not None)
         log.info(status.log_line())
         provider, model_id = config.control_provider, config.control_model
@@ -676,10 +682,21 @@ class Supervisor:
             return None, _entry("control", "unavailable", provider, model_id, status.reason)
         assert worker is not None  # control_status refuses control without the worker
         if live_control(config):
-            # The voice model is the control job's model: no control model, no control key.
-            log.info("live control: the voice acts in apps itself; decisions by %s %s", config.decision_provider, config.decision_model)
-            note = f"live: the voice acts itself, with {config.decision_provider} {config.decision_model} for quick decisions"
-            return control_worker(config, self._audit, LiveModel()), _entry("control", "ready", config.decision_provider, config.decision_model, note)
+            # The voice model is the live job's model. The control model runs the full control jobs the voice or the
+            # routing hands long requests to; without it the voice does every request itself.
+            self._decider = decider = make_decider(f"{config.decision_provider}:{config.decision_model}")
+            problem, _ = local_role(server, model_id) if provider == "local" else (None, None)
+            loop = None
+            if problem is None:
+                try:
+                    loop = control_worker(config, self._audit, registry.control_model(provider, model_id, local=server.server), gate=loop_gate(decider))
+                except RoleUnavailable as exc:
+                    problem = exc.reason
+            full = f"full control jobs on {provider} {model_id}" if loop is not None else f"no full control jobs ({problem})"
+            log.info("live control: the voice acts in apps itself; decisions by %s; %s", decider.name, full)
+            note = f"live: the voice acts itself, {decider.name} decides; {full}"
+            paths = TwoPaths(control_worker(config, self._audit, LiveModel()), loop)
+            return paths, _entry("control", "ready", config.decision_provider, config.decision_model, note)
         problem, note = local_role(server, model_id) if provider == "local" else (None, None)
         if problem is not None:
             log.warning("control jobs are unavailable: %s", problem)

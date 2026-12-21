@@ -174,6 +174,8 @@ VIA_RESULT = {
     "cursor": "OK: only Jarvis's cursor moved; the user's pointer did not, and nothing in the app hovers.",
 }
 OnCursor = Callable[[dict[str, Any]], Awaitable[object]]
+# (member, its arguments, the action's note, the app in front) -> the refusal, or None when the action may run.
+Gate = Callable[[str, dict[str, Any], str, "str | None"], Awaitable["str | None"]]
 
 _ROLE = (
     "You are Jarvis's computer-use worker on the user's own Mac. Jarvis is a voice assistant: it gives you one goal "
@@ -317,8 +319,10 @@ class ControlWorker:
         limits: ControlLimits = ControlLimits(),
         clock: Callable[[], float] = time.monotonic,
         sleep: Sleep = asyncio.sleep,
+        gate: Gate | None = None,
     ) -> None:
         self.model = model
+        self._gate = gate
         self._driver = driver
         self._audit = audit
         self._denied = denied
@@ -635,6 +639,12 @@ class ControlWorker:
         if state.actions >= limits.max_actions:
             raise _End(f"the worker used all {limits.max_actions} mouse and keyboard actions")
         plan = self._plan(kind, args, state, stop)
+        if self._gate is not None:
+            # The Decider's risk gate (control/live.loop_gate): a risky action is refused before any step is posted.
+            front = state.target.bundle_id if state.target is not None else await run_to_end(self._driver.frontmost_app)
+            refusal = await self._gate(kind, args, plan.note, front)
+            if refusal is not None:
+                raise _Refused(refusal, "denied", "refused by the risk gate")
         if state.last_action_at is not None:
             await self._pause(state.last_action_at + limits.min_action_interval_s - self._clock(), stop)
         frontmost: str | None = None

@@ -119,7 +119,8 @@ from jarvis.providers import catalog as provider_catalog
 from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
 from jarvis.control.elements import ElementReader
-from jarvis.control.live import LiveControl, LiveModel
+from jarvis.control.live import MAX_FAST_STEPS, LiveControl, LiveModel
+from jarvis.control.pointer import Pointer
 from jarvis.decide import Decider, LocalDecider
 from jarvis.control.driver import Screenshot
 from jarvis.control.guards import DENIED_APPS
@@ -583,6 +584,9 @@ class Session:
         denied_apps: frozenset[str] = frozenset(DENIED_APPS),
         decider: Decider | None = None,
         elements: ElementReader | None = None,
+        pointer: Pointer | None = None,
+        control_route: str = "auto",
+        fast_steps: int = MAX_FAST_STEPS,
     ) -> None:
         """``worker`` runs the jobs of run_task; without it the task tools are not offered. ``control``
         runs control jobs (it needs ``worker``). ``grabber`` takes the screenshots of take_screenshot, which is
@@ -602,8 +606,10 @@ class Session:
         the session before. ``voice_unavailable``: why the voice cannot run here (live.start is refused).
         ``approvals``: the approval settings and the permissions for this session (None: every job asks).
         ``decider`` answers the quick judgments of live control (None: the offline heuristic) and ``elements``
-        reads the ``#N`` elements of the app it acts in (None: none). Live control runs when ``control``'s model
-        is a ``LiveModel``: the voice model then acts in apps itself (control/live.py).
+        reads the ``#N`` elements of the app it acts in (None: none); ``pointer`` finds what they lack in the image.
+        Live control runs when ``control``'s model is a ``LiveModel``: the voice model then acts in apps itself
+        (control/live.py). With ``control`` a ``TwoPaths`` that has a loop, long requests go to a full control job:
+        ``control_route`` ("auto", "fast", "agent") and ``fast_steps`` set when.
         """
         if standby_after_s < 0:
             raise ValueError(f"standby_after_s must be >= 0, got {standby_after_s}")
@@ -706,6 +712,9 @@ class Session:
                 mode=control.mode, denied=denied_apps, elements=elements, show=self._show_live_frame,
                 user_inputs=lambda: self._user_inputs, last_user_text=lambda: self._last_user_text,
                 audit=control.audit_action,  # type: ignore[attr-defined]
+                pointer=pointer, route=control_route, max_fast_steps=fast_steps,
+                mark_live=getattr(control, "mark_live", lambda job_id: None),
+                can_escalate=getattr(control, "loop", None) is not None,
             )
         # Job notices the voice model is told once no tool call runs (recorded as heard turns); the held
         # cost warnings go with them.
@@ -2665,10 +2674,10 @@ class Session:
         A control job's newest screenshot goes to the model first, whether or not the end is announced, so
         it can say what the job left on the screen; look_closely reads it later while no window is shared.
         """
-        live = self._act is not None and snapshot.access == "control"
-        if live:
-            assert self._act is not None
+        if self._act is not None:
             self._act.job_finished(snapshot)
+        live = self._act is not None and self._act.owns(snapshot.job_id)
+        if live:
             if snapshot.state == "done" or snapshot.reason == NOT_ALLOWED:
                 # The voice saw every step and already got the refusal of a job not allowed; a live job is
                 # "done" when no action came for a while, which is nothing to tell.
