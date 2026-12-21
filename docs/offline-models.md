@@ -10,6 +10,19 @@ How to read the numbers:
 - **Disk** is the download. **RAM** is the memory the model uses while loaded, roughly the disk size plus 10–30 % for the cache.
 - **RTF** (real-time factor) is processing time divided by audio length. An RTF of 0.02 transcribes 5 s of speech in 0.1 s.
 
+## The lists the user picked (21 December 2026)
+
+Every model below is offered in Settings by default, with the first one of each list as the default. The sections after this one have the research behind them.
+
+| Role | Models in the list (first = default) | Runs through |
+|---|---|---|
+| Speech to text | **Parakeet TDT 0.6B v3** · Qwen3-ASR 0.6B · Whisper small · Whisper large-v3-turbo | `parakeet-mlx`, `mlx-audio`, `mlx-whisper` |
+| Text to speech | **Kokoro-82M** · Qwen3-TTS 0.6B (plus macOS `say`, which needs no download) | `mlx-audio` |
+| LLM (talk, summary, worker), 2B at most | **`qwen3:1.7b`** · `qwen3.5:0.8b` · `lfm2.5:1.2b` (plus `qwen3:0.6b` for classifying only) | Ollama |
+| Decision ("Jev-style") | **Laya** · Kev 0.8B · NanoJev | See section 4b |
+
+Whisper small: 244M parameters, about 0.5 GB, 99 languages, MIT ([mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)). Freefall says it takes about 2 s a sentence on an Intel Mac, and it is weak on single words.
+
 ## What Jarvis has today
 
 | Role (catalog.py) | Does | On this Mac today |
@@ -54,16 +67,25 @@ Rejected as not light enough for streaming replies:
 
 ## 3. Small LLM for the voice and turns (`talk`)
 
-| Model (Ollama tag) | Disk | Speed on M-series | Tools / vision | Licence | Notes |
-|---|---|---|---|---|---|
-| **`qwen3.5:4b`** | 3.3–4.0 GB [L1] | ~92 tok/s M4, ~148 tok/s M5 Max (Q4_K_M) [L2] | Tools, vision, thinking; 256K context [L1] | Apache-2.0 [L3] | Newest small Qwen; one model can also serve vision and summary. A thinking model: Jarvis must send `reasoning_effort: "none"` (see below) |
-| `qwen3:4b-instruct-2507` | ~2.5 GB | **Measured**: qwen3:4b, thinking off, 44–60 tok/s, 18 ms prompt warm, 2.8 s cold load | Tools, no vision | Apache-2.0 | Current default. Never thinks, so it is the safe fallback |
-| `gemma4:e4b` | 6.1 GB (QAT) to 9.5 GB [G1] | ~57 tok/s M4 Pro, ~101 tok/s M4 Max [G1] | Tools, vision, thinking | Apache-2.0 [L3] | Larger for the same class; 140+ languages |
-| `gemma4:e2b` | 4.3–7.5 GB [G1] | ~95–160 tok/s [G1] | Tools, vision | Apache-2.0 | Fast but weaker; bigger download than its name suggests |
+After the first draft the user asked for something smaller than 4B: **0.6B to 1.7B**. These rows were **measured on this Mac** (M5 Pro, Ollama 0.40.22) through Ollama's `/v1/chat/completions` with `reasoning_effort: "none"`, a warm model, a short system prompt and "Why is the sky blue?". "Tool choice" uses four requests: two should start a job and two should not.
 
-Qwen3.8 (in the user's list) has **no small model**: the smallest is 27B, 18 GB [L4]. It is left out as asked.
+| Model (Ollama tag) | Disk | RAM, 8K context | First token | Speed | Thinking off? | Tool choice | Answer quality | Licence |
+|---|---|---|---|---|---|---|---|---|
+| **`qwen3:1.7b`** | 1.4 GB | 2.0 GB | 17–101 ms | 80–160 tok/s | Yes | 2–3 of 4 | Correct and clear | Apache-2.0 |
+| `qwen3.5:0.8b` | 1.2 GB | 1.3 GB (MLX runner) | 32 ms (1.1 s on the first call) | 155–200 tok/s | Yes | 2–3 of 4 | Fluent but loose on facts | Apache-2.0 |
+| `qwen3:0.6b` | 0.5 GB | ~1.5 GB (not measured at 8K) | 14–18 ms | 200–250 tok/s | Yes | 2–3 of 4 | **Wrong** (said water vapour makes the sky blue) and a Chinese word slipped in | Apache-2.0 |
+| `qwen3:4b` (reference) | 2.5 GB | ~4 GB | 65 ms | 44–90 tok/s | **No**: the thinking came back as the answer ("Okay, the user is asking…") | 3 of 4 | — | Apache-2.0 |
 
-**Recommendation: `qwen3.5:4b`**, if `reasoning_effort: "none"` really turns thinking off through Ollama's `/v1` (reports say yes for qwen3.5, but one client path ignores it [L5]; phase 2 tests it first). If it does not, keep `qwen3:4b-instruct-2507`.
+Other small options, not measured: `lfm2.5:1.2b` (~1 GB, LFM licence with a revenue cap) and `gemma3:1b`.
+
+What the measurements say:
+
+- **Speed is no longer the bottleneck** at this size. Every model gave its first token in under 0.1 s once loaded, and a 15-token sentence in about 0.1–0.2 s.
+- **Quality falls off fast below 1.5B.** The 0.6B gave a wrong answer to a basic question. The 0.8B was fluent but vaguer.
+- **Every small model is unreliable at deciding to start a job**: all of them missed "summarise the PDF in Downloads" at least once. Talk keeps its "Ask every time" note for job approval. A public tool-calling bench agrees on the order: `qwen3:1.7b` 0.96 and `qwen3:0.6b` 0.88 in its latest run, though an earlier run of the same bench ranked the 1.7B lower [R1][R2].
+- `reasoning_effort: "none"` works for `qwen3:1.7b`, `qwen3:0.6b` and `qwen3.5:0.8b`, but not for the hybrid `qwen3:4b`. That is why today's catalog uses `qwen3:4b-instruct-2507`.
+
+**Recommendation: `qwen3:1.7b`** for talk. Choose `qwen3.5:0.8b` for the smallest set. Don't use `qwen3:0.6b` for answers.
 
 ## 4. Decision / router model (`summary`, quick decisions)
 
@@ -71,51 +93,66 @@ In the cloud this is gpt-6-luna. Locally the job is short: classify, pick a tool
 
 | Model (Ollama tag) | Disk | Routing evidence | Licence | Notes |
 |---|---|---|---|---|
-| **Share the talk model** (`qwen3.5:4b`) | 0 extra | Same model as talk | Apache-2.0 | No second model in memory, no load delay |
-| `qwen3.5:2b` | ~2.7 GB [L1] | Tools; ~236 tok/s in one cheat sheet, hardware unclear [V2] | Apache-2.0 | A dedicated, faster model for summaries |
-| `lfm2.5:1.2b` (Liquid) | ~1 GB | 0.88 on a local tool-calling bench, best on "judgment" (when not to call a tool) [R1] | LFM Open License (free under a revenue cap) | Smallest good router |
-| `functiongemma` (270M) | ~0.3 GB | 0.64, ~435 ms; never calls a tool it should not, but picks the wrong tool on keyword traps [R1] | Gemma terms | Too weak alone; only for clear-cut routing |
+| **Share the talk model** (`qwen3:1.7b`) | 0 extra | 0.96 on Local Agent Bench (latest run) [R2] | Apache-2.0 | No second model in memory |
+| `qwen3:0.6b` | 0.5 GB | 0.88 on the same bench [R2]; wrong facts in our test | Apache-2.0 | Good enough to classify, not to summarise facts |
+| `lfm2.5:1.2b` (Liquid) | ~1 GB | 0.88–0.92, best at not calling a tool when it should not [R1][R2] | LFM Open License (free under a revenue cap) | |
+| `functiongemma` (270M) | ~0.3 GB | 0.64, ~435 ms; picks the wrong tool on keyword traps [R1] | Gemma terms | Too weak alone |
 
-**Recommendation: share `qwen3.5:4b`** with talk. Summaries are rare and short, and one loaded model is faster than two competing for memory. Offer `qwen3.5:2b` and `lfm2.5:1.2b` in the list.
+**Recommendation: share `qwen3:1.7b`** with talk.
+
+## 4b. Decision models (Jev-style)
+
+A decision model does not write text: it reads the request and a list of options, and returns one option, so it is fast and its answer always fits. Jev is a closed, hosted one; Laya, Kev and NanoJev are open ones [J1]. In Jarvis it would decide things such as "answer, start a job, or zoom", before the talk model writes anything. That is a new step in the turn, for phase 2.
+
+| Model | Size | How it runs | Licence | Evidence |
+|---|---|---|---|---|
+| **Laya** | 421M parameters (ModernBERT-large; an mmBERT checkpoint for other languages) [J2] | GGUF for llama.cpp (`ggml-org/Laya-GGUF`, Q8_0) [J4]; not an Ollama tag | Apache-2.0 [J2] | Fast, best with 20 options or fewer; 0.43 vs Jev's 0.87 on Banking77 (77 options) [J3] |
+| Kev 0.8B | 0.8–1.5 GB (Qwen3.5-0.8B base) [J5] | `ollama pull kev:0.8b` [J5]; also MLX via its own `kev.serve` [J6] | Not confirmed | Kev-9B trails Jev by ~4.5 points (author's numbers) [J1] |
+| NanoJev | Not published | Not found: only a listing, by TianyuCodings, September 2026 [J7] | Not confirmed | None found |
+
+**Recommendation: Laya** for the default, because it is the smallest and its licence is clear, with Kev 0.8B as the Ollama option. NanoJev stays in the list as asked, marked "not tested", until its runner and licence are found. Note that Laya and Kev do not run in Ollama the same way as the chat models, so phase 2 needs a small llama.cpp path for Laya.
 
 ## 5. Vision (`vision`, optional) and control
 
+`qwen3:1.7b` reads text only, so vision needs its own model.
+
 | Model (Ollama tag) | Disk | Notes |
 |---|---|---|
-| **`qwen3.5:4b`** | shared | Native image input with tool calls [L1]; the same model as talk |
-| `qwen3-vl:4b-instruct` | ~3.3 GB [V1] | Current default; proven vision family; no thinking |
-| `qwen3-vl:2b` | ~1.9 GB [V1] | The MLX 4-bit 2B loops on some images [V3]; Ollama build untested |
+| **`qwen3.5:0.8b`** | 1.2 GB | Image input and tools [L1]; text measured above; **images not tested yet** |
+| `qwen3-vl:2b` | ~1.9 GB [V1] | Proven vision family. The MLX 4-bit 2B build loops on some images [V3]; the Ollama build is not tested |
+| `qwen3-vl:4b-instruct` | ~3.3 GB [V1] | Today's default; the most reliable here, but bigger |
 | `moondream` | ~1.7 GB [V1] | Captions only, no tool calls: zoom only, never control |
 
-**Recommendation:** `qwen3.5:4b` for vision and control, falling back to `qwen3-vl:4b-instruct`. Small models miss clicks, so control keeps its "start with Dry run" note.
+**Recommendation:** `qwen3.5:0.8b` for vision, if it reads screenshots well in phase 2, else `qwen3-vl:2b`. Control (mouse and keyboard) needs reliable clicks, and a sub-2B model will often miss them: keep control on a cloud model, or on `qwen3-vl:4b-instruct` with Dry run, and say so in Settings.
 
-The **worker** role (file jobs) is outside this brief. A 4B model is weak at multi-step file work; the proposal moves it to `qwen3.5:4b` to stay small, with `qwen3.5:9b` (~6.6 GB) as the opt-in upgrade.
+The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at multi-step file work: the default becomes `qwen3:1.7b` to stay small, with `qwen3:4b-instruct-2507` as the opt-in upgrade.
 
 ## Recommended default set ("All on this Mac")
 
 | Role | Model | Disk | RAM loaded |
 |---|---|---|---|
-| Speech to text | Parakeet TDT 0.6B v3 (`parakeet-mlx`) | ~1.2 GB (fp16; 0.65 GB at q4) | ~1.5 GB |
+| Speech to text | Parakeet TDT 0.6B v3 (`parakeet-mlx`), q4 | ~0.65 GB | ~1 GB |
 | Text to speech | Kokoro-82M (`mlx-audio`) | ~0.33 GB | ~0.5 GB |
-| Talk, summary, vision, control, worker | `qwen3.5:4b` (Ollama) | ~3.4 GB | ~4–5 GB at an 8K context |
-| **Total** | | **~5 GB** | **~6–7 GB** |
+| Talk, summary, worker | `qwen3:1.7b` (Ollama) | 1.4 GB | 2.0 GB (measured, 8K context) |
+| Vision | `qwen3.5:0.8b` (Ollama), loaded only when Jarvis zooms | 1.2 GB | 1.3 GB (measured) |
+| **Total** | | **~3.6 GB** | **~3.5 GB, ~4.8 GB while zooming** |
 
-Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set fits an 8 GB Mac only barely, and a 16 GB Mac comfortably.
+Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set fits an 8 GB Mac.
 
-**Expected voice round trip** (end of speech to first sound), all estimates until measured:
+**Expected voice round trip** (end of speech to first sound):
 
 | Step | Time | Basis |
 |---|---|---|
 | End-of-speech detection | 300–500 ms | Jarvis's VAD silence window |
 | Speech to text, ~3 s utterance | 30–100 ms | Parakeet RTF 0.01–0.03 [A1][P2] |
-| LLM prompt + first sentence (~15 tokens) | 300–600 ms | 18 ms warm prompt and 44–60 tok/s measured; Jarvis's longer system prompt adds more |
-| Text to speech, first audio | 100–300 ms | Kokoro streams per sentence; to measure |
-| **Total** | **~0.8–1.5 s** | Cold start adds ~3 s once (model load, measured) |
+| LLM first sentence (~15 tokens) | 100–300 ms | Measured: under 0.1 s to the first token and 80–160 tok/s; Jarvis's longer system prompt adds some |
+| Text to speech, first audio | 100–300 ms | Kokoro streams per sentence; not measured yet |
+| **Total** | **~0.6–1.2 s** | Loading the model adds ~1–3 s on the first turn only |
 
 Alternative sets for the picker:
 
-- **Smallest** (~3 GB disk): Parakeet q4, `say`, `qwen3.5:2b` for everything.
-- **Most languages**: Whisper turbo or Qwen3-ASR 0.6B, Qwen3-TTS 0.6B, `gemma4:e4b`.
+- **Smallest** (~2.2 GB disk): Parakeet q4, `say`, `qwen3.5:0.8b` for everything.
+- **Most languages**: Whisper turbo or Qwen3-ASR 0.6B, Qwen3-TTS 0.6B, `qwen3:1.7b` (Qwen3 covers 100+ languages).
 - **Safest today** (no new code): Parakeet, `say`, `qwen3:4b-instruct-2507` + `qwen3-vl:4b-instruct` (today's preset minus the 8B models).
 
 ## How it plugs into Jarvis
@@ -124,7 +161,7 @@ Alternative sets for the picker:
 
 - `voice` model ids stay speech engines (`parakeet-mlx`, `mlx-whisper`, `whisper-server`, `apple-speech`), plus a new `qwen3-asr-mlx`. The voice **name** gets new values for Kokoro (`kokoro:af_heart`, and so on) and Qwen3-TTS, next to the `say` voices, so `tts_say.py` gains a sibling that implements `TextToSpeech`.
 - The chat roles keep Ollama tags as model ids. `_CURATED["…"]["local"]` gets the lists above, first entry = default, and the `on_this_mac` preset ("All on this Mac") uses the default set.
-- New thinking models need `reasoning_effort: "none"` on the local `/v1/chat/completions` call (Ollama accepts it [L5]); instruct models ignore it.
+- Send `reasoning_effort: "none"` on the local `/v1/chat/completions` call [L5]. It turns thinking off for `qwen3:1.7b`, `qwen3:0.6b` and `qwen3.5:0.8b` (measured), and instruct models ignore it.
 
 **Install paths.**
 
@@ -133,7 +170,7 @@ Alternative sets for the picker:
 | Parakeet | `pip install 'jarvis[parakeet]'` (exists) | `~/.cache/huggingface` |
 | Whisper turbo | `pip install 'jarvis[mlx]'` (exists) | `~/.cache/huggingface` |
 | Kokoro, Qwen3-ASR, Qwen3-TTS | new extra `tts = ["mlx-audio==<pin>"]` | `~/.cache/huggingface` |
-| LLMs | `ollama pull qwen3.5:4b` | `~/.ollama/models` |
+| LLMs | `ollama pull qwen3:1.7b` and `ollama pull qwen3.5:0.8b` | `~/.ollama/models` |
 
 **Servers.** LLMs: Ollama at `127.0.0.1:11434/v1` (already probed by `local_server.py`, which refuses `:cloud` models). Speech: in-process MLX, as `parakeet-mlx` already is, so there is no new port. `mlx_audio.server` (OpenAI `/v1/audio/speech` and `/v1/audio/transcriptions`) [S1] is the fallback if loading MLX in the brain process costs too much.
 
@@ -141,10 +178,11 @@ Alternative sets for the picker:
 
 ## Open questions for phase 2
 
-1. Does `reasoning_effort: "none"` turn qwen3.5's thinking off through Ollama 0.40 `/v1` in our client? If not, the default talk model stays `qwen3:4b-instruct-2507`.
+1. Can `qwen3.5:0.8b` read a screenshot well enough for zoom? If not, use `qwen3-vl:2b`.
 2. Kokoro and Qwen3-TTS first-audio latency on this Mac, through `mlx-audio`.
 3. Does loading MLX speech models in the brain process slow the event loop? If so, use `mlx_audio.server`.
-4. Ollama keeps a model loaded for 5 minutes by default; a voice assistant wants `keep_alive` longer for the talk model.
+4. Ollama keeps a model loaded for 5 minutes by default; a voice assistant wants `keep_alive` longer for the talk model. Ollama also defaults to a 32K context, which doubles the memory of `qwen3:1.7b` (4.9 GB measured vs 2.0 GB at 8K), so Jarvis should send `num_ctx`.
+5. Tool choice on Jarvis's real prompts and tools, on more than four requests.
 
 ## Sources
 
@@ -172,7 +210,15 @@ Alternative sets for the picker:
 - [L4] [There is no 4B Qwen 3.8](https://systemdesignacademy.medium.com/there-is-no-4b-qwen-3-8-f21cc1038fcb), [Qwen 3.8 sizes](https://www.systemdesign.academy/explained/qwen-3-8)
 - [L5] [Ollama OpenAI compatibility](https://docs.ollama.com/openai.md), [Ollama thinking](https://docs.ollama.com/capabilities/thinking.md), [hermes-agent #46131](https://github.com/NousResearch/hermes-agent/issues/46131), [#25758](https://github.com/NousResearch/hermes-agent/issues/25758)
 - [G1] [Gemma 4 on Mac](https://ai-on-mac.com/articles/gemma4-mac-setup/), [Gemma 4 local benchmark](https://www.kartit.net/blog/gemma4-local-benchmark/), [Gemma 4 E4B specs](https://www.betterclaw.io/blog/gemma-4-e4b)
-- [R1] [Local Agent Bench: 21 models on tool calling](https://mikeveerman.be/blog/github-2026-02-06-tool-calling-benchmark/), [repo](https://github.com/MikeVeerman/tool-calling-benchmark), [FunctionGemma](https://blog.google/technology/developers/functiongemma/)
+- [R1] [Local Agent Bench: 21 models on tool calling](https://mikeveerman.be/blog/github-2026-02-06-tool-calling-benchmark/) (earlier run), [FunctionGemma](https://blog.google/technology/developers/functiongemma/)
+- [R2] [Local Agent Bench repo](https://github.com/MikeVeerman/tool-calling-benchmark) (latest run), [Tool calling with small Ollama models](https://ankurm.com/tool-calling-small-local-models-ollama-langchain4j/)
 - [V1] [Local vision models 2026](https://www.promptquorum.com/power-local-llm/local-vision-models-llava-ollama-2026)
 - [V2] [Ollama models cheat sheet](https://computingforgeeks.com/ollama-models-cheat-sheet/)
 - [V3] [Local LLM speed on a Mac (May 2026)](https://augmentedmind.io/research/local-ai/local-llm-speed-mac-may-2026/)
+- [J1] [Top open-source Jev alternatives (DataCamp)](https://www.datacamp.com/blog/top-open-source-jev-alternatives), [Laya vs Nimble vs Kev](https://www.besthub.dev/articles/laya-vs-nimble-vs-kev-choosing-the-right-open-source-jev-for-agents-e8628c2704aa)
+- [J2] [What is Laya? Laya vs Jev](https://pub.towardsai.net/what-is-laya-laya-vs-jev-explained-simply-f7125dd3e582), [Kerala engineer built an open-source Jev alternative](https://analyticsindiamag.com/ai-features/this-kerala-engineer-built-open-source-jev-alternative-a-year-before-the-hype)
+- [J3] [Laya vs Jev (layer3labs)](https://www.layer3labs.io/comparisons/laya-vs-jev), [Laya vs Jev: speed wins, zero-shot fails](https://www.besthub.dev/articles/open-source-decision-model-laya-vs-jev-speed-wins-zero-shot-fails-befced0a2228)
+- [J4] [alas issue #1775: typed-decision models on device](https://github.com/mrmans0n/alas/issues/1775)
+- [J5] [Ollama kev](https://ollama.com/library/kev), [ollaya-dev/kev](https://huggingface.co/ollaya-dev/kev), [Kev README](https://raw.githubusercontent.com/jaredpalmer/kev/main/README.md)
+- [J6] [Kev, run locally (DEV)](https://dev.to/ayush7614/kev-an-open-source-jev-alternative-i-ran-locally-gek)
+- [J7] [NanoJev listing](https://www.gradually.ai/en/ai-models/nanojev/)
