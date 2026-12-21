@@ -86,14 +86,14 @@ public enum OrbShader {
         // The disc: 84 % of the view, breathing a little; while speaking its rim ripples with the voice.
         float angle = atan2(p.y, p.x);
         float ripple = u.ripple * (0.35 + 0.65 * u.level);
-        float edge = 0.84 * (1.0 + 0.006 * sin(angle * 3.0 + u.time * 0.7) + 0.03 * ripple * sin(angle * 12.0 - u.time * 7.0));
+        float edge = 0.84 * (1.0 + 0.006 * sin(angle * 3.0 + u.time * 0.7) + 0.018 * ripple * sin(angle * 10.0 - u.time * 7.0));
         float d = length(p);
         float r = d / edge;
         float inside = 1.0 - smoothstep(1.0 - pixel / edge, 1.0 + pixel / edge, r);
 
         // The glow around the disc, wider and brighter with the microphone while listening.
         float glowStrength = u.glow * (0.6 + 0.4 * u.level);
-        float halo = exp(-max(0.0, d - edge) * (14.0 - 6.0 * glowStrength)) * glowStrength * 0.6;
+        float halo = exp(-max(0.0, d - edge) * (11.0 - 5.0 * glowStrength)) * glowStrength * 0.85;
         float3 haloColor = float3(0.282, 0.471, 1.000);
 
         float3 color = float3(0.0);
@@ -122,7 +122,7 @@ public enum OrbShader {
             float3 q = normal * 1.7 + drift;
             float warp = layered(q + float3(0.0, 0.0, t * 0.3));
             float wisps = smoothstep(0.5, 0.86, layered(q * 1.5 + warp * 1.8)) * (0.35 + 0.65 * band);
-            color = mix(color, mix(highlight, mist, wisps), saturate(band * 0.85 + wisps * 0.4));
+            color = mix(color, mix(highlight, mist, wisps * 0.6), saturate(band * 0.8 + wisps * 0.35));
 
             // A strong soft light from the top left, and the shading it gives.
             float3 light = normalize(float3(-0.55, -0.65, 0.55));
@@ -142,6 +142,9 @@ public enum OrbShader {
             float fresnel = pow(1.0 - z, 3.0) * (1.0 - rim);
             color += fresnel * glowStrength * highlight * 0.6;
 
+            // Keep the blue rich after the shading.
+            float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+            color = max(float3(0.0), mix(float3(luma), color, 1.3));
             color *= u.exposure;
             color += (hash31(float3(in.uv * u.size, floor(u.time * 24.0))) - 0.5) * 0.035;
             color = saturate(color);
