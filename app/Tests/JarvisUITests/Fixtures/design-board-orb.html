@@ -1,0 +1,137 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>E-Orb.dc.html</title>
+<style>
+body{margin:0}
+a{color:#8FB4FF}a:hover{color:#FAFAFA}
+button{font:inherit;cursor:pointer}
+.jo{position:relative;overflow:hidden;background:radial-gradient(58% 50% at 36% 26%,#D8EEFF 0%,rgba(126,201,255,.9) 24%,rgba(126,201,255,0) 62%),radial-gradient(60% 48% at 70% 46%,rgba(138,170,255,.85) 0%,rgba(138,170,255,0) 64%),radial-gradient(95% 62% at 46% 104%,#04072A 0%,#0A1250 42%,rgba(10,18,80,0) 74%),linear-gradient(180deg,#6C98FF 0%,#2852F5 52%,#0E176A 100%);box-shadow:inset -18px -26px 44px rgba(2,5,30,.78),inset 12px 16px 30px rgba(205,232,255,.34);animation:jo-morph 9s ease-in-out infinite}
+.jo-s{box-shadow:inset -3px -4px 7px rgba(2,5,30,.7),inset 2px 2px 5px rgba(205,232,255,.4);animation:none;border-radius:50%}
+.jo-c{position:absolute;inset:-20%;background:radial-gradient(40% 16% at 46% 40%,rgba(235,246,255,.95),rgba(235,246,255,0) 70%),radial-gradient(34% 12% at 60% 54%,rgba(190,220,255,.7),rgba(190,220,255,0) 70%);filter:url(#jo-cloud) blur(3px);animation:jo-drift 7s ease-in-out infinite alternate}
+.jo-g{position:absolute;inset:0;filter:url(#jo-grain);opacity:.5;mix-blend-mode:overlay;background:#808080}
+@keyframes jo-morph{0%,100%{border-radius:50%}25%{border-radius:55% 45% 52% 48%/47% 54% 46% 53%}50%{border-radius:46% 54% 45% 55%/54% 47% 53% 46%}75%{border-radius:52% 48% 56% 44%/45% 52% 48% 55%}}
+@keyframes jo-drift{from{transform:translate(-6%,4%) rotate(-8deg)}to{transform:translate(7%,-5%) rotate(10deg)}}
+@keyframes jo-sweep{to{transform:rotate(360deg)}}
+@keyframes jo-bar{from{transform:scaleY(.35)}to{transform:scaleY(1)}}
+@media (prefers-reduced-motion: reduce){.jo,.jo-c,.jo-sw,.jo-b{animation:none}}
+</style>
+</head><body style="margin:0;background:#1b1d22">
+
+<div style="width: 1280px; height: 820px; box-sizing: border-box; overflow: hidden; background: #0A0A0B; color: #FAFAFA; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: grid; grid-template-columns: 400px 420px 340px; gap: 32px; padding: 44px; align-items: stretch">
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true"><filter id="jo-cloud" x="-30%" y="-30%" width="160%" height="160%"><feTurbulence type="fractalNoise" baseFrequency="0.011 0.026" numOctaves="3" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="70"/></filter><filter id="jo-grain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter></svg>
+
+  <div style="display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 26px 0 6px">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 30px">
+      <div style="width: 220px; height: 220px; margin: 8px; display: flex; align-items: center; justify-content: center; border-radius: 50%; box-shadow: 0 0 70px 6px rgba(72,120,255,0.38)">
+        <div class="jo" role="img" aria-label="Jarvis" style="width: 220px; height: 220px; animation-duration: 9s"><div class="jo-c" style="animation-duration: 7s"></div><div class="jo-g"></div></div>
+      </div>
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 96px">
+        <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #A1A1A6">Listening</span>
+        <span style="font-size: 20px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; text-align: center; max-width: 360px; text-wrap: balance">Add milk to my shopping list.</span>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 14px">
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 5px; border-radius: 20px; background: #19191B; width: 380px; box-sizing: border-box">
+        
+          <button aria-pressed="false" style="height: 44px; border: 0; border-radius: 15px; font-size: 14px; font-weight: 500; color: #A1A1A6; background: transparent">Idle</button>
+        
+          <button aria-pressed="true" style="height: 44px; border: 0; border-radius: 15px; font-size: 14px; font-weight: 500; color: #FAFAFA; background: #2E2E33">Listening</button>
+        
+          <button aria-pressed="false" style="height: 44px; border: 0; border-radius: 15px; font-size: 14px; font-weight: 500; color: #A1A1A6; background: transparent">Working</button>
+        
+          <button aria-pressed="false" style="height: 44px; border: 0; border-radius: 15px; font-size: 14px; font-weight: 500; color: #A1A1A6; background: transparent">Speaking</button>
+        
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #A1A1A6">
+        <span style="padding: 2px 8px; border-radius: 7px; background: #232326; color: #FAFAFA; font-weight: 600">space</span><span>cuts Jarvis off</span>
+        <span style="padding: 2px 8px; border-radius: 7px; background: #232326; color: #FAFAFA; font-weight: 600; margin-left: 10px">esc</span><span style="padding: 2px 8px; border-radius: 7px; background: #232326; color: #FAFAFA; font-weight: 600">esc</span><span>stops everything</span>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 18px; justify-content: center">
+    <span style="font-size: 11px; font-weight: 600; color: #A1A1A6">On your screen: one capsule under the camera, no window</span>
+    <div style="display: flex; flex-direction: column; gap: 16px; align-items: flex-start">
+      <div style="height: 40px; padding: 0 14px 0 9px; border-radius: 999px; background: #19191B; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); display: flex; align-items: center; gap: 10px">
+        <div class="jo jo-s" aria-hidden="true" style="width: 22px; height: 22px"></div><span style="font-size: 12px; color: #A1A1A6">Standby. Say something.</span>
+      </div>
+      <div style="height: 44px; width: 300px; box-sizing: border-box; padding: 0 16px 0 11px; border-radius: 999px; background: #19191B; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); display: flex; align-items: center; gap: 12px">
+        <div class="jo jo-s" aria-hidden="true" style="width: 22px; height: 22px"></div>
+        <div aria-hidden="true" style="display: flex; align-items: center; gap: 3px; height: 22px; flex-grow: 1">
+          <span class="jo-b" style="width: 3px; height: 8px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.45s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 14px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.56s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 20px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.67s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 12px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.78s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 18px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.89s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 22px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.45s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 10px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.56s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 16px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.67s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 21px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.78s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 9px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.89s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 15px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.45s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 19px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.56s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 11px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.67s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 17px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.78s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 13px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.89s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 20px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.45s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 8px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.56s ease-in-out infinite alternate"></span><span class="jo-b" style="width: 3px; height: 14px; border-radius: 2px; background: #FAFAFA; animation: jo-bar 0.67s ease-in-out infinite alternate"></span>
+        </div>
+        <span style="font-size: 13px; font-weight: 600">Listening</span>
+      </div>
+      <div style="height: 44px; width: 420px; box-sizing: border-box; padding: 0 10px 0 11px; border-radius: 999px; background: #19191B; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); display: flex; align-items: center; gap: 12px">
+        <div class="jo jo-s" aria-hidden="true" style="width: 22px; height: 22px; flex-shrink: 0"></div>
+        <span style="font-size: 14px; font-weight: 500; flex-grow: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Friday has two things: a design review at ten and lunch with Sam at half past twelve.</span>
+        <span style="padding: 2px 8px; border-radius: 7px; background: #232326; font-size: 11px; font-weight: 600; color: #FAFAFA">space</span>
+      </div>
+      <div style="height: 44px; width: 420px; box-sizing: border-box; padding: 0 7px 0 11px; border-radius: 999px; background: #19191B; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); display: flex; align-items: center; gap: 10px">
+        <div class="jo jo-s" aria-hidden="true" style="width: 22px; height: 22px; flex-shrink: 0"></div>
+        <span style="padding: 2px 8px; border-radius: 7px; background: #232326; font-size: 11px; font-weight: 600">Notes</span>
+        <span style="font-size: 14px; font-weight: 500; flex-grow: 1">Type 4 characters</span>
+        <span style="font-size: 12px; color: #A1A1A6; font-variant-numeric: tabular-nums">0:42</span>
+        <button aria-label="Stop this job" style="width: 30px; height: 30px; border-radius: 50%; border: 0; background: #232326; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 2.5px; background: #FAFAFA"></span></button>
+      </div>
+      <div style="width: 420px; box-sizing: border-box; padding: 18px; border-radius: 24px; background: #19191B; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07); display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; gap: 12px; align-items: flex-start">
+          <div class="jo jo-s" aria-hidden="true" style="width: 28px; height: 28px; flex-shrink: 0"></div>
+          <div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 16px; font-weight: 700; letter-spacing: -0.01em">Work in Notes with my own pointer?</span><span style="color: #A1A1A6">I see only the Notes window. Your mouse and keyboard stay yours.</span></div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <button style="height: 36px; padding: 0 16px; border-radius: 12px; border: 0; background: #FAFAFA; color: #0A0A0B; font-size: 13px; font-weight: 600">Allow once</button>
+          <button style="height: 36px; padding: 0 16px; border-radius: 12px; border: 0; background: #232326; color: #FAFAFA; font-size: 13px; font-weight: 600">For this session</button>
+          <button style="height: 36px; padding: 0 12px; border-radius: 12px; border: 0; background: transparent; color: #A1A1A6; font-size: 13px; font-weight: 600">No</button>
+          <span style="flex-grow: 1"></span><span style="font-size: 11px; color: #A1A1A6; font-variant-numeric: tabular-nums">60 s</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 16px; justify-content: center">
+    <div style="padding: 18px; border-radius: 22px; background: #19191B; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: center; gap: 16px">
+        <div role="img" aria-label="64 percent of today's limit used" style="position: relative; width: 72px; height: 72px; flex-shrink: 0; display: flex; align-items: center; justify-content: center">
+          <span style="position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#7A9BFF 0 43.2%, #6FC7B0 43.2% 56%, #F5B968 56% 61.6%, #B79CFF 61.6% 64%, #2E2E33 64% 100%); -webkit-mask: repeating-conic-gradient(#000 0 5deg, transparent 5deg 7.5deg), radial-gradient(farthest-side, transparent 66%, #000 67%); -webkit-mask-composite: source-in; mask: repeating-conic-gradient(#000 0 5deg, transparent 5deg 7.5deg), radial-gradient(farthest-side, transparent 66%, #000 67%); mask-composite: intersect"></span>
+          <span style="font-size: 15px; font-weight: 700">64%</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 16px; font-weight: 700; letter-spacing: -0.01em">Today</span><span style="color: #A1A1A6; font-variant-numeric: tabular-nums">$3.20 of $5.00</span></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: #111113">
+        <div style="display: grid; grid-template-columns: 10px 1fr 90px 44px; gap: 10px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 3px; background: #7A9BFF"></span><span>Voice</span><span style="height: 5px; border-radius: 3px; background: linear-gradient(90deg, #7A9BFF 68%, #2E2E33 68%)"></span><span style="text-align: right; font-variant-numeric: tabular-nums">$2.16</span></div>
+        <div style="display: grid; grid-template-columns: 10px 1fr 90px 44px; gap: 10px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 3px; background: #6FC7B0"></span><span>Jobs</span><span style="height: 5px; border-radius: 3px; background: linear-gradient(90deg, #6FC7B0 20%, #2E2E33 20%)"></span><span style="text-align: right; font-variant-numeric: tabular-nums">$0.64</span></div>
+        <div style="display: grid; grid-template-columns: 10px 1fr 90px 44px; gap: 10px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 3px; background: #F5B968"></span><span>Apps</span><span style="height: 5px; border-radius: 3px; background: linear-gradient(90deg, #F5B968 9%, #2E2E33 9%)"></span><span style="text-align: right; font-variant-numeric: tabular-nums">$0.28</span></div>
+        <div style="display: grid; grid-template-columns: 10px 1fr 90px 44px; gap: 10px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 3px; background: #B79CFF"></span><span>Looking</span><span style="height: 5px; border-radius: 3px; background: linear-gradient(90deg, #B79CFF 4%, #2E2E33 4%)"></span><span style="text-align: right; font-variant-numeric: tabular-nums">$0.12</span></div>
+      </div>
+    </div>
+
+    <div style="padding: 18px; border-radius: 22px; background: #19191B; display: flex; align-items: center; gap: 18px">
+      <div aria-hidden="true" style="position: relative; width: 132px; height: 132px; flex-shrink: 0; border-radius: 50%; overflow: hidden; background: repeating-radial-gradient(circle, rgba(143,180,255,0) 0 21px, rgba(143,180,255,0.22) 21px 22px), linear-gradient(90deg, rgba(143,180,255,0) 65.5px, rgba(143,180,255,0.22) 65.5px 66.5px, rgba(143,180,255,0) 66.5px), linear-gradient(0deg, rgba(143,180,255,0) 65.5px, rgba(143,180,255,0.22) 65.5px 66.5px, rgba(143,180,255,0) 66.5px), #0E0F14; box-shadow: inset 0 0 0 1px rgba(143,180,255,0.35)">
+        <span class="jo-sw" style="position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgba(143,180,255,0) 0deg, rgba(143,180,255,0) 285deg, rgba(143,180,255,0.5) 359deg, rgba(143,180,255,0) 360deg); animation: jo-sweep 4s linear infinite"></span>
+        <span style="position: absolute; left: 84px; top: 46px; width: 8px; height: 8px; border-radius: 50%; background: #D8EEFF; box-shadow: 0 0 0 5px rgba(143,180,255,0.25), 0 0 14px 3px rgba(143,180,255,0.7)"></span>
+        <span style="position: absolute; left: 40px; top: 84px; width: 5px; height: 5px; border-radius: 50%; background: rgba(143,180,255,0.7)"></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
+        <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #A1A1A6">Scope</span>
+        <span style="font-size: 16px; font-weight: 700; letter-spacing: -0.01em">Working in Notes</span>
+        <span style="color: #A1A1A6">Its own pointer is at 512, 300. Yours stays free.</span>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 11px; font-weight: 600; color: #A1A1A6">Jarvis can use apps</span>
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 5px; border-radius: 19px; background: #19191B">
+        
+          <button aria-pressed="false" style="height: 54px; border: 0; border-radius: 14px; background: #111113; color: #A1A1A6; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px"><span style="width: 14px; height: 2px; border-radius: 2px; background: #3A3A40"></span>Off</button>
+        
+          <button aria-pressed="false" style="height: 54px; border: 0; border-radius: 14px; background: #111113; color: #A1A1A6; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px"><span style="width: 14px; height: 2px; border-radius: 2px; background: #3A3A40"></span>Dry run</button>
+        
+          <button aria-pressed="true" style="height: 54px; border: 0; border-radius: 14px; background: #2E2E33; color: #FAFAFA; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px"><span style="width: 14px; height: 2px; border-radius: 2px; background: #8FB4FF"></span>Background</button>
+        
+          <button aria-pressed="false" style="height: 54px; border: 0; border-radius: 14px; background: #111113; color: #A1A1A6; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px"><span style="width: 14px; height: 2px; border-radius: 2px; background: #3A3A40"></span>My mouse</button>
+        
+      </div>
+      <span style="color: #A1A1A6; min-height: 36px">Works in one app with its own pointer. Your mouse and keyboard stay yours.</span>
+    </div>
+  </div>
+</div>
+</body></html>

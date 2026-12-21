@@ -680,7 +680,7 @@ private final class Harness {
     }
 }
 
-/// What the capsule, the console, the meter, the sonar and the transcript's margin show.
+/// What the capsule, the console, the meter, the scope and the transcript's margin show.
 @MainActor
 @Suite struct PresentationTests {
     @Test func capsuleFollowsTheSession() async {
@@ -769,98 +769,73 @@ private final class Harness {
         #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 6, capHourUsd: 0, capDayUsd: 5, estimated: false)).percentText == "120%")
     }
 
-    private func cursor(_ phase: String, x: Double, y: Double, label: String = "click", job: String = "job-9", window: Bool = true) -> String {
-        let frame = window ? #","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}"# : ""
-        return #"{"type":"cursor","job_id":"\#(job)","phase":"\#(phase)","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
-    }
-
-    @Test func meterSplitsTodayByRoleOnlyWhenTheBrainDoes() throws {
-        let json = #"{"type":"usage","usd_session":0.4,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false,"usd_today_by_role":{"worker":0.62,"voice":1.48,"summary":0.13,"control":0.54,"talk":0.12,"vision":0.31,"unknown":0}}"#
+    @Test func meterShowsTheBoardsRowsFromTheBrainsSplit() throws {
+        let json = #"{"type":"usage","usd_session":0.42,"usd_hour":0.42,"usd_today":1.37,"usd_today_by_role":{"voice":0.9,"talk":0.02,"worker":0.4,"vision":0.05},"cap_hour_usd":3,"cap_day_usd":10,"estimated":true}"#
         guard case .usage(let usage) = try MessageCoding.decode(json) else { Issue.record("not a usage message"); return }
         let reading = MeterReading(usage)
-        #expect(reading.slices.map(\.title) == ["Voice", "Talk", "Jobs", "Apps", "Looking", "Memory"], "the meter's order; a role that spent nothing is left out")
-        #expect(reading.slices.map(\.text) == ["$1.48", "$0.12", "$0.62", "$0.54", "$0.31", "$0.13"])
-        #expect(reading.slices.map(\.segments).reduce(0, +) == Meter.litSegments(reading.today.fraction), "the runs fill exactly the lit share")
-        #expect(reading.slices.allSatisfy { $0.segments >= 1 })
+        let roles = try #require(reading.roles)
+        #expect(roles.map(\.title) == ["Voice", "Jobs", "Apps", "Looking"], "the board's four rows, Apps at $0.00 though the brain left it out")
+        #expect(roles.map(\.text) == ["$0.92", "$0.40", "$0.00", "$0.05"], "Voice is voice and talk")
+        #expect(abs(roles[0].share - 0.92 / 1.37) < 1e-9 && roles[2].share == 0)
+        #expect(roles.map(\.segments).reduce(0, +) == Meter.litSegments(reading.today.fraction), "the runs fill exactly the lit share")
+        #expect(roles[2].segments == 0)
+
+        let extra = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 1, capHourUsd: 0, capDayUsd: 0, estimated: false,
+                                       usdTodayByRole: ["voice": 0.5, "summary": 0.2, "unknown": 0.2, "radio": 0.1]))
+        #expect(extra.roles?.map(\.title) == ["Voice", "Jobs", "Apps", "Looking", "Memory", "Unknown", "Radio"], "rows not on the board come after, only above zero")
+        #expect(extra.roles?.allSatisfy { $0.segments == 0 } == true, "no day cap: nothing lit")
+        #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 0, capHourUsd: 0, capDayUsd: 5, estimated: false, usdTodayByRole: [:])).roles?.map(\.text) == ["$0.00", "$0.00", "$0.00", "$0.00"])
         let older = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 3.2, capHourUsd: 0, capDayUsd: 5, estimated: false))
-        #expect(older.slices.isEmpty, "no split from the brain: one colour, nothing made up")
-        let odd = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 1, capHourUsd: 0, capDayUsd: 0, estimated: true, usdTodayByRole: ["unknown": 0.6, "radio": 0.4]))
-        #expect(odd.slices.map(\.title) == ["Not split", "Radio"] && odd.slices.map(\.text) == ["est. $0.60", "est. $0.40"])
-        #expect(odd.slices.map(\.segments) == [0, 0], "no day cap: nothing lit, the legend still shows")
+        #expect(older.roles == nil, "no split from the brain: the totals stay, nothing made up")
     }
 
-    @Test func meterSharesSegmentsBetweenRoles() {
-        #expect(Meter.share(30, among: [1, 1, 1]) == [10, 10, 10])
-        #expect(Meter.share(10, among: [0.7, 0.2, 0.1]) == [7, 2, 1])
-        #expect(Meter.share(10, among: [0.97, 0.02, 0.01]) == [8, 1, 1], "every role that spent keeps a segment")
-        #expect(Meter.share(2, among: [0.5, 0.3, 0.2]).reduce(0, +) == 2, "fewer segments than roles: the parts still add up")
-        #expect(Meter.share(7, among: [0, 2, 0]) == [0, 7, 0])
-        #expect(Meter.share(0, among: [1, 2]) == [0, 0] && Meter.share(5, among: [0, 0]) == [0, 0])
-        for lit in 0...48 { #expect(Meter.share(lit, among: [0.31, 0.02, 0.4, 0.27, 0.001, 0]).reduce(0, +) == lit) }
+    private func cursor(_ phase: String, x: Double, y: Double, label: String = "click", mode: String = "background", window: Bool = true) -> String {
+        let frame = window ? #","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}"# : ""
+        return #"{"type":"cursor","job_id":"job-9","phase":"\#(phase)","mode":"\#(mode)","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
     }
 
-    @Test func sonarModeFollowsTheSession() async {
-        let h = Harness()
-        #expect(SonarReading.mode(h.m) == .idle, "not connected: idle")
-        await h.live()
-        #expect(SonarReading.mode(h.m) == .pulse, "listening: pulse")
-        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
-        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .pulse, label: "Listening for your voice", contacts: [], frame: nil))
-        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
-        #expect(SonarReading.mode(h.m) == .idle, "speaking without a job: idle")
-        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        #expect(SonarReading.mode(h.m) == .sweep, "a control job runs: sweep")
-        #expect(SonarReading.reading(h.m, screen: nil) == SonarReading(mode: .sweep, label: "Getting ready", contacts: [], frame: nil), "no pointer yet, no contact")
-    }
-
-    @Test func sonarPlacesContactsInsideTheWindowNewestBrightest() async throws {
+    @Test func scopeShowsThePointerAndThePlaceBefore() async throws {
         let h = Harness()
         await h.live()
+        #expect(ScopeReading.reading(h.m, screen: nil) == nil, "no control job, no scope")
         h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        h.receive(cursor("begin", x: 750, y: 400, label: "click at 450, 320"))
-        let one = SonarReading.reading(h.m, screen: nil)
-        #expect(one.label == "1 place in Notes")
-        #expect(one.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "the window's centre is the dial's centre; one contact is full strength")
-        let k = SonarReading.inscribed
-        let frame = try #require(one.frame)
-        #expect(abs(frame.width - 2 * k) < 1e-9 && abs(frame.height - 2 * k * 640 / 900) < 1e-9, "the window's shape, fitted to the inscribed square")
+        #expect(ScopeReading.reading(h.m, screen: nil) == ScopeReading(title: "Working in Notes", line: "Getting ready.", contact: nil, previous: nil))
+        h.receive(cursor("begin", x: 750, y: 400))
+        let one = try #require(ScopeReading.reading(h.m, screen: nil))
+        #expect(one.line == "Its own pointer is at 450, 320. Yours stays free.", "the pointer inside the window")
+        #expect(one.contact == CGPoint(x: 0, y: 0) && one.previous == nil, "the window's centre is the dial's centre")
         h.receive(cursor("end", x: 750, y: 400))
         #expect(h.m.cursorTrail.count == 1, "the end of an action where it began replaces its begin")
         h.receive(cursor("begin", x: 300, y: 80))
         h.receive(cursor("begin", x: 5000, y: 5000))
-        let three = SonarReading.reading(h.m, screen: nil)
-        #expect(three.label == "3 places in Notes")
-        let strengths = three.contacts.map(\.strength)
-        #expect(strengths.first == SonarReading.oldestStrength && strengths.last == 1, "oldest faintest, newest brightest")
-        #expect(abs(strengths[1] - (1 + SonarReading.oldestStrength) / 2) < 1e-9)
-        #expect(three.contacts[1].x == frame.minX && three.contacts[1].y == frame.minY, "the window's corner is the frame's corner")
-        #expect(three.contacts[2].x == frame.maxX && three.contacts[2].y == frame.maxY, "clamped to the window")
-    }
-
-    @Test func sonarKeepsTwelveContactsAndUsesTheScreenInDriveMode() async {
-        let h = Harness()
-        await h.live()
-        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        for step in 0..<15 { h.receive(cursor("begin", x: Double(400 + step * 10), y: 300)) }
-        #expect(h.m.cursorTrail.count == SonarReading.maxContacts)
-        #expect(h.m.cursorTrail.first?.x == 430, "the oldest go first")
-        h.receive(cursor("begin", x: 960, y: 540, window: false))
-        let screen = SonarReading.contacts(Array(h.m.cursorTrail.suffix(1)), screen: CGSize(width: 1920, height: 1080))
-        #expect(screen.contacts == [SonarContact(x: 0, y: 0, strength: 1)], "drive mode: the screen's centre is the dial's centre")
-        #expect(screen.frame == SonarReading.frame(for: CGSize(width: 1920, height: 1080)))
-        #expect(SonarReading.contacts(Array(h.m.cursorTrail.suffix(1)), screen: nil).contacts.isEmpty, "no window and no screen: no contact")
-        #expect(SonarReading.reading(h.m, screen: CGSize(width: 1920, height: 1080)).label == "12 places on the screen")
+        #expect(h.m.cursorTrail.count == ScopeReading.trailLength)
+        let two = try #require(ScopeReading.reading(h.m, screen: nil))
+        let k = ScopeReading.inscribed, half = k * 640 / 900
+        #expect(abs(two.contact!.x - k) < 1e-9 && abs(two.contact!.y - half) < 1e-9, "clamped to the window, its shape kept")
+        #expect(abs(two.previous!.x + k) < 1e-9 && abs(two.previous!.y + half) < 1e-9, "the corner before is faint at the frame's corner")
+        h.receive(cursor("begin", x: 960, y: 540, mode: "drive", window: false))
+        let drive = try #require(ScopeReading.reading(h.m, screen: CGSize(width: 1920, height: 1080)))
+        #expect(drive.line == "Its pointer is at 960, 540." && drive.contact == CGPoint(x: 0, y: 0), "drive mode: the screen is the frame")
+        #expect(ScopeReading.reading(h.m, screen: nil)?.contact == nil, "no window and no screen: no contact")
         h.receive(#"{"type":"task","job_id":"job-10","phase":"started","text":"next","cost_usd":0,"access":"control","app":"Mail","approval":"click"}"#)
         #expect(h.m.cursorTrail.isEmpty, "a new job starts with no contacts")
     }
 
-    @Test func consoleHeadingSaysWhatJarvisDoes() {
-        #expect(ConsoleHeading.of(.standby("Standby. Say something.")) == ConsoleHeading(word: "Standby", line: "Say something."))
-        #expect(ConsoleHeading.of(.standby("Thinking…")).word == "Thinking")
-        #expect(ConsoleHeading.of(.speaking(caption: "…the milk is on the list")) == ConsoleHeading(word: "Speaking", line: "…the milk is on the list"))
-        let working = CapsuleState.working(jobId: "j", app: "Notes", step: "Typing the item", startedAt: 0, elapsedS: 3, stopping: false)
-        #expect(ConsoleHeading.of(working) == ConsoleHeading(word: "Working in Notes", line: "Typing the item"))
-        #expect(ConsoleHeading.of(.paused("Not listening.", action: .start)) == ConsoleHeading(word: "Paused", line: "Not listening."))
+    @Test func orbBlockSaysWhatTheBoardSays() async {
+        let h = Harness()
+        await h.live()
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Listening", line: ""), "nothing said yet")
+        h.receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":false,"turn":1}"#)
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Listening", line: "Add milk to my shopping list."), "your words")
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Standby", line: "Say something and I wake up."))
+        h.receive(#"{"type":"transcript","role":"model","text":"Friday has two things.","final":false,"turn":2}"#)
+        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Speaking", line: "Friday has two things."))
+        h.receive(#"{"type":"state","live":"listening","worker":"running","halted":false}"#)
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"Typing in Notes with my own pointer.","cost_usd":0}"#)
+        #expect(ConsoleHeading.of(h.m) == ConsoleHeading(label: "Working", line: "Typing in Notes with my own pointer."))
     }
 
     @Test func levelsMapDecibelsAndHistoryKeepsTheLast() {

@@ -20,6 +20,6 @@ let package = Package(
         .executableTarget(name: "Jarvis", dependencies: ["JarvisCore", "JarvisUI"]),
         .executableTarget(name: "jarvis-speech", dependencies: ["JarvisCore"]),
         .testTarget(name: "JarvisCoreTests", dependencies: ["JarvisCore"]),
-        .testTarget(name: "JarvisUITests", dependencies: ["JarvisCore", "JarvisUI"]),
+        .testTarget(name: "JarvisUITests", dependencies: ["JarvisCore", "JarvisUI"], exclude: ["Fixtures"]),
     ]
 )

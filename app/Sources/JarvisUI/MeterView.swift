@@ -1,8 +1,9 @@
 import JarvisCore
 import SwiftUI
 
-/// The cost meter: a segmented ring for today's share of the day cap, coloured by the role that spent it
-/// when the brain splits it, a legend row per role, and a row per cap.
+/// The board's meter card: a 72 pt segmented ring with today's share of the day cap, "Today" and its
+/// amount beside it, and an inset card with one row per role (or, from a brain that sends no split, the
+/// Today and This hour rows).
 public struct MeterView: View {
     let reading: MeterReading
 
@@ -16,7 +17,7 @@ public struct MeterView: View {
                     Text(reading.percentText).font(reading.today.fraction == nil ? Typeface.label : Font.system(size: 15, weight: .bold))
                         .monospacedDigit().foregroundStyle(Palette.text)
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: Metrics.meterRing, height: Metrics.meterRing)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(reading.accessibilityLabel)
                 VStack(alignment: .leading, spacing: 2) {
@@ -24,27 +25,52 @@ public struct MeterView: View {
                     Text(reading.today.text).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
                 }
             }
-            if !reading.slices.isEmpty {
-                VStack(spacing: 7) {
-                    ForEach(reading.slices, id: \.role) { slice in
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2).fill(Palette.role(slice.role)).frame(width: 10, height: 10)
-                            Text(slice.title).font(Typeface.body).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(slice.text).font(Typeface.small).monospacedDigit().foregroundStyle(Palette.secondary)
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(slice.title): \(slice.text) today")
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
             VStack(spacing: 10) {
-                MeterRowView(row: reading.today, over: reading.level == .over)
-                MeterRowView(row: reading.hour, over: reading.level == .over)
+                if let roles = reading.roles {
+                    ForEach(roles, id: \.key) { RoleRow(role: $0) }
+                } else {
+                    MeterRowView(row: reading.today, over: reading.level == .over)
+                    MeterRowView(row: reading.hour, over: reading.level == .over)
+                }
             }
             .padding(14)
             .card(radius: Radius.insetCard, fill: Palette.inset)
         }
+        .padding(Metrics.cardPadding)
+        .card(radius: Radius.card)
+    }
+
+    /// The colour of each lit segment: the rows' runs in order, or one colour without a split; red past
+    /// the cap.
+    static func ringColors(_ reading: MeterReading) -> [Color] {
+        let lit = Meter.litSegments(reading.today.fraction)
+        if reading.level == .over { return Array(repeating: Palette.stop, count: lit) }
+        guard let roles = reading.roles else { return Array(repeating: Palette.accent, count: lit) }
+        return roles.flatMap { Array(repeating: Palette.role($0.key), count: $0.segments) }
+    }
+}
+
+/// One role: its colour, its name, a bar of its share of today, its amount.
+private struct RoleRow: View {
+    let role: MeterRole
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 3).fill(Palette.role(role.key)).frame(width: 10, height: 10)
+            Text(role.title).font(Typeface.body).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3).fill(Palette.meterEmpty)
+                    Rectangle().fill(Palette.role(role.key)).frame(width: geo.size.width * role.share)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+            }
+            .frame(width: 90, height: 5)
+            Text(role.text).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.text).lineLimit(1)
+                .frame(minWidth: 44, alignment: .trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(role.title): \(role.text) today")
     }
 }
 
@@ -72,18 +98,8 @@ private struct MeterRowView: View {
     }
 }
 
-extension MeterView {
-    /// The colour of each lit segment: the roles' runs in order, or one colour without a split; red
-    /// past the cap.
-    static func ringColors(_ reading: MeterReading) -> [Color] {
-        let lit = Meter.litSegments(reading.today.fraction)
-        if reading.level == .over { return Array(repeating: Palette.stop, count: lit) }
-        if reading.slices.isEmpty { return Array(repeating: Palette.accent, count: lit) }
-        return reading.slices.flatMap { Array(repeating: Palette.role($0.role), count: $0.segments) }
-    }
-}
-
-/// A ring of segments; the lit ones, from the top clockwise, are the share spent.
+/// A ring of 48 segments, each lit over two thirds of its step; the lit ones, from the top clockwise,
+/// are the share spent.
 struct SegmentRing: View {
     /// One colour per lit segment.
     let lit: [Color]
@@ -91,14 +107,15 @@ struct SegmentRing: View {
     var body: some View {
         Canvas { context, size in
             let side = min(size.width, size.height)
-            let width = side * 0.16
+            // The board's ring: from 66 % of the radius to the edge.
+            let width = side / 2 * 0.34
             let radius = side / 2 - width / 2
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let step = 360.0 / Double(Meter.segments)
             for index in 0..<Meter.segments {
                 let start = Angle.degrees(-90 + Double(index) * step)
                 var path = Path()
-                path.addArc(center: center, radius: radius, startAngle: start, endAngle: start + .degrees(step * 0.66), clockwise: false)
+                path.addArc(center: center, radius: radius, startAngle: start, endAngle: start + .degrees(step * 2 / 3), clockwise: false)
                 let color = index < lit.count ? lit[index] : Palette.meterEmpty
                 context.stroke(path, with: .color(color), lineWidth: width)
             }

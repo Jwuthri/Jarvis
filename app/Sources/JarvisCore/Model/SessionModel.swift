@@ -87,7 +87,7 @@ public final class SessionModel {
     public private(set) var brainStatus: BrainStatus?
     /// Jarvis's own cursor while a control job acts.
     public private(set) var cursor: JarvisCursor?
-    /// The places Jarvis's pointer acted in the current job, oldest first, for the sonar.
+    /// Where Jarvis's pointer is in the current job and where it acted before, oldest first, for the scope.
     public private(set) var cursorTrail: [JarvisCursor] = []
     public private(set) var memory = MemoryPanelState()
     public private(set) var notice: String?
@@ -459,7 +459,7 @@ public final class SessionModel {
             cursorTrail[cursorTrail.count - 1] = new
         } else {
             cursorTrail.append(new)
-            if cursorTrail.count > SonarReading.maxContacts { cursorTrail.removeFirst(cursorTrail.count - SonarReading.maxContacts) }
+            if cursorTrail.count > ScopeReading.trailLength { cursorTrail.removeFirst(cursorTrail.count - ScopeReading.trailLength) }
         }
     }
 

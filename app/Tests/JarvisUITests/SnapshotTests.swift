@@ -7,6 +7,7 @@ import Metal
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
+import WebKit
 @testable import JarvisUI
 
 // Renders the main views to PNG files with fixed sample data and the still orb, so the design can be
@@ -82,15 +83,15 @@ private struct Sample {
         receive(#"{"type":"transcript","role":"model","text":"Friday has two things: a design review at ten and lunch with Sam at half past twelve.","final":true,"turn":2}"#)
         receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":true,"turn":3}"#)
         receive(#"{"type":"transcript","role":"model","text":"I will add it in Notes.","final":true,"turn":4}"#)
-        receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false,"usd_today_by_role":{"voice":1.48,"talk":0.12,"worker":0.62,"control":0.54,"vision":0.31,"summary":0.13}}"#)
+        receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false,"usd_today_by_role":{"voice":2.16,"worker":0.64,"control":0.28,"vision":0.12}}"#)
         if controlRunning {
             receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
             receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"Add milk to Shopping","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)
             for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
                 receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
             }
-            // Four places the pointer acted in the Notes window, the last one now.
-            for (x, y, label) in [(410.0, 150.0, "click the list Shopping"), (980.0, 230.0, "click New Note"), (560.0, 560.0, "click at 512, 300"), (812.0, 380.0, "type 4 characters")] {
+            // The place the pointer acted before, and where it is now: 512, 300 in the Notes window.
+            for (x, y, label) in [(560.0, 560.0, "click at 260, 480"), (812.0, 380.0, "type 4 characters")] {
                 receive(#"""
                 {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
                 """#)
@@ -150,12 +151,14 @@ private final class Clock {
     }
 
     /// Renders `view` at 2x on the app's background and writes `name`.png.
-    private func render(_ name: String, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) throws {
+    @discardableResult
+    private func render(_ name: String, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) throws -> CGImage {
         let renderer = ImageRenderer(content: framed(view(), width: width, height: height))
         renderer.scale = 2
         let image = try #require(renderer.cgImage, "\(name) did not render")
         #expect(image.width >= Int(width) * 2)
         try Self.write(image, name)
+        return image
     }
 
     /// Renders through an offscreen window, for views with AppKit parts (a scroll view, text fields)
@@ -237,22 +240,56 @@ private final class Clock {
         }
     }
 
-    @Test func meter() async throws {
+    @Test func meterAndScope() async throws {
         let sample = await Sample()
-        let reading = MeterReading(try #require(sample.model.usage))
-        try render("meter", width: 420) { MeterView(reading: reading).padding(18).card() }
+        let meter = MeterReading(try #require(sample.model.usage))
+        try render("meter", width: 388) { MeterView(reading: meter) }
+        let scope = try #require(ScopeReading.reading(sample.model, screen: nil))
+        #expect(scope.line == "Its own pointer is at 512, 300. Yours stays free." && scope.previous != nil)
+        try render("scope", width: 388) { ScopeCard(reading: scope) }
     }
 
-    /// The sonar sweeping over the Notes job's four contacts, and pulsing while Jarvis listens.
-    @Test func sonar() async throws {
-        let working = await Sample()
-        let sweep = SonarReading.reading(working.model, screen: nil)
-        #expect(sweep.mode == .sweep && sweep.contacts.count == 4)
-        try render("sonar-sweep", width: 320) { SonarPanel(reading: sweep).padding(18).card() }
-        let calm = await Sample(controlRunning: false)
-        let pulse = SonarReading.reading(calm.model, screen: nil)
-        #expect(pulse.mode == .pulse && pulse.contacts.isEmpty)
-        try render("sonar-pulse", width: 320) { SonarPanel(reading: pulse).padding(18).card() }
+    /// The console beside the design board's render, both at 2x, so the two can be compared.
+    @Test func compareConsoleWithTheBoard() async throws {
+        let sample = await Sample()
+        let console = try render("console-for-compare", width: Metrics.consoleWidth + 48) {
+            ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui)
+        }
+        let board = try await Self.boardRender()
+        let gap = 48
+        let width = board.width + gap + console.width
+        let height = max(board.height, console.height)
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 0.039, green: 0.039, blue: 0.043, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(board, in: CGRect(x: 0, y: height - board.height, width: board.width, height: board.height))
+        context.draw(console, in: CGRect(x: board.width + gap, y: height - console.height, width: console.width, height: console.height))
+        try Self.write(try #require(context.makeImage()), "compare-console")
+        try FileManager.default.removeItem(at: Self.folder.appending(path: "console-for-compare.png"))
+    }
+
+    /// The board (1280 x 820 CSS pixels) as WebKit draws it, at 2x.
+    private static func boardRender() async throws -> CGImage {
+        let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/design-board-orb.html")
+        let frame = NSRect(x: 0, y: 0, width: 1280, height: 820)
+        let web = WKWebView(frame: frame)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        let loaded = PageLoad()
+        web.navigationDelegate = loaded
+        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = frame
+        configuration.snapshotWidth = 2560
+        let image = try await web.takeSnapshot(configuration: configuration)
+        window.close()
+        var rect = NSRect(origin: .zero, size: image.size)
+        return try #require(image.cgImage(forProposedRect: &rect, context: nil, hints: nil), "the board did not render")
     }
 
     @Test func orbMoods() throws {
@@ -441,42 +478,63 @@ private final class Clock {
     }
 }
 
-@Suite struct SonarShaderTests {
+@Suite struct ScopeShaderTests {
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
     func shaderCompiles() throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let pipeline = try ShaderProgram.compile(device: device, source: SonarShader.source, vertex: SonarShader.vertexFunction, fragment: SonarShader.fragmentFunction)
+        let pipeline = try ShaderProgram.compile(device: device, source: ScopeShader.source, vertex: ScopeShader.vertexFunction, fragment: ScopeShader.fragmentFunction)
         #expect(pipeline.device === device)
     }
 
     @Test func uniformsMatchTheShaderLayout() {
-        // SonarUniforms: four floats, a float4 at 16, a float2 at 32 and its padding.
-        #expect(MemoryLayout<SonarShader.Uniforms>.stride == 48)
-        #expect(MemoryLayout<SonarShader.Uniforms>.offset(of: \.frame) == 16)
-        #expect(MemoryLayout<SonarShader.Uniforms>.offset(of: \.size) == 32)
+        // ScopeUniforms: four floats, a float4 at 16, a float2 at 32 and its padding.
+        #expect(MemoryLayout<ScopeShader.Uniforms>.stride == 48)
+        #expect(MemoryLayout<ScopeShader.Uniforms>.offset(of: \.contacts) == 16)
+        #expect(MemoryLayout<ScopeShader.Uniforms>.offset(of: \.size) == 32)
     }
 
     @Test func readingBecomesTheShaderBytes() {
-        let frame = SonarReading.frame(for: CGSize(width: 900, height: 640))
-        let reading = SonarReading(mode: .sweep, label: "", contacts: [SonarContact(x: 0.1, y: -0.2, strength: 1)], frame: frame)
-        let uniforms = SonarUniformsBuilder.uniforms(reading, time: 7.5, side: 400)
-        #expect(uniforms.mode == 1 && uniforms.contactCount == 1 && uniforms.hasFrame == 1)
-        #expect(uniforms.frame == SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.maxX), Float(frame.maxY)))
-        let contacts = SonarUniformsBuilder.contacts(reading)
-        #expect(contacts.count == SonarShader.maxContacts)
-        #expect(contacts[0] == SIMD4<Float>(0.1, -0.2, 1, 0) && contacts[1] == SIMD4<Float>())
-        let pulse = SonarUniformsBuilder.uniforms(SonarReading(mode: .pulse, label: "", contacts: [], frame: nil), time: 0, side: 400)
-        #expect(pulse.mode == 2 && pulse.hasFrame == 0 && pulse.contactCount == 0)
+        let reading = ScopeReading(title: "", line: "", contact: CGPoint(x: 0.25, y: -0.5), previous: nil)
+        let uniforms = ScopeUniformsBuilder.uniforms(reading, time: 7.5, side: 264, points: 132)
+        #expect(uniforms.hasContact == 1 && uniforms.hasPrevious == 0)
+        #expect(uniforms.contacts == SIMD4<Float>(0.25, -0.5, 0, 0) && uniforms.points == 132 && uniforms.size == SIMD2<Float>(264, 264))
+        let both = ScopeUniformsBuilder.uniforms(ScopeReading(title: "", line: "", contact: .zero, previous: CGPoint(x: -0.5, y: 0.5)), time: 0, side: 264, points: 132)
+        #expect(both.hasPrevious == 1 && both.contacts.z == -0.5 && both.contacts.w == 0.5)
     }
 
-    /// Two moments of the sweep differ: the beam turns.
+    /// Two moments differ: the sweep turns.
     @MainActor
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
-    func beamTurns() throws {
-        let program = try #require(ShaderProgram.sonar)
-        let reading = SonarReading(mode: .sweep, label: "", contacts: [], frame: nil)
-        let early = try #require(SonarStill.image(program, reading: reading, side: 64, time: 1))
-        let late = try #require(SonarStill.image(program, reading: reading, side: 64, time: 2))
+    func sweepTurns() throws {
+        let program = try #require(ShaderProgram.scope)
+        let reading = ScopeReading(title: "", line: "", contact: nil, previous: nil)
+        let early = try #require(ScopeStill.image(program, reading: reading, side: 64, time: 1))
+        let late = try #require(ScopeStill.image(program, reading: reading, side: 64, time: 2))
         #expect(early.dataProvider?.data as Data? != late.dataProvider?.data as Data?)
     }
+}
+
+/// Waits for a web view's page to finish loading.
+@MainActor
+private final class PageLoad: NSObject, WKNavigationDelegate {
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var result: Result<Void, Error>?
+
+    func wait() async throws {
+        if let result { return try result.get() }
+        try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    private func finish(_ outcome: Result<Void, Error>) {
+        guard result == nil else { return }
+        result = outcome
+        continuation?.resume(with: outcome)
+        continuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(.success(())) }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
 }

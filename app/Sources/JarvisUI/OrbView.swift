@@ -22,10 +22,10 @@ public struct OrbView: View {
         self.live = live
     }
 
-    /// Compile the shaders now, so the first live orb and sonar do not wait for them.
+    /// Compile the shaders now, so the first live orb and scope do not wait for them.
     public static func prepare() {
         _ = ShaderProgram.orb
-        _ = ShaderProgram.sonar
+        _ = ShaderProgram.scope
     }
 
     public var body: some View {

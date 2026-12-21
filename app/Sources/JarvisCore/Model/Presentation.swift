@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// What the capsule, the console's top and the meter show, worked out from the session as plain values.
+// What the capsule, the console's orb block and the meter show, worked out from the session as plain values.
 // The views only draw these, so every rule here is unit tested.
 
 /// Jarvis's face: how the orb moves.
@@ -100,28 +100,38 @@ extension SessionModel {
     }
 }
 
-/// The top of the console: one word for the state and one line under it.
+/// The console's orb block: the state label and the caption line under the orb.
 public struct ConsoleHeading: Equatable, Sendable {
-    public let word: String
+    public let label: String
     public let line: String
 
-    public init(word: String, line: String) {
-        self.word = word
+    public init(label: String, line: String) {
+        self.label = label
         self.line = line
     }
 
-    /// The caption while Jarvis speaks, the step while a job works, "Say something." in standby.
-    public static func of(_ capsule: CapsuleState) -> ConsoleHeading {
-        switch capsule {
+    /// The longest caption line: about three lines of the console's 20 pt type.
+    public static let maxCharacters = 96
+
+    /// The board's four states: Standby, Listening (your words), Working (the job's step), Speaking
+    /// (Jarvis's words). A question and a pause keep the capsule's own words.
+    @MainActor
+    public static func of(_ model: SessionModel) -> ConsoleHeading {
+        switch model.capsule {
         case .standby(let text):
-            text == "Thinking…" ? ConsoleHeading(word: "Thinking", line: "Working out a reply.")
-                : ConsoleHeading(word: "Standby", line: text == "Standby. Say something." ? "Say something." : text)
-        case .listening: ConsoleHeading(word: "Listening", line: "Go ahead, I am listening.")
-        case .speaking(let caption): ConsoleHeading(word: "Speaking", line: caption.isEmpty ? "…" : caption)
-        case .working(_, let app, let step, _, _, let stopping):
-            ConsoleHeading(word: stopping ? "Stopping" : app.map { "Working in \($0)" } ?? "Working", line: step)
-        case .asking(let card): ConsoleHeading(word: "Asking", line: card.title ?? card.question)
-        case .paused(let text, _): ConsoleHeading(word: "Paused", line: text)
+            switch model.brainLive {
+            case "standby": ConsoleHeading(label: "Standby", line: "Say something and I wake up.")
+            case "thinking": ConsoleHeading(label: "Working", line: text)
+            default: ConsoleHeading(label: "Standby", line: text)
+            }
+        case .listening:
+            // Your words while you speak; nothing once Jarvis has answered them.
+            ConsoleHeading(label: "Listening", line: model.transcript.last.map { $0.role == .user ? Caption.live($0.text, maxCharacters: maxCharacters) : "" } ?? "")
+        case .speaking:
+            ConsoleHeading(label: "Speaking", line: Caption.live(model.spokenText, maxCharacters: maxCharacters))
+        case .working(_, _, let step, _, _, _): ConsoleHeading(label: "Working", line: step)
+        case .asking(let card): ConsoleHeading(label: "Asking", line: card.title ?? card.question)
+        case .paused(let text, _): ConsoleHeading(label: "Paused", line: text)
         }
     }
 }
@@ -187,22 +197,16 @@ public struct MeterReading: Equatable, Sendable {
     public let today: MeterRow
     public let hour: MeterRow
     public let level: Display.Level
-    /// Today's spending by role, in the meter's order, roles that spent nothing left out; empty when the
-    /// brain sends no split (the ring then lights in one colour).
-    public let slices: [MeterSlice]
+    /// Today's spending in the board's rows (Voice, Jobs, Apps, Looking, then any other role that spent
+    /// something), or nil when the brain sends no split: the card then keeps the Today and This hour rows.
+    public let roles: [MeterRole]?
 
     public init(_ usage: Usage) {
         today = MeterRow(title: "Today", used: usage.usdToday, cap: usage.capDayUsd, estimated: usage.estimated)
         hour = MeterRow(title: "This hour", used: usage.usdHour, cap: usage.capHourUsd, estimated: usage.estimated)
         level = Display.usage(usage).level
-        let spent = (usage.usdTodayByRole ?? [:]).filter { $0.value > 0 }.sorted { a, b in
-            let (ra, rb) = (MeterSlice.order.firstIndex(of: a.key) ?? .max, MeterSlice.order.firstIndex(of: b.key) ?? .max)
-            return ra != rb ? ra < rb : a.key < b.key
-        }
-        let segments = Meter.share(Meter.litSegments(today.fraction), among: spent.map(\.value))
-        slices = zip(spent, segments).map { entry, count in
-            MeterSlice(role: entry.key, usd: entry.value, segments: count, estimated: usage.estimated)
-        }
+        let lit = Meter.litSegments(today.fraction)
+        roles = usage.usdTodayByRole.map { MeterRole.rows($0, today: usage.usdToday, lit: lit) }
     }
 
     /// The ring's text: today's share of the day cap, or "no cap".
@@ -217,31 +221,40 @@ public struct MeterReading: Equatable, Sendable {
     }
 }
 
-/// One role's share of today's spending: its legend row and its run of lit ring segments.
-public struct MeterSlice: Equatable, Sendable {
-    /// The brain's role name.
-    public let role: String
+/// One row of the meter's card: a role's colour, name, share bar and amount, and its run of lit ring
+/// segments.
+public struct MeterRole: Equatable, Sendable {
+    /// The role whose colour the row has: voice, worker, control, vision, summary, unknown, or another
+    /// name the brain sent.
+    public let key: String
+    public let title: String
     public let usd: Double
+    /// The share of today's spending, for the row's bar.
+    public let share: Double
     public let segments: Int
-    public let estimated: Bool
 
-    /// The meter's order: the voice first, then the work roles.
-    public static let order = ["voice", "talk", "worker", "control", "vision", "summary", "unknown"]
+    public var text: String { Meter.usd(usd) }
 
-    public var title: String {
-        switch role {
-        case "voice": "Voice"
-        case "talk": "Talk"
-        case "worker": "Jobs"
-        case "control": "Apps"
-        case "vision": "Looking"
-        case "summary": "Memory"
-        case "unknown": "Not split"
-        default: role.prefix(1).uppercased() + role.dropFirst()
+    /// The board's four rows always, with what the brain did not list at $0.00; then memory, what was
+    /// spent before the split was kept, and any role the app does not know, each only above zero.
+    static func rows(_ split: [String: Double], today: Double, lit: Int) -> [MeterRole] {
+        func amount(_ keys: String...) -> Double { keys.reduce(0) { $0 + max(0, split[$1] ?? 0) } }
+        var rows: [(key: String, title: String, usd: Double)] = [
+            ("voice", "Voice", amount("voice", "talk")),
+            ("worker", "Jobs", amount("worker")),
+            ("control", "Apps", amount("control")),
+            ("vision", "Looking", amount("vision")),
+        ]
+        let known: Set = ["voice", "talk", "worker", "control", "vision", "summary", "unknown"]
+        let others = split.keys.filter { !known.contains($0) }.sorted().map { ($0, $0.prefix(1).uppercased() + $0.dropFirst()) }
+        for (key, title) in [("summary", "Memory"), ("unknown", "Unknown")] + others where amount(key) > 0 {
+            rows.append((key, title, amount(key)))
+        }
+        let segments = Meter.share(lit, among: rows.map(\.usd))
+        return zip(rows, segments).map { row, count in
+            MeterRole(key: row.key, title: row.title, usd: row.usd, share: today > 0 ? min(1, row.usd / today) : 0, segments: count)
         }
     }
-
-    public var text: String { (estimated ? "est. " : "") + Meter.usd(usd) }
 }
 
 public enum Meter {

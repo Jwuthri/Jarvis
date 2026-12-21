@@ -1,8 +1,9 @@
 import JarvisCore
 import SwiftUI
 
-/// The console under the capsule: Jarvis's face and state, the sonar, what Jarvis sees, how far it may
-/// reach, where its voice plays, what it costs, and the way out.
+/// The console under the capsule: the design board's blocks in its order (the orb with its state and
+/// caption, the cost meter, the scope while a job uses an app, and how far Jarvis may reach), then what
+/// Jarvis sees, where its voice plays, and the way out.
 public struct ConsoleView: View {
     let model: SessionModel
     let levels: LiveLevels
@@ -26,17 +27,19 @@ public struct ConsoleView: View {
             ForEach(model.questions.filter { !$0.answered }) { card in
                 QuestionCardView(card: card, model: model, ui: ui, width: Metrics.consoleWidth - 40).padding(.bottom, 12)
             }
-            ConsoleTop(model: model, levels: levels).padding(.bottom, 16)
-            divider
-            section("I see") { SeeRow(model: model) }
-            divider
-            section("Jarvis can use apps") {
+            VStack(alignment: .leading, spacing: Metrics.boardGap) {
+                OrbBlock(model: model, levels: levels)
+                if let usage = model.usage { MeterView(reading: MeterReading(usage)) }
+                if let scope = ScopeReading.reading(model, screen: NSScreen.screens.first?.frame.size) { ScopeCard(reading: scope) }
                 ReachSlots(selection: control, locked: locked) { choice in
                     guard choice != control else { return }
                     control = choice
                     commands.restartBrain()
                 }
             }
+            .padding(.bottom, 16)
+            divider
+            section("I see") { SeeRow(model: model) }
             divider
             section("My voice plays on") {
                 VoiceSegments(selection: echo, locked: locked) { choice in
@@ -48,10 +51,6 @@ public struct ConsoleView: View {
             if let status = model.brainStatus, LocalStatusSection.shows(status) {
                 divider
                 LocalStatusSection(status: status, localVoice: model.welcome?.provider == VoiceBackend.local.rawValue).padding(.vertical, 16)
-            }
-            if let usage = model.usage {
-                divider
-                MeterView(reading: MeterReading(usage)).padding(.vertical, 16)
             }
             divider
             HStack(spacing: 4) {
@@ -68,7 +67,8 @@ public struct ConsoleView: View {
         }
         .padding(20)
         .frame(width: Metrics.consoleWidth)
-        .floatingSurface(radius: Radius.permission)
+        // The board's page colour, so its cards show as drawn.
+        .floatingSurface(radius: Radius.permission, fill: Palette.background)
     }
 
     private var divider: some View { Rectangle().fill(Palette.hairline).frame(height: 1) }
@@ -82,24 +82,40 @@ public struct ConsoleView: View {
     }
 }
 
-/// The hero orb, the state word and its line, then the sonar.
-private struct ConsoleTop: View {
+/// The board's orb block: the 220 pt live orb with its glow, the state label, the caption line, and
+/// what space and Esc do.
+private struct OrbBlock: View {
     let model: SessionModel
     let levels: LiveLevels
 
     var body: some View {
-        let capsule = model.capsule
-        let heading = ConsoleHeading.of(capsule)
-        VStack(spacing: 14) {
-            VStack(spacing: 8) {
-                OrbView(mood: capsule.mood, level: levels.level(for: capsule.mood), size: Metrics.consoleOrb, live: true)
-                Text(heading.word).font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text)
-                Text(heading.line).font(Typeface.body).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
-                    .lineLimit(2).frame(minHeight: 36, alignment: .top)
+        let mood = model.capsule.mood
+        let heading = ConsoleHeading.of(model)
+        VStack(spacing: Metrics.boardGap) {
+            VStack(spacing: 30) {
+                // The live orb draws its disc at 84 % of its view and the glow around it; the disc is
+                // 220 pt and the board keeps 8 pt around it.
+                OrbView(mood: mood, level: levels.level(for: mood), size: Metrics.heroOrb / 0.84, live: true)
+                    .frame(width: Metrics.heroOrb + 16, height: Metrics.heroOrb + 16)
+                VStack(spacing: 8) {
+                    Text(heading.label).font(Typeface.smallStrong).tracking(0.96).textCase(.uppercase).foregroundStyle(Palette.secondary)
+                    Text(heading.line).font(Typeface.caption).tracking(-0.3).lineSpacing(2).multilineTextAlignment(.center)
+                        .foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: 360, minHeight: 96, alignment: .top)
+                .accessibilityElement(children: .combine)
             }
+            HStack(spacing: 8) {
+                Keycap("space", font: Typeface.smallStrong)
+                Text("cuts Jarvis off")
+                Keycap("esc", font: Typeface.smallStrong).padding(.leading, 10)
+                Keycap("esc", font: Typeface.smallStrong)
+                Text("stops everything")
+            }
+            .font(Typeface.small).foregroundStyle(Palette.secondary)
             .accessibilityElement(children: .combine)
-            SonarPanel(reading: SonarReading.reading(model, screen: NSScreen.screens.first?.frame.size))
         }
+        .padding(.top, 6)
         .frame(maxWidth: .infinity)
     }
 }
@@ -134,7 +150,8 @@ private struct SeeRow: View {
     }
 }
 
-/// The four reach slots, with the one line that says what the chosen one means.
+/// The board's reach tray: its label, four slots with a mark above each name, the chosen one lit, and
+/// the one line that says what the chosen one means.
 struct ReachSlots: View {
     let selection: ControlChoice
     let locked: Bool
@@ -142,31 +159,29 @@ struct ReachSlots: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text("Jarvis can use apps").font(Typeface.label).foregroundStyle(Palette.secondary)
             HStack(spacing: 5) {
                 ForEach(ControlChoice.allCases) { choice in
                     let on = choice == selection
                     Button { choose(choice) } label: {
-                        VStack(spacing: 6) {
-                            Capsule().fill(on ? Palette.accent : Palette.slotMark).frame(width: on ? 18 : 14, height: on ? 3 : 2)
-                                .shadow(color: on ? Palette.accent.opacity(0.8) : .clear, radius: 4)
+                        VStack(spacing: 5) {
+                            Capsule().fill(on ? Palette.accent : Palette.slotMark).frame(width: 14, height: 2)
                             Text(choice.title).font(Typeface.smallStrong).foregroundStyle(on ? Palette.text : Palette.secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity).frame(height: Metrics.slotHeight)
                         .background(on ? Palette.raised : Palette.inset, in: RoundedRectangle(cornerRadius: Radius.slot, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.slot, style: .continuous).strokeBorder(on ? Palette.accent.opacity(0.45) : .clear, lineWidth: 1))
                         .contentShape(RoundedRectangle(cornerRadius: Radius.slot, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
-                    // The chosen slot stays lit while a job runs; only the others dim.
-                    .disabled(locked && !on)
+                    .disabled(locked)
                     .accessibilityLabel("Jarvis can use apps: \(choice.title)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             .padding(5)
             .card(radius: Radius.tray - 1)
-            Text(locked ? "Locked while a job runs or waits. Stop it first." : selection.help)
+            Text(locked ? "Locked while a job runs or waits. Stop it first." : selection.trayHelp)
                 .font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 36, alignment: .topLeading)
         }
@@ -185,18 +200,14 @@ struct VoiceSegments: View {
                 ForEach(EchoChoice.allCases) { choice in
                     let on = choice == selection
                     Button { choose(choice) } label: {
-                        HStack(spacing: 7) {
-                            if on { Circle().fill(Palette.accent).frame(width: 5, height: 5).shadow(color: Palette.accent.opacity(0.8), radius: 3) }
-                            Text(choice.title).font(Typeface.capsule).foregroundStyle(on ? Palette.text : Palette.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity).frame(height: Metrics.stateSlotHeight)
-                        .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous).strokeBorder(on ? Palette.accent.opacity(0.45) : .clear, lineWidth: 1))
-                        .contentShape(RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
+                        Text(choice.title).font(Typeface.capsule).foregroundStyle(on ? Palette.text : Palette.secondary).lineLimit(1)
+                            .frame(maxWidth: .infinity).frame(height: Metrics.stateSlotHeight)
+                            .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .focusable(false)
-                    .disabled(locked && !on)
+                    .disabled(locked)
                     .accessibilityLabel("My voice plays on: \(choice.title)")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }

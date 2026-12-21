@@ -9,7 +9,7 @@ import SwiftUI
 @MainActor
 final class ShaderProgram {
     static let orb = make("orb", source: OrbShader.source, vertex: OrbShader.vertexFunction, fragment: OrbShader.fragmentFunction)
-    static let sonar = make("sonar", source: SonarShader.source, vertex: SonarShader.vertexFunction, fragment: SonarShader.fragmentFunction)
+    static let scope = make("scope", source: ScopeShader.source, vertex: ScopeShader.vertexFunction, fragment: ScopeShader.fragmentFunction)
 
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -100,7 +100,7 @@ private struct StillTimeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The moment a still orb or sonar shows: with Reduce Motion, and in the pictures the tests render.
+    /// The moment a still orb or scope shows: with Reduce Motion, and in the pictures the tests render.
     public var jarvisStillTime: Double {
         get { self[StillTimeKey.self] }
         set { self[StillTimeKey.self] = newValue }
@@ -166,155 +166,140 @@ class PausingMetalView: MTKView {
     }
 }
 
-// MARK: - Sonar
+// MARK: - Scope
 
-/// The sonar: alive while a job uses an app (the beam) or Jarvis listens (rising rings), standing still
-/// with Reduce Motion and in pictures, and drawn in shapes where Metal is missing.
-public struct SonarView: View {
-    let reading: SonarReading
-    let size: CGFloat
+/// The scope's radar: the sweep turns while the view is on screen; one still frame with Reduce Motion and
+/// in pictures; drawn in shapes where Metal is missing.
+struct ScopeRadar: View {
+    let reading: ScopeReading
     @Environment(\.jarvisAnimates) private var animates
     @Environment(\.jarvisStillTime) private var stillTime
     @Environment(\.displayScale) private var scale
 
-    public init(reading: SonarReading, size: CGFloat) {
-        self.reading = reading
-        self.size = size
-    }
-
-    public var body: some View {
+    var body: some View {
         Group {
-            if let program = ShaderProgram.sonar {
+            if let program = ShaderProgram.scope {
                 if animates {
-                    LiveSonar(program: program, reading: reading)
-                } else if let image = SonarStill.image(program, reading: reading, side: Int(size * scale), time: stillTime) {
+                    LiveScope(program: program, reading: reading)
+                } else if let image = ScopeStill.image(program, reading: reading, side: Int(Metrics.scope * scale), time: stillTime) {
                     Image(decorative: image, scale: scale)
                 } else {
-                    SonarShapes(reading: reading)
+                    ScopeShapes(reading: reading)
                 }
             } else {
-                SonarShapes(reading: reading)
+                ScopeShapes(reading: reading)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: Metrics.scope, height: Metrics.scope)
         .accessibilityHidden(true)
     }
 }
 
-enum SonarStill {
+enum ScopeStill {
     @MainActor
-    static func image(_ program: ShaderProgram, reading: SonarReading, side: Int, time: Double) -> CGImage? {
-        var uniforms = SonarUniformsBuilder.uniforms(reading, time: Float(time), side: Float(side))
-        var contacts = SonarUniformsBuilder.contacts(reading)
-        let key = "sonar \(side) \(time) \(reading.mode) \(reading.contacts) \(String(describing: reading.frame))"
+    static func image(_ program: ShaderProgram, reading: ScopeReading, side: Int, time: Double) -> CGImage? {
+        var uniforms = ScopeUniformsBuilder.uniforms(reading, time: Float(time), side: Float(side), points: Float(Metrics.scope))
+        let key = "scope \(side) \(time) \(String(describing: reading.contact)) \(String(describing: reading.previous))"
         return program.still(key, side: side) { encoder in
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SonarShader.Uniforms>.stride, index: 0)
-            encoder.setFragmentBytes(&contacts, length: MemoryLayout<SIMD4<Float>>.stride * SonarShader.maxContacts, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ScopeShader.Uniforms>.stride, index: 0)
         }
     }
 }
 
-/// The sonar's reading as the shader's bytes.
-enum SonarUniformsBuilder {
-    static func uniforms(_ reading: SonarReading, time: Float, side: Float) -> SonarShader.Uniforms {
-        var uniforms = SonarShader.Uniforms()
+/// The scope's reading as the shader's bytes.
+enum ScopeUniformsBuilder {
+    static func uniforms(_ reading: ScopeReading, time: Float, side: Float, points: Float) -> ScopeShader.Uniforms {
+        var uniforms = ScopeShader.Uniforms()
         uniforms.time = time
-        uniforms.mode = switch reading.mode {
-        case .idle: 0
-        case .sweep: 1
-        case .pulse: 2
-        }
-        uniforms.contactCount = Float(min(reading.contacts.count, SonarShader.maxContacts))
-        if let frame = reading.frame {
-            uniforms.hasFrame = 1
-            uniforms.frame = SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.maxX), Float(frame.maxY))
-        }
+        uniforms.points = points
         uniforms.size = SIMD2(side, side)
+        if let contact = reading.contact {
+            uniforms.hasContact = 1
+            uniforms.contacts.x = Float(contact.x)
+            uniforms.contacts.y = Float(contact.y)
+        }
+        if let previous = reading.previous {
+            uniforms.hasPrevious = 1
+            uniforms.contacts.z = Float(previous.x)
+            uniforms.contacts.w = Float(previous.y)
+        }
         return uniforms
     }
-
-    /// Always `maxContacts` entries: x, y, strength, unused.
-    static func contacts(_ reading: SonarReading) -> [SIMD4<Float>] {
-        var contacts = reading.contacts.prefix(SonarShader.maxContacts).map { SIMD4(Float($0.x), Float($0.y), Float($0.strength), 0) }
-        contacts += Array(repeating: SIMD4<Float>(), count: SonarShader.maxContacts - contacts.count)
-        return contacts
-    }
 }
 
-private struct LiveSonar: NSViewRepresentable {
+private struct LiveScope: NSViewRepresentable {
     let program: ShaderProgram
-    let reading: SonarReading
+    let reading: ScopeReading
 
-    func makeNSView(context: Context) -> SonarMetalView { SonarMetalView(program: program) }
+    func makeNSView(context: Context) -> ScopeMetalView { ScopeMetalView(program: program) }
 
-    func updateNSView(_ view: SonarMetalView, context: Context) { view.reading = reading }
+    func updateNSView(_ view: ScopeMetalView, context: Context) { view.reading = reading }
 }
 
-final class SonarMetalView: PausingMetalView {
-    var reading = SonarReading(mode: .idle, label: "", contacts: [], frame: nil)
+final class ScopeMetalView: PausingMetalView {
+    var reading = ScopeReading(title: "", line: "", contact: nil, previous: nil)
 
     override func draw(_ dirtyRect: NSRect) {
-        var uniforms = SonarUniformsBuilder.uniforms(reading, time: time, side: Float(drawableSize.width))
-        var contacts = SonarUniformsBuilder.contacts(reading)
+        var uniforms = ScopeUniformsBuilder.uniforms(reading, time: time, side: Float(drawableSize.width), points: Float(bounds.width))
         frame { encoder in
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SonarShader.Uniforms>.stride, index: 0)
-            encoder.setFragmentBytes(&contacts, length: MemoryLayout<SIMD4<Float>>.stride * SonarShader.maxContacts, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ScopeShader.Uniforms>.stride, index: 0)
         }
     }
 }
 
-/// The sonar in shapes, where Metal is missing: rings, ticks, the frame and the contacts, still.
-private struct SonarShapes: View {
-    let reading: SonarReading
+/// The radar in shapes, where Metal is missing: the board's rings, cross lines, rim and contacts, still.
+private struct ScopeShapes: View {
+    let reading: ScopeReading
 
     var body: some View {
-        Canvas { context, size in
-            let side = min(size.width, size.height)
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
             let radius = side / 2
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            context.fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: side, height: side)), with: .color(Palette.sonarFace))
-            for ring in 1...6 {
-                let r = radius * 0.9 * Double(ring) / 6
-                context.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)), with: .color(Palette.accent.opacity(0.16)), lineWidth: 1)
+            ZStack {
+                Circle().fill(Palette.scopeFace)
+                ForEach(1..<4) { ring in
+                    let diameter = (22 * Double(ring) - 0.5) * 2 * side / Metrics.scope
+                    Circle().stroke(Palette.accent.opacity(0.22), lineWidth: 1).frame(width: diameter, height: diameter)
+                }
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(width: 1, height: side)
+                Rectangle().fill(Palette.accent.opacity(0.22)).frame(width: side, height: 1)
+                if let previous = reading.previous {
+                    Circle().fill(Palette.accent.opacity(0.7)).frame(width: 5, height: 5)
+                        .offset(x: previous.x * radius, y: previous.y * radius)
+                }
+                if let contact = reading.contact {
+                    Circle().fill(Color(hex: 0xD8EEFF)).frame(width: 8, height: 8)
+                        .background(Circle().fill(Palette.accent.opacity(0.25)).frame(width: 18, height: 18))
+                        .shadow(color: Palette.accent.opacity(0.7), radius: 7)
+                        .offset(x: contact.x * radius, y: contact.y * radius)
+                }
             }
-            for tick in 0..<60 {
-                let angle = Double(tick) * .pi / 30
-                let inner = radius * (tick % 5 == 0 ? 0.885 : 0.925)
-                var path = Path()
-                path.move(to: CGPoint(x: center.x + sin(angle) * inner, y: center.y - cos(angle) * inner))
-                path.addLine(to: CGPoint(x: center.x + sin(angle) * radius * 0.965, y: center.y - cos(angle) * radius * 0.965))
-                context.stroke(path, with: .color(Palette.accent.opacity(tick % 5 == 0 ? 0.6 : 0.3)), lineWidth: 1)
-            }
-            if let frame = reading.frame {
-                let rect = CGRect(x: center.x + frame.minX * radius, y: center.y + frame.minY * radius, width: frame.width * radius, height: frame.height * radius)
-                context.stroke(Path(rect), with: .color(Palette.accent.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            }
-            for contact in reading.contacts {
-                let point = CGPoint(x: center.x + contact.x * radius, y: center.y + contact.y * radius)
-                let dot = 3 + 2 * contact.strength
-                context.fill(Path(ellipseIn: CGRect(x: point.x - dot, y: point.y - dot, width: 2 * dot, height: 2 * dot)), with: .color(Color(hex: 0xD8EEFF).opacity(contact.strength)))
-            }
+            .frame(width: side, height: side)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Palette.accent.opacity(0.35), lineWidth: 1))
         }
     }
 }
 
-/// The sonar with its few words under it.
-public struct SonarPanel: View {
-    let reading: SonarReading
-    var size: CGFloat = Metrics.sonar
+/// The board's scope card: the radar at the left; "Scope", the job's title and the pointer's line at
+/// the right.
+public struct ScopeCard: View {
+    let reading: ScopeReading
 
-    public init(reading: SonarReading, size: CGFloat = Metrics.sonar) {
-        self.reading = reading
-        self.size = size
-    }
+    public init(reading: ScopeReading) { self.reading = reading }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            SonarView(reading: reading, size: size)
-            Text(reading.label).sectionLabel()
+        HStack(spacing: 18) {
+            ScopeRadar(reading: reading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Scope").font(Typeface.label).tracking(0.88).textCase(.uppercase).foregroundStyle(Palette.secondary)
+                Text(reading.title).font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text)
+                Text(reading.line).font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Sonar: \(reading.label)")
+        .padding(Metrics.cardPadding)
+        .card(radius: Radius.card)
     }
 }

@@ -21,11 +21,11 @@ public enum Palette {
     public static let done = Color(hex: 0x3DD68C)
     public static let meterEmpty = Color(hex: 0x2E2E33)
 
-    /// A role's colour in the cost meter; a role the app does not know is grey, like the empty ring.
+    /// A row's colour in the cost meter: the board's four, the orb's highlight for memory, grey for the
+    /// rest.
     public static func role(_ name: String) -> Color {
         switch name {
         case "voice": Color(hex: 0x7A9BFF)
-        case "talk": Color(hex: 0xC9D6FF)
         case "worker": Color(hex: 0x6FC7B0)
         case "control": Color(hex: 0xF5B968)
         case "vision": Color(hex: 0xB79CFF)
@@ -35,8 +35,8 @@ public enum Palette {
     }
     /// The off mark of a reach slot.
     public static let slotMark = Color(hex: 0x3A3A40)
-    /// The sonar's face (for the shape fallback).
-    public static let sonarFace = Color(hex: 0x0E0F14)
+    /// The scope's face.
+    public static let scopeFace = Color(hex: 0x0E0F14)
 }
 
 public enum Radius {
@@ -51,9 +51,10 @@ public enum Radius {
 
 public enum Metrics {
     public static let heroOrb: CGFloat = 220
-    public static let consoleOrb: CGFloat = 120
-    public static let sonar: CGFloat = 200
-    public static let marginSonar: CGFloat = 136
+    public static let scope: CGFloat = 132
+    /// The gap between the board's blocks.
+    public static let boardGap: CGFloat = 16
+    public static let meterRing: CGFloat = 72
     public static let miniOrb: CGFloat = 22
     public static let cardOrb: CGFloat = 28
     public static let capsuleHeight: CGFloat = 44
@@ -62,7 +63,7 @@ public enum Metrics {
     public static let buttonHeight: CGFloat = 36
     public static let slotHeight: CGFloat = 54
     public static let stateSlotHeight: CGFloat = 44
-    public static let consoleWidth: CGFloat = 360
+    public static let consoleWidth: CGFloat = 380
 }
 
 public enum Typeface {
@@ -92,7 +93,7 @@ private struct AnimatesKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// False with Reduce Motion on, and in still renders: the orb and the sonar stand still and state
+    /// False with Reduce Motion on, and in still renders: the orb and the scope stand still and state
     /// changes cross-fade.
     public var jarvisAnimates: Bool {
         get { self[AnimatesKey.self] }
@@ -121,8 +122,8 @@ extension View {
     }
 
     /// A floating dark surface: the 7 % hairline ring and a shadow underneath.
-    func floatingSurface(radius: CGFloat, shadow: Bool = true) -> some View {
-        background(Palette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    func floatingSurface(radius: CGFloat, shadow: Bool = true, fill: Color = Palette.surface) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(shadow ? 0.5 : 0), radius: 12, y: 6)
     }
@@ -138,11 +139,15 @@ extension View {
 /// A key as the user presses it: "space", "esc".
 public struct Keycap: View {
     let text: String
+    let font: Font
 
-    public init(_ text: String) { self.text = text }
+    public init(_ text: String, font: Font = Typeface.keycap) {
+        self.text = text
+        self.font = font
+    }
 
     public var body: some View {
-        Text(text).font(Typeface.keycap).foregroundStyle(Palette.text).lineLimit(1).fixedSize()
+        Text(text).font(font).foregroundStyle(Palette.text).lineLimit(1).fixedSize()
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(Palette.chip, in: RoundedRectangle(cornerRadius: Radius.keycap, style: .continuous))
     }

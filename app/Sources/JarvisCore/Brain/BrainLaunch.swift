@@ -245,6 +245,16 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         }
     }
 
+    /// The console tray's line for the choice, in the design board's words.
+    public var trayHelp: String {
+        switch self {
+        case .off: "Jarvis talks, looks and reads files. It does not touch your apps."
+        case .dryRun: "Jarvis shows where it would click and type. Nothing happens."
+        case .background: "Works in one app with its own pointer. Your mouse and keyboard stay yours."
+        case .drive: "Uses your real pointer where you can watch it. Asks before every job."
+        }
+    }
+
     /// The start flags. `ask` applies to background jobs; a dry run and the real mouse ask every time.
     public func arguments(ask: AskChoice) -> [String] {
         switch self {
