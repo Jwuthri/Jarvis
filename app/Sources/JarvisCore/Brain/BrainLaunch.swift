@@ -52,14 +52,15 @@ public enum BrainLaunch {
 
     /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
     public static func arguments(_ settings: BrainSettings) -> [String] {
-        ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
-            + localVoiceArguments(settings)
-            + settings.control.arguments(ask: settings.ask)
-            + settings.echo.arguments
-            + (settings.memory ? [] : ["--no-memory"])
-            + (settings.dayCap.map { ["--cap-day-usd", DayCap.flag($0)] } ?? [])
-            + (settings.offline ? ["--offline"] : [])
-            + settings.extraArguments
+        var arguments = ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
+        arguments += localVoiceArguments(settings)
+        arguments += settings.control.arguments(ask: settings.ask)
+        arguments += settings.echo.arguments
+        if !settings.memory { arguments.append("--no-memory") }
+        if let cap = settings.dayCap { arguments += ["--cap-day-usd", DayCap.flag(cap)] }
+        if settings.offline { arguments.append("--offline") }
+        arguments += settings.extraArguments
+        return arguments
     }
 
     /// The voice on this Mac: Apple's speech recognition through the helper inside the app. Without a helper
