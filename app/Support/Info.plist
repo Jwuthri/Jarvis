@@ -8,6 +8,8 @@
 	<string>Jarvis</string>
 	<key>CFBundleExecutable</key>
 	<string>Jarvis</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.jarvis.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>

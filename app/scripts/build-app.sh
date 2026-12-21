@@ -52,6 +52,8 @@ cp "$BINARY" "$OUT/Contents/MacOS/Jarvis"
 cp "$HELPER" "$OUT/Contents/Helpers/jarvis-speech"
 chmod 755 "$OUT/Contents/Helpers/jarvis-speech"
 cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
+# The icon is rendered from Support/AppIcon.svg by scripts/make-icon.swift.
+cp "$APP_DIR/Support/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 plutil -insert JarvisRepository -string "$REPO" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Jarvis app icon: the live orb (OrbShader.swift colours) on a dark macOS plate.
+       Plate: 824x824 at 100,100 on the 1024 grid. Render with app/scripts/make-icon.swift. -->
+  <defs>
+    <filter id="soft40" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="40"/></filter>
+    <filter id="soft18" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+    <filter id="soft6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1C1D23"/>
+      <stop offset="1" stop-color="#0A0A0B"/>
+    </linearGradient>
+    <linearGradient id="plateEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <!-- Halo colour from the shader: 0.282, 0.471, 1.0 -->
+    <radialGradient id="halo" cx="512" cy="512" r="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0.62" stop-color="#4878FF" stop-opacity="0.75"/>
+      <stop offset="0.78" stop-color="#4878FF" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#4878FF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Body: top -> deep -> shadow -> abyss, lit from the upper left. -->
+    <radialGradient id="body" cx="0.36" cy="0.30" r="0.80">
+      <stop offset="0" stop-color="#6C98FF"/>
+      <stop offset="0.38" stop-color="#2852F5"/>
+      <stop offset="0.78" stop-color="#0E176A"/>
+      <stop offset="1" stop-color="#04072A"/>
+    </radialGradient>
+    <radialGradient id="rim" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.80" stop-color="#04072A" stop-opacity="0"/>
+      <stop offset="1" stop-color="#04072A" stop-opacity="0.85"/>
+    </radialGradient>
+    <linearGradient id="fresnel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7EC9FF" stop-opacity="0.9"/>
+      <stop offset="0.35" stop-color="#7EC9FF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="orb"><circle cx="512" cy="512" r="262"/></clipPath>
+  </defs>
+
+  <!-- Soft shadow under the plate. -->
+  <rect x="100" y="112" width="824" height="824" rx="185" fill="#000" opacity="0.4" filter="url(#soft18)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="url(#plateEdge)" stroke-width="2"/>
+
+  <circle cx="512" cy="512" r="390" fill="url(#halo)"/>
+
+  <g clip-path="url(#orb)">
+    <circle cx="512" cy="512" r="262" fill="url(#body)"/>
+    <!-- The shader's highlight band (#7EC9FF) and mist, blurred so the edges stay soft. -->
+    <ellipse cx="450" cy="420" rx="200" ry="120" fill="#7EC9FF" opacity="0.45" filter="url(#soft40)" transform="rotate(-30 450 420)"/>
+    <circle cx="512" cy="512" r="262" fill="url(#rim)"/>
+    <ellipse cx="425" cy="385" rx="88" ry="56" fill="#E6F3FF" opacity="0.85" filter="url(#soft18)" transform="rotate(-35 425 385)"/>
+    <ellipse cx="415" cy="375" rx="38" ry="22" fill="#FFFFFF" opacity="0.9" filter="url(#soft6)" transform="rotate(-35 415 375)"/>
+    <circle cx="512" cy="512" r="259" fill="none" stroke="url(#fresnel)" stroke-width="5" filter="url(#soft6)"/>
+  </g>
+</svg>
