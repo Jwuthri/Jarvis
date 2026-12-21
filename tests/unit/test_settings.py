@@ -1137,8 +1137,9 @@ class EgressTest(Folders):
         values["access"]["control"] = True
         values["roles"]["control"] = {"provider": "openai", "model": "gpt-6.1-terra"}
         self.assertEqual(settings.egress(values, fake=False, server=None), {"offline": False, "nothing_leaves": False, "lines": [
-            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, and the window or camera images you share go to OpenAI.",
-            "Images you ask Jarvis to look at closely go to Anthropic.",
+            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, the window or camera images you "
+            "share, and the last screenshot of each control job go to OpenAI.",
+            "Images you ask Jarvis to look at closely go to Anthropic, the last control job's screenshot among them.",
             "Files Jarvis reads in jobs go to Anthropic.",
             "Screenshots of control jobs go to OpenAI.",
             "Conversation summaries go to Anthropic.",

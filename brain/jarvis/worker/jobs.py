@@ -42,6 +42,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from jarvis.control.driver import Screenshot
 from jarvis.control.dry_run import ControlMode
 from jarvis.control.guards import TAKEOVER_REASON
 from jarvis.control.loop import ControlStopped, OnCursor, UserTookOver
@@ -183,6 +184,10 @@ class ControlRunner(Protocol):
         on_cursor: OnCursor | None,
     ) -> WorkerResult:
         """Do one control job. Raises ControlStopped, UserTookOver or WorkerFailed; a cancel ends it within one action."""
+        ...
+
+    def take_view(self, job_id: str) -> Screenshot | None:
+        """The newest screenshot of the job, once, or None (none taken, or a denied app was in front)."""
         ...
 
 

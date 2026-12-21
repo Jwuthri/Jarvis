@@ -712,12 +712,27 @@ class IntegrationInstructionsTest(unittest.TestCase):
         shared = " A window the user shares needs no job: you read it yourself."
         drive = voice_instructions(look_closely=True, tasks=True, control=True)
         files = 'For files and folders, even ones open in Finder or an editor, use access "read"; '
+        # The goal carries the reading, so the job's summary can answer the user (a job asked only to open
+        # Calendar answered "Calendar is open.").
+        whole = (
+            'Put the whole request in the goal, with what to read, check or find, for example "Open Calendar and list '
+            'next week\'s events", never only "Open Calendar". '
+        )
+        seen = (
+            ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
+            "job showed from it, and never ask the user to share a window for that."
+        )
         self.assertIn(
             " To see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab the user does not "
-            f'share, start a job with access "control" on that app. {files}{read_only}{shared}', drive,
+            f'share, start a job with access "control" on that app. {whole}{files}{read_only}{shared}{seen}', drive,
         )
         background = voice_instructions(look_closely=True, tasks=True, control=True, control_background=True)
-        self.assertIn(f'start a job with access "control" on that app, with its name in "app". {files}{read_only}', background)
+        self.assertIn(f'start a job with access "control" on that app, with its name in "app". {whole}{files}{read_only}', background)
+        # A voice that takes no images reads the job's screen through look_closely; without it, it is not told of one.
+        blind_look = voice_instructions(look_closely=True, tasks=True, control=True, sees_screen=False)
+        self.assertIn(" When no window is shared, look_closely reads the screen as the last control job left it", blind_look)
+        self.assertNotIn(seen, blind_look)
+        self.assertNotIn("screen as it left it", voice_instructions(look_closely=False, tasks=True, control=True, sees_screen=False))
         off = voice_instructions(look_closely=True, tasks=True, write=True)
         self.assertIn(
             " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "
@@ -894,8 +909,14 @@ OLD_WITH_CONTROL_DRY_RUN = (
 # What is inside an app, after the control sentence, when the task tools are offered: one text per control mode.
 OLD_APPS_BY_CONTROL = (
     " To see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab the user does not "
-    'share, start a job with access "control" on that app{named}. For files and folders, even ones open in Finder or '
-    'an editor, use access "read"; a job with access "read" reads files and folders only.'
+    'share, start a job with access "control" on that app{named}. Put the whole request in the goal, with what to read, '
+    'check or find, for example "Open Calendar and list next week\'s events", never only "Open Calendar". For files '
+    'and folders, even ones open in Finder or an editor, use access "read"; a job with access "read" reads files and '
+    "folders only."
+)
+OLD_JOB_VIEW_SEEN = (
+    ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
+    "job showed from it, and never ask the user to share a window for that."
 )
 OLD_APPS_WITHOUT_CONTROL = (
     " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "
@@ -938,6 +959,7 @@ def old_voice_instructions(
         + (OLD_WITH_WRITE if write else "")
         + (control_text if control else "")
         + (apps_text + OLD_SHARED_WINDOW if tasks else "")
+        + (OLD_JOB_VIEW_SEEN if control and not control_dry_run else "")
         + (OLD_WITH_MEMORY if memory else "")
     )
 

@@ -68,7 +68,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from jarvis.control.driver import BackgroundDriver, Button, Driver, DriverError, WindowArea
+from jarvis.control.driver import BackgroundDriver, Button, Driver, DriverError, Screenshot, WindowArea
 from jarvis.control.dry_run import DRY_RUN_MARK, ControlMode, DryRunDriver
 from jarvis.control.geometry import SCREENSHOT_LONG_EDGE, Frame, OutOfRange, Point, pixel, to_screen
 from jarvis.control.guards import DENIED_APPS, TAKEOVER_DISTANCE_PT, TAKEOVER_REASON, ControlLimits, app_refusal, deny_list
@@ -216,10 +216,12 @@ _TAKEOVER = "- The user can take over at any moment by moving the mouse; the job
 _STOP_ONLY = '- The user can stop the job at any moment by saying "Jarvis, stop" or with STOP.\n'
 _DRIVE_END = (
     "- You have at most {actions} mouse and keyboard actions and {minutes:g} minutes. Be economical: act in small "
-    "batches and look again when the screen may have changed.\n"
+    "batches and look again when the screen may have changed. Take a last screenshot before you finish: Jarvis shows "
+    "it to the voice assistant, which answers the user's questions about the screen from it.\n"
     '- Finish with a line "SUMMARY:" followed by at most 3 short plain sentences that can be spoken aloud, at most '
-    "450 characters in all: what you did and what the user should check. No markdown, no lists. Anything longer is "
-    "cut off."
+    "450 characters in all: when the goal asks you to read, check or find something, what you read or found, in "
+    "short and with the exact values; otherwise what you did. Then what the user should check, if anything. No "
+    "markdown, no lists. Anything longer is cut off."
 )
 _DRY_RUN_END = (
     "- You have at most {actions} mouse and keyboard actions and {minutes:g} minutes.\n"
@@ -323,6 +325,9 @@ class ControlWorker:
         self._system = [
             {"type": "text", "text": system_prompt(limits, mode=self._mode), "cache_control": {"type": "ephemeral"}},
         ]
+        # The newest screenshot of the newest job, for the voice model at the job's end (take_view).
+        # ponytail: one slot, so a job that nobody takes the view of costs one image of memory at most.
+        self._last_view: tuple[str, Screenshot] | None = None
 
     @property
     def dry_run(self) -> bool:
@@ -332,6 +337,15 @@ class ControlWorker:
     @property
     def mode(self) -> ControlMode:
         return self._mode
+
+    def take_view(self, job_id: str) -> Screenshot | None:
+        """The newest screenshot of job ``job_id``, once (it is forgotten here), or None when the job took
+        none, or its newest one showed the whole display while an app on the deny list was in front."""
+        if self._last_view is None or self._last_view[0] != job_id:
+            return None
+        shot = self._last_view[1]
+        self._last_view = None
+        return shot
 
     def system_blocks(self, goal: str, target: ControlTarget | None = None) -> list[dict[str, Any]]:
         """The system prompt: the constant part, cached across jobs, then this job's target app and goal."""
@@ -547,6 +561,10 @@ class ControlWorker:
         state.frame = Frame(shot.size, screen, origin)
         log.info("job %s: screenshot of %dx%d pixels for an area of %gx%g points", job_id, shot.size.width, shot.size.height, screen.width, screen.height)
         self._record(job_id, state, "screenshot", "look at the screen", "allowed", frontmost, size=len(shot.data))
+        # A background screenshot shows the target's window alone, and a target is never on the deny list;
+        # one of the whole display is kept only while the app in front is known and not on the deny list.
+        keep = self._background is not None or app_refusal(frontmost, self._denied) is None
+        self._last_view = (job_id, shot) if keep else None
         image = {"type": "image", "source": {"type": "base64", "media_type": shot.media_type, "data": base64.b64encode(shot.data).decode("ascii")}}
         return _result(use.id, [image])
 

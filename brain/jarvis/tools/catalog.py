@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from jarvis.memory import MemoryStore
-from jarvis.tools.look import VisionClient, look_closely_tool
+from jarvis.tools.look import JobViews, VisionClient, look_closely_tool
 from jarvis.tools.memory import OnAdded, remember_tool
 from jarvis.tools.registry import Tool, ToolRegistry
 from jarvis.tools.snapshot import SnapshotBroker
@@ -22,6 +22,7 @@ def voice_tools(
     capped: Callable[[], bool],
     memory: MemoryStore | None = None,
     on_remembered: OnAdded | None = None,
+    job_views: JobViews = lambda: None,
 ) -> ToolRegistry:
     """The registry of every tool the voice model may call.
 
@@ -29,11 +30,12 @@ def voice_tools(
     promised to zoom in without having a tool. So look_closely needs a vision client, the
     task tools need a job manager, which exists only when the worker is installed, and remember needs
     the memory store, which exists unless the brain was started with --no-memory. ``capped`` tells
-    whether a spending cap holds (run_task is refused then); ``on_remembered`` runs after a fact is stored.
+    whether a spending cap holds (run_task is refused then); ``on_remembered`` runs after a fact is stored;
+    ``job_views`` gives look_closely the last control job's screenshot while no window is shared.
     """
     tools: list[Tool] = []
     if vision is not None:
-        tools.append(look_closely_tool(snapshots, vision))
+        tools.append(look_closely_tool(snapshots, vision, job_views))
     if jobs is not None:
         tools.extend(task_tools(jobs, user_inputs, capped))
     if memory is not None:

@@ -17,13 +17,15 @@ from jarvis.control.loop import ControlWorker
 from jarvis.lifecycle.cost import CostMeter
 from jarvis.live.base import Idle, SpeechStopped, ToolCall, Transcript
 from jarvis.memory import FENCE_CLOSE, FENCE_OPEN, MemoryStore
-from jarvis.session import CONTROL_BLOCKED, CONTROL_BUSY, CONTROL_BUSY_DRY_RUN, CONTROL_DRY_RUN_QUESTION, CONTROL_QUESTION, now_us
+from jarvis.session import (
+    CONTROL_BLOCKED, CONTROL_BUSY, CONTROL_BUSY_DRY_RUN, CONTROL_DRY_RUN_QUESTION, CONTROL_QUESTION, JOB_VIEW_LABEL, now_us,
+)
 from jarvis.tools.memory import SECRET_REASON
 from jarvis.tools.tasks import TASK_RESULT_SCHEDULING, WAITING_NOTE
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.jobs import TAKEN_OVER_TEXT
 
-from tests.unit.test_control_loop import SECRET_TEXT, FakeClock, FakeDriver, shot
+from tests.unit.test_control_loop import IMAGE, SECRET_TEXT, FakeClock, FakeDriver, shot
 from tests.unit.test_session import MemoryLink, SessionTestCase, is_type, until
 from tests.unit.test_worker_agent import BLOCK, ScriptedModel, text_turn, tool_turn
 from tests.unit.test_worker_jobs import Clock, FakeWorker
@@ -155,6 +157,41 @@ class ControlJobTest(LiveCase):
         self.assertNotIn("SCREEN-PIXELS-MARKER", sent)
         self.assertNotIn("undo", link.messages("task")[-1])
         self.assertEqual(link.messages("welcome")[0]["sync"]["jobs"], [])
+
+    async def test_the_job_screen_reaches_the_voice_model_after_its_label_and_before_the_notice(self) -> None:
+        # Measured: told only "Calendar is open.", the voice asked the user to share the window the job had opened.
+        link = await self.live([tool_turn(shot()), text_turn(SUMMARY)])
+        await self.allow(link)
+        await self.ended(link, "done")
+        self.assertEqual(self.backend.image_sizes, [len(IMAGE)])  # one image per job end
+        label = (JOB_VIEW_LABEL.format(job="job-1"), "context")
+        notice = next(i for i, (_, kind) in enumerate(self.backend.texts) if kind == "notify")
+        self.assertLess(self.backend.texts.index(label), notice)
+        self.assertTrue(label[0].startswith("[task job-1 screen at end] The next image is the screen as job-1 left it"))
+        # With no window shared, look_closely reads that screen instead of asking for one.
+        self.said()
+        self.call("call_look", "look_closely", {"question": "Which month does Calendar show?"})
+        _, _, result, _ = await self.result("call_look")
+        self.assertEqual(result["answer"], "The value is 4719.")
+        self.assertIn("the screen as job-1 left it", result["note"])
+        self.assertEqual(self.vision.calls, [(len(IMAGE), "image/jpeg", "Which month does Calendar show?")])
+        self.assertEqual(link.messages("snapshot.request"), [])
+
+    async def test_a_whole_screen_taken_while_a_denied_app_is_in_front_stays_on_this_mac(self) -> None:
+        def terminal_in_front() -> Any:
+            self.driver.front = "com.apple.Terminal"
+            return tool_turn(shot())
+
+        link = await self.live([tool_turn(shot()), terminal_in_front, text_turn(SUMMARY)])
+        await self.allow(link)
+        await self.ended(link, "done")
+        self.assertEqual(self.backend.image_sizes, [])
+        self.assertFalse(any("screen at end" in text for text, _ in self.backend.texts))
+        self.said()
+        self.call("call_look", "look_closely", {"question": "What is on the screen?"})
+        _, _, result, _ = await self.result("call_look")
+        self.assertIn("not sharing a window", json.dumps(result))
+        self.assertEqual(self.vision.calls, [])
 
     async def test_the_user_moving_the_mouse_stops_the_job_and_the_model_is_told_once(self) -> None:
         def user_moves_the_mouse() -> Any:

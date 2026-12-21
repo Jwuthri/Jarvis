@@ -167,8 +167,19 @@ _WITH_CONTROL_DRY_RUN = (
 # {options} is what the user can do.
 _APPS_BY_CONTROL = (
     " To see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab{tab}, start a job "
-    'with access "control" on that app{named}. For files and folders, even ones open in Finder or an editor, use '
-    'access "read"; a job with access "read" reads files and folders only.'
+    'with access "control" on that app{named}. Put the whole request in the goal, with what to read, check or find, '
+    'for example "Open Calendar and list next week\'s events", never only "Open Calendar". For files and folders, '
+    'even ones open in Finder or an editor, use access "read"; a job with access "read" reads files and folders only.'
+)
+# One more sentence with control jobs, by how the voice model gets the screen a job left (session.JOB_VIEW_LABEL,
+# look_closely's job view): without it the model asked the user to share the window the job had just opened.
+_JOB_VIEW_SEEN = (
+    ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
+    "job showed from it, and never ask the user to share a window for that."
+)
+_JOB_VIEW_LOOK = (
+    " When no window is shared, look_closely reads the screen as the last control job left it: use it when the "
+    "user asks what the job showed, and never ask the user to share a window for that."
 )
 _NOT_SHARED_TAB = " the user does not share"
 _APPS_WITHOUT_CONTROL = (
@@ -232,20 +243,26 @@ def voice_instructions(
         + (_WITH_TASKS if tasks else "")
         + (_WITH_WRITE if write else "")
         + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL_BACKGROUND if control_background else _WITH_CONTROL) if control else "")
-        + (_apps_text(control, control_dry_run, control_background, control_choice, reads_window=sees_screen or look_closely) if tasks else "")
+        + (_apps_text(control, control_dry_run, control_background, control_choice, sees_screen=sees_screen, look_closely=look_closely) if tasks else "")
         + (_WITH_MEMORY if memory else "")
         + (_SPOKEN_TEXT if spoken_text else "")
     )
 
 
-def _apps_text(control: bool, dry_run: bool, background: bool, choice: ControlChoice, *, reads_window: bool) -> str:
-    """What the task tools can do with what is inside an app. ``reads_window``: the voice model reads a shared
-    window itself, so sharing it is one way out. The settings are named only when they can change the choice."""
+def _job_view_text(sees_screen: bool, look_closely: bool) -> str:
+    return _JOB_VIEW_SEEN if sees_screen else _JOB_VIEW_LOOK if look_closely else ""
+
+
+def _apps_text(control: bool, dry_run: bool, background: bool, choice: ControlChoice, *, sees_screen: bool, look_closely: bool) -> str:
+    """What the task tools can do with what is inside an app. When the voice model reads a shared window itself
+    (it sees images, or has look_closely), sharing it is one way out. The settings are named only when they can
+    change the choice."""
+    reads_window = sees_screen or look_closely
     if control and not dry_run:
         text = _APPS_BY_CONTROL.format(
             tab=_NOT_SHARED_TAB if reads_window else "", named=', with its name in "app"' if background else ""
         )
-        return text + (_SHARED_WINDOW if reads_window else "")
+        return text + (_SHARED_WINDOW if reads_window else "") + _job_view_text(sees_screen, look_closely)
     ways = [_SHARE_IT] if reads_window else []
     if choice == "settings":
         ways.append(_CHOOSE_A_MODE if control else _TURN_ON_CONTROL)

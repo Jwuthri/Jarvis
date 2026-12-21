@@ -22,9 +22,11 @@ from jarvis.tools.look import (
     NOT_INSTALLED,
     SNAPSHOT_NOTE,
     ClaudeVision,
+    JobView,
     VisionError,
     cap_answer,
     look_closely_tool,
+    spoken_age,
 )
 from jarvis.tools.registry import SessionView, ToolFailure, policy
 from jarvis.tools.snapshot import SHARE_WINDOW_S, SnapshotBroker
@@ -98,6 +100,24 @@ class LookToolTest(unittest.IsolatedAsyncioTestCase):
             "This is what the window showed at the moment of this call. The window can change: "
             "call look_closely again when the user asks again or asks about something else.",
         )
+
+    async def test_without_a_shared_window_it_reads_the_last_control_job_screen(self) -> None:
+        vision = FakeVision("Calendar shows December 2026.")
+        view = JobView("job-3", b"\xff\xd8\xff" + b"x" * 997, "image/jpeg", 125.0)
+        tool = look_closely_tool(self.broker, vision, lambda: view)
+        # The job's screen stands in for a shared window, so the tool may run without one.
+        self.assertIsNone(tool.precondition(SessionView(live=True, halted=False, screen_on=False)))
+        outcome = await tool.handler({"question": "Which month is shown?"})
+        self.assertEqual(self.requests, [])  # the client is never asked for a snapshot
+        self.assertEqual(vision.calls, [(1000, "image/jpeg", "Which month is shown?")])
+        self.assertEqual(outcome.result["answer"], "Calendar shows December 2026.")
+        note = outcome.result["note"]
+        self.assertTrue(note.startswith("No window is shared, so this is the screen as job-3 left it when it ended, 2 minutes ago"))
+        self.assertNotIn("snapshot", note.lower())
+        self.assertIn("control job", tool.description)
+        nothing = look_closely_tool(self.broker, vision, lambda: None)
+        self.assertIsNotNone(nothing.precondition(SessionView(live=True, halted=False, screen_on=False)))
+        self.assertEqual([spoken_age(s) for s in (3.4, 89, 91, 3600)], ["3 seconds", "89 seconds", "2 minutes", "60 minutes"])
 
     def test_the_texts_the_voice_model_reads_never_say_snapshot(self) -> None:
         # Measured: the voice model copied the word into its question ("newest code snapshot")

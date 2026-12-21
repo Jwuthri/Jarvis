@@ -116,7 +116,8 @@ from jarvis.memory import (
 )
 from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
-from jarvis.tools.look import VisionClient, cap_answer
+from jarvis.control.driver import Screenshot
+from jarvis.tools.look import JobView, VisionClient, cap_answer
 from jarvis.tools.registry import (
     HALTED_CALL_REASON,
     TOOL_CANCELLED_BY_HALT,
@@ -236,6 +237,12 @@ IMAGE_LABEL: dict[FrameSource, str] = {
     "screen": "The next image is from the shared window.",
     "camera": "The next image is from the user's camera.",
 }
+# Recorded before the newest screenshot of a control job that ended, which the voice model gets so that
+# it can talk about what the job saw (the job's summary alone made it ask the user to share the window).
+JOB_VIEW_LABEL = (
+    "[task {job} screen at end] The next image is the screen as {job} left it, not a window the user shares. "
+    "Use it when the user asks what the job showed or what is on the screen."
+)
 STANDBY_AFTER_S = 90.0  # quiet time before the provider connection is closed; 0 means never
 VOICE_HALT_REASON = "voice"  # the halt reason of the spoken stop phrase
 # Errors of the backend after which the provider conversation no longer holds the earlier turns.
@@ -588,6 +595,10 @@ class Session:
         self._control_company = control_company
         self._voice_unavailable = voice_unavailable
         self._has_look = vision is not None
+        self._control = control
+        # The newest screenshot of the last control job that ended, and when it ended: look_closely reads it
+        # while no window is shared.
+        self._job_view: tuple[str, Screenshot, float] | None = None
         # Set by the commit of a settings.apply and by close(): from then on nothing new starts.
         self._closing = False
         self._close_task: asyncio.Task[None] | None = None
@@ -650,7 +661,7 @@ class Session:
         self._tools = ToolRunner(
             voice_tools(
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
-                capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered,
+                capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered, job_views=self._job_views,
             ),
             view=self._tool_view,
             send_result=self._deliver_tool_result,
@@ -2284,7 +2295,8 @@ class Session:
             source: _Feed(source, counters, PieceAssembler(MAX_FRAME_BYTES, counters.drop))
             for source, counters in (("screen", self.metrics.screen), ("camera", self.metrics.camera))
         }
-        self._last_image_source: FrameSource | None = None  # of the newest image (or label) in this provider conversation
+        # Of the newest image (or label) in this provider conversation; "job" for a control job's screenshot.
+        self._last_image_source: FrameSource | Literal["job"] | None = None
         self._frame_gate = RateGate()
         self._held_frames: dict[FrameSource, bytes] = {}  # per source, the newest frame waiting for the rate gate
         if self._held_task is not None:
@@ -2573,7 +2585,14 @@ class Session:
         stopped job is not announced, except a write job the user did not allow: the model said it
         waits for a click, and must learn that none came. When the session is not live or is halted,
         nothing is sent: the client already shows the result and the model can ask task_status.
+
+        A control job's newest screenshot goes to the model first, whether or not the end is announced, so
+        it can say what the job left on the screen; look_closely reads it later while no window is shared.
         """
+        shot = self._control.take_view(snapshot.job_id) if self._control is not None and snapshot.access == "control" else None
+        if shot is not None:
+            self._job_view = (snapshot.job_id, shot, self._clock())
+            await self._show_job_view(snapshot.job_id, shot)
         if not announced(snapshot):
             return
         if not self._connected or self._halted:
@@ -2581,6 +2600,38 @@ class Session:
             return
         self._job_notices.append((job_notice(snapshot), True))
         await self._flush_job_notices()
+
+    def _job_views(self) -> JobView | None:
+        """The last control job's screenshot for look_closely, or None while a window is shared."""
+        if self._job_view is None or self._feeds["screen"].on:
+            return None
+        job_id, shot, ended = self._job_view
+        return JobView(job_id, shot.data, shot.media_type, self._clock() - ended)
+
+    async def _show_job_view(self, job_id: str, shot: Screenshot) -> None:
+        """Add a control job's last screenshot to the voice model's conversation, after its label line.
+
+        One image per job end, on the rate gate the shared window and the camera use. Not while the session
+        is not live or halted, nor to a voice model that takes no images (look_closely reads it there).
+        """
+        caps = self._backend.caps
+        if not self._connected or self._halted or caps.video == "none" or caps.max_fps <= 0 or not is_jpeg(shot.data):
+            return
+        wait_s = self._frame_gate.wait_s(caps.max_fps)
+        if wait_s > 0:
+            await self._sleep(wait_s)
+            if not self._connected or self._halted:
+                return
+        backend = self._backend
+        self._frame_gate.passed()
+        self._last_image_source = "job"  # the label counts as sent, so the next shared-window image gets its own
+        await self._tell(JOB_VIEW_LABEL.format(job=job_id))
+        try:
+            accepted = await backend.send_image(shot.data)
+        except Exception as exc:
+            log.warning("live backend rejected the screenshot of %s: %s: %s", job_id, type(exc).__name__, exc)
+            return
+        log.info("screenshot of %s (%d bytes) %s the voice model", job_id, len(shot.data), "handed to" if accepted else "not taken by")
 
     async def _flush_job_notices(self) -> None:
         """Hand the held job notices to the backend once no voice tool call is in progress.
