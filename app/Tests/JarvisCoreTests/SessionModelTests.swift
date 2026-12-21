@@ -199,8 +199,11 @@ private final class Harness {
         #expect(h.m.job?.undo == false)
         h.receive(#"{"type":"task","job_id":"job-3","phase":"note","text":"late","cost_usd":0.05}"#)
         #expect(h.m.job?.notes.last == "n6", "no notes after the end")
-        h.m.dismissJob()
-        #expect(h.m.job == nil, "an ended job can be dismissed")
+        h.receive(#"{"type":"transcript","role":"user","text":"and the tests?","final":true,"turn":4}"#)
+        h.receive(#"{"type":"task","job_id":"job-4","phase":"started","text":"run the tests","cost_usd":0}"#)
+        #expect(h.m.job?.id == "job-4" && h.m.jobHistory.map(\.id) == ["job-3"], "the ended job moves to the history")
+        #expect(h.m.feedJobs.map(\.id) == ["job-3", "job-4"])
+        #expect(h.m.jobAnchors["job-4"] == "s-1:user:4", "a job sits beside the line it started after")
     }
 
     @Test func writeJobUndo() {
@@ -265,7 +268,7 @@ private final class Harness {
         h.receive(#"{"type":"task","job_id":"job-7","phase":"waiting","text":"g","cost_usd":0,"access":"control","dry_run":true}"#)
         h.receive(#"{"type":"confirm.request","confirm_id":"c-1","job_id":"job-7","action":"worker.control","detail":"g","question":"Allow?","tier":"click","expires_ms":60000}"#)
         let card = h.m.confirms[0]
-        #expect(card.title == "Jarvis asks to look at your screen (dry run)" && card.allowLabel == "Allow dry run")
+        #expect(card.title == "Look at your screen? Dry run: nothing is clicked." && card.allowLabel == "Allow dry run")
         h.m.answerConfirm("c-1", yes: true, via: "click")
         #expect(h.m.confirms[0].answer == nil, "Allow is not armed in the first second")
         h.clock += 1
@@ -546,7 +549,7 @@ private final class Harness {
         h.receive(backgroundCard)
         let card = h.m.confirms[0]
         #expect(card.offersSession && card.allowLabel == "Allow once")
-        #expect(card.title == "Jarvis asks to work in Notes with its own cursor")
+        #expect(card.title == "Work in Notes with my own pointer?")
         h.clock += 1
         h.m.answerConfirm("c-14", yes: true, via: "click", forSession: true)
         #expect(h.effects.sent.last == .confirmReply(ConfirmReply(confirmId: "c-14", yes: true, via: "click", remember: "session")))
@@ -672,5 +675,141 @@ private final class Harness {
         #expect(!h.effects.calls.contains("silenceVoice"), "the brain's audio.flush silences the voice, with the played time right")
         h.m.halt(reason: "stop button")
         #expect(!h.m.canInterrupt)
+    }
+}
+
+/// What the capsule, the meter, the scope and the transcript's margin show.
+@MainActor
+@Suite struct PresentationTests {
+    @Test func capsuleFollowsTheSession() async {
+        let h = Harness()
+        #expect(h.m.capsule == .paused("Starting…", action: nil))
+        h.open()
+        #expect(h.m.capsule == .paused("Not listening.", action: .start))
+        await h.live()
+        #expect(h.m.capsule == .listening && h.m.capsule.mood == .listening)
+        h.receive(#"{"type":"state","live":"thinking","worker":"idle","halted":false}"#)
+        #expect(h.m.capsule == .standby("Thinking…"))
+        h.receive(#"{"type":"transcript","role":"model","text":"Friday has two things","final":false,"turn":2}"#)
+        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
+        #expect(h.m.capsule == .speaking(caption: "Friday has two things") && h.m.capsule.mood == .speaking)
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        #expect(h.m.capsule == .standby("Standby. Say something."))
+        h.m.halt(reason: "test")
+        #expect(h.m.capsule == .paused("Stopped. Nothing runs.", action: .resume))
+    }
+
+    @Test func aRunningJobShowsItsAppAndStepUnlessJarvisSpeaks() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        #expect(h.m.capsule == .working(jobId: "job-9", app: "Notes", step: "add milk", startedAt: 1000, elapsedS: 0, stopping: false))
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"Type 4 characters","cost_usd":0}"#)
+        guard case .working(_, _, let step, _, _, _) = h.m.capsule else { Issue.record("not working"); return }
+        #expect(step == "Type 4 characters")
+        h.receive(#"{"type":"state","live":"speaking","worker":"running","halted":false}"#)
+        #expect(h.m.capsule.mood == .speaking, "speech comes before the job")
+    }
+
+    @Test func anOpenCardComesFirstAndCountsDown() async {
+        let h = Harness()
+        await h.live()
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"waiting","text":"add milk","cost_usd":0,"access":"control","app":"Notes"}"#)
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-1","job_id":"job-9","action":"worker.control","detail":"g","question":"Allow Jarvis to work in Notes?","tier":"click","expires_ms":60000,"options":["once","session"]}"#)
+        guard case .asking(let card) = h.m.capsule else { Issue.record("not asking"); return }
+        #expect(card.title == "Work in Notes with my own pointer?" && h.m.capsule.mood == .asking)
+        #expect(TimeText.countdown(card, now: h.clock) == "60 s" && TimeText.countdownFraction(card, now: h.clock) == 1)
+        #expect(TimeText.countdown(card, now: h.clock + 15.2) == "45 s")
+        #expect(TimeText.countdownFraction(card, now: h.clock + 30) == 0.5)
+        #expect(TimeText.countdownFraction(card, now: h.clock + 99) == 0)
+        h.clock += 1
+        h.m.answerConfirm("c-1", yes: false, via: "click")
+        #expect(h.m.capsule.mood != .asking, "an answered card leaves the capsule")
+    }
+
+    @Test func pausedStatesOfferTheirOneAction() {
+        let h = Harness()
+        h.m.brainProcessChanged(.stopped("python missing"))
+        #expect(h.m.capsule == .paused("I am not running.", action: .restartBrain))
+        let g = Harness()
+        g.m.linkChanged(.failed("gone"))
+        #expect(g.m.capsule == .paused("I lost the connection to my brain.", action: .reconnect))
+    }
+
+    @Test func captionKeepsTheNewestWords() {
+        #expect(Caption.live("  Four,\n and  more ") == "Four, and more")
+        let long = "Friday has two things: a design review at ten and lunch with Sam at half past twelve."
+        let cut = Caption.live(long, maxCharacters: 40)
+        #expect(cut == "…and lunch with Sam at half past twelve.")
+        #expect(Caption.live(long, maxCharacters: 38) == "…lunch with Sam at half past twelve.", "a cut word is dropped")
+        #expect(cut.count <= 40)
+        #expect(Caption.live(String(repeating: "x", count: 80), maxCharacters: 10) == "…" + String(repeating: "x", count: 9), "one long word is cut anyway")
+    }
+
+    @Test func timesUseMinutesAndHours() {
+        #expect(TimeText.elapsed(42) == "0:42")
+        #expect(TimeText.elapsed(725) == "12:05")
+        #expect(TimeText.elapsed(3723) == "1:02:03")
+        #expect(TimeText.elapsed(-3) == "0:00")
+    }
+
+    @Test func meterUsesOnlyWhatTheBrainSends() {
+        let reading = MeterReading(Usage(usdSession: 0.4, usdHour: 0.8, usdToday: 3.2, capHourUsd: 0, capDayUsd: 5, estimated: false))
+        #expect(reading.percentText == "64%")
+        #expect(reading.today.text == "$3.20 of $5.00" && reading.hour.text == "$0.80, no cap")
+        #expect(reading.hour.fraction == nil && reading.today.fraction == 0.64)
+        #expect(Meter.litSegments(reading.today.fraction, count: 48) == 30)
+        let none = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 0.01, capHourUsd: 0, capDayUsd: 0, estimated: true))
+        #expect(none.percentText == "no cap" && none.today.text == "est. $0.01, no cap")
+        #expect(Meter.litSegments(nil) == 0 && Meter.litSegments(0) == 0)
+        #expect(Meter.litSegments(0.001, count: 48) == 1, "anything spent lights one segment")
+        #expect(Meter.litSegments(1.7, count: 48) == 48)
+        #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 6, capHourUsd: 0, capDayUsd: 5, estimated: false)).percentText == "120%")
+    }
+
+    @Test func scopePlacesThePointerInsideTheWindowOnly() async {
+        let h = Harness()
+        await h.live()
+        #expect(ScopeReading.reading(job: h.m.job, cursor: h.m.cursor) == nil)
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
+        let waiting = ScopeReading.reading(job: h.m.job, cursor: h.m.cursor)
+        #expect(waiting == ScopeReading(title: "Working in Notes", line: "Getting ready.", contact: nil), "no pointer yet, no contact")
+        h.receive(#"""
+        {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":750.0,"y":400.0,"label":"click at 450, 320","window":{"id":1,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
+        """#)
+        let reading = ScopeReading.reading(job: h.m.job, cursor: h.m.cursor)
+        #expect(reading?.line == "Click at 450, 320. Your pointer stays free.")
+        let k = ScopeReading.inscribed
+        #expect(reading?.contact == CGPoint(x: 0, y: 0), "the window's centre is the dial's centre")
+        let corner = JarvisCursor(jobId: "job-9", mode: "background", x: 300, y: 80, label: "", window: CursorWindow(id: 1, app: "Notes", bundleId: "b", x: 300, y: 80, w: 900, h: 640))
+        #expect(ScopeReading.contact(corner) == CGPoint(x: -k, y: -k))
+        let outside = JarvisCursor(jobId: "job-9", mode: "background", x: 5000, y: 5000, label: "", window: corner.window)
+        #expect(ScopeReading.contact(outside) == CGPoint(x: k, y: k), "clamped to the window")
+        #expect(ScopeReading.contact(JarvisCursor(jobId: "job-9", mode: "drive", x: 1, y: 1, label: "")) == nil, "no window, no contact")
+    }
+
+    @Test func levelsMapDecibelsAndHistoryKeepsTheLast() {
+        #expect(AudioLevel.level(rms: 0) == 0)
+        #expect(AudioLevel.level(rms: 0.0005) == 0, "below -60 dBFS is 0")
+        #expect(AudioLevel.level(rms: 0.001) < 1e-6, "-60 dBFS is the floor")
+        #expect(AudioLevel.level(rms: 1) == 1)
+        #expect(abs(AudioLevel.level(rms: 0.01) - 0.4167) < 0.001, "-40 dBFS")
+        #expect(AudioLevel.follow(0, toward: 1) == 0.6 && abs(AudioLevel.follow(1, toward: 0) - 0.85) < 1e-9)
+        var history = LevelHistory(count: 3)
+        history.push(0.5)
+        history.push(2)
+        #expect(history.levels == [0, 0.5, 1])
+    }
+
+    @Test func jobsSitBesideTheLineTheyStartedAfter() {
+        let a = TranscriptLine(id: "a", role: .user, text: "hi", final: true, cut: false)
+        let b = TranscriptLine(id: "b", role: .model, text: "hello", final: true, cut: false)
+        func job(_ id: String) -> JobView {
+            JobView(id: id, state: .done, access: "read", dryRun: false, goal: "g", notes: [], startedAt: 0, elapsedS: 1)
+        }
+        let blocks = TranscriptBlock.blocks([a, b], jobs: [job("j1"), job("j2"), job("j3")], anchors: ["j1": "a", "j2": "gone"])
+        #expect(blocks.map { $0.line?.id } == [nil, "a", "b"])
+        #expect(blocks[0].jobs.map(\.id) == ["j2", "j3"], "jobs without a kept line come first")
+        #expect(blocks[1].jobs.map(\.id) == ["j1"] && blocks[2].jobs.isEmpty)
     }
 }

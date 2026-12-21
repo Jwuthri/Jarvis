@@ -44,6 +44,7 @@ public struct SnapshotTicket: Equatable, Sendable {
 public final class SessionModel {
     public static let transcriptMaxLines = 300
     public static let taskNotesMax = 200
+    public static let jobHistoryMax = 20
     public static let toolNoticeSeconds = 4.0
     public static let confirmArmSeconds = 1.0
     /// Protocol limits (text.text, question.reply.text), counted in Unicode scalars as the brain does.
@@ -73,6 +74,10 @@ public final class SessionModel {
     public private(set) var runningTools: [(callId: String, name: String)] = []
     public private(set) var toolNotice: (text: String, until: Double)?
     public private(set) var job: JobView?
+    /// Ended jobs before the current one, oldest first, for the transcript's margin.
+    public private(set) var jobHistory: [JobView] = []
+    /// The transcript line each job started after (job id to line id).
+    public private(set) var jobAnchors: [String: String] = [:]
     public private(set) var confirms: [ConfirmCard] = []
     public private(set) var questions: [QuestionCard] = []
     /// The approvals in force, each shown with a way to take it back.
@@ -334,15 +339,35 @@ public final class SessionModel {
 
     // MARK: Jobs
 
-    /// Hide an ended job's panel (the user's click); a running job stays.
-    public func dismissJob() {
-        if job?.isEnded == true { job = nil }
+    /// Every job of this session for the transcript's margin, oldest first: the ended ones, then the
+    /// current one.
+    public var feedJobs: [JobView] { jobHistory + (job.map { [$0] } ?? []) }
+
+    /// A job other than the current one takes its place: the current one goes to the history, and the
+    /// new one is anchored to the newest spoken or typed line.
+    private func replaceJob(with id: String) {
+        guard job?.id != id else { return }
+        retireJob()
+        jobAnchors[id] = transcript.last(where: { $0.role != .system })?.id
+    }
+
+    /// The current job goes to the history.
+    private func retireJob() {
+        guard let old = job else { return }
+        job = nil
+        jobHistory.removeAll { $0.id == old.id }
+        jobHistory.append(old)
+        if jobHistory.count > Self.jobHistoryMax {
+            for dropped in jobHistory.prefix(jobHistory.count - Self.jobHistoryMax) { jobAnchors[dropped.id] = nil }
+            jobHistory.removeFirst(jobHistory.count - Self.jobHistoryMax)
+        }
     }
 
     private func onTask(_ task: TaskProgress) {
         switch task.phase {
         case "started", "waiting":
             if task.phase == "waiting", job?.id == task.jobId { return }  // already shown
+            replaceJob(with: task.jobId)
             job = JobView(
                 id: task.jobId, state: task.phase == "waiting" ? .waiting : .running, access: task.access ?? "read",
                 dryRun: task.dryRun == true, app: task.app, approval: task.approval, goal: task.text, notes: [], result: nil,
@@ -382,10 +407,11 @@ public final class SessionModel {
     /// panel when it shows the same job, so a socket drop does not blank what was already received.
     private func syncJob(_ jobs: [JobSummary]) {
         guard let entry = jobs.last, let state = JobView.State(rawValue: entry.state) else {
-            job = nil
+            retireJob()
             return
         }
         let known = job?.id == entry.jobId ? job : nil
+        replaceJob(with: entry.jobId)
         let result: String? = switch state {
         case .done: entry.summary
         case .failed, .stopped: entry.reason
@@ -431,7 +457,7 @@ public final class SessionModel {
         let sameJob = job.flatMap { $0.id == request.jobId && $0.isControl ? $0 : nil }
         confirms.append(ConfirmCard(
             id: request.confirmId, jobId: request.jobId, action: request.action, question: request.question,
-            deadline: t + Double(request.expiresMs) / 1000, armedAt: t + Self.confirmArmSeconds,
+            deadline: t + Double(request.expiresMs) / 1000, openedAt: t, armedAt: t + Self.confirmArmSeconds,
             dryRun: sameJob?.dryRun ?? false, app: sameJob?.app, offersSession: request.options?.contains("session") == true
         ))
     }

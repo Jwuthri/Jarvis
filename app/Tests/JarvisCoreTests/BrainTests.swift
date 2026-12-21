@@ -54,6 +54,7 @@ import Testing
             return Array(BrainLaunch.arguments(settings).dropFirst(7).dropLast(2))
         }
         #expect(arguments("off") == ["--no-control"])
+        #expect(arguments("dry-run") == ["--allow-control", "--control-mode", "dry-run"])
         #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session"])
         #expect(arguments("drive") == ["--allow-control", "--control-mode", "drive"])
         #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
@@ -69,7 +70,8 @@ import Testing
         #expect(arguments("half-duplex") == ["--echo-guard", "half-duplex"])
         #expect(arguments("off") == ["--echo-guard", "off"])
         #expect(arguments("loud") == ["--echo-guard", "auto"])
-        #expect(EchoChoice.allCases.map(\.title) == ["Speakers (Jarvis ignores its own echo)", "Speakers, no talking over Jarvis", "Headset"])
+        #expect(EchoChoice.allCases.map(\.title) == ["Speakers", "No talk-over", "Headset"])
+        #expect(ControlChoice.allCases.map(\.title) == ["Off", "Dry run", "Background", "My mouse"])
     }
 
     @Test func oldMouseSwitchMigratesOnce() {

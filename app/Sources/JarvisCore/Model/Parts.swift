@@ -115,6 +115,8 @@ public struct ConfirmCard: Identifiable, Equatable, Sendable {
     public let action: String
     public let question: String
     public let deadline: Double
+    /// When the card opened, for the countdown ring.
+    public let openedAt: Double
     /// Allow stays disabled until this time, so a click meant for something else cannot land on it.
     public let armedAt: Double
     public let dryRun: Bool
@@ -127,8 +129,8 @@ public struct ConfirmCard: Identifiable, Equatable, Sendable {
     public var isControl: Bool { action == "worker.control" }
     public var title: String? {
         guard isControl else { return nil }
-        if dryRun { return "Jarvis asks to look at your screen (dry run)" }
-        return app.map { "Jarvis asks to work in \($0) with its own cursor" } ?? "Jarvis asks to control this Mac"
+        if dryRun { return "Look at your screen? Dry run: nothing is clicked." }
+        return app.map { "Work in \($0) with my own pointer?" } ?? "Use your mouse and keyboard?"
     }
     /// The label of the button that allows this job only.
     public var allowLabel: String {

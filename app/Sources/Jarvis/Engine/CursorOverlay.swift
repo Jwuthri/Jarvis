@@ -1,5 +1,6 @@
 import AppKit
 import JarvisCore
+import JarvisUI
 import SwiftUI
 
 /// Jarvis's own cursor during a control job: a pointer with the brain's label where the job acts and, in
@@ -23,7 +24,7 @@ final class CursorOverlay {
     init() {
         // The panels keep the frames set here; SwiftUI must not resize them and move the pointer's tip.
         pointerView.sizingOptions = []
-        let outlineView = NSHostingView(rootView: OutlineView())
+        let outlineView = NSHostingView(rootView: WindowOutline())
         outlineView.sizingOptions = []
         pointer.contentView = pointerView
         outline.contentView = outlineView
@@ -53,7 +54,7 @@ final class CursorOverlay {
 }
 
 /// A transparent, click-through panel that never becomes key or main and never activates the app.
-private final class OverlayPanel: NSPanel {
+final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -74,48 +75,5 @@ private final class OverlayPanel: NSPanel {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         return panel
-    }
-}
-
-private let jarvisTint = Color(nsColor: .systemPurple)
-
-private struct PointerView: View {
-    let text: String
-    let problem: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 2) {
-            PointerArrow().fill(jarvisTint)
-                .overlay(PointerArrow().stroke(Color.white, lineWidth: 1.5))
-                .frame(width: 16, height: 24)
-            if !text.isEmpty {
-                Text(text).font(.caption.bold()).foregroundStyle(.white).lineLimit(1)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background((problem ? Color.red : jarvisTint).opacity(0.9), in: Capsule())
-                    .padding(.top, 16)
-            }
-        }
-        .padding(2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-/// An arrow with its tip at the top-left corner, shaped like a pointer but drawn in Jarvis's colour.
-private struct PointerArrow: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.32, y: rect.minY + rect.height * 0.72))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.72))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct OutlineView: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 10).stroke(jarvisTint, style: StrokeStyle(lineWidth: 3, dash: [8, 4]))
-            .padding(1.5)
     }
 }

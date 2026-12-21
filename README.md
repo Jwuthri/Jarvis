@@ -172,14 +172,15 @@ PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend fake
 itself, so there is no terminal and no URL. The web page stays and keeps working.
 
 > **Status: early.** The app builds with the Command Line Tools, and its logic (protocol, audio
-> accounting, pacing, the screen model, the control and echo choices, cursor placement) has unit tests.
-> It has started and run voice on one Mac. The echo choices, Interrupt, the control choices and Jarvis's
-> own cursor have **not yet run on a real Mac**: see [Not yet run on a real Mac](#not-yet-run-on-a-real-mac).
+> accounting, pacing, the screen model, the capsule's states, the meter, the scope, the control and echo
+> choices, cursor placement) has unit tests; its views are rendered to pictures on every CI run. It has
+> started and run voice on one Mac. The capsule, the console, the orb and the newer choices have **not
+> yet run on a real Mac**: see [Not yet run on a real Mac](#not-yet-run-on-a-real-mac).
 
 | | |
 |---|---|
 | Needs | macOS 14 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed), and the `.venv` from [Quick start](#quick-start) |
-| What it is | Swift 6, SwiftUI and AppKit, Apple frameworks only: AVAudioEngine with voice processing (echo cancellation), ScreenCaptureKit, AVFoundation for the camera. No web view, no third-party package |
+| What it is | Swift 6, SwiftUI and AppKit, Apple frameworks only: AVAudioEngine with voice processing (echo cancellation), ScreenCaptureKit, AVFoundation for the camera, Metal for the orb. No web view, no third-party package |
 | Size | About 2.3 MB, one process plus the brain. While no session runs it has no audio or capture thread, only a ping every 5 s |
 
 **Build and test**
@@ -193,13 +194,15 @@ app/scripts/build-app.sh
 ```
 
 The script builds in release mode, writes `app/build/Jarvis.app`, records the repository's folder in
-it (so the app finds the brain and `.venv`), and signs it ad hoc.
+it (so the app finds the brain and `.venv`), and signs it ad hoc. `swift test` also renders the main
+views to PNG files with fixed sample data; set `JARVIS_SNAPSHOT_DIR` to keep them. Every CI run
+uploads them as the `ui-snapshots` artifact.
 
 **Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
-**Jarvis > Settings** (⌘,) and save each key you need in the **Keys** section: OpenAI for the voice,
+**Jarvis > Settings** (⌘,), or **Settings** in the console, and save each key you need in the **Keys** section: OpenAI for the voice,
 Anthropic for zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
 environment variable when the app starts it, and never shown again. A key already set in the environment
-Jarvis was started with also works ("from the environment"). After a change, click **Restart the brain**.
+Jarvis was started with also works ("from the environment"). After a change, click **Restart my brain**.
 Because the app is signed ad hoc, macOS may ask once after each rebuild whether Jarvis may read its own
 Keychain items: choose Always Allow.
 
@@ -226,49 +229,77 @@ The app uses the macOS default microphone and speakers; it has no device picker 
 `~/Library/Logs/Jarvis/brain.log` (this run) and `brain.previous.log` (the run before):
 `tail -f ~/Library/Logs/Jarvis/brain.log`. The app's log is in Console.app, subsystem `dev.jarvis.app`.
 
-**Settings (⌘,)**
+**On your screen.** Jarvis is a capsule under the menu bar (under the camera notch when the Mac has
+one), above every app and on every Space. It never takes the focus and never brings Jarvis to the
+front, so a background job keeps running while you use the capsule. It shows one thing at a time:
 
-| Setting | Choices | What the brain is started with |
+| Capsule | When |
+|---|---|
+| Standby. Say something. | Jarvis waits for its name |
+| Listening, with a live waveform | It hears you |
+| One line of what Jarvis says, and a `space` key | It speaks; Space cuts it off |
+| The app, the current step, the time, a stop button | A job runs ("Notes · Type 4 characters · 0:42") |
+| The permission card | Jarvis asks: the brain's question, **Allow once**, **For this session** when the brain offers it, **No**, and the seconds left |
+| A short line and one button | Stopped (**Resume**), at the cost cap (**Resume**, asked in the transcript window), not listening (**Start**), brain stopped (**Restart**), connection lost (**Reconnect**) |
+
+Changes between them take about 0.3 s; with Reduce Motion they cross-fade. VoiceOver announces each
+state. The capsule and the console ask to be left out of screen captures, like Jarvis's pointer.
+
+**The console.** A click on the capsule opens it; a click elsewhere or Esc closes it.
+
+| Row | Choices | What the brain is started with |
 |---|---|---|
-| Jarvis's voice plays on | **Speakers (Jarvis ignores its own echo)** (default) | `--echo-guard auto`: the brain compares the microphone with the voice it sent and passes only sound clearly louder than the echo that voice can cause, so you can still talk over Jarvis |
-| | **Speakers, no talking over Jarvis** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
+| I see | The shared window, **Change**, **Stop**, or **Share a window** | |
+| Jarvis can use apps | **Off** (default) | `--no-control`: no mouse-and-keyboard jobs, whatever the brain's settings file says |
+| | **Dry run** | `--allow-control --control-mode dry-run`: control jobs look at the screen and say what they would do; nothing is clicked or typed |
+| | **Background** | `--allow-control --control-mode background --control-approval session`: Jarvis works in one app with its own pointer and sees only that app's window; your mouse and keyboard stay yours. The first job in each app asks, with **For this session** on the card |
+| | **My mouse** | `--allow-control --control-mode drive`: Jarvis moves the real pointer while you watch; every job asks |
+| My voice plays on | **Speakers** (default) | `--echo-guard auto`: the brain compares the microphone with the voice it sent and passes only sound clearly louder than the echo that voice can cause, so you can still talk over Jarvis |
+| | **No talk-over** | `--echo-guard half-duplex`: the brain does not listen while Jarvis talks (except while a mouse-and-keyboard job runs, so a loud "Jarvis, stop" gets through). Interrupt with Space |
 | | **Headset** | `--echo-guard off` |
-| Let Jarvis use apps on this Mac | **Off** (default) | `--no-control`: no mouse-and-keyboard jobs, whatever the brain's settings file says |
-| | **In the background** | `--allow-control --control-mode background --control-approval session`: Jarvis works in one app with its own cursor and sees only that app's window; your mouse and keyboard stay yours. The first job in each app shows a card with **Allow once** and **Allow for this session** |
-| | **With my mouse and keyboard** | `--allow-control --control-mode drive`: Jarvis moves the real pointer while you watch; every job asks |
+| Cost | Today's share of the day cap as a ring, then **Today** and **This hour** against their caps ("no cap" when a cap is 0, "est." when the brain estimates) | |
+| Scope | While a control job runs: a dial with one contact where Jarvis's own pointer is in the target window, from the brain's `cursor` messages | |
+| Footer | **Transcript**, **Settings**, and **STOP** (also Esc twice) | |
 
 How the echo guard works, how loud you must speak over Jarvis and what its log line says:
 [Loudspeakers: Jarvis hearing itself](#loudspeakers-jarvis-hearing-itself). The app tells the brain
 how long its audio output lags, so the guard knows how long Jarvis still sounds after a reply.
 
-A change restarts the brain. Both choices are locked while a job runs or waits for its OK, since a
-restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard"
-becomes **With my mouse and keyboard** (on) or **Off** once. The app's control choice wins over the
-brain's settings file; read and write folders stay as set there. Do not put a control option in
-`JarvisBrainArguments`.
+A change of either choice restarts the brain. Both are locked while a job runs or waits for its OK,
+since a restart would end it. Earlier versions' switch "Let Jarvis use the mouse and keyboard" becomes
+**My mouse** (on) or **Off** once. The app's control choice wins over the brain's settings file; read
+and write folders stay as set there. Do not put a control option in `JarvisBrainArguments`.
 
-**Seeing and steering what Jarvis does**
+**The transcript window** (menu bar > **Transcript**, or the console). Your words small, Jarvis's
+words large, and what it did as notes in the margin beside the sentence that started it: the live job
+with each step, its scope and **Stop this job**; ended jobs with a check, their result and time, and
+**Undo changes** for the last write job. Jarvis's orb sits at the bottom with its state, next to
+**Start**, **Share window**, **Camera**, **Memory**, **Interrupt** (`space`) and **STOP**. Approvals in
+force are listed at the top with one **Take back** button per kind (apps, files). The orb is a living
+cloud that drifts in standby, glows with your voice while listening, moves faster while working and
+ripples with Jarvis's voice while speaking; it stands still with Reduce Motion, without Metal, and
+while its window is hidden or covered.
 
-| | |
-|---|---|
-| **Interrupt** | Cuts what Jarvis is saying, as talking over it does; nothing else stops. The button shows while Jarvis speaks; also **Space** in the Jarvis window (when no text field has the focus, as in the web page) and **Interrupt Jarvis** in the menu bar. Esc twice within a second is STOP |
-| Job panel | Every step as it happens, the app a background job works in ("Working in Calendar"), and how the job was allowed when it did not ask |
-| Approvals | A purple bar lists each approval in force ("Allowed without asking: work in Notes ..."). The brain takes them back per kind, so there is one button for apps and one for files |
-| Jarvis's cursor | While a control job acts, a purple pointer shows where; in background mode it carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes no clicks, never brings Jarvis to the front (a background job ends when the app in front changes), asks to be left out of screen captures, and goes when the job ends. With your mouse and keyboard it has no label, since that job takes full-screen screenshots |
+**Settings (⌘,)** holds the provider keys and shows what the brain is started with.
+
+**Jarvis's cursor.** While a control job acts, a small blue pointer shows where; in background mode it
+carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes
+no clicks, never brings Jarvis to the front, asks to be left out of screen captures, and goes when the
+job ends. With your mouse and keyboard it has no label, since that job takes full-screen screenshots.
 
 **First launch: check in this order**
 
 | # | Do | Expect | If not |
 |---|---|---|---|
-| 1 | Open the app with the `fake` backend | The window shows `off`, then the stats line shows `fake parrot` | The orange notice says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
-| 2 | Click **Start** | macOS asks for the microphone once; the state goes to `listening` | Allow Jarvis in System Settings > Privacy & Security > Microphone |
-| 3 | Speak, with the speakers on | A tone answers; the green dot blinks while audio is sent | If the tone comes back as your own speech, echo cancellation is not working: report it |
+| 1 | Open the app with the `fake` backend | The capsule under the menu bar says "Not listening." with **Start** | The capsule or the transcript window says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
+| 2 | Click **Start** in the capsule | macOS asks for the microphone once; the capsule shows **Listening** with a waveform that follows your voice | Allow Jarvis in System Settings > Privacy & Security > Microphone |
+| 3 | Speak, with the speakers on | A tone answers and the capsule shows its caption | If the tone comes back as your own speech, echo cancellation is not working: report it |
 | 4 | Talk over the tone, then press Space while it plays | Each stops it at once | |
-| 5 | Click **STOP**, then **Resume**; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
-| 6 | Click **Share window** | The system picker offers single windows only; the chip says `SHARING` | |
-| 7 | Click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
-| 8 | Quit Jarvis (⌘Q) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
-| 9 | Save the OpenAI and Anthropic keys (Settings > Keys), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The orange notice or Console.app says which key is missing |
+| 5 | Click the capsule, then **STOP**; click **Resume** in the capsule; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
+| 6 | Click the capsule, then **Share a window** | The system picker offers single windows only; the console says which window Jarvis sees | |
+| 7 | Open **Transcript**, click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
+| 8 | Quit Jarvis (⌘Q, or **Quit Jarvis** in the menu bar) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
+| 9 | Save the OpenAI and Anthropic keys (Settings > Keys), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the transcript window or Console.app says which key is missing |
 
 **Permissions and the ad-hoc signature.** Without a developer identity the app is signed ad hoc.
 macOS records privacy permissions against that signature, which changes with every build, so it may ask
@@ -285,7 +316,7 @@ Window sharing itself should need no Screen Recording permission: the system pic
 each time, and the zoom snapshot is the newest frame of that same stream (to verify on your Mac).
 
 If Jarvis crashed or was force-quit, its brain may still run and hold the state folder; the next start
-then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Restart brain**.
+then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Restart** in the capsule.
 
 ### Not yet run on a real Mac
 
@@ -294,10 +325,15 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 | Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop. After each reply, `brain.log` has the echo guard's line (frames held back, the echo level it learned) |
 | Gain control off | Console.app, subsystem `dev.jarvis.app`, category `audio`: the Start line says `automatic gain control off`. Whether it lowers the echo is not measured |
 | Interrupt | Space, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
-| The three control choices | Each restarts the brain; Off refuses a control job; In the background puts the card with **Allow for this session**; With my mouse and keyboard asks every time |
-| Jarvis's cursor | In the background: the purple pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis's window never comes to the front. With my mouse and keyboard: the purple pointer sits where the real one clicks. On a second display: the pointer is on the right display |
+| The four control choices | Each restarts the brain; Off refuses a control job; Dry run says what it would do and touches nothing; Background puts the card with **For this session**; My mouse asks every time |
+| Jarvis's cursor | In the background: the blue pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis never comes to the front. With my mouse and keyboard: the pointer sits where the real one clicks. On a second display: the pointer is on the right display |
+| The capsule's place | Centred under the menu bar, or right under the camera notch, on the menu-bar screen; it follows a change of displays |
+| Clicks around the capsule | A click just beside the capsule reaches the app under it; a click on the capsule opens the console; its buttons work at the first click while another app is in front |
+| The capsule keeps a job running | During a background job in Calendar: click the capsule, change nothing, close the console with Esc: the job goes on (the app in front never changed) |
+| Console closes | A click in another app, a click in a Jarvis window, or Esc closes it |
+| The orb | In the transcript window it drifts in standby, glows with your voice while listening and ripples while Jarvis speaks; it stands still with Reduce Motion (System Settings > Accessibility > Display) |
 | Brain log file | After Start, `~/Library/Logs/Jarvis/brain.log` grows with the brain's lines; after a restart of the brain, the earlier run is in `brain.previous.log` |
-| Cursor kept out of screenshots | Take a screenshot (⇧⌘3) while the pointer shows: it should not be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
+| Kept out of screenshots | Take a screenshot (⇧⌘3) while the capsule and Jarvis's pointer show: neither should be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
 
 ## Using Jarvis
 

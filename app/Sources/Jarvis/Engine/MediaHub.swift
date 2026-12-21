@@ -34,6 +34,8 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         /// The output delay after the player, in ms (the engine's presentation latency); nil when the engine
         /// gave no usable value.
         var latencyMs: Int?
+        /// RMS of the last output buffer, for the orb while Jarvis speaks.
+        var level: Float = 0
     }
 
     private struct Send {
@@ -64,6 +66,7 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         }()
         var sampleRate: Double = 0
         var lastLightAt = 0.0
+        /// RMS of the last input buffer, for the capsule's waveform and the orb.
         var level: Float = 0
     }
 
@@ -207,10 +210,17 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         voice.with { voice in
             if voice.player == nil {
                 out.update(repeating: 0, count: count)
+                voice.level = 0
             } else {
                 voice.player!.render(into: out, count: count)
+                voice.level = PCM.rms(UnsafeBufferPointer(start: out, count: count))
             }
         }
+    }
+
+    /// The last input and output levels (RMS), read by the UI a few times a second.
+    func levels() -> (mic: Float, voice: Float) {
+        (mic.with { $0.level }, voice.with { $0.level })
     }
 
     /// Called on the audio thread with each input buffer: copies every `stride`-th sample (the first
@@ -224,7 +234,13 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             // The tick drains it every 10 ms; a stalled tick loses the oldest audio, never blocks.
             let overflow = mic.samples.count + frames - Mic.limit
             if overflow > 0 { mic.samples.removeFirst(min(overflow, mic.samples.count)) }
-            for i in 0..<frames { mic.samples.append(samples[i * stride]) }
+            var sum: Float = 0
+            for i in 0..<frames {
+                let sample = samples[i * stride]
+                mic.samples.append(sample)
+                sum += sample * sample
+            }
+            mic.level = frames > 0 ? (sum / Float(frames)).squareRoot() : 0
         }
     }
 

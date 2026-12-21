@@ -1,4 +1,5 @@
 import JarvisCore
+import JarvisUI
 import Observation
 import SwiftUI
 
@@ -60,31 +61,42 @@ struct KeysView: View {
     let controller: AppController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Keys").font(.headline)
-            Text("Kept in the macOS Keychain and given to the brain when Jarvis starts it. A saved key is never shown again.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(ProviderKey.all) { key in
-                let status = keys.statuses[key.id] ?? .missing
-                HStack {
-                    Text(key.label).frame(width: 140, alignment: .leading)
-                    Text(status.text).font(.caption)
-                        .foregroundStyle(status == .missing ? Color.secondary : Color.green)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Keys").sectionLabel()
+            Text("Kept in your Keychain and given to my brain when it starts. A saved key is never shown again.")
+                .font(Typeface.body).foregroundStyle(Palette.secondary)
+            VStack(spacing: 10) {
+                ForEach(ProviderKey.all) { key in
+                    let status = keys.statuses[key.id] ?? .missing
+                    HStack(spacing: 10) {
+                        Text(key.label).font(Typeface.bodyStrong).frame(width: 130, alignment: .leading)
+                        HStack(spacing: 6) {
+                            Circle().fill(status == .missing ? Palette.slotMark : Palette.done).frame(width: 7, height: 7)
+                            Text(status.text).font(Typeface.small).foregroundStyle(status == .missing ? Palette.secondary : Palette.done)
+                        }
                         .frame(width: 130, alignment: .leading)
-                    SecureField(key.variable, text: keys.draft(key.id)).onSubmit { keys.save(key) }
-                    Button(status == .saved ? "Replace" : "Save") { keys.save(key) }
-                        .disabled((keys.drafts[key.id] ?? "").isEmpty)
-                    Button("Remove") { keys.remove(key) }.disabled(status != .saved)
+                        SecureField(key.variable, text: keys.draft(key.id)).textFieldStyle(.plain).font(Typeface.body)
+                            .padding(.horizontal, 12).frame(height: 32)
+                            .background(Palette.inset, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                            .onSubmit { keys.save(key) }
+                        Button(status == .saved ? "Replace" : "Save") { keys.save(key) }
+                            .buttonStyle(JarvisButtonStyle(.secondary, height: 32)).disabled((keys.drafts[key.id] ?? "").isEmpty)
+                        Button("Remove") { keys.remove(key) }
+                            .buttonStyle(JarvisButtonStyle(.quiet, height: 32)).disabled(status != .saved)
+                    }
                 }
             }
-            if let message = keys.message { Text(message).font(.caption) }
+            .padding(14)
+            .card(radius: Radius.insetCard)
+            if let message = keys.message { Text(message).font(Typeface.small).foregroundStyle(Palette.secondary) }
             if keys.needsRestart {
-                HStack {
-                    Text("The brain gets the change when it starts again; this ends the conversation.").font(.caption)
-                    Button("Restart the brain") {
+                HStack(spacing: 10) {
+                    Text("My brain gets the change when it starts again; this ends the conversation.").font(Typeface.small).foregroundStyle(Palette.secondary)
+                    Button("Restart my brain") {
                         controller.restartBrain()
                         keys.restarted()
                     }
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28))
                 }
             }
         }
