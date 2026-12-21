@@ -209,26 +209,28 @@ enum Audio {
         guard let converter = AVAudioConverter(from: buffer.format, to: format) else { throw Failure.convert("no converter") }
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up)) + 1
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { throw Failure.format }
-        let fed = Fed()
+        let fed = Fed(buffer)
         var problem: NSError?
         let status = converter.convert(to: output, error: &problem) { _, inputStatus in
-            if fed.take() {
-                inputStatus.pointee = .haveData
-                return buffer
+            guard let input = fed.take() else {
+                inputStatus.pointee = .endOfStream
+                return nil
             }
-            inputStatus.pointee = .endOfStream
-            return nil
+            inputStatus.pointee = .haveData
+            return input
         }
         if status == .error { throw Failure.convert(problem?.localizedDescription ?? "unknown") }
         return output
     }
 
-    /// Hands the one input buffer to the converter once.
+    /// Hands the one input buffer to the converter once. The converter calls its input block on the
+    /// calling thread, during `convert`.
     private final class Fed: @unchecked Sendable {
-        private var given = false
-        func take() -> Bool {
-            defer { given = true }
-            return !given
+        private var buffer: AVAudioPCMBuffer?
+        init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+        func take() -> AVAudioPCMBuffer? {
+            defer { buffer = nil }
+            return buffer
         }
     }
 }
