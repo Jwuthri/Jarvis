@@ -117,7 +117,9 @@ from jarvis.memory import (
 from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
 from jarvis.control.driver import Screenshot
+from jarvis.control.guards import DENIED_APPS
 from jarvis.tools.look import JobView, VisionClient, cap_answer
+from jarvis.tools.screenshot import Grabber, take_screenshot_tool
 from jarvis.tools.registry import (
     HALTED_CALL_REASON,
     TOOL_CANCELLED_BY_HALT,
@@ -242,6 +244,11 @@ IMAGE_LABEL: dict[FrameSource, str] = {
 JOB_VIEW_LABEL = (
     "[task {job} screen at end] The next image is the user's screen as {job} left it, not a window the user shares. "
     "You may describe it: use it when the user asks what you see, what the job showed or what is on the screen."
+)
+# Recorded before the image of take_screenshot ({what}: "the whole screen" or "the Mail window").
+SCREENSHOT_LABEL = (
+    "[screenshot] The next image is a screenshot of {what} that you just took at the user's request: it is the "
+    "user's screen now, and you may describe it."
 )
 STANDBY_AFTER_S = 90.0  # quiet time before the provider connection is closed; 0 means never
 VOICE_HALT_REASON = "voice"  # the halt reason of the spoken stop phrase
@@ -545,9 +552,12 @@ class Session:
         halted: bool = False,
         voice_unavailable: str | None = None,
         approvals: ApprovalPolicy | None = None,
+        grabber: Grabber | None = None,
+        denied_apps: frozenset[str] = frozenset(DENIED_APPS),
     ) -> None:
         """``worker`` runs the jobs of run_task; without it the task tools are not offered. ``control``
-        runs control jobs (it needs ``worker``). ``clock`` times the user's last input, the jobs, the
+        runs control jobs (it needs ``worker``). ``grabber`` takes the screenshots of take_screenshot, which is
+        offered only with one; it takes none while an app of ``denied_apps`` is in front. ``clock`` times the user's last input, the jobs, the
         confirmation deadline and connected time; ``sleep`` waits for it.
 
         ``standby_after_s``: quiet time before standby closes the provider connection (0: never).
@@ -662,6 +672,7 @@ class Session:
             voice_tools(
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
                 capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered, job_views=self._job_views,
+                screenshot=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot),
             ),
             view=self._tool_view,
             send_result=self._deliver_tool_result,
@@ -2592,7 +2603,7 @@ class Session:
         shot = self._control.take_view(snapshot.job_id) if self._control is not None and snapshot.access == "control" else None
         if shot is not None:
             self._job_view = (snapshot.job_id, shot, self._clock())
-            await self._show_job_view(snapshot.job_id, shot)
+            await self._show_image(JOB_VIEW_LABEL.format(job=snapshot.job_id), shot, f"the screenshot of {snapshot.job_id}")
         if not announced(snapshot):
             return
         if not self._connected or self._halted:
@@ -2608,30 +2619,37 @@ class Session:
         job_id, shot, ended = self._job_view
         return JobView(job_id, shot.data, shot.media_type, self._clock() - ended)
 
-    async def _show_job_view(self, job_id: str, shot: Screenshot) -> None:
-        """Add a control job's last screenshot to the voice model's conversation, after its label line.
+    async def _show_screenshot(self, shot: Screenshot, what: str) -> bool:
+        """take_screenshot's hand-off: the shrunk copy goes to the voice model after its label line."""
+        return await self._show_image(SCREENSHOT_LABEL.format(what=what), shot, f"the screenshot of {what}")
 
-        One image per job end, on the rate gate the shared window and the camera use. Not while the session
-        is not live or halted, nor to a voice model that takes no images (look_closely reads it there).
+    async def _show_image(self, label: str, shot: Screenshot, name: str) -> bool:
+        """Add a screenshot (a control job's last one, or take_screenshot's) to the voice model's conversation,
+        after its label line; whether the backend took it. ``name`` is for the log.
+
+        On the rate gate the shared window and the camera use. Not while the session is not live or halted,
+        nor to a voice model that takes no images (look_closely reads a job's there). Priced like every image:
+        through the live usage the backend reports.
         """
         caps = self._backend.caps
         if not self._connected or self._halted or caps.video == "none" or caps.max_fps <= 0 or not is_jpeg(shot.data):
-            return
+            return False
         wait_s = self._frame_gate.wait_s(caps.max_fps)
         if wait_s > 0:
             await self._sleep(wait_s)
             if not self._connected or self._halted:
-                return
+                return False
         backend = self._backend
         self._frame_gate.passed()
         self._last_image_source = "job"  # the label counts as sent, so the next shared-window image gets its own
-        await self._tell(JOB_VIEW_LABEL.format(job=job_id))
+        await self._tell(label)
         try:
             accepted = await backend.send_image(shot.data)
         except Exception as exc:
-            log.warning("live backend rejected the screenshot of %s: %s: %s", job_id, type(exc).__name__, exc)
-            return
-        log.info("screenshot of %s (%d bytes) %s the voice model", job_id, len(shot.data), "handed to" if accepted else "not taken by")
+            log.warning("live backend rejected %s: %s: %s", name, type(exc).__name__, exc)
+            return False
+        log.info("%s (%d bytes) %s the voice model", name, len(shot.data), "handed to" if accepted else "not taken by")
+        return bool(accepted)
 
     async def _flush_job_notices(self) -> None:
         """Hand the held job notices to the backend once no voice tool call is in progress.

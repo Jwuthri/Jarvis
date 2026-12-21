@@ -776,6 +776,27 @@ class IntegrationInstructionsTest(unittest.TestCase):
         self.assertIn("never claim it did something unless", background)
 
 
+class ScreenshotInstructionsTest(unittest.TestCase):
+    def test_the_screenshot_sentence_is_pinned_and_only_there_with_the_tool(self) -> None:
+        # Measured without the tool (2026-12-20): "I can't take a screenshot on demand from here."
+        sentence = (
+            " When the user asks for a screenshot, or what is on their screen or in an app right now, call take_screenshot: "
+            "it saves a picture in their Pictures folder and shows it to you, so describe it and say where it was saved. "
+            "Never say you cannot take a screenshot or see the screen now."
+        )
+        self.assertIn(sentence, voice_instructions(look_closely=True, tasks=True, control=True, screenshot=True))
+        self.assertNotIn("take_screenshot", voice_instructions(look_closely=True, tasks=True, control=True))
+
+    def test_the_tool_is_offered_with_control_jobs_that_see_the_whole_screen_to_a_voice_that_takes_images(self) -> None:
+        drive, background = mock.Mock(mode="drive"), mock.Mock(mode="background")
+        with mock.patch.object(macos_background, "MacFrontScreen", return_value="grabber"):
+            self.assertEqual(sup.screen_grabber(drive, sees=True), "grabber")
+            self.assertEqual(sup.screen_grabber(mock.Mock(mode="dry-run"), sees=True), "grabber")
+            self.assertIsNone(sup.screen_grabber(None, sees=True))  # no control: not allowed, or no Screen Recording
+            self.assertIsNone(sup.screen_grabber(background, sees=True))  # one app's window alone
+            self.assertIsNone(sup.screen_grabber(drive, sees=False))  # the voice could not see it
+
+
 class IntegrationStartupTest(unittest.TestCase):
     """The start-up helpers of __main__: the control line, memory, the meter and look_closely's cost."""
 

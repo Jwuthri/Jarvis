@@ -42,6 +42,7 @@ from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import ControlLimits, deny_list
 from jarvis.control.loop import ControlWorker
 from jarvis.control.preflight import ControlStatus, preflight
+from jarvis.tools.screenshot import Grabber
 from jarvis.lifecycle.cost import CostMeter, unpriced_warning
 from jarvis.live.base import LiveBackend
 from jarvis.live.fake import FakeBackend, load_script
@@ -363,6 +364,18 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
     return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits)
 
 
+def screen_grabber(control: ControlWorker | None, *, sees: bool) -> Grabber | None:
+    """The capture of take_screenshot, or None where the tool is not offered. It is offered with control jobs
+    that see the whole screen (drive or dry run), whose preflight checked that Screen Recording is granted and
+    that the user allowed control jobs, and only to a voice model that takes images. Background mode
+    promises one app's window alone, so it gets none."""
+    if control is None or control.mode == "background" or not sees:
+        return None
+    from jarvis.control.macos_background import MacFrontScreen  # loads macOS frameworks when built
+
+    return MacFrontScreen()
+
+
 def failure_reason(exc: BaseException) -> str:
     """The text of an exception that may reach the page: a role's reason as it is, an OSError's strerror only
     (never a file name), otherwise the exception's type. Never text that looks like a key."""
@@ -536,6 +549,7 @@ class Supervisor:
         _warn_approvals(config)
         self._reconfigure_meter(config, vision=vision is not None, worker=worker is not None,
                                 control=control is not None, summary=summary_model is not None)
+        grabber = screen_grabber(control, sees=sees)
         session = Session(
             backend_factory=new_backend,
             provider=config.backend,
@@ -549,7 +563,7 @@ class Supervisor:
                 control_background=control is not None and control.mode == "background",
                 memory=memory is not None, camera=sees, sees_screen=sees,
                 control_choice=_control_choice(config, control, resolved.locks),
-                spoken_text=config.backend == "local",
+                spoken_text=config.backend == "local", screenshot=grabber is not None,
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -568,6 +582,8 @@ class Supervisor:
             halted=halted,
             voice_unavailable=voice_reason,
             approvals=self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None),
+            grabber=grabber,
+            denied_apps=deny_list(config.control_allow_apps),
         )
         built.append(session)
         self._running = running

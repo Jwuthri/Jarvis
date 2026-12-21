@@ -26,6 +26,7 @@ from jarvis.control.macos_background import (
     WINDOW_UNDER_POINTER_FIELD,
     AccessibilityDenied,
     MacBackgroundDriver,
+    MacFrontScreen,
     PidQuartz,
     WindowInfo,
 )
@@ -482,3 +483,37 @@ class BindingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FrontScreenTest(unittest.TestCase):
+    """take_screenshot's capture: the app in front, and a full-size PNG kept where it is asked for."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.tools = Tools()
+        self.tools.front = "com.apple.Notes"
+        self.screen = MacFrontScreen(FakeQuartz(), windows=FakeWindows(), run=self.tools, temp_root=self.folder)
+
+    def test_the_front_window_is_saved_as_a_png_and_shrunk_for_the_model(self) -> None:
+        self.assertEqual(self.screen.front_app(), NOTES)
+        path = self.folder / "Screenshot.png"
+        shot = self.screen.grab(path, pid=PID, long_edge=1280)
+        self.assertEqual(path.read_bytes(), b"\x89PNG\r\n\x1a\nPIXELS")  # kept at full size
+        self.assertEqual(shot.window, WINDOW)
+        self.assertEqual(shot.data, jpeg(900, 640))
+        capture = next(call for call in self.tools.calls if call[0] == SCREENCAPTURE)
+        self.assertEqual(capture, [SCREENCAPTURE, "-x", "-o", "-l", "4711", "-t", "png", str(path)])
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["Screenshot.png"])  # the shrunk copy is gone
+
+    def test_the_whole_screen_is_the_main_display(self) -> None:
+        path = self.folder / "Whole.png"
+        self.screen.grab(path, pid=None, long_edge=1280)
+        capture = next(call for call in self.tools.calls if call[0] == SCREENCAPTURE)
+        self.assertEqual(capture, [SCREENCAPTURE, "-x", "-m", "-t", "png", str(path)])
+        self.assertTrue(path.exists())
+
+    def test_an_app_without_a_window_is_refused(self) -> None:
+        with self.assertRaisesRegex(DriverError, "has no window on screen"):
+            self.screen.grab(self.folder / "x.png", pid=12345, long_edge=1280)

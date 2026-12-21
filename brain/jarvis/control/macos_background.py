@@ -52,6 +52,7 @@ import ctypes
 import logging
 import re
 import subprocess
+from pathlib import Path
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -425,7 +426,60 @@ class _Bound:
     pid: int
 
 
-class MacBackgroundDriver(MacScreen, BackgroundDriver):
+class MacFrontScreen(MacScreen):
+    """The reads of the app in front and its front window, on top of MacScreen: the base of the background
+    driver, and alone the capture of take_screenshot, which posts nothing. ``windows`` is a seam for tests."""
+
+    def __init__(self, quartz: Any = None, *, windows: WindowSource | None = None, run: Runner = subprocess.run, temp_root: Any = None) -> None:
+        super().__init__(quartz, run=run, temp_root=temp_root)
+        self._windows = WindowList() if windows is None else windows
+
+    def front_app(self) -> ControlTarget | None:
+        """The app in front, with its process id, or None when it cannot be told."""
+        return self._front()
+
+    def grab(self, path: Path, *, pid: int | None, long_edge: int) -> Screenshot:
+        """Save a full-size PNG at ``path`` of the front window of process ``pid``, or of the main display when
+        ``pid`` is None, and return a copy shrunk for the model. Raises DriverError."""
+        if pid is None:
+            return Screenshot(*self._capture(["-m"], long_edge, keep=path))
+        info = self._front_window(pid)
+        if info is None:
+            raise DriverError("the app in front has no window on screen")
+        data, size = self._capture(["-o", "-l", str(info.window_id)], long_edge, keep=path)
+        return Screenshot(data, size, window=info.area)
+
+    def _front_window(self, pid: int) -> WindowInfo | None:
+        for info in self._windows.windows():
+            size = info.area.size
+            if info.pid == pid and info.layer == 0 and info.alpha > 0 and size.width >= MIN_WINDOW_PT and size.height >= MIN_WINDOW_PT:
+                return info
+        return None
+
+    def _lsappinfo(self, *args: str) -> str | None:
+        try:
+            done = self._run([LSAPPINFO, *args], **_quiet(LSAPPINFO_TIMEOUT_S))
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("lsappinfo could not run: %s", type(exc).__name__)
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    def _front(self) -> ControlTarget | None:
+        front = self._lsappinfo("front")
+        match = None if front is None else _ASN_ANY.search(front)
+        return None if match is None else self._info(match.group(0) + ":")
+
+    def _info(self, asn: str) -> ControlTarget | None:
+        info = self._lsappinfo("info", "-only", "name,pid,bundleid", asn)
+        if info is None:
+            return None
+        bundle_id, pid, name = parse_bundle_id(info), _PID.search(info), _NAME.search(info)
+        if bundle_id is None or pid is None:
+            return None
+        return ControlTarget(bundle_id, name.group(1) if name else bundle_id, int(pid.group(1)))
+
+
+class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
     """The driver of background mode on this Mac. ``quartz`` (a PidQuartz by default), ``accessibility``,
     ``windows``, ``run``, ``sleep``, ``clock`` and ``temp_root`` are seams for tests.
 
@@ -446,9 +500,8 @@ class MacBackgroundDriver(MacScreen, BackgroundDriver):
         installed: Callable[[str], list[ControlTarget]] | None = None,
         temp_root: Any = None,
     ) -> None:
-        super().__init__(PidQuartz() if quartz is None else quartz, run=run, temp_root=temp_root)
+        super().__init__(PidQuartz() if quartz is None else quartz, windows=windows, run=run, temp_root=temp_root)
         self._ax = Accessibility() if accessibility is None else accessibility
-        self._windows = WindowList() if windows is None else windows
         self._sleep = sleep
         self._clock = clock
         self._installed = find_installed if installed is None else installed
@@ -667,13 +720,6 @@ class MacBackgroundDriver(MacScreen, BackgroundDriver):
             raise DriverError(f"{bound.target.name} has no window on screen")
         return info.window_id
 
-    def _front_window(self, pid: int) -> WindowInfo | None:
-        for info in self._windows.windows():
-            size = info.area.size
-            if info.pid == pid and info.layer == 0 and info.alpha > 0 and size.width >= MIN_WINDOW_PT and size.height >= MIN_WINDOW_PT:
-                return info
-        return None
-
     @contextmanager
     def _application(self, pid: int) -> Iterator[int]:
         app = self._ax.application(pid)
@@ -761,28 +807,6 @@ class MacBackgroundDriver(MacScreen, BackgroundDriver):
         if not down:
             with self._lock:
                 self._held_keys.pop(code, None)
-
-    def _lsappinfo(self, *args: str) -> str | None:
-        try:
-            done = self._run([LSAPPINFO, *args], **_quiet(LSAPPINFO_TIMEOUT_S))
-        except (OSError, subprocess.SubprocessError) as exc:
-            log.warning("lsappinfo could not run: %s", type(exc).__name__)
-            return None
-        return done.stdout if done.returncode == 0 else None
-
-    def _front(self) -> ControlTarget | None:
-        front = self._lsappinfo("front")
-        match = None if front is None else _ASN_ANY.search(front)
-        return None if match is None else self._info(match.group(0) + ":")
-
-    def _info(self, asn: str) -> ControlTarget | None:
-        info = self._lsappinfo("info", "-only", "name,pid,bundleid", asn)
-        if info is None:
-            return None
-        bundle_id, pid, name = parse_bundle_id(info), _PID.search(info), _NAME.search(info)
-        if bundle_id is None or pid is None:
-            return None
-        return ControlTarget(bundle_id, name.group(1) if name else bundle_id, int(pid.group(1)))
 
     def _pid_of(self, bundle_id: str) -> int | None:
         """The process of the running app with ``bundle_id``; None when it does not run (or runs twice)."""

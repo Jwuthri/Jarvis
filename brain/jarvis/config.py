@@ -204,6 +204,13 @@ _WITH_MEMORY = (
     " When the user asks you to remember something for later sessions, call remember with one short fact in "
     "their words, and never with a password, key or other secret."
 )
+# One sentence when take_screenshot is offered. Without a tool the model said "I can't take a screenshot on
+# demand from here" (2026-12-20), so the sentence forbids that.
+_WITH_SCREENSHOT = (
+    " When the user asks for a screenshot, or what is on their screen or in an app right now, call take_screenshot: "
+    "it saves a picture in their Pictures folder and shows it to you, so describe it and say where it was saved. "
+    "Never say you cannot take a screenshot or see the screen now."
+)
 # One sentence when the answer is read aloud by a speech program (the local voice).
 _SPOKEN_TEXT = (
     " Your words are read aloud by a speech program: write plain spoken sentences only, with no markdown, lists, "
@@ -218,7 +225,7 @@ _WITH_CAMERA = (
 def voice_instructions(
     *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
     memory: bool = False, camera: bool = False, sees_screen: bool = True, control_background: bool = False,
-    control_choice: ControlChoice = "settings", spoken_text: bool = False,
+    control_choice: ControlChoice = "settings", spoken_text: bool = False, screenshot: bool = False,
 ) -> str:
     """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
     offered it. ``control_dry_run``: control jobs only show what they would do; ``control_background``: they
@@ -226,7 +233,8 @@ def voice_instructions(
     sees a shared window itself. With the task tools, one sentence says whether a job can look inside an app.
     ``control_choice``, when no job can look inside an app: "settings" when the user can change that on the
     settings screen, "locked" when start flags fix it, "unavailable" when control jobs are allowed but cannot
-    run here. ``spoken_text``: a speech program reads the answers aloud (the local voice)."""
+    run here. ``spoken_text``: a speech program reads the answers aloud (the local voice). ``screenshot``:
+    take_screenshot is offered."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
     if control_choice == "unavailable" and control:
@@ -247,6 +255,7 @@ def voice_instructions(
         + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL_BACKGROUND if control_background else _WITH_CONTROL) if control else "")
         + (_apps_text(control, control_dry_run, control_background, control_choice, sees_screen=sees_screen, look_closely=look_closely) if tasks else "")
         + (_WITH_MEMORY if memory else "")
+        + (_WITH_SCREENSHOT if screenshot else "")
         + (_SPOKEN_TEXT if spoken_text else "")
     )
 

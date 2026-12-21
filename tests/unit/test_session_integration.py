@@ -8,10 +8,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from jarvis.claude_prices import Usage as ClaudeUsage
+from jarvis.control.driver import Screenshot
 from jarvis.control.dry_run import DRY_RUN_MARK, DryRunDriver
-from jarvis.control.geometry import Point
+from jarvis.control.geometry import ImageSize, Point
 from jarvis.control.guards import TAKEOVER_REASON
 from jarvis.control.loop import ControlWorker
 from jarvis.lifecycle.cost import CostMeter
@@ -19,13 +21,16 @@ from jarvis.live.base import Idle, SpeechStopped, ToolCall, Transcript
 from jarvis.memory import FENCE_CLOSE, FENCE_OPEN, MemoryStore
 from jarvis.session import (
     CONTROL_BLOCKED, CONTROL_BUSY, CONTROL_BUSY_DRY_RUN, CONTROL_DRY_RUN_QUESTION, CONTROL_QUESTION, JOB_VIEW_LABEL, now_us,
+    SCREENSHOT_LABEL,
 )
+from jarvis.tools import screenshot
 from jarvis.tools.memory import SECRET_REASON
 from jarvis.tools.tasks import TASK_RESULT_SCHEDULING, WAITING_NOTE
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.jobs import TAKEN_OVER_TEXT
 
 from tests.unit.test_control_loop import IMAGE, SECRET_TEXT, FakeClock, FakeDriver, shot
+from tests.unit.test_screenshot import FakeGrabber
 from tests.unit.test_session import MemoryLink, SessionTestCase, is_type, until
 from tests.unit.test_worker_agent import BLOCK, ScriptedModel, text_turn, tool_turn
 from tests.unit.test_worker_jobs import Clock, FakeWorker
@@ -71,6 +76,31 @@ class LiveCase(SessionTestCase):
 
     def notices(self) -> list[str]:
         return [text for text, kind in self.backend.texts if kind == "notify"]
+
+
+class ScreenshotTest(LiveCase):
+    """take_screenshot through the session: the saved picture's copy reaches the voice after its label line."""
+
+    async def test_the_screenshot_reaches_the_voice_model_before_the_result(self) -> None:
+        grabber = FakeGrabber()
+        grabber.grab = lambda path, pid, long_edge: Screenshot(IMAGE, ImageSize(16, 16))  # type: ignore[method-assign]
+        folder = temporary_folder(self)
+        with mock.patch.object(screenshot, "FOLDER", folder):
+            self.make_session(script=[READY], options={"grabber": grabber})
+            link = await self.attach()
+            await self.start_live(link)
+            self.said()
+            self.call("call_shot", "take_screenshot", {})
+            _, _, result, _ = await self.result("call_shot")
+        self.assertEqual(result["shows"], "the Google Chrome window")
+        self.assertEqual(self.backend.image_sizes, [len(IMAGE)])
+        label = SCREENSHOT_LABEL.format(what="the Google Chrome window")
+        self.assertIn((label, "context"), self.backend.texts)
+        self.assertTrue(label.startswith("[screenshot] The next image is a screenshot of the Google Chrome window"))
+
+    async def test_without_a_grabber_the_tool_is_not_offered(self) -> None:
+        self.make_session(script=[READY])
+        self.assertNotIn("take_screenshot", [tool["name"] for tool in self.session._tools.declarations()])
 
 
 class ControlJobTest(LiveCase):

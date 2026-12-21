@@ -306,16 +306,17 @@ class MacScreen:
     def screenshot(self, long_edge: int) -> Screenshot:
         return Screenshot(*self._capture(["-m"], long_edge))
 
-    def _capture(self, what: list[str], long_edge: int) -> tuple[bytes, ImageSize]:
+    def _capture(self, what: list[str], long_edge: int, keep: Path | None = None) -> tuple[bytes, ImageSize]:
         """A JPEG of what ``screencapture`` captures with the options ``what`` (the main display, or one
-        window), shrunk so that its long edge is at most ``long_edge`` pixels, and its size."""
+        window), shrunk so that its long edge is at most ``long_edge`` pixels, and its size. With ``keep`` the
+        full-size PNG is written there and kept (take_screenshot); otherwise it is removed at once."""
         if not self._quartz.screen_capture_granted():
             raise DriverError(NO_SCREEN_RECORDING)
         try:
             folder = Path(tempfile.mkdtemp(prefix="jarvis-screen-", dir=self._temp_root))
         except OSError as exc:
             raise DriverError(f"no private folder for the screenshot ({type(exc).__name__})") from None
-        raw, small = folder / "screen.png", folder / "screen.jpg"
+        raw, small = keep or folder / "screen.png", folder / "screen.jpg"
         try:
             folder.chmod(0o700)
             self._tool([SCREENCAPTURE, "-x", *what, "-t", "png", str(raw)], "screencapture")
@@ -323,7 +324,8 @@ class MacScreen:
                 [SIPS, "-s", "format", "jpeg", "-s", "formatOptions", str(JPEG_QUALITY), "-Z", str(long_edge), str(raw), "--out", str(small)],
                 "sips",
             )
-            raw.unlink()
+            if keep is None:
+                raw.unlink()
             data = small.read_bytes()
             small.unlink()
         except OSError as exc:

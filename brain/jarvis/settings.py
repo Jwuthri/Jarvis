@@ -1120,7 +1120,9 @@ def egress(values: Mapping[str, Any], *, fake: bool, server: ServerStatus | None
     lines: list[str] = []
     if not fake and not on_mac("voice"):
         images = (
-            "the window or camera images you share, and the last screenshot of each control job" if access["control"]
+            "the window or camera images you share, the last screenshot of each control job, and the screenshots you "
+            "ask Jarvis to take" if access["control"] and access["control_mode"] != "background"
+            else "the window or camera images you share, and the last screenshot of each control job" if access["control"]
             else "and the window or camera images you share"
         )
         lines.append(f"What you say, what Jarvis remembers about you, the answers of zoom and jobs, {images} go to {company('voice')}.")
