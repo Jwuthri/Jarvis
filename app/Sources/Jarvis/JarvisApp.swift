@@ -21,8 +21,13 @@ struct JarvisApp: App {
             MenuBarLabel(controller: delegate.controller, model: delegate.controller.model)
         }
 
+        Window("Welcome to Jarvis", id: "agreement") {
+            AgreementWindow(controller: delegate.controller, keys: delegate.keys)
+        }
+        .defaultSize(width: 1000, height: 740)
+
         Settings {
-            SettingsView(keys: delegate.keys, controller: delegate.controller).jarvisRoot()
+            AgreementScreen(controller: delegate.controller, keys: delegate.keys) { NSApp.keyWindow?.close() }.jarvisRoot()
         }
     }
 }
@@ -54,4 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// The first-launch window: the agreement, closed once the user agrees.
+struct AgreementWindow: View {
+    let controller: AppController
+    let keys: KeysModel
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        AgreementScreen(controller: controller, keys: keys) { dismissWindow(id: "agreement") }.jarvisRoot()
+    }
 }

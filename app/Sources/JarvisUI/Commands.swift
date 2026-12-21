@@ -62,6 +62,8 @@ public final class UIState {
     public var askCap = false
     public var askUndo = false
     public var memoryToDelete: MemoryItem?
+    /// The keys sheet of the agreement.
+    public var showKeys = false
 
     public init() {}
 }

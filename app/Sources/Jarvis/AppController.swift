@@ -11,12 +11,15 @@ final class AppController: SessionEffects, AppCommands {
     let model = SessionModel(effects: nil)
     let levels = LiveLevels()
     let ui = UIState()
+    /// The choices of the agreement letter while it is open.
+    let agreement = AgreementDraft()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { camera.session }
     /// Open the transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive for
     /// the app's life.
     var openTranscriptWindow: (() -> Void)?
     var openSettingsWindow: (() -> Void)?
+    var openAgreementWindow: (() -> Void)?
 
     private let links = Locked<BrainLink?>(nil)
     private var hub: MediaHub!
@@ -263,6 +266,19 @@ final class AppController: SessionEffects, AppCommands {
         panels.closeConsole()
         openSettingsWindow?()
         if !model.controlRunning { NSApp.activate() }
+    }
+
+    /// The user agreed to the letter: keep its choices, and restart the brain when they changed.
+    func agree() {
+        let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
+        if agreement.save(to: .standard, current: current) { restartBrain() }
+    }
+
+    /// Show the letter at the first launch, before anything else is asked.
+    func showAgreementIfNew() {
+        guard !UserDefaults.standard.bool(forKey: BrainSettings.agreedKey) else { return }
+        openAgreementWindow?()
+        NSApp.activate()
     }
 
     func toggleConsole() { panels.toggleConsole() }

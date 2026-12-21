@@ -97,7 +97,7 @@ public enum OrbShader {
         float t = u.time * u.speed;
         float3 drift = float3(t * 0.35, -t * 0.20, t * 0.15);
         float mass = layered(normal * 0.9 + drift * 0.6);
-        mass = smoothstep(0.42, 0.72, mass) * smoothstep(0.95, -0.35, p.y);
+        mass = smoothstep(0.40, 0.62, mass) * smoothstep(0.95, -0.35, p.y);
         float3 q = normal * 1.6 + drift;
         float warp = layered(q + float3(0.0, 0.0, t * 0.3));
         float wisps = layered(q * 1.4 + warp * 1.8);
@@ -113,7 +113,10 @@ public enum OrbShader {
         float y = (p.y + 1.0) * 0.5;
         float3 base = mix(mix(top, deep, saturate(y / 0.5)), mix(deep, shadow, saturate((y - 0.5) / 0.5)), step(0.5, y));
         float3 cloudColor = mix(highlight, mist, wisps);
-        float3 color = mix(base, cloudColor, saturate(mass * 0.7 + wisps * 0.35));
+        float3 color = mix(base, cloudColor, saturate(mass * 0.9 + wisps * 0.45));
+        // A soft violet lobe on the right, under the cloud.
+        float lobe = exp(-dot(p - float2(0.42, -0.05), p - float2(0.42, -0.05)) * 6.0);
+        color = mix(color, float3(0.541, 0.667, 1.000), lobe * 0.35);
 
         // Light from the top left, its shine, and a darker limb.
         float3 light = normalize(float3(-0.55, -0.65, 0.55));

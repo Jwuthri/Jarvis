@@ -236,6 +236,25 @@ private final class Clock {
         try render("orb-hero", width: 320) { OrbView(mood: .listening, size: Metrics.heroOrb).padding(26) }
     }
 
+    @Test func agreement() throws {
+        let draft = AgreementDraft()
+        draft.reload(BrainSettings(repository: nil, backend: "openai", extraArguments: [], control: .background, echo: .speakers, ask: .session, memory: true, dayCap: 5))
+        let page = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+        let senses = [
+            Sense(title: "Hear", permission: "Microphone", state: .allowed, settingsURL: page),
+            Sense(title: "See", permission: "Screen Recording", state: .off, settingsURL: page),
+            Sense(title: "Act", permission: "Accessibility", state: .off, settingsURL: page),
+        ]
+        let keys = [KeyRow(label: "OpenAI", status: "In your Keychain", ready: true), KeyRow(label: "Anthropic", status: "Not added yet", ready: false)]
+        try render("agreement", width: 1040, height: 780) {
+            AgreementView(
+                draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
+                openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
+            )
+            .padding(-24)
+        }
+    }
+
     @Test func transcriptWindow() async throws {
         let sample = await Sample()
         try renderInWindow("transcript", width: 1100, height: 820) {
@@ -312,5 +331,40 @@ private final class Clock {
         let step = OrbShader.approach(standby, working, rate: 0.5)
         #expect(step.speed == (standby.speed + working.speed) / 2)
         #expect(OrbShader.style(.speaking).ripple > 0 && OrbShader.style(.standby).ripple == 0)
+    }
+}
+
+@MainActor
+@Suite struct AgreementTests {
+    private func defaults() -> UserDefaults {
+        let name = "dev.jarvis.app.agreement-tests"
+        UserDefaults().removePersistentDomain(forName: name)
+        return UserDefaults(suiteName: name)!
+    }
+
+    @Test func agreeingWritesTheChoicesAndSaysWhenTheBrainMustRestart() {
+        let current = BrainSettings(repository: nil, backend: "openai", extraArguments: [])
+        let draft = AgreementDraft()
+        draft.reload(current)
+        let store = defaults()
+        #expect(!draft.save(to: store, current: current), "nothing changed, no restart")
+        #expect(store.bool(forKey: BrainSettings.agreedKey))
+        draft.control = .dryRun
+        draft.dayCap = 5
+        draft.memory = false
+        #expect(draft.save(to: store, current: current))
+        let saved = BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])
+        #expect(saved.control == .dryRun && saved.dayCap == 5 && !saved.memory && saved.backend == "openai")
+        draft.dayCap = nil
+        _ = draft.save(to: store, current: saved)
+        #expect(store.object(forKey: BrainSettings.dayCapKey) == nil, "the cap goes back to the brain's settings")
+    }
+
+    @Test func theLetterSaysWhereThingsGo() {
+        #expect(AgreementView.leaves(.openai).hasPrefix("your voice and the shared window go to OpenAI."))
+        #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
+        #expect(AgreementView.controlWords(.off) == "never use your apps")
+        #expect(Set(ControlChoice.allCases.map(AgreementView.controlWords)).count == ControlChoice.allCases.count)
+        #expect(Set(EchoChoice.allCases.map(AgreementView.echoWords)).count == EchoChoice.allCases.count)
     }
 }
