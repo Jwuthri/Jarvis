@@ -16,16 +16,16 @@ These are the only models Settings offers. The first of each role is the default
 
 | Role | Model | Default | Disk | Languages | Licence | Runs through |
 |---|---|---|---|---|---|---|
-| Speech to text | Parakeet TDT 0.6B v3 | ✓ | ~0.65 GB (q4) to 1.2 GB | 25 European | CC-BY-4.0 | `parakeet-mlx` (wired today) |
-| | Qwen3-ASR 0.6B | | ~0.7–1.0 GB | 30 + 22 Chinese dialects | Apache-2.0 | `mlx-audio` (new) |
+| Speech to text | Qwen3-ASR 0.6B | ✓ | ~0.7–1.0 GB | 30 + 22 Chinese dialects | Apache-2.0 | `mlx-audio` (new) |
+| | Parakeet TDT 0.6B v3 | | ~0.65 GB (q4) to 1.2 GB | 25 European | CC-BY-4.0 | `parakeet-mlx` (wired today) |
 | | Whisper small | | ~0.5 GB | 99 | MIT | `mlx-whisper` (wired today) |
 | | Whisper large-v3-turbo | | ~1.6 GB | 99 | MIT | `mlx-whisper` (wired today) |
-| Text to speech | Kokoro-82M | ✓ | ~0.33 GB | 8, 54 voices | Apache-2.0 | `mlx-audio` (new) |
-| | Qwen3-TTS 0.6B | | ~1–1.5 GB | about 10; voice cloning | Apache-2.0 | `mlx-audio` (new) |
+| Text to speech | Qwen3-TTS 0.6B | ✓ | ~1–1.5 GB | about 10; voice cloning | Apache-2.0 | `mlx-audio` (new) |
+| | Kokoro-82M | | ~0.33 GB | 8, 54 voices | Apache-2.0 | `mlx-audio` (new) |
 | LLM (talk, summary, worker, vision) | Qwen3.5-4B, 4-bit | ✓ | ~2.5–3.3 GB | 200+ | Apache-2.0 | MLX in the brain (new) |
 | Decision ("Jev") | SelfJev-4B Vision (LoRA on the same Qwen3.5-4B) | ✓ | 0.23 GB more | As the base | See its card | MLX in the brain (new) |
 
-Default set: Parakeet + Kokoro + Qwen3.5-4B with SelfJev, about 3.7–4.5 GB of disk and 4.5–5.5 GB of memory. macOS `say` stays as the voice that needs no download. Whisper small (244M parameters, [mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)) is the smallest choice, but Freefall says it is weak on single words.
+Default set: Qwen3-ASR 0.6B + Qwen3-TTS 0.6B + Qwen3.5-4B with SelfJev, about 4.4–6 GB of disk and 6–7.5 GB of memory. Neither Qwen3-ASR nor Qwen3-TTS has a 4B: both come in 0.6B and 1.7B only [Q2][T1]. macOS `say` stays as the voice that needs no download. Whisper small (244M parameters, [mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)) is the smallest choice, but Freefall says it is weak on single words.
 
 ## The default: one Qwen3.5-4B for answers and decisions
 
@@ -84,7 +84,7 @@ The gap: there is **no local neural voice** for replies (only `say`), the model 
 | **Whisper large-v3-turbo** (OpenAI) | ~1.6 GB (fp16), ~0.9 GB (q8) [W1] | 809M parameters, 4 decoder layers; slower than both above. Freefall says about 10 s a sentence on an older Mac | 99 languages | MIT | **Already wired**: engine `mlx-whisper`, extra `mlx` |
 | Apple Speech (system) | 0 | Good enough, on-device | Many | System | **Already wired**: `apple-speech` (Mac app helper) |
 
-**Recommendation: Parakeet v3** stays the default: it is already wired, is the fastest, and covers English and French. Offer Qwen3-ASR 0.6B for Chinese, Japanese or Korean, and Whisper turbo for any other language. The user's list named QwenASR + Whisper; both are here. The 1.7B Qwen3-ASR is more accurate but about 3× slower and 2–3 GB, so it is left out.
+**Default: Qwen3-ASR 0.6B** (the user's pick): the most languages of the small models and accuracy close to Parakeet's, through `mlx-audio`, which Jarvis does not have yet. Parakeet v3 is the fastest and is already wired; Whisper turbo covers any other language. The user's list named QwenASR + Whisper; both are here. The 1.7B Qwen3-ASR is more accurate but about 3× slower and 2–3 GB, so it is left out.
 
 ## 2. Text to speech
 
@@ -100,7 +100,7 @@ Rejected as not light enough for streaming replies:
 - **Breeze TTS 2** (the user's "BreezyTTS"): 3.5B parameters, 2.1 GB (Q4) to 6.6 GB [B1]. English and Chinese only.
 - **Piper**: fast on CPU, but the engine is now GPL-3.0 (`piper1-gpl`) and voices carry their own licences, some non-commercial [PI1]. Quality is below Kokoro.
 
-**Recommendation: Kokoro-82M**, with `say` as the zero-download fallback and Qwen3-TTS 0.6B for users who want a cloned or designed voice.
+**Default: Qwen3-TTS 0.6B** (the user's pick): a more natural voice and voice cloning, at 3–4× Kokoro's size and a slower first sound. Kokoro-82M is the light choice, and `say` the one with no download.
 
 ## 3. Small LLM for the voice and turns (`talk`)
 
@@ -168,23 +168,23 @@ The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at
 
 | Role | Model | Disk | RAM loaded |
 |---|---|---|---|
-| Speech to text | Parakeet TDT 0.6B v3 (`parakeet-mlx`), q4 | ~0.65 GB | ~1 GB |
-| Text to speech | Kokoro-82M (`mlx-audio`) | ~0.33 GB | ~0.5 GB |
+| Speech to text | Qwen3-ASR 0.6B (`mlx-audio`), 8-bit | ~0.7–1.0 GB | ~1.3 GB [Q1] |
+| Text to speech | Qwen3-TTS 0.6B (`mlx-audio`) | ~1–1.5 GB | ~1.5–2 GB (not verified) |
 | Talk, summary, worker, vision, decisions | Qwen3.5-4B 4-bit + SelfJev-4B Vision LoRA (MLX, in the brain) | ~2.7–3.5 GB | ~3–4 GB |
-| **Total** | | **~3.7–4.5 GB** | **~4.5–5.5 GB** |
+| **Total** | | **~4.4–6 GB** | **~6–7.5 GB** |
 
-Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set fits a 16 GB Mac comfortably and an 8 GB Mac barely. The all-small set (Parakeet, Kokoro, `qwen3:1.7b`, `qwen3.5:0.8b`, Laya) stays in the picker for 8 GB Macs.
+Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set needs a 16 GB Mac. On an 8 GB Mac, pick Parakeet and Kokoro instead (both in the list), which saves about 1.5–2 GB of memory.
 
 **Expected voice round trip** (end of speech to first sound):
 
 | Step | Time | Basis |
 |---|---|---|
 | End-of-speech detection | 300–500 ms | Jarvis's VAD silence window |
-| Speech to text, ~3 s utterance | 30–100 ms | Parakeet RTF 0.01–0.03 [A1][P2] |
+| Speech to text, ~3 s utterance | 40–100 ms | Qwen3-ASR 0.6B RTF 0.012–0.015 on MLX [Q1] |
 | Decision, only when the turn branches | 0–400 ms | Estimate, after the MLX port |
 | LLM first sentence (~15 tokens) | 150–400 ms | qwen3:4b measured at 44–90 tok/s on this Mac; Jarvis's longer system prompt adds some |
-| Text to speech, first audio | 100–300 ms | Kokoro streams per sentence; not measured yet |
-| **Total** | **~0.7–1.6 s** | Loading the model adds a few seconds on the first turn only |
+| Text to speech, first audio | 130–400 ms | Qwen3-TTS 0.6B on mlx-audio, community reports [T2][T3]; not measured here |
+| **Total** | **~0.7–1.8 s** | Loading the model adds a few seconds on the first turn only |
 
 Alternative sets for the picker:
 
