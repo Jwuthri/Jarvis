@@ -65,7 +65,8 @@ final class BrainProcess {
 
         let settings = BrainSettings.load(
             defaults: UserDefaults.standard.dictionaryRepresentation(),
-            infoPlist: Bundle.main.infoDictionary ?? [:]
+            infoPlist: Bundle.main.infoDictionary ?? [:],
+            speechHelper: BrainLaunch.speechHelper(bundle: Bundle.main.bundleURL, isExecutable: FileManager.default.isExecutableFile(atPath:))
         )
         let fileManager = FileManager.default
         let repository: URL

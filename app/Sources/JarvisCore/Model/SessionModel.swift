@@ -82,6 +82,9 @@ public final class SessionModel {
     public private(set) var questions: [QuestionCard] = []
     /// The approvals in force, each shown with a way to take it back.
     public private(set) var approvals: [Approval] = []
+    /// The brain's report on the programs on this Mac, its roles and what leaves the Mac, from its last
+    /// settings message.
+    public private(set) var brainStatus: BrainStatus?
     /// Jarvis's own cursor while a control job acts.
     public private(set) var cursor: JarvisCursor?
     public private(set) var memory = MemoryPanelState()
@@ -158,7 +161,10 @@ public final class SessionModel {
     public func brainProcessChanged(_ status: BrainProcessStatus) {
         brainProcess = status
         // Approvals last as long as the brain's session: a brain that stopped holds none.
-        if status != .running { approvals = [] }
+        if status != .running {
+            approvals = []
+            brainStatus = nil
+        }
     }
 
     public func linkChanged(_ status: LinkStatus, welcome newWelcome: Welcome? = nil) {
@@ -258,6 +264,8 @@ public final class SessionModel {
             confirms.removeAll { $0.id == closed.confirmId }
         case .approvals(let list):
             approvals = list.approvals
+        case .settings(let message):
+            brainStatus = message.status
         case .cursor(let event):
             onCursor(event)
         case .question(let question):

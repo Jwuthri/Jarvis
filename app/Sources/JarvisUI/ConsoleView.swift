@@ -41,6 +41,10 @@ public struct ConsoleView: View {
                     commands.restartBrain()
                 }
             }
+            if let status = model.brainStatus, LocalStatusSection.shows(status) {
+                divider
+                LocalStatusSection(status: status, localVoice: model.welcome?.provider == VoiceBackend.local.rawValue).padding(.vertical, 16)
+            }
             if let usage = model.usage {
                 divider
                 MeterView(reading: MeterReading(usage)).padding(.vertical, 16)

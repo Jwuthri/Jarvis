@@ -307,6 +307,28 @@ brain's settings file), the microphone (the macOS default; there is no picker ye
 sees (only the window you share). "What you tell me" holds unless the brain's settings file turns
 memory off.
 
+**The voice on this Mac and offline mode.** In the letter, the voice word has a fourth choice, **this
+Mac**: the brain is started with `--backend local --model apple-speech --speech-helper
+<Jarvis.app>/Contents/Helpers/jarvis-speech`. The brain turns your speech into text through
+`jarvis-speech`, a small program inside the app that uses Apple's speech recognition on this Mac
+(SpeechAnalyzer on macOS 26 and later, else SFSpeechRecognizer with on-device recognition required),
+answers with the talk model of its settings and speaks with the system voice. The helper never opens the
+microphone (the brain hands it the audio), never downloads anything and never uses Apple's servers; it
+writes no recognised text to its log. Under the voice word the letter shows whether Apple's speech model
+for your language is on this Mac, with **Install Apple's speech model for ...** when it is not (Apple
+downloads it once, on your click), and, before macOS 26, **Allow speech recognition**. The **Offline**
+switch next to "What leaves your Mac" adds `--offline`: every model must then be on this Mac, and the
+brain refuses connections to other computers; programs on this Mac are outside that rule. The console's
+**On this Mac** section and the letter show only what the brain reports in its settings message: the
+model server on this Mac (Ollama, LM Studio or another, its version and model count, and the models it
+refuses because they run elsewhere), whether Apple speech is ready or why not, the roles that cannot run
+and why, and the brain's own lines on what leaves your Mac, with "nothing" only when the brain says so.
+The talk model and the models of zoom, jobs, apps and memory are set in the brain's settings, not in the
+app. This needs a brain that knows `--backend local` and `--offline`; an older brain refuses to start
+with them and says so. The brain refuses a speech helper that lies in a folder Jarvis may write, is a
+link, or can be changed by others: put Jarvis.app in /Applications (`ditto app/build/Jarvis.app
+/Applications/Jarvis.app`) when the repository is a write folder.
+
 **Jarvis's cursor.** While a control job acts, a small blue pointer shows where; in background mode it
 carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes
 no clicks, never brings Jarvis to the front, asks to be left out of screen captures, and goes when the
@@ -359,6 +381,9 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 | The orb | In the transcript window it drifts in standby, glows with your voice while listening and ripples while Jarvis speaks; it stands still with Reduce Motion (System Settings > Accessibility > Display) |
 | Brain log file | After Start, `~/Library/Logs/Jarvis/brain.log` grows with the brain's lines; after a restart of the brain, the earlier run is in `brain.previous.log` |
 | The agreement | First launch: the letter opens; each blue word opens its choices; **Sounds good** restarts the brain only when a choice changed; Settings (⌘,) shows the same letter; the senses' states follow System Settings within 2 s |
+| The speech helper's permission | With the voice on this Mac on macOS 14 or 15: click **Allow speech recognition**, Start, speak. If the brain log says "Speech recognition is not allowed for Jarvis", the permission given to the app does not reach the helper it runs |
+| Apple's speech model | On macOS 26: choose this Mac in the letter, click **Install Apple's speech model for ...**, wait until it says the model is on this Mac, then Start and speak; the brain log shows `speech helper: ready (speech-analyzer, ...)` |
+| Offline mode | Turn Offline on with every role on this Mac: the console shows the Offline mark and "What leaves your Mac: nothing (offline mode: ...)" from the brain |
 | Kept out of screenshots | Take a screenshot (⇧⌘3) while the capsule and Jarvis's pointer show: neither should be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
 
 ## Using Jarvis
