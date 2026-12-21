@@ -10,18 +10,22 @@ How to read the numbers:
 - **Disk** is the download. **RAM** is the memory the model uses while loaded, roughly the disk size plus 10–30 % for the cache.
 - **RTF** (real-time factor) is processing time divided by audio length. An RTF of 0.02 transcribes 5 s of speech in 0.1 s.
 
-## The lists the user picked (21 December 2026)
+## The models we propose (21 December 2026)
 
-Every model below is offered in Settings by default, with the first one of each list as the default. The sections after this one have the research behind them.
+These are the only models Settings offers. The first of each role is the default. The sections after this one keep the research, including the models that were not picked.
 
-| Role | Models in the list (first = default) | Runs through |
-|---|---|---|
-| Speech to text | **Parakeet TDT 0.6B v3** · Qwen3-ASR 0.6B · Whisper small · Whisper large-v3-turbo | `parakeet-mlx`, `mlx-audio`, `mlx-whisper` |
-| Text to speech | **Kokoro-82M** · Qwen3-TTS 0.6B (plus macOS `say`, which needs no download) | `mlx-audio` |
-| LLM (talk, summary, worker, vision) | **Qwen3.5-4B** (one model, see below) · `qwen3:1.7b` · `qwen3.5:0.8b` · `lfm2.5:1.2b` | MLX for the default; Ollama for the others |
-| Decision ("Jev-style") | **SelfJev-4B Vision** (the same Qwen3.5-4B, LoRA on) · Laya · Kev 0.8B · NanoJev | MLX; see section 4b for the others |
+| Role | Model | Default | Disk | Languages | Licence | Runs through |
+|---|---|---|---|---|---|---|
+| Speech to text | Parakeet TDT 0.6B v3 | ✓ | ~0.65 GB (q4) to 1.2 GB | 25 European | CC-BY-4.0 | `parakeet-mlx` (wired today) |
+| | Qwen3-ASR 0.6B | | ~0.7–1.0 GB | 30 + 22 Chinese dialects | Apache-2.0 | `mlx-audio` (new) |
+| | Whisper small | | ~0.5 GB | 99 | MIT | `mlx-whisper` (wired today) |
+| | Whisper large-v3-turbo | | ~1.6 GB | 99 | MIT | `mlx-whisper` (wired today) |
+| Text to speech | Kokoro-82M | ✓ | ~0.33 GB | 8, 54 voices | Apache-2.0 | `mlx-audio` (new) |
+| | Qwen3-TTS 0.6B | | ~1–1.5 GB | about 10; voice cloning | Apache-2.0 | `mlx-audio` (new) |
+| LLM (talk, summary, worker, vision) | Qwen3.5-4B, 4-bit | ✓ | ~2.5–3.3 GB | 200+ | Apache-2.0 | MLX in the brain (new) |
+| Decision ("Jev") | SelfJev-4B Vision (LoRA on the same Qwen3.5-4B) | ✓ | 0.23 GB more | As the base | See its card | MLX in the brain (new) |
 
-Whisper small: 244M parameters, about 0.5 GB, 99 languages, MIT ([mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)). Freefall says it takes about 2 s a sentence on an Intel Mac, and it is weak on single words.
+Default set: Parakeet + Kokoro + Qwen3.5-4B with SelfJev, about 3.7–4.5 GB of disk and 4.5–5.5 GB of memory. macOS `say` stays as the voice that needs no download. Whisper small (244M parameters, [mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)) is the smallest choice, but Freefall says it is weak on single words.
 
 ## The default: one Qwen3.5-4B for answers and decisions
 
