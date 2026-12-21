@@ -31,6 +31,7 @@ from tests.unit.local_voice_fakes import (
     FakeSpeechToText,
     FakeTalk,
     FakeTextToSpeech,
+    StreamingTextToSpeech,
     noise,
     samples_of,
     speech,
@@ -455,6 +456,31 @@ class BargeInTest(LocalVoiceTestCase):
         ])
         self.assertEqual([t.text for t in self.model_lines()], ["The typed answer here."])
         self.assertEqual(self.of(ResponseDone)[0].response, 1)
+
+
+class StreamingTest(LocalVoiceTestCase):
+    async def test_a_streaming_voice_plays_a_sentence_before_it_is_made(self) -> None:
+        self.make(texts=("hello",), replies=(talk_reply("Hello there."),), tts=StreamingTextToSpeech(delay_s=0.3))
+        await self.connect()
+        await self.utter()
+        await self.wait_for(AudioOut)
+        self.assertEqual(self.tts.made, [])  # the first sound came while the sentence was still being made
+        done = await self.wait_for(ResponseDone)
+        self.assertEqual(self.tts.made, ["Hello there."])
+        self.assertEqual(done.total_samples, samples_of("Hello there."))
+        self.assertEqual(sum(len(e.pcm) for e in self.of(AudioOut)) // 2, samples_of("Hello there."))
+
+    async def test_speech_over_a_streaming_reply_stops_its_stream_and_cuts_by_the_whole_sentence(self) -> None:
+        self.make(texts=("tell me a story", ""), replies=(talk_reply(LONG),), tts=StreamingTextToSpeech(), pace=1.0)
+        await self.connect()
+        await self.utter()
+        await self.wait_for(AudioOut, 10)
+        await self.utter()
+        await self.wait_for(Interrupted)
+        await self.backend.interrupt(900, response=1)
+        cut = await self.wait_for(Transcript, cut=True)
+        self.assertEqual(cut.text, heard_words(LONG, 900 * 24, samples_of(LONG), whole=True))
+        self.assertEqual(self.of(ResponseDone), [])
 
 
 class ToolTest(LocalVoiceTestCase):

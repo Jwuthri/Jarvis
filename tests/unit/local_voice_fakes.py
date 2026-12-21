@@ -101,6 +101,30 @@ class FakeTextToSpeech:
         self.closed = True
 
 
+class StreamingTextToSpeech(FakeTextToSpeech):
+    """FakeTextToSpeech with ``stream``: each sentence in three parts, ``delay_s`` apart.
+
+    ``made`` lists the sentences whose stream ended; ``cancelled`` counts streams stopped part way.
+    """
+
+    def __init__(self, *, delay_s: float = 0.0) -> None:
+        super().__init__(delay_s=delay_s)
+        self.made: list[str] = []
+
+    async def stream(self, text: str) -> Any:
+        self.texts.append(text)
+        pcm = tone(OUT_RATE, max(200, 40 * len(text)), dbfs=-20.0)
+        third = len(pcm) // 6 * 2
+        try:
+            for start in (0, third, 2 * third):
+                yield pcm[start : start + third if start < 2 * third else len(pcm)]
+                await asyncio.sleep(self.delay_s)
+        except (asyncio.CancelledError, GeneratorExit):
+            self.cancelled += 1
+            raise
+        self.made.append(text)
+
+
 def samples_of(text: str) -> int:
     """The number of samples FakeTextToSpeech returns for ``text``."""
     return OUT_RATE * max(200, 40 * len(text)) // 1000

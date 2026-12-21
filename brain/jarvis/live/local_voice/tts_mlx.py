@@ -3,8 +3,9 @@
 The voice setting names the model and its speaker: ``qwen3-tts:<speaker>`` or ``kokoro:<voice>``. As with
 speech to text (``stt_mlx``), the model must already be in the Hugging Face cache, downloads are turned off
 before the package is imported, and nothing is ever downloaded. The model loads once, then speaks one
-sentence at a time in a thread; the backend asks for the next sentence while the first one plays, so the
-first audio comes after the first sentence. Cancelling a sentence stops it at the next chunk the model gives.
+sentence at a time in a thread. ``stream`` gives a sentence's audio chunk by chunk as the model makes it
+(Qwen3-TTS every STREAM_INTERVAL_S of audio), so the first sound does not wait for the whole sentence.
+Cancelling a sentence stops it at the next chunk the model gives.
 
 The package calls sit behind ``_open`` and ``_chunks``, which tests replace.
 """
@@ -15,7 +16,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from jarvis.live.local_voice.base import OUT_RATE, SpeechError
@@ -39,6 +40,7 @@ QWEN3_SPEAKERS = ("Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eri
 DEFAULT_VOICES = {QWEN3_TTS: f"{QWEN3_TTS}:Ryan", KOKORO: f"{KOKORO}:af_heart"}
 SAY_WORDS_PER_MINUTE = 175  # the rate Kokoro's speed 1.0 is taken to match
 WARM_UP_TEXT = "Hello."
+STREAM_INTERVAL_S = 0.32  # Qwen3-TTS audio per chunk; it makes ~3x real time, so the first chunk is ready in ~0.2 s
 
 
 def split_voice(voice: str) -> tuple[str, str] | None:
@@ -56,7 +58,9 @@ def _open(model: str, folder: str) -> Any:
 def _chunks(model: str, state: Any, text: str, speaker: str, speed: float) -> Iterator[Any]:
     """The audio of ``text`` as float arrays at the model's rate, chunk by chunk."""
     if model == QWEN3_TTS:
-        results = state.generate_custom_voice(text=text, speaker=speaker.lower(), language="auto")
+        results = state.generate_custom_voice(
+            text=text, speaker=speaker.lower(), language="auto", stream=True, streaming_interval=STREAM_INTERVAL_S
+        )
     else:
         results = state.generate(text=text, voice=speaker, lang_code=speaker[0], speed=speed)
     for result in results:
@@ -141,6 +145,38 @@ class MlxAudioSpeech:
         stop = threading.Event()
         try:
             return await asyncio.to_thread(self._synthesize_sync, text, stop)
+        finally:
+            stop.set()
+
+    async def stream(self, text: str) -> AsyncIterator[bytes]:
+        """PCM16 LE mono at 24 kHz for one sentence, chunk by chunk. Closing it stops the model at its next chunk."""
+        await self.load()
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[bytes | SpeechError | None] = asyncio.Queue()
+        stop = threading.Event()
+
+        def put(item: bytes | SpeechError | None) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+
+        def run() -> None:
+            try:
+                with self._lock:
+                    for chunk in _chunks(self.engine, self._state, text, self.speaker, self.speed):
+                        if stop.is_set():
+                            return
+                        put(_pcm16([chunk], self._model_rate))
+            except Exception as exc:
+                put(SpeechError(f"{self.engine} could not speak the sentence ({type(exc).__name__})"))
+            finally:
+                put(None)
+
+        loop.run_in_executor(None, run)  # ponytail: not awaited; the thread ends by itself at the model's next chunk
+        try:
+            while (item := await queue.get()) is not None:
+                if isinstance(item, SpeechError):
+                    raise item
+                yield item
         finally:
             stop.set()
 

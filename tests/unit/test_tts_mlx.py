@@ -90,6 +90,40 @@ class TtsMlxTest(unittest.IsolatedAsyncioTestCase):
         await engine.synthesize("Again.")
         self.assertEqual(len(self.opened), 2)  # closed: the next sentence loads again
 
+    async def test_stream_gives_each_chunk_as_the_model_makes_it(self) -> None:
+        self.cached(tts_mlx.REPOS["qwen3-tts"])
+        engine = MlxAudioSpeech("qwen3-tts:ryan")
+        parts = [np.frombuffer(pcm, "<i2") for pcm in [pcm async for pcm in engine.stream("Hello there.")]]
+        self.assertEqual([len(part) for part in parts], [240, 2])
+        self.assertEqual((parts[0][0], parts[1][0], parts[1][1]), (16383, -32767, 32767))
+
+    async def test_closing_a_stream_stops_the_model_and_a_failure_is_a_speech_error(self) -> None:
+        self.cached(tts_mlx.REPOS["qwen3-tts"])
+        engine = MlxAudioSpeech("qwen3-tts:ryan")
+        await engine.load()
+        made: list[int] = []
+
+        def endless(*_: Any) -> Any:
+            for number in range(10_000):
+                made.append(number)
+                yield np.zeros(24, np.float32)
+
+        self.patch(tts_mlx, "_chunks", endless)
+        stream = engine.stream("Go on.")
+        await anext(stream)
+        await stream.aclose()
+        await asyncio.sleep(0.2)
+        self.assertLess(len(made), 10_000)
+
+        def broken(*_: Any) -> Any:
+            yield np.zeros(24, np.float32)
+            raise RuntimeError("boom")
+
+        self.patch(tts_mlx, "_chunks", broken)
+        with self.assertRaises(SpeechError) as caught:
+            [pcm async for pcm in engine.stream("Hi.")]
+        self.assertEqual(caught.exception.reason, "qwen3-tts could not speak the sentence (RuntimeError)")
+
     async def test_kokoro_speed_follows_the_rate(self) -> None:
         self.cached(tts_mlx.REPOS["kokoro"])
         await MlxAudioSpeech("kokoro:bf_emma", rate=175 // 2 * 2).synthesize("Hi.")

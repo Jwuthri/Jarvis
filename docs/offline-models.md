@@ -191,19 +191,20 @@ The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at
 
 Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set needs a 16 GB Mac. On an 8 GB Mac, pick Parakeet and Kokoro instead (both in the list), which saves about 1.5–2 GB of memory.
 
-**Voice round trip, measured on this Mac** (M5 Pro, 48 GB, 21 December 2026; main at `db76f69`). Real engines, warm, three runs each: a 3–4 s question spoken by the TTS, transcribed, answered by `qwen3.5-4b-selfjev` (adapter off, a `start_job` tool offered, 19-token answer), then the first sentence of the answer synthesized. The end-of-speech wait is Jarvis's VAD setting, not measured.
+**Voice round trip, measured on this Mac** (M5 Pro, 48 GB, 21 December 2026; main at `db76f69`). Real engines, warm, three to five runs each: a 3–4 s question spoken by the TTS, transcribed, answered by `qwen3.5-4b-selfjev` (adapter off, a `start_job` tool offered, 19-token answer), then the start of the answer synthesized. The end-of-speech wait is Jarvis's VAD setting, not measured.
 
-| Step | Qwen3-TTS 0.6B (default) | Kokoro-82M |
-|---|---|---|
-| End-of-speech wait (`end_silence_ms`) | 700 ms | 700 ms |
-| Speech to text, Qwen3-ASR 0.6B | 95–180 ms | 85–95 ms |
-| Answer, Qwen3.5-4B (whole answer, not streamed) | 400–540 ms | 305–385 ms |
-| First sentence of speech (~5–6 s of audio) | **1,390–2,020 ms** | 145–285 ms |
-| **End of speech to first sound** | **~2.6–3.4 s** | **~1.2–1.4 s** |
-| Memory (MLX active, all three loaded) | 6.1 GB (peak 9.7 GB) | 4.4 GB (peak 6.0 GB) |
-| First load | ASR 1.0–1.2 s, TTS 2.0–2.2 s, LLM 1.4–1.6 s | same |
+| Step | Qwen3-TTS 0.6B, streamed (default) | Qwen3-TTS 0.6B, whole sentence (before) | Kokoro-82M |
+|---|---|---|---|
+| End-of-speech wait (`end_silence_ms`) | 700 ms | 700 ms | 700 ms |
+| Speech to text, Qwen3-ASR 0.6B | 100–130 ms | 95–180 ms | 85–95 ms |
+| Answer, Qwen3.5-4B (whole answer, not streamed) | 420–610 ms | 400–540 ms | 305–385 ms |
+| Speech until the first sound can play | first 0.32 s chunk: **135–185 ms** | whole first sentence (~5–6 s of audio): 1,390–2,020 ms | whole first sentence: 145–285 ms |
+| App prebuffer before playing | 80 ms | 80 ms | 80 ms |
+| **End of speech to first sound** | **~1.5–1.7 s** | ~2.7–3.5 s | ~1.3–1.5 s |
+| Memory (MLX active, all three loaded) | 6.1 GB (peak 6.9 GB) | 6.1 GB (peak 9.7 GB) | 4.4 GB (peak 6.0 GB) |
+| First load | ASR 1.2 s, TTS 1.5 s, LLM 1.7 s | ASR 1.0–1.2 s, TTS 2.0–2.2 s, LLM 1.4–1.6 s | same |
 
-Qwen3-TTS is the slow step: Jarvis asks for a whole sentence before playing it, and Qwen3-TTS makes speech at about 0.3× real time, so a long first sentence waits 1.4–2 s. Playing its chunks as they come (mlx-audio streams them) would bring first sound near Kokoro's; that needs the local voice to accept chunks within a sentence. Decisions were not in this path (not wired yet).
+The streamed column was measured on 21 December 2026 after the streaming change, five warm runs: the brain hands Qwen3-TTS audio to the app every 0.32 s of speech as the model makes it (mlx-audio's `stream=True`, `streaming_interval=0.32`), instead of after the whole sentence. Qwen3-TTS makes speech about 3× faster than real time (5.9–7.4 s of audio in 1.8–2.6 s), so the chunks stay ahead of playback. Talk-over still cancels the reply: the brain stops the model at its next chunk and the app flushes what it holds. Kokoro and `say` still give a sentence whole. Decisions were not in this path.
 
 **Decisions, measured on this Mac** (21 December 2026, main at `ff111bf`): `make_decider("local:selfjev-4b-vision")`, adapter on, through `jarvis.decide`; a frame is a 1,400 × 1,000 app screenshot (JPEG). Two fresh processes, five warm calls each.
 

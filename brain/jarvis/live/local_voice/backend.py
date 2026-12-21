@@ -142,7 +142,7 @@ class _Spoken:
 
     assistant: dict[str, Any] | None
     answers: list[str]
-    sentences: list[tuple[str, int]] = field(default_factory=list)
+    sentences: list[tuple[str, list[int]]] = field(default_factory=list)  # [samples made so far], kept up to date
     total: int = 0
     ended: bool = False
     cut: bool = False
@@ -505,45 +505,70 @@ class LocalVoiceBackend:
     async def _speak(self, reply: _Reply, text: str) -> None:
         parts = sentences(text)
         loop = asyncio.get_running_loop()
-        interval = CHUNK_SAMPLES / OUT_RATE / self._pace
         chunk_bytes = 2 * CHUNK_SAMPLES
         due: float | None = None
         synth_started = self._clock()
-        pending: asyncio.Task[bytes] | None = asyncio.ensure_future(self._tts.synthesize(parts[0]))
+        # The sentences are made ahead, in order, while the audio already made is emitted.
+        queue: asyncio.Queue[tuple[str, bytes | None, list[int]] | SpeechError | None] = asyncio.Queue()
+        producer = asyncio.ensure_future(self._synthesize_all(parts, queue))
         try:
-            for index, part in enumerate(parts):
-                assert pending is not None
-                try:
-                    pcm = await pending
-                    if not pcm:
-                        raise SpeechError(f"the speech engine {self._tts.engine} gave no audio for a sentence")
-                except SpeechError as exc:
-                    pending = None
-                    self._synthesis_failed(reply, text, exc.reason)
+            new_sentence = True
+            while (item := await queue.get()) is not None:
+                if isinstance(item, SpeechError):
+                    self._synthesis_failed(reply, text, item.reason)
                     return
-                if index == 0:
+                part, pcm, made = item
+                if pcm is None:
+                    self._emit(Transcript("model", part, True, response=reply.number, recv_t_us=now_us()))
+                    new_sentence = True
+                    continue
+                if reply.number is None:
                     reply.synth_ms = _ms(self._clock() - synth_started)
-                # The next sentence is synthesized while this one is emitted.
-                pending = asyncio.ensure_future(self._tts.synthesize(parts[index + 1])) if index + 1 < len(parts) else None
                 for offset in range(0, len(pcm), chunk_bytes):
                     now = loop.time()
                     if due is None or due < now:
                         due = now
                     elif due > now:
                         await asyncio.sleep(due - now)
-                    due += interval
-                    self._audio_out(reply, part, pcm, offset, chunk_bytes)
-                self._emit(Transcript("model", part, True, response=reply.number, recv_t_us=now_us()))
+                    chunk = pcm[offset : offset + chunk_bytes]
+                    due += len(chunk) / 2 / OUT_RATE / self._pace
+                    self._audio_out(reply, part, chunk, made if new_sentence else None)
+                    new_sentence = False
         finally:
-            if pending is not None:
-                await _drop(pending)
+            await _drop(producer)
         assert reply.number is not None
         spoken = self._spoken[reply.number]
         spoken.ended = True
         self._emit(ResponseDone(reply.number, spoken.total, recv_t_us=now_us()))
         self._end_reply(reply, heard=not reply.fixed)
 
-    def _audio_out(self, reply: _Reply, part: str, pcm: bytes, offset: int, chunk_bytes: int) -> None:
+    async def _synthesize_all(self, parts: list[str], queue: asyncio.Queue[Any]) -> None:
+        """Put each sentence's audio on ``queue`` as (sentence, pcm, made) chunks, then (sentence, None, made); then None.
+
+        ``made`` is [the sentence's samples made so far], updated as more come, so a cut weighs the whole sentence.
+
+        An engine with ``stream`` gives a sentence chunk by chunk; any other gives it whole.
+        A SpeechError is put on the queue in place of the rest.
+        """
+        stream = getattr(self._tts, "stream", None)
+        try:
+            for part in parts:
+                made = [0]
+                chunks = stream(part) if stream is not None else _whole(self._tts.synthesize(part))
+                async for pcm in chunks:
+                    if pcm:
+                        made[0] += len(pcm) // 2
+                        queue.put_nowait((part, pcm, made))
+                if not made[0]:
+                    raise SpeechError(f"the speech engine {self._tts.engine} gave no audio for a sentence")
+                queue.put_nowait((part, None, made))
+        except SpeechError as exc:
+            queue.put_nowait(exc)
+            return
+        queue.put_nowait(None)
+
+    def _audio_out(self, reply: _Reply, part: str, chunk: bytes, made: list[int] | None) -> None:
+        """Emit a chunk; ``made`` starts a new sentence."""
         if reply.number is None:
             self._last_number += 1
             reply.number = self._last_number
@@ -553,9 +578,10 @@ class LocalVoiceBackend:
                 self._spoken.popitem(last=False)
             self._log_turn(reply)
         spoken = self._spoken[reply.number]
-        if offset == 0:
-            spoken.sentences.append((part, len(pcm) // 2))
-        chunk = pcm[offset : offset + chunk_bytes]
+        if made is not None:
+            # ponytail: a sentence still being made is weighed by what was made so far, so a cut inside it counts
+            # a little too much as heard; Qwen3-TTS makes ~3x real time, so it is rarely unfinished at a cut
+            spoken.sentences.append((part, made))
         spoken.total += len(chunk) // 2
         self._emit(AudioOut(chunk, reply.number, recv_t_us=now_us()))
 
@@ -649,7 +675,8 @@ class LocalVoiceBackend:
         spoken.cut = True
         heard: list[str] = []
         offset = 0
-        for sentence, samples in spoken.sentences:
+        for sentence, made in spoken.sentences:
+            samples = made[0]
             if offset + samples <= played:
                 heard.append(sentence)
             elif offset < played:
@@ -880,7 +907,11 @@ def _chars(message: dict[str, Any]) -> int:
     return count + sum(len(call["function"]["arguments"]) for call in message.get("tool_calls", ()))
 
 
-async def _drop(task: asyncio.Task[bytes]) -> None:
+async def _whole(pcm: Awaitable[bytes]) -> AsyncIterator[bytes]:
+    yield await pcm
+
+
+async def _drop(task: asyncio.Task[Any]) -> None:
     """Cancel a synthesis nobody needs any more and wait for it, so its process is stopped."""
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
