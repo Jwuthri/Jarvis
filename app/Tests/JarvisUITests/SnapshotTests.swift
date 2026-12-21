@@ -43,6 +43,7 @@ private final class QuietCommands: AppCommands {
     func showTranscript() {}
     func showSettings() {}
     func showDiagnostics() {}
+    func showMainWindow() {}
     func toggleConsole() {}
     func openConsole() {}
     func closeConsole() {}
@@ -251,7 +252,7 @@ private final class Clock {
         try render("scope", width: 388) { ScopeCard(reading: scope) }
     }
 
-    /// The main window's board: just after launch, and while a job works in an app.
+    /// The main window's board: just after launch, and while a job works in an app at three widths.
     @Test func board() async throws {
         let off = await Sample(session: false)
         #expect(off.model.usage == nil && off.model.job == nil && !off.model.liveRequested)
@@ -259,6 +260,9 @@ private final class Clock {
         let working = await Sample()
         #expect(working.model.controlRunning && working.model.usage?.usdTodayByRole?.count == 4)
         try render("board-working", width: BoardView.width + 48) { boardView(working) }
+        // Narrower than two columns need, the blocks stack; wider, the columns grow. Nothing clips.
+        try render("board-narrow", width: BoardView.minimumWidth + 48) { boardView(working) }
+        try render("board-wide", width: 1240) { boardView(working) }
     }
 
     private func boardView(_ sample: Sample) -> BoardView {

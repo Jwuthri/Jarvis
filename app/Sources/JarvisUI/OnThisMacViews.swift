@@ -174,32 +174,22 @@ struct OfflineSwitch: View {
     }
 }
 
-/// The console's view of the programs on this Mac, in the brain's words.
+/// The programs on this Mac and the roles that cannot run, in the brain's words, for Settings.
 struct LocalStatusSection: View {
     let status: BrainStatus
-    let localVoice: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("On this Mac").sectionLabel()
+                Text("On this Mac").font(Typeface.bodyStrong)
                 if status.offline == true { OfflineMark() }
             }
             VStack(alignment: .leading, spacing: 6) {
                 if let line = status.serverLine { statusLine(line, ready: status.server?.reachable == true) }
                 if let refused = status.refusedLine { statusLine(refused, ready: nil) }
-                if localVoice, let speech = status.appleSpeech {
-                    statusLine(speech.ready ? "Apple speech is ready." : speech.reason ?? "Apple speech is not ready.", ready: speech.ready)
-                }
                 ForEach(status.unavailableRoles) { role in
                     statusLine("\(BrainStatus.roleTitle(role.role)): \(role.reason ?? "not available")", ready: false)
                 }
-            }
-            if let heading = status.egressHeading, let egress = status.egress {
-                EgressLines(heading: heading, lines: egress.lines, offline: egress.offline)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card(radius: Radius.insetCard, fill: Palette.inset)
             }
         }
     }
@@ -212,8 +202,8 @@ struct LocalStatusSection: View {
         }
     }
 
-    /// Whether the section has anything to say.
-    static func shows(_ status: BrainStatus) -> Bool {
-        status.server != nil || status.egress != nil || status.offline == true || !status.unavailableRoles.isEmpty
+    /// Whether the section has anything to say without what leaves the Mac.
+    static func showsLines(_ status: BrainStatus) -> Bool {
+        status.serverLine != nil || status.refusedLine != nil || !status.unavailableRoles.isEmpty
     }
 }

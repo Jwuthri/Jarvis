@@ -213,6 +213,10 @@ public struct AgreementView: View {
             SettingsSection("Privacy") {
                 OfflineSwitch(on: draft.offline, enabled: !locked, offThisMac: changed ? [] : status?.rolesOffThisMac ?? []) { draft.offline = $0 }
                     .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
+                if !changed, let status, LocalStatusSection.showsLines(status) {
+                    LocalStatusSection(status: status)
+                        .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
+                }
                 DisclosureGroup(isExpanded: $showLeaves) {
                     leavesBlock.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
                 } label: {

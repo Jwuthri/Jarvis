@@ -1,9 +1,10 @@
 import JarvisCore
 import SwiftUI
 
-/// The console under the capsule: the design board's blocks in its order (the orb with its state and
-/// caption, the cost meter, the scope, and how far Jarvis may reach), then what Jarvis sees, where its
-/// voice plays, and the way out.
+/// The quick panel under the capsule. The capsule already shows Jarvis's state and the main window
+/// has the orb, the cost and the scope, so the panel keeps only what needs a hand now: a job's
+/// questions, the scope while a job uses an app, what Jarvis sees with Share, and the way out (the main
+/// window, Settings, STOP).
 public struct ConsoleView: View {
     let model: SessionModel
     let levels: LiveLevels
@@ -20,15 +21,11 @@ public struct ConsoleView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionCards(model: model, ui: ui, width: Metrics.consoleWidth - 40)
-            VStack(alignment: .leading, spacing: Metrics.boardGap) {
-                OrbBlock(model: model, levels: levels)
-                MeterBlock(model: model)
-                ScopeBlock(model: model)
-                ReachBlock(model: model, commands: commands)
+            if let scope = ScopeReading.reading(model, screen: NSScreen.screens.first?.frame.size) {
+                ScopeCard(reading: scope).padding(.bottom, 4)
             }
-            .padding(.bottom, 16)
-            SessionRows(model: model, commands: commands)
-            ConsoleFooter(model: model, commands: commands)
+            SeeSection(model: model).padding(.top, 12).padding(.bottom, 16)
+            ConsoleFooter(model: model, commands: commands, main: true)
         }
         .padding(20)
         .frame(width: Metrics.consoleWidth)
@@ -130,68 +127,34 @@ struct ScopeBlock: View {
     }
 }
 
-/// How far Jarvis may reach. A change restarts the brain, which would end a job that runs or waits for
-/// its OK, so the slots are locked then.
-struct ReachBlock: View {
+/// What Jarvis sees, under its label.
+struct SeeSection: View {
     let model: SessionModel
-    let commands: AppCommands
-    @AppStorage(BrainSettings.controlKey) private var control: ControlChoice = .off
 
     var body: some View {
-        ReachSlots(selection: control, locked: model.job?.isLive == true) { choice in
-            guard choice != control else { return }
-            control = choice
-            commands.restartBrain()
-        }
-    }
-}
-
-/// What Jarvis sees, where its voice plays, and the work on this Mac when the brain reports it, each
-/// under a hairline.
-struct SessionRows: View {
-    let model: SessionModel
-    let commands: AppCommands
-    @AppStorage(BrainSettings.echoKey) private var echo: EchoChoice = .speakers
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Hairline()
-            section("I see") { SeeRow(model: model) }
-            Hairline()
-            section("My voice plays on") {
-                // A change restarts the brain, which would end a job that runs or waits for its OK.
-                VoiceSegments(selection: echo, locked: model.job?.isLive == true) { choice in
-                    guard choice != echo else { return }
-                    echo = choice
-                    commands.restartBrain()
-                }
-            }
-            if let status = model.brainStatus, LocalStatusSection.shows(status) {
-                Hairline()
-                LocalStatusSection(status: status, localVoice: model.welcome?.provider == VoiceBackend.local.rawValue).padding(.vertical, 16)
-            }
-        }
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).sectionLabel()
-            content()
+            Text("I see").sectionLabel()
+            SeeRow(model: model)
         }
-        .padding(.vertical, 16)
     }
 }
 
-/// The way out: Transcript, Settings, the esc esc keys and STOP, under a hairline.
+/// The way out: Transcript (in the panel, the main window), Settings, the esc esc keys and STOP, under
+/// a hairline.
 struct ConsoleFooter: View {
     let model: SessionModel
     let commands: AppCommands
+    var main = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Hairline()
             HStack(spacing: 4) {
-                Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
+                if main {
+                    Button("Open Jarvis") { commands.showMainWindow() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
+                } else {
+                    Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
+                }
                 Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Spacer()
                 HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true)
@@ -237,75 +200,6 @@ struct SeeRow: View {
     private var label: String {
         if case .on(let name) = model.share { return "\(name) window" }
         return "Nothing: no window shared"
-    }
-}
-
-/// The board's reach tray: its label, four slots with a mark above each name, the chosen one lit, and
-/// the one line that says what the chosen one means.
-struct ReachSlots: View {
-    let selection: ControlChoice
-    let locked: Bool
-    let choose: (ControlChoice) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Jarvis can use apps").font(Typeface.label).foregroundStyle(Palette.secondary)
-            HStack(spacing: 5) {
-                ForEach(ControlChoice.allCases) { choice in
-                    let on = choice == selection
-                    Button { choose(choice) } label: {
-                        VStack(spacing: 5) {
-                            Capsule().fill(on ? Palette.accent : Palette.slotMark).frame(width: 14, height: 2)
-                            Text(choice.title).font(Typeface.smallStrong).foregroundStyle(on ? Palette.text : Palette.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity).frame(height: Metrics.slotHeight)
-                        .background(on ? Palette.raised : Palette.inset, in: RoundedRectangle(cornerRadius: Radius.slot, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: Radius.slot, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    .disabled(locked)
-                    .accessibilityLabel("Jarvis can use apps: \(choice.title)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-            .padding(5)
-            .card(radius: Radius.tray - 1)
-            Text(locked ? "Locked while a job runs or waits. Stop it first." : selection.trayHelp)
-                .font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 36, alignment: .topLeading)
-        }
-    }
-}
-
-/// Where Jarvis's voice plays: three segments and their line.
-struct VoiceSegments: View {
-    let selection: EchoChoice
-    let locked: Bool
-    let choose: (EchoChoice) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(EchoChoice.allCases) { choice in
-                    let on = choice == selection
-                    Button { choose(choice) } label: {
-                        Text(choice.title).font(Typeface.capsule).foregroundStyle(on ? Palette.text : Palette.secondary).lineLimit(1)
-                            .frame(maxWidth: .infinity).frame(height: Metrics.stateSlotHeight)
-                            .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    .disabled(locked)
-                    .accessibilityLabel("My voice plays on: \(choice.title)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-            .padding(5)
-            .card(radius: Radius.tray)
-            Text(selection.help).font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

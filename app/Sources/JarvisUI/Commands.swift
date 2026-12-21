@@ -9,6 +9,8 @@ public protocol AppCommands: AnyObject {
     func reconnect()
     func showTranscript()
     func showSettings()
+    /// The main window, the one that opens at launch.
+    func showMainWindow()
     func showDiagnostics()
     func toggleConsole()
     func openConsole()
