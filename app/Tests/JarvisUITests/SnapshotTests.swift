@@ -40,7 +40,6 @@ private final class QuietEffects: SessionEffects {
 private final class QuietCommands: AppCommands {
     func restartBrain() {}
     func reconnect() {}
-    func showTranscript() {}
     func showSettings() {}
     func showDiagnostics() {}
     func showMainWindow() {}
@@ -225,22 +224,16 @@ private final class Clock {
         try render("console", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
     }
 
-    @Test func calmConsoleAndTranscript() async throws {
+    @Test func calmConsoleAndBoard() async throws {
         let sample = await Sample(controlRunning: false)
         try render("console-calm", width: 420) { ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui) }
-        try renderInWindow("transcript-calm", width: 1100, height: 820) {
-            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
-                .padding(-24)
-        }
+        try board("board-calm", sample)
         try render("diagnostics", width: 560) { DiagnosticsView(model: sample.model).padding(-24) }
         // Jarvis speaking: the Interrupt pill is live.
         sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"model","text":"It is on your list now, next to eggs and","final":false,"turn":6}"#))
         sample.model.receive(try MessageCoding.decode(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#))
         #expect(sample.model.canInterrupt)
-        try renderInWindow("transcript-speaking", width: 1100, height: 820) {
-            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
-                .padding(-24)
-        }
+        try board("board-speaking", sample)
     }
 
     @Test func meterAndScope() async throws {
@@ -252,25 +245,34 @@ private final class Clock {
         try render("scope", width: 388) { ScopeCard(reading: scope) }
     }
 
-    /// The main window's board: just after launch, and while a job works in an app at three widths.
+    /// The main window: just after launch, and while a job works in an app, at its default, smallest and
+    /// a wide size. Nothing clips; the conversation takes the room.
     @Test func board() async throws {
         let off = await Sample(session: false)
         #expect(off.model.usage == nil && off.model.job == nil && !off.model.liveRequested)
-        try render("board-off", width: BoardView.width + 48) { boardView(off) }
+        try board("board-off", off)
         let working = await Sample()
         #expect(working.model.controlRunning && working.model.usage?.usdTodayByRole?.count == 4)
-        try render("board-working", width: BoardView.width + 48) { boardView(working) }
-        // Narrower than two columns need, the blocks stack; wider, the columns grow. Nothing clips.
-        try render("board-narrow", width: BoardView.minimumWidth + 48) { boardView(working) }
-        try render("board-wide", width: 1240) { boardView(working) }
+        try board("board-working", working)
+        try board("board-narrow", working, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
+        try board("board-wide", working, size: CGSize(width: 1600, height: 960))
     }
 
-    private func boardView(_ sample: Sample) -> BoardView {
-        BoardView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, start: {})
+    /// The smallest window, stopped: STOP is grey, Resume leads, nothing clips.
+    @Test func boardNarrowStopped() async throws {
+        let sample = await Sample(controlRunning: false)
+        sample.model.halt(reason: "test")
+        #expect(sample.model.showsResume)
+        try board("board-narrow-stopped", sample, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
     }
 
-    /// The design board's render beside the console, and beside the main window's board, all at 2x, so
-    /// each can be compared with the board in one picture.
+    private func board(_ name: String, _ sample: Sample, size: CGSize = BoardView.defaultSize) throws {
+        try renderInWindow(name, width: size.width, height: size.height) {
+            BoardView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now, start: {}).padding(-24)
+        }
+    }
+
+    /// The design board's render beside the console, both at 2x, so they can be compared in one picture.
     @Test func compareWithTheBoard() async throws {
         let sample = await Sample()
         let board = try await Self.boardRender()
@@ -278,11 +280,7 @@ private final class Clock {
             ConsoleView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui)
         }
         try Self.write(try Self.sideBySide(board, console), "compare-console")
-        let window = try render("board-for-compare", width: BoardView.width + 48) { boardView(sample) }
-        try Self.write(try Self.sideBySide(board, window), "compare-board")
-        for name in ["console-for-compare", "board-for-compare"] {
-            try FileManager.default.removeItem(at: Self.folder.appending(path: "\(name).png"))
-        }
+        try FileManager.default.removeItem(at: Self.folder.appending(path: "console-for-compare.png"))
     }
 
     /// Two pictures side by side, tops aligned, on the board's page colour.
@@ -400,29 +398,6 @@ private final class Clock {
                 )
                 .padding(-24)
             }
-        }
-    }
-
-    @Test func transcriptWindow() async throws {
-        let sample = await Sample()
-        try renderInWindow("transcript", width: 1100, height: 820) {
-            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
-                .padding(-24)
-        }
-        try renderInWindow("transcript-wide", width: 1600, height: 820) {
-            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
-                .padding(-24)
-        }
-    }
-
-    /// The smallest window, stopped: STOP is grey, Resume leads, nothing clips.
-    @Test func transcriptNarrowStopped() async throws {
-        let sample = await Sample(controlRunning: false)
-        sample.model.halt(reason: "test")
-        #expect(sample.model.showsResume)
-        try renderInWindow("transcript-narrow-stopped", width: 760, height: 600) {
-            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
-                .padding(-24)
         }
     }
 }

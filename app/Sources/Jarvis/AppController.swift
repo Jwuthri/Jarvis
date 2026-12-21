@@ -17,10 +17,9 @@ final class AppController: SessionEffects, AppCommands {
     let speechSetup = SpeechSetupModel()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { camera.session }
-    /// Open the main, transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive
+    /// Open the main and settings windows; set by the menu-bar item, which SwiftUI keeps alive
     /// for the app's life.
     var openMainWindow: (() -> Void)?
-    var openTranscriptWindow: (() -> Void)?
     var openSettingsWindow: (() -> Void)?
     var openAgreementWindow: (() -> Void)?
     var openDiagnosticsWindow: (() -> Void)?
@@ -95,7 +94,7 @@ final class AppController: SessionEffects, AppCommands {
     func launch() {
         Self.migrateSettings(UserDefaults.standard)
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        // Compile the orb's shader now rather than when the transcript window first opens.
+        // Compile the orb's shader now rather than when the main window first opens.
         OrbView.prepare()
         panels.show()
         if surfaceOptions.consoleAtLaunch { panels.openConsole(from: "launch (\(SurfaceOptions.consoleAtLaunchKey))") }
@@ -264,7 +263,7 @@ final class AppController: SessionEffects, AppCommands {
         Task { await model.start() }
     }
 
-    /// Open the main window, the one that opens at launch, after it was closed. Like the transcript, it
+    /// Open the main window, the one that opens at launch, after it was closed. It
     /// opens without bringing Jarvis to the front while a control job runs.
     func showMainWindow() {
         panels.closeConsole(because: "the main window opens")
@@ -273,14 +272,6 @@ final class AppController: SessionEffects, AppCommands {
     }
 
     // MARK: - AppCommands
-
-    /// Open the transcript window. While a control job runs it opens without bringing Jarvis to the front,
-    /// since a background job ends when the app in front changes.
-    func showTranscript() {
-        panels.closeConsole(because: "the transcript opens")
-        openTranscriptWindow?()
-        if !model.controlRunning { NSApp.activate() }
-    }
 
     func showSettings() {
         panels.closeConsole(because: "Settings opens")

@@ -2,113 +2,11 @@ import AVFoundation
 import JarvisCore
 import SwiftUI
 
-/// The transcript window: your words small, Jarvis's words large, what it did as notes in the margin
-/// beside the sentence that started it, and Jarvis's face at the bottom with the controls.
-public struct TranscriptWindow: View {
-    let model: SessionModel
-    let levels: LiveLevels
-    let commands: AppCommands
-    let ui: UIState
+// The main window's conversation and its parts: your words small, Jarvis's words large, what it did as
+// notes in the margin beside the sentence that started it, the cards, memory and the line to type, and
+// the bar along the bottom.
 
-    public init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState) {
-        self.model = model
-        self.levels = levels
-        self.commands = commands
-        self.ui = ui
-    }
-
-    public var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            TranscriptLayoutView(model: model, levels: levels, commands: commands, ui: ui, now: context.date.timeIntervalSince1970)
-        }
-        .background(Palette.background)
-    }
-}
-
-/// The window at one moment; `now` drives the elapsed times and countdowns.
-public struct TranscriptLayoutView: View {
-    let model: SessionModel
-    let levels: LiveLevels
-    let commands: AppCommands
-    let ui: UIState
-    let now: Double
-
-    public init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, now: Double) {
-        self.model = model
-        self.levels = levels
-        self.commands = commands
-        self.ui = ui
-        self.now = now
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            TopBar(model: model, commands: commands)
-            if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() } }
-            if let banner = model.controlBanner { QuietLine(text: banner) }
-            Conversation(model: model, ui: ui, now: now)
-            if let status = model.toolStatus(now: now) {
-                Text(status.text).font(Typeface.small).foregroundStyle(status.isNotice ? Palette.stop : Palette.secondary)
-                    .frame(maxWidth: 900, alignment: .leading).padding(.horizontal, 32).frame(maxWidth: .infinity).padding(.bottom, 6)
-            }
-            if !model.confirms.isEmpty || !model.questions.isEmpty { Cards(model: model, ui: ui, now: now) }
-            if model.camera.isOn {
-                CameraPreview(session: commands.cameraSession).frame(height: 120)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.insetCard, style: .continuous)).padding(.horizontal, 24).padding(.bottom, 8)
-            }
-            if model.memory.open { MemoryPanel(model: model, ui: ui) }
-            TypeLine(model: model, ui: ui)
-            BottomBar(model: model, levels: levels, commands: commands, ui: ui)
-        }
-        .background(Palette.background)
-        .foregroundStyle(Palette.text)
-        .confirmationDialog(Display.capQuestion(model.usage), isPresented: ui.binding(\.askCap)) {
-            Button("Resume and allow more") { model.resume() }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-}
-
-// MARK: - Top
-
-private struct TopBar: View {
-    let model: SessionModel
-    let commands: AppCommands
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            if case .on(let label) = model.share {
-                Chip { WindowGlyph().stroke(Palette.secondary, lineWidth: 1.4).frame(width: 13, height: 11); Text("Sharing: ").foregroundStyle(Palette.secondary) + Text(label).bold() }
-            }
-            if case .on(let label) = model.camera {
-                Chip { Text("Camera: ").foregroundStyle(Palette.secondary) + Text(label).bold() }
-            }
-            if let usage = model.usage {
-                let today = MeterReading(usage).today
-                Chip { Text("Today ").foregroundStyle(Palette.secondary) + Text(today.text).bold() }.monospacedDigit()
-            }
-            Button("Settings") { commands.showSettings() }
-                .buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
-                .help("Jarvis Settings: senses, keys, what Jarvis may do")
-        }
-        .frame(height: 52)
-        .padding(.horizontal, 20)
-    }
-}
-
-private struct Chip<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(spacing: 6) { content() }
-            .font(Typeface.small).lineLimit(1)
-            .padding(.horizontal, 11).frame(height: 26)
-            .background(Palette.surface, in: Capsule())
-    }
-}
-
-private struct NoticeLine: View {
+struct NoticeLine: View {
     let text: String
     let dismiss: () -> Void
 
@@ -117,12 +15,12 @@ private struct NoticeLine: View {
             Text(text).font(Typeface.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             Button("Dismiss", action: dismiss).buttonStyle(JarvisButtonStyle(.secondary, height: 28))
         }
-        .padding(14).card(radius: Radius.insetCard).padding(.horizontal, 24).padding(.bottom, 8)
+        .padding(14).card(radius: Radius.insetCard)
     }
 }
 
 /// One slim line for what a running control job means (the capsule and the scope show it too).
-private struct QuietLine: View {
+struct QuietLine: View {
     let text: String
 
     var body: some View {
@@ -130,8 +28,7 @@ private struct QuietLine: View {
             Circle().fill(Palette.accent).frame(width: 6, height: 6)
             Text(text).font(Typeface.small).foregroundStyle(Palette.secondary).lineLimit(2)
         }
-        .frame(maxWidth: 900, alignment: .leading)
-        .padding(.horizontal, 32).frame(maxWidth: .infinity).padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -160,7 +57,7 @@ private struct ApprovalsNote: View {
 
 // MARK: - Conversation
 
-private struct Conversation: View {
+struct Conversation: View {
     let model: SessionModel
     let ui: UIState
     let now: Double
@@ -184,7 +81,7 @@ private struct Conversation: View {
                     ForEach(blocks) { block in
                         HStack(alignment: .top, spacing: 40) {
                             Group {
-                                if let line = block.line { LineView(line: line) } else { Color.clear.frame(height: 1) }
+                                if let line = block.line { LineView(line: line).frame(maxWidth: 640, alignment: .leading) } else { Color.clear.frame(height: 1) }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if margin {
@@ -197,10 +94,8 @@ private struct Conversation: View {
                         .id(block.id)
                     }
                 }
-                // One centred column that grows with the window up to a reading width.
-                .frame(maxWidth: margin ? 900 : 680, alignment: .leading)
-                .padding(.horizontal, 32).padding(.vertical, 24)
-                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: model.transcript.last) { _, last in
                 if let last { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -338,7 +233,7 @@ private struct UndoButton: View {
 
 // MARK: - Cards, memory, typing
 
-private struct Cards: View {
+struct Cards: View {
     let model: SessionModel
     let ui: UIState
     let now: Double
@@ -352,7 +247,7 @@ private struct Cards: View {
             }
             ForEach(model.questions) { card in QuestionCardView(card: card, model: model, ui: ui) }
         }
-        .padding(.horizontal, 24).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
     }
 }
 
@@ -382,7 +277,7 @@ struct QuestionCardView: View {
     private func send() { model.answerQuestion(card.id, text: ui.answers[card.id, default: ""]) }
 }
 
-private struct MemoryPanel: View {
+struct MemoryPanel: View {
     let model: SessionModel
     let ui: UIState
 
@@ -403,7 +298,7 @@ private struct MemoryPanel: View {
                 }
             }
         }
-        .padding(14).card(radius: Radius.insetCard).padding(.horizontal, 24).padding(.bottom, 8)
+        .padding(14).card(radius: Radius.insetCard).padding(.bottom, 8)
         .confirmationDialog(
             "Delete this memory? Jarvis will no longer be told: \"\(ui.memoryToDelete?.text ?? "")\"",
             isPresented: Binding(get: { ui.memoryToDelete != nil }, set: { if !$0 { ui.memoryToDelete = nil } })
@@ -416,7 +311,7 @@ private struct MemoryPanel: View {
     }
 }
 
-private struct TypeLine: View {
+struct TypeLine: View {
     let model: SessionModel
     let ui: UIState
 
@@ -429,7 +324,7 @@ private struct TypeLine: View {
             Button("Send", action: send).buttonStyle(JarvisButtonStyle(.secondary))
                 .disabled(!model.canType || ui.typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(.horizontal, 24).padding(.vertical, 10)
+        .padding(.top, 6)
     }
 
     private func send() {
@@ -439,16 +334,16 @@ private struct TypeLine: View {
 
 // MARK: - Bottom
 
-private struct BottomBar: View {
+/// The main window's bar: the microphone, the shared window, More (camera, memory, diagnostics) on the
+/// left; what Jarvis can be asked now, Interrupt, Settings and STOP on the right.
+struct BoardBar: View {
     let model: SessionModel
-    let levels: LiveLevels
     let commands: AppCommands
     let ui: UIState
-    @AppStorage(BrainSettings.controlKey) private var control: ControlChoice = .off
 
     var body: some View {
-        let mood = model.capsule.mood
-        HStack(alignment: .center, spacing: 16) {
+        VStack(spacing: 0) {
+            Hairline()
             HStack(spacing: 10) {
                 RoundIconButton(
                     label: model.liveRequested ? "End the session" : "Start listening", size: Metrics.buttonHeight,
@@ -459,30 +354,11 @@ private struct BottomBar: View {
                         .frame(width: 12, height: 16)
                 }
                 .disabled(model.starting || (!model.liveRequested && !model.connected))
-                RoundIconButton(
-                    label: model.share.isOn ? "Stop sharing the window" : "Share a window", size: Metrics.buttonHeight,
-                    fill: model.share.isOn ? Palette.text : Palette.chip,
-                    action: { Task { model.share.isOn ? model.stopSharing() : await model.startSharing() } }
-                ) {
-                    ShareGlyph().stroke(model.share.isOn ? Palette.background : Palette.text, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                        .frame(width: 16, height: 14)
-                }
-                .disabled(model.share == .starting || (!model.share.isOn && !model.canStartSource))
+                ShareChip(model: model)
                 Menu {
                     Button(cameraTitle) { Task { model.camera.isOn ? model.stopCamera() : await model.startCamera() } }
                         .disabled(model.camera == .starting || (!model.camera.isOn && !model.canStartSource))
                     Button(model.memory.open ? "Hide memory" : "Memory") { model.toggleMemory() }
-                    // The same choice as the console's "Jarvis can use apps"; a change restarts the brain,
-                    // which would end a live job, so it is locked while one runs or waits.
-                    Picker("Jarvis can use apps", selection: Binding(get: { control }, set: { choice in
-                        guard choice != control else { return }
-                        control = choice
-                        commands.restartBrain()
-                    })) {
-                        ForEach(ControlChoice.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .disabled(model.job?.isLive == true)
                     Divider()
                     Button("Diagnostics") { commands.showDiagnostics() }
                 } label: {
@@ -491,61 +367,44 @@ private struct BottomBar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .accessibilityLabel("More: camera, memory, Jarvis can use apps, diagnostics")
+                .accessibilityLabel("More: camera, memory, diagnostics")
+                Spacer(minLength: 12)
+                // The keycap hints go first when the bar runs out of room.
+                ViewThatFits(in: .horizontal) {
+                    controls(hints: true)
+                    controls(hints: false)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(spacing: 6) {
-                OrbView(mood: mood, level: levels.level(for: mood), size: 96, live: true)
-                Text(stateText).sectionLabel().multilineTextAlignment(.center).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(width: 128)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Jarvis: \(stateText)")
-
-            // The keycap hints go first when the bar runs out of room.
-            ViewThatFits(in: .horizontal) {
-                controls(hints: true)
-                controls(hints: false)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.top, 14)
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
     }
 
     private func controls(hints: Bool) -> some View {
         HStack(spacing: 10) {
-                if model.showsWake { Button("Wake") { model.wake(reason: "click") }.buttonStyle(JarvisButtonStyle(.secondary)) }
-                if case .stopped = model.brainProcess {
-                    Button("Restart brain") { commands.restartBrain() }.buttonStyle(JarvisButtonStyle(.secondary))
-                } else if case .failed = model.link {
-                    Button("Reconnect") { commands.reconnect() }.buttonStyle(JarvisButtonStyle(.secondary))
-                }
-                if model.showsResume {
-                    Button("Resume") { if model.brainLive == "capped" { ui.askCap = true } else { model.resume() } }
-                        .buttonStyle(JarvisButtonStyle(.primary))
-                }
-                Button { model.interrupt() } label: { HStack(spacing: 8) { Text("Interrupt"); if hints { Keycap("space") } } }
-                    .buttonStyle(PillButtonStyle(trailing: hints ? 7 : 14))
-                    .disabled(!model.canInterrupt)
-                    .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
-                // Red only while there is something to stop; once stopped, Resume is the way on.
-                Button("STOP") { model.halt(reason: "stop button") }
-                    .buttonStyle(JarvisButtonStyle(model.halted ? .secondary : .stop))
-                    .disabled(model.halted)
-                    .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")
-                    .help(model.halted ? "Stopped. Resume to go on." : "Stops speech, tools and jobs. Also Esc twice.")
-                    .overlay(alignment: .bottom) {
-                        if hints && !model.halted {
-                            Keycap("esc ×2").scaleEffect(0.85).offset(y: 22).accessibilityHidden(true)
-                        }
-                    }
+            if model.showsWake { Button("Wake") { model.wake(reason: "click") }.buttonStyle(JarvisButtonStyle(.secondary)) }
+            if case .stopped = model.brainProcess {
+                Button("Restart brain") { commands.restartBrain() }.buttonStyle(JarvisButtonStyle(.secondary))
+            } else if case .failed = model.link {
+                Button("Reconnect") { commands.reconnect() }.buttonStyle(JarvisButtonStyle(.secondary))
+            }
+            if model.showsResume {
+                Button("Resume") { if model.brainLive == "capped" { ui.askCap = true } else { model.resume() } }
+                    .buttonStyle(JarvisButtonStyle(.primary))
+            }
+            Button { model.interrupt() } label: { HStack(spacing: 8) { Text("Interrupt"); if hints { Keycap("space") } } }
+                .buttonStyle(PillButtonStyle(trailing: hints ? 7 : 14))
+                .disabled(!model.canInterrupt)
+                .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
+            Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
+            if hints && !model.halted { HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true) }
+            // Red only while there is something to stop; once stopped, Resume is the way on.
+            Button("STOP") { model.halt(reason: "stop button") }
+                .buttonStyle(JarvisButtonStyle(model.halted ? .secondary : .stop))
+                .disabled(model.halted)
+                .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")
+                .help(model.halted ? "Stopped. Resume to go on." : "Stops speech, tools and jobs. Also Esc twice.")
         }
     }
-
-    private var stateText: String { Display.badge(model.stateLabel) }
 
     private var cameraTitle: String {
         switch model.camera {
@@ -553,6 +412,45 @@ private struct BottomBar: View {
         case .starting: "Opening camera…"
         case .off: "Camera"
         }
+    }
+}
+
+/// The shared window as a chip beside the microphone: Share a window, or the window shared, which a
+/// click stops sharing.
+struct ShareChip: View {
+    let model: SessionModel
+
+    var body: some View {
+        switch model.share {
+        case .on(let name):
+            Button { model.stopSharing() } label: { chip("\(name) window", on: true) }
+                .buttonStyle(.plain).focusable(false)
+                .help("Jarvis sees this window. Click to stop sharing it.")
+                .accessibilityLabel("Sharing the \(name) window. Stop sharing")
+                .contextMenu {
+                    Button("Share another window") { Task { model.stopSharing(); await model.startSharing() } }.disabled(!model.canStartSource)
+                }
+        case .starting:
+            chip("Choosing…", on: false).opacity(0.6)
+        case .off:
+            Button { Task { await model.startSharing() } } label: { chip("Share a window", on: false) }
+                .buttonStyle(.plain).focusable(false)
+                .disabled(!model.canStartSource)
+                .help(model.canStartSource ? "Let Jarvis see one window" : "Not while a job uses your apps or no session runs")
+        }
+    }
+
+    private func chip(_ text: String, on: Bool) -> some View {
+        HStack(spacing: 7) {
+            ShareGlyph().stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 15, height: 13)
+            Text(text).font(Typeface.smallStrong).lineLimit(1).truncationMode(.middle)
+        }
+        .foregroundStyle(on ? Palette.background : Palette.text)
+        // ponytail: hugs the window's name; a very long app name widens the chip, truncate if one shows up.
+        .fixedSize()
+        .padding(.horizontal, 13).frame(height: Metrics.buttonHeight)
+        .background(on ? Palette.text : Palette.chip, in: Capsule())
+        .contentShape(Capsule())
     }
 }
 

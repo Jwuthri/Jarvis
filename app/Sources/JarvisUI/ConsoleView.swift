@@ -25,7 +25,7 @@ public struct ConsoleView: View {
                 ScopeCard(reading: scope).padding(.bottom, 4)
             }
             SeeSection(model: model).padding(.top, 12).padding(.bottom, 16)
-            ConsoleFooter(model: model, commands: commands, main: true)
+            ConsoleFooter(model: model, commands: commands)
         }
         .padding(20)
         .frame(width: Metrics.consoleWidth)
@@ -47,49 +47,48 @@ struct QuestionCards: View {
     }
 }
 
-/// The board's orb block: the 220 pt live orb with its glow, the state label, the caption line, and
-/// what space and Esc do. With `start`, the orb is a button that starts a session when none runs.
+/// The main window's orb block: the live orb beside its state label, the caption line, and what space
+/// and Esc do. With `start`, the orb is a button that starts a session when none runs.
 struct OrbBlock: View {
     let model: SessionModel
     let levels: LiveLevels
     var start: (() -> Void)?
 
+    /// The orb's disc in this block.
+    static let disc: CGFloat = 112
+
     var body: some View {
         let mood = model.capsule.mood
         let heading = ConsoleHeading.of(model, orbStarts: start != nil)
-        VStack(spacing: Metrics.boardGap) {
-            VStack(spacing: 30) {
-                orb(mood)
-                VStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 20) {
+            orb(mood)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text(heading.label).font(Typeface.smallStrong).tracking(0.96).textCase(.uppercase).foregroundStyle(Palette.secondary)
-                    Text(heading.line).font(Typeface.caption).tracking(-0.3).lineSpacing(2).multilineTextAlignment(.center)
+                    Text(heading.line).font(Typeface.caption).tracking(-0.3).lineSpacing(2).lineLimit(2)
                         .foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 360, minHeight: 96, alignment: .top)
+                .accessibilityElement(children: .combine)
+                HStack(spacing: 8) {
+                    Keycap("space", font: Typeface.smallStrong)
+                    Text("cuts Jarvis off")
+                    Keycap("esc", font: Typeface.smallStrong).padding(.leading, 10)
+                    Keycap("esc", font: Typeface.smallStrong)
+                    Text("stops everything")
+                }
+                .font(Typeface.small).foregroundStyle(Palette.secondary)
+                .lineLimit(1).fixedSize()
                 .accessibilityElement(children: .combine)
             }
-            HStack(spacing: 8) {
-                Keycap("space", font: Typeface.smallStrong)
-                Text("cuts Jarvis off")
-                Keycap("esc", font: Typeface.smallStrong).padding(.leading, 10)
-                Keycap("esc", font: Typeface.smallStrong)
-                Text("stops everything")
-            }
-            .font(Typeface.small).foregroundStyle(Palette.secondary)
-            // One line as on the board: about 342 pt, a little wider than the console's column.
-            .lineLimit(1).fixedSize()
-            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.top, 6)
-        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
     private func orb(_ mood: OrbMood) -> some View {
-        // The live orb draws its disc at 84 % of its view and the glow around it; the disc is 220 pt and
-        // the board keeps 8 pt around it.
-        let face = OrbView(mood: mood, level: levels.level(for: mood), size: Metrics.heroOrb / 0.84, live: true)
-            .frame(width: Metrics.heroOrb + 16, height: Metrics.heroOrb + 16)
+        // The live orb draws its disc at 84 % of its view and the glow around it.
+        let face = OrbView(mood: mood, level: levels.level(for: mood), size: Self.disc / 0.84, live: true)
+            .frame(width: Self.disc + 16, height: Self.disc + 16)
         if let start {
             // A click while a session runs, or while the brain is not connected, does nothing: the orb
             // keeps its look, so it is not disabled.
@@ -139,22 +138,16 @@ struct SeeSection: View {
     }
 }
 
-/// The way out: Transcript (in the panel, the main window), Settings, the esc esc keys and STOP, under
-/// a hairline.
+/// The console's way out: the main window, Settings, the esc esc keys and STOP, under a hairline.
 struct ConsoleFooter: View {
     let model: SessionModel
     let commands: AppCommands
-    var main = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Hairline()
             HStack(spacing: 4) {
-                if main {
-                    Button("Open Jarvis") { commands.showMainWindow() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
-                } else {
-                    Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
-                }
+                Button("Open Jarvis") { commands.showMainWindow() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Spacer()
                 HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true)

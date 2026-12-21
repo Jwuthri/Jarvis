@@ -7,7 +7,6 @@ import Observation
 public protocol AppCommands: AnyObject {
     func restartBrain()
     func reconnect()
-    func showTranscript()
     func showSettings()
     /// The main window, the one that opens at launch.
     func showMainWindow()
@@ -67,8 +66,6 @@ public final class UIState {
     public var memoryToDelete: MemoryItem?
     /// The keys sheet of the agreement.
     public var showKeys = false
-    /// The board's height as last laid out, which the main window takes; 0 before its first layout.
-    public var boardHeight: CGFloat = 0
 
     public init() {}
 }
@@ -94,9 +91,9 @@ func perform(_ action: CapsuleAction, model: SessionModel, commands: AppCommands
     case .start: Task { await model.start() }
     case .resume: model.resume()
     case .resumeAtCap:
-        // Resuming at a cap spends one more allowance, so it is asked in the transcript window.
+        // Resuming at a cap spends one more allowance, so it is asked in the main window.
         ui.askCap = true
-        commands.showTranscript()
+        commands.showMainWindow()
     case .restartBrain: commands.restartBrain()
     case .reconnect: commands.reconnect()
     // The console takes typing without bringing Jarvis to the front.
