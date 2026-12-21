@@ -5,9 +5,9 @@ name: macOS app
 
 on:
   push:
-    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", ".github/workflows/macos-app.yml"]
+    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", "tests/fixtures/fake_speech_helper.py", "brain/jarvis/config.py", "brain/jarvis/settings.py", ".github/workflows/macos-app.yml"]
   pull_request:
-    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", ".github/workflows/macos-app.yml"]
+    paths: ["app/**", "protocol/**", "tests/fixtures/wire_frames.json", "tests/fixtures/fake_speech_helper.py", "brain/jarvis/config.py", "brain/jarvis/settings.py", ".github/workflows/macos-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,11 +23,24 @@ jobs:
         run: |
           swift --version
           xcrun --show-sdk-version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The reference speech helper's answers
+        # The brain's stand-in helper is the reference for the speech helper protocol: record what it answers
+        # to each exchange, for the unit tests to compare with the app's helper.
+        run: python3 app/scripts/speech_exchange.py --helper tests/fixtures/fake_speech_helper.py --out app/build/speech-exchange
       - name: Unit tests and UI snapshots
-        # The snapshot tests render the main views to PNG files with fixed sample data.
+        # The snapshot tests render the main views to PNG files with fixed sample data. The exchange test
+        # replays the reference's exchanges through the helper's protocol code; another test writes the start
+        # flags the app passes, for the brain's parser below.
         env:
           JARVIS_SNAPSHOT_DIR: ${{ github.workspace }}/app/build/ui-snapshots
+          JARVIS_SPEECH_EXCHANGE: ${{ github.workspace }}/app/build/speech-exchange
+          JARVIS_BRAIN_ARGUMENTS: ${{ github.workspace }}/app/build/brain-arguments.json
         run: swift test --package-path app
+      - name: The brain's parser accepts the app's flags
+        run: PYTHONPATH=brain python3 app/scripts/check_brain_flags.py app/build/brain-arguments.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
