@@ -35,6 +35,9 @@ mlx-audio = [
   "espeakng-loader==0.2.4",
   "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]
+# Qwen3.5-4B with the SelfJev decision LoRA inside the brain (model id qwen3.5-4b-selfjev, decisions
+# selfjev-4b-vision); weights: mlx-community/Qwen3.5-4B-MLX-4bit and Jwuthrich/selfjev-4b-vision.
+selfjev = ["mlx-vlm==0.8.5", "mlx-lm==0.32.2"]
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"
