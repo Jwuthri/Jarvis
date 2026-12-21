@@ -18,10 +18,43 @@ Every model below is offered in Settings by default, with the first one of each 
 |---|---|---|
 | Speech to text | **Parakeet TDT 0.6B v3** · Qwen3-ASR 0.6B · Whisper small · Whisper large-v3-turbo | `parakeet-mlx`, `mlx-audio`, `mlx-whisper` |
 | Text to speech | **Kokoro-82M** · Qwen3-TTS 0.6B (plus macOS `say`, which needs no download) | `mlx-audio` |
-| LLM (talk, summary, worker), 2B at most | **`qwen3:1.7b`** · `qwen3.5:0.8b` · `lfm2.5:1.2b` (plus `qwen3:0.6b` for classifying only) | Ollama |
-| Decision ("Jev-style") | **Laya** · Kev 0.8B · NanoJev | See section 4b |
+| LLM (talk, summary, worker, vision) | **Qwen3.5-4B** (one model, see below) · `qwen3:1.7b` · `qwen3.5:0.8b` · `lfm2.5:1.2b` | MLX for the default; Ollama for the others |
+| Decision ("Jev-style") | **SelfJev-4B Vision** (the same Qwen3.5-4B, LoRA on) · Laya · Kev 0.8B · NanoJev | MLX; see section 4b for the others |
 
 Whisper small: 244M parameters, about 0.5 GB, 99 languages, MIT ([mlx-community/whisper-small-mlx](https://huggingface.co/mlx-community/whisper-small-mlx)). Freefall says it takes about 2 s a sentence on an Intel Mac, and it is weak on single words.
+
+## The default: one Qwen3.5-4B for answers and decisions
+
+The user chose this over the small set (21 December 2026), and lifted the "2B at most" limit for it. The small models stay in the lists as choices.
+
+**What it is.** [SelfJev-4B Vision](https://huggingface.co/Jwuthrich/selfjev-4b-vision) [SJ1] is the user's own decision model: a rank-64 LoRA, 230 MB, on the `Qwen/Qwen3.5-4B` base, trained on attention and DeltaNet projections only, with no extra output layer. Its engine scores the answer choices with forward passes, and does not generate text [SJ2]. So one base can do two jobs:
+
+| Job | Adapter | What Jarvis gets |
+|---|---|---|
+| Talk, summary, worker, vision (zoom) | Off | Ordinary chat answers, with image input (Qwen3.5's own vision encoder) |
+| Decisions ("answer, start a job, or zoom?", yes/no, one choice, multi-select) | On | Typed answers with probabilities, as Jev's API gives them |
+
+Published scores [SJ1]: 96.1 on eval2 (Jev 97.2), 84.1 on the development benchmark (Jev 82.7), 92.5 on LLM prompts (Jev 92.5); 90.4 on its image test. Speed on one NVIDIA L40S: 73 ms for one text question, 97 ms for one image question. The 4-bit build is about 1 point below bf16 [SJ2].
+
+**How it runs on the Mac.** In the brain process with MLX, not Ollama:
+
+- Load the Qwen3.5-4B base once, 4-bit, and attach the LoRA layers. Each call sets the adapter's scale: 0 for chat, 1 for a decision. One copy of the weights is in memory.
+- Chat goes through mlx-lm (≥ 0.32.2 for Qwen3.5's Gated DeltaNet [M1]) with the chat template's thinking turned off; images go through mlx-vlm.
+- Decisions need an MLX port of SelfJev's scorer (`selfjev.engine.qwen35.Qwen35Scorer`), which today runs on CUDA only. This is the main work of phase 2, and it lives best in the SelfJev repo as an `mlx` engine that Jarvis imports.
+- Ollama cannot do this: a base with an adapter is a second model in Ollama, so it would load the 4B twice. llama.cpp's server can switch LoRAs per request, but converting a Qwen3.5 DeltaNet LoRA to GGUF is not confirmed, and SelfJev's scoring would have to be rebuilt on token probabilities: a fallback only.
+
+**Size and speed (estimates until measured on this Mac):**
+
+| | Value | Basis |
+|---|---|---|
+| Disk | ~2.5–3.3 GB base (4-bit) + 0.23 GB adapter | SelfJev's own 4-bit build is 3.3 GB [SJ2] |
+| Memory loaded | ~3–4 GB at an 8K context | 4-bit weights plus cache |
+| Chat speed | ~45–150 tok/s; a 15-token sentence in ~0.15–0.35 s | qwen3:4b measured here at 44–90 tok/s; Qwen3.5-4B ~92 tok/s on M4, ~148 on M5 Max [L2] |
+| One decision | ~0.2–0.4 s (guess: 3–5× the L40S time) | To measure after the port |
+
+Compared with the small set (`qwen3:1.7b` + `qwen3.5:0.8b` + Laya, ~3.7 GB of memory), it uses about the same memory with one model instead of three, gives better answers, and its decisions score far higher than Laya's (0.43 vs Jev's 0.87 on 77 options [J3]). It talks about half as fast.
+
+**Risks.** A decision before every answer adds its time to the turn, and on one GPU the decision and the answer cannot overlap: Jarvis should ask for a decision only where a turn branches (start a job, zoom). MLX training on Qwen3.5 is slow [M2], which matters only for fine-tuning on the Mac.
 
 ## What Jarvis has today
 
@@ -85,7 +118,7 @@ What the measurements say:
 - **Every small model is unreliable at deciding to start a job**: all of them missed "summarise the PDF in Downloads" at least once. Talk keeps its "Ask every time" note for job approval. A public tool-calling bench agrees on the order: `qwen3:1.7b` 0.96 and `qwen3:0.6b` 0.88 in its latest run, though an earlier run of the same bench ranked the 1.7B lower [R1][R2].
 - `reasoning_effort: "none"` works for `qwen3:1.7b`, `qwen3:0.6b` and `qwen3.5:0.8b`, but not for the hybrid `qwen3:4b`. That is why today's catalog uses `qwen3:4b-instruct-2507`.
 
-**Recommendation: `qwen3:1.7b`** for talk. Choose `qwen3.5:0.8b` for the smallest set. Don't use `qwen3:0.6b` for answers.
+**Among the small models: `qwen3:1.7b`** for talk (the default is the shared Qwen3.5-4B above). Choose `qwen3.5:0.8b` for the smallest set. Don't use `qwen3:0.6b` for answers.
 
 ## 4. Decision / router model (`summary`, quick decisions)
 
@@ -98,7 +131,7 @@ In the cloud this is gpt-6-luna. Locally the job is short: classify, pick a tool
 | `lfm2.5:1.2b` (Liquid) | ~1 GB | 0.88–0.92, best at not calling a tool when it should not [R1][R2] | LFM Open License (free under a revenue cap) | |
 | `functiongemma` (270M) | ~0.3 GB | 0.64, ~435 ms; picks the wrong tool on keyword traps [R1] | Gemma terms | Too weak alone |
 
-**Recommendation: share `qwen3:1.7b`** with talk.
+**Default: SelfJev-4B Vision** on the shared Qwen3.5-4B. Among the small models, share `qwen3:1.7b` with talk.
 
 ## 4b. Decision models (Jev-style)
 
@@ -110,7 +143,7 @@ A decision model does not write text: it reads the request and a list of options
 | Kev 0.8B | 0.8–1.5 GB (Qwen3.5-0.8B base) [J5] | `ollama pull kev:0.8b` [J5]; also MLX via its own `kev.serve` [J6] | Not confirmed | Kev-9B trails Jev by ~4.5 points (author's numbers) [J1] |
 | NanoJev | Not published | Not found: only a listing, by TianyuCodings, September 2026 [J7] | Not confirmed | None found |
 
-**Recommendation: Laya** for the default, because it is the smallest and its licence is clear, with Kev 0.8B as the Ollama option. NanoJev stays in the list as asked, marked "not tested", until its runner and licence are found. Note that Laya and Kev do not run in Ollama the same way as the chat models, so phase 2 needs a small llama.cpp path for Laya.
+**Among the other decision models: Laya**, because it is the smallest and its licence is clear, with Kev 0.8B as the Ollama option. NanoJev stays in the list as asked, marked "not tested", until its runner and licence are found. Note that Laya and Kev do not run in Ollama the same way as the chat models, so phase 2 needs a small llama.cpp path for Laya.
 
 ## 5. Vision (`vision`, optional) and control
 
@@ -123,9 +156,9 @@ A decision model does not write text: it reads the request and a list of options
 | `qwen3-vl:4b-instruct` | ~3.3 GB [V1] | Today's default; the most reliable here, but bigger |
 | `moondream` | ~1.7 GB [V1] | Captions only, no tool calls: zoom only, never control |
 
-**Recommendation:** `qwen3.5:0.8b` for vision, if it reads screenshots well in phase 2, else `qwen3-vl:2b`. Control (mouse and keyboard) needs reliable clicks, and a sub-2B model will often miss them: keep control on a cloud model, or on `qwen3-vl:4b-instruct` with Dry run, and say so in Settings.
+**Default:** the shared Qwen3.5-4B (adapter off). Among the small models: `qwen3.5:0.8b`, if it reads screenshots well in phase 2, else `qwen3-vl:2b`. Control (mouse and keyboard) needs reliable clicks, and a sub-2B model will often miss them: keep control on a cloud model, or on `qwen3-vl:4b-instruct` with Dry run, and say so in Settings.
 
-The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at multi-step file work: the default becomes `qwen3:1.7b` to stay small, with `qwen3:4b-instruct-2507` as the opt-in upgrade.
+The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at multi-step file work: the default is the shared Qwen3.5-4B, still weak at long file jobs, with a cloud model as the upgrade.
 
 ## Recommended default set ("All on this Mac")
 
@@ -133,11 +166,10 @@ The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at
 |---|---|---|---|
 | Speech to text | Parakeet TDT 0.6B v3 (`parakeet-mlx`), q4 | ~0.65 GB | ~1 GB |
 | Text to speech | Kokoro-82M (`mlx-audio`) | ~0.33 GB | ~0.5 GB |
-| Talk, summary, worker | `qwen3:1.7b` (Ollama) | 1.4 GB | 2.0 GB (measured, 8K context) |
-| Vision | `qwen3.5:0.8b` (Ollama), loaded only when Jarvis zooms | 1.2 GB | 1.3 GB (measured) |
-| **Total** | | **~3.6 GB** | **~3.5 GB, ~4.8 GB while zooming** |
+| Talk, summary, worker, vision, decisions | Qwen3.5-4B 4-bit + SelfJev-4B Vision LoRA (MLX, in the brain) | ~2.7–3.5 GB | ~3–4 GB |
+| **Total** | | **~3.7–4.5 GB** | **~4.5–5.5 GB** |
 
-Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set fits an 8 GB Mac.
+Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set fits a 16 GB Mac comfortably and an 8 GB Mac barely. The all-small set (Parakeet, Kokoro, `qwen3:1.7b`, `qwen3.5:0.8b`, Laya) stays in the picker for 8 GB Macs.
 
 **Expected voice round trip** (end of speech to first sound):
 
@@ -145,9 +177,10 @@ Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set
 |---|---|---|
 | End-of-speech detection | 300–500 ms | Jarvis's VAD silence window |
 | Speech to text, ~3 s utterance | 30–100 ms | Parakeet RTF 0.01–0.03 [A1][P2] |
-| LLM first sentence (~15 tokens) | 100–300 ms | Measured: under 0.1 s to the first token and 80–160 tok/s; Jarvis's longer system prompt adds some |
+| Decision, only when the turn branches | 0–400 ms | Estimate, after the MLX port |
+| LLM first sentence (~15 tokens) | 150–400 ms | qwen3:4b measured at 44–90 tok/s on this Mac; Jarvis's longer system prompt adds some |
 | Text to speech, first audio | 100–300 ms | Kokoro streams per sentence; not measured yet |
-| **Total** | **~0.6–1.2 s** | Loading the model adds ~1–3 s on the first turn only |
+| **Total** | **~0.7–1.6 s** | Loading the model adds a few seconds on the first turn only |
 
 Alternative sets for the picker:
 
@@ -170,19 +203,22 @@ Alternative sets for the picker:
 | Parakeet | `pip install 'jarvis[parakeet]'` (exists) | `~/.cache/huggingface` |
 | Whisper turbo | `pip install 'jarvis[mlx]'` (exists) | `~/.cache/huggingface` |
 | Kokoro, Qwen3-ASR, Qwen3-TTS | new extra `tts = ["mlx-audio==<pin>"]` | `~/.cache/huggingface` |
-| LLMs | `ollama pull qwen3:1.7b` and `ollama pull qwen3.5:0.8b` | `~/.ollama/models` |
+| Default LLM and decisions | new extra `selfjev = ["mlx-lm>=0.32.2", "mlx-vlm", "selfjev"]` (once SelfJev has an MLX engine); weights `Qwen/Qwen3.5-4B` (an MLX 4-bit build) and `Jwuthrich/selfjev-4b-vision` | `~/.cache/huggingface` |
+| Small LLMs | `ollama pull qwen3:1.7b` and `ollama pull qwen3.5:0.8b` | `~/.ollama/models` |
 
-**Servers.** LLMs: Ollama at `127.0.0.1:11434/v1` (already probed by `local_server.py`, which refuses `:cloud` models). Speech: in-process MLX, as `parakeet-mlx` already is, so there is no new port. `mlx_audio.server` (OpenAI `/v1/audio/speech` and `/v1/audio/transcriptions`) [S1] is the fallback if loading MLX in the brain process costs too much.
+**Servers.** The default LLM runs in the brain process (MLX), so it needs no server; it becomes a new local engine next to the Ollama path, with ids such as `selfjev:qwen3.5-4b`. Other LLMs: Ollama at `127.0.0.1:11434/v1` (already probed by `local_server.py`, which refuses `:cloud` models). Speech: in-process MLX, as `parakeet-mlx` already is, so there is no new port. `mlx_audio.server` (OpenAI `/v1/audio/speech` and `/v1/audio/transcriptions`) [S1] is the fallback if loading MLX in the brain process costs too much.
 
 **Settings list (phase 2).** Per role, one row per model as in Freefall: name, "Recommended" on the default, size, one line of trade-offs, and a state: **In use**, **Installed**, or **Download**. Download runs `ollama pull` or the Hugging Face download, after the user clicks; nothing downloads before that. The list shows the exact command for users who prefer the terminal.
 
 ## Open questions for phase 2
 
-1. Can `qwen3.5:0.8b` read a screenshot well enough for zoom? If not, use `qwen3-vl:2b`.
+1. Port SelfJev's `Qwen35Scorer` to MLX, and check its scores on this Mac against the CUDA engine (same eval2 subset).
 2. Kokoro and Qwen3-TTS first-audio latency on this Mac, through `mlx-audio`.
 3. Does loading MLX speech models in the brain process slow the event loop? If so, use `mlx_audio.server`.
-4. Ollama keeps a model loaded for 5 minutes by default; a voice assistant wants `keep_alive` longer for the talk model. Ollama also defaults to a 32K context, which doubles the memory of `qwen3:1.7b` (4.9 GB measured vs 2.0 GB at 8K), so Jarvis should send `num_ctx`.
-5. Tool choice on Jarvis's real prompts and tools, on more than four requests.
+4. Can the 4-bit base with a bf16 LoRA keep SelfJev's scores? Compare with `Jwuthrich/selfjev-4b-vision-4bit`.
+5. Chat with the adapter off: thinking off, speed and screenshot reading of Qwen3.5-4B on MLX.
+6. Ollama keeps a model loaded for 5 minutes by default; a voice assistant wants `keep_alive` longer for the talk model. Ollama also defaults to a 32K context, which doubles the memory of `qwen3:1.7b` (4.9 GB measured vs 2.0 GB at 8K), so Jarvis should send `num_ctx`.
+7. Tool choice on Jarvis's real prompts and tools, on more than four requests.
 
 ## Sources
 
@@ -222,3 +258,7 @@ Alternative sets for the picker:
 - [J5] [Ollama kev](https://ollama.com/library/kev), [ollaya-dev/kev](https://huggingface.co/ollaya-dev/kev), [Kev README](https://raw.githubusercontent.com/jaredpalmer/kev/main/README.md)
 - [J6] [Kev, run locally (DEV)](https://dev.to/ayush7614/kev-an-open-source-jev-alternative-i-ran-locally-gek)
 - [J7] [NanoJev listing](https://www.gradually.ai/en/ai-models/nanojev/)
+- [SJ1] [Jwuthrich/selfjev-4b-vision](https://huggingface.co/Jwuthrich/selfjev-4b-vision) (model card, `adapter_config.json`, `model.json`)
+- [SJ2] [SelfJev on GitHub](https://github.com/Jwuthri/SelfJev), [4-bit build](https://huggingface.co/Jwuthrich/selfjev-4b-vision-4bit)
+- [M1] [Qwen3.5-4B MLX card (mlx-lm ≥ 0.32.2)](https://huggingface.co/ytfsic/Qwen3.5-4B-Hindsight-Synthesis-MLX-8bit), [Rapid-MLX: Qwen3.5 LoRA serving](https://github.com/raullenchai/Rapid-MLX/pull/5971)
+- [M2] [mlx-lm #1956: LoRA on Qwen3.5 is slow](https://github.com/ml-explore/mlx-lm/issues/1956), [mlx-vlm #2688](https://github.com/Neywa-Labs/mlx-vlm/issues/2688)
