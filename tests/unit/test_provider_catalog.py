@@ -352,8 +352,8 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         self.tmp = Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
         self.enterContext(mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.tmp)}))
 
-    def snapshot(self, repo: str) -> None:
-        folder = self.tmp / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
+    def snapshot(self, repo: str, revision: str = "abc") -> None:
+        folder = self.tmp / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
         folder.mkdir(parents=True)
         (folder / "config.json").write_text("{}")
 
@@ -374,11 +374,16 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(row["note"]), 200)
         # Installed: a snapshot in the cache (both repos for the LLM); an Ollama model on the server.
         self.snapshot("mlx-community/Qwen3-ASR-0.6B-8bit")
-        self.snapshot(catalog.HF_QWEN35_4B)
+        self.snapshot(catalog.HF_QWEN35_4B)  # another revision than the engine's pinned one
         on_server = ServerStatus(NO_SERVER.url, True, "ollama", "0.13.5", ("qwen3:8b",), (), None, 2.0)
         by_id = {r["id"]: r for r in message(local=catalog.LocalCatalog(on_server, SPEECH, ()))["local"]["models"]}
         self.assertEqual(by_id["qwen3-asr-0.6b"]["state"], "installed")
-        self.assertEqual(by_id["qwen3.5-4b-selfjev"]["state"], "missing")  # the adapter is not there yet
+        self.assertEqual(by_id["qwen3.5-4b-selfjev"]["state"], "missing")  # not the pinned revision, no adapter
+        self.assertEqual(
+            by_id["qwen3.5-4b-selfjev"]["command"],
+            f"hf download {catalog.HF_QWEN35_4B} --revision {catalog.REVISIONS[catalog.HF_QWEN35_4B]}"
+            f" && hf download {catalog.HF_SELFJEV} --revision {catalog.REVISIONS[catalog.HF_SELFJEV]}",
+        )
         self.assertEqual(by_id["qwen3:8b"]["state"], "installed")
         self.assertEqual(by_id["qwen3:4b-instruct-2507"]["state"], "missing")
 
@@ -391,7 +396,7 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
 
         def fetch(repo: str) -> None:
             fetched.append(repo)
-            self.snapshot(repo)
+            self.snapshot(repo, catalog.REVISIONS.get(repo, "abc"))
 
         task = await catalog.start_download("qwen3.5-4b-selfjev", send, offline=False, fetch=fetch, every_s=0.01)
         self.assertIsNotNone(task)

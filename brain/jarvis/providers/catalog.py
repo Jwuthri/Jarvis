@@ -31,6 +31,7 @@ from jarvis.lifecycle.cost import LIVE_PRICES, LivePrice
 from jarvis.live import gemini_codec
 from jarvis.live.local_voice import tts_mlx
 from jarvis.live.local_voice.engines import DEFAULT_VOICE, SPEECH_ENGINES, SPEECH_MODELS, TTS_MODELS
+from jarvis.providers import mlx_model
 from jarvis.providers.local_server import ServerStatus
 
 log = logging.getLogger(__name__)
@@ -188,10 +189,10 @@ _QWEN_VL = "qwen3-vl:8b"
 # The default model of every role on this Mac: Qwen3.5-4B in the brain through MLX, with the SelfJev adapter
 # for decisions (docs/offline-models.md, "The models we propose"). Settings marks it Recommended and the
 # "All on this Mac" preset uses it for every text role but control, which keeps its vision model.
-# ponytail: it is listed last for each role, so default_model stays an Ollama model until the in-process engine
-# is registered in providers/registry.py; move it first then.
-LOCAL_LLM = "qwen3.5-4b-selfjev"
-LOCAL_DECISION = "selfjev-4b-vision"  # the SelfJev adapter on that model (mlx_model.DECISION_MODEL), for jarvis.decide
+# ponytail: listed last per role, so default_model stays an Ollama model: the engine needs mlx_vlm and its pinned
+# weights, and without them a role defaulting to it is unavailable. Move it first when that trade is wanted.
+LOCAL_LLM = mlx_model.CHAT_MODEL
+LOCAL_DECISION = mlx_model.DECISION_MODEL  # the SelfJev adapter on that model, for jarvis.decide
 # The speech-to-text models we propose come first in SPEECH_ENGINES (engines.SPEECH_MODELS), default first.
 _LOCAL_SPEECH = SPEECH_ENGINES
 LOCAL_HINT = "suggested, not tested"
@@ -359,8 +360,9 @@ PRESETS: tuple[Preset, ...] = (
 # "The models we propose"; sizes are the files of each Hugging Face repo, read on 2026-12-21).
 # More kinds (a decision model) are added by appending to OFFLINE_MODELS; the app lists kinds in its own order.
 OfflineKind = Literal["speech", "voice", "llm", "decision"]
-HF_QWEN35_4B = "mlx-community/Qwen3.5-4B-MLX-4bit"
-HF_SELFJEV = "Jwuthrich/selfjev-4b-vision"
+HF_QWEN35_4B, HF_SELFJEV = mlx_model.BASE[0], mlx_model.ADAPTER[0]
+# The revisions the engine loads: a download fetches exactly these.
+REVISIONS: Mapping[str, str] = MappingProxyType(dict((mlx_model.BASE, mlx_model.ADAPTER)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,10 +416,14 @@ def _repo_dir(repo: str) -> Path:
 
 
 def repo_downloaded(repo: str) -> bool:
-    """Whether a snapshot of ``repo`` is in the cache (a folder with files under snapshots/)."""
+    """Whether a snapshot of ``repo`` is in the cache (a folder with files under snapshots/; for a pinned repo,
+    the folder of its revision)."""
     snapshots = _repo_dir(repo) / "snapshots"
     try:
-        return any(any(snapshot.iterdir()) for snapshot in snapshots.iterdir() if snapshot.is_dir())
+        return any(
+            any(snapshot.iterdir()) for snapshot in snapshots.iterdir()
+            if snapshot.is_dir() and snapshot.name in (REVISIONS.get(repo, snapshot.name),)
+        )
     except OSError:
         return False
 
@@ -434,7 +440,9 @@ def download_command(entry: OfflineModel) -> str | None:
     """The command that downloads ``entry`` in Terminal, or None when there is nothing to download."""
     if entry.ollama:
         return f"ollama pull {entry.id}"
-    return " && ".join(f"hf download {repo}" for repo in entry.repos) or None
+    return " && ".join(
+        f"hf download {repo}" + (f" --revision {REVISIONS[repo]}" if repo in REVISIONS else "") for repo in entry.repos
+    ) or None
 
 
 def offline_state(entry: OfflineModel, server_models: Sequence[str]) -> str:
@@ -486,7 +494,7 @@ def _hf_fetch(repo: str) -> None:
         from huggingface_hub import snapshot_download
     except ImportError as exc:
         raise RuntimeError("the huggingface_hub package is not installed: pip install huggingface_hub") from exc
-    snapshot_download(repo_id=repo)
+    snapshot_download(repo_id=repo, revision=REVISIONS.get(repo))
 
 
 async def _ollama_pull(model: str) -> None:
