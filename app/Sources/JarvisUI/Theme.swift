@@ -20,6 +20,19 @@ public enum Palette {
     public static let stop = Color(hex: 0xD93036)
     public static let done = Color(hex: 0x3DD68C)
     public static let meterEmpty = Color(hex: 0x2E2E33)
+
+    /// A role's colour in the cost meter; a role the app does not know is grey, like the empty ring.
+    public static func role(_ name: String) -> Color {
+        switch name {
+        case "voice": Color(hex: 0x7A9BFF)
+        case "talk": Color(hex: 0xC9D6FF)
+        case "worker": Color(hex: 0x6FC7B0)
+        case "control": Color(hex: 0xF5B968)
+        case "vision": Color(hex: 0xB79CFF)
+        case "summary": orbHighlight
+        default: secondary
+        }
+    }
     /// The off mark of a reach slot.
     public static let slotMark = Color(hex: 0x3A3A40)
     /// The sonar's face (for the shape fallback).

@@ -774,6 +774,21 @@ private final class Harness {
         return #"{"type":"cursor","job_id":"\#(job)","phase":"\#(phase)","mode":"background","x":\#(x),"y":\#(y),"label":"\#(label)""# + frame + "}"
     }
 
+    @Test func meterSplitsTodayByRoleOnlyWhenTheBrainDoes() throws {
+        let json = #"{"type":"usage","usd_session":0.4,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false,"usd_today_by_role":{"worker":0.62,"voice":1.48,"summary":0.13,"control":0.54,"talk":0.12,"vision":0.31,"unknown":0}}"#
+        guard case .usage(let usage) = try MessageCoding.decode(json) else { Issue.record("not a usage message"); return }
+        let reading = MeterReading(usage)
+        #expect(reading.slices.map(\.title) == ["Voice", "Talk", "Jobs", "Apps", "Looking", "Memory"], "the meter's order; a role that spent nothing is left out")
+        #expect(reading.slices.map(\.text) == ["$1.48", "$0.12", "$0.62", "$0.54", "$0.31", "$0.13"])
+        #expect(reading.slices.map(\.segments).reduce(0, +) == Meter.litSegments(reading.today.fraction), "the runs fill exactly the lit share")
+        #expect(reading.slices.allSatisfy { $0.segments >= 1 })
+        let older = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 3.2, capHourUsd: 0, capDayUsd: 5, estimated: false))
+        #expect(older.slices.isEmpty, "no split from the brain: one colour, nothing made up")
+        let odd = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 1, capHourUsd: 0, capDayUsd: 0, estimated: true, usdTodayByRole: ["unknown": 0.6, "radio": 0.4]))
+        #expect(odd.slices.map(\.title) == ["Not split", "Radio"] && odd.slices.map(\.text) == ["est. $0.60", "est. $0.40"])
+        #expect(odd.slices.map(\.segments) == [0, 0], "no day cap: nothing lit, the legend still shows")
+    }
+
     @Test func meterSharesSegmentsBetweenRoles() {
         #expect(Meter.share(30, among: [1, 1, 1]) == [10, 10, 10])
         #expect(Meter.share(10, among: [0.7, 0.2, 0.1]) == [7, 2, 1])

@@ -82,7 +82,7 @@ private struct Sample {
         receive(#"{"type":"transcript","role":"model","text":"Friday has two things: a design review at ten and lunch with Sam at half past twelve.","final":true,"turn":2}"#)
         receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":true,"turn":3}"#)
         receive(#"{"type":"transcript","role":"model","text":"I will add it in Notes.","final":true,"turn":4}"#)
-        receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false}"#)
+        receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false,"usd_today_by_role":{"voice":1.48,"talk":0.12,"worker":0.62,"control":0.54,"vision":0.31,"summary":0.13}}"#)
         if controlRunning {
             receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
             receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"Add milk to Shopping","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)

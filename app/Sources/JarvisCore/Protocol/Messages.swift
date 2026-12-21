@@ -574,19 +574,28 @@ public struct Usage: Codable, Sendable, Equatable {
     public var capHourUsd: Double
     public var capDayUsd: Double
     public var estimated: Bool
+    /// Today's dollars by the role that spent them (voice, talk, vision, worker, control, summary, or
+    /// "unknown" for what was spent before the split was kept); they add up to `usdToday`. Nil from a
+    /// brain that does not split.
+    public var usdTodayByRole: [String: Double]?
 
-    public init(usdSession: Double, usdHour: Double, usdToday: Double, capHourUsd: Double, capDayUsd: Double, estimated: Bool) {
+    public init(
+        usdSession: Double, usdHour: Double, usdToday: Double, capHourUsd: Double, capDayUsd: Double, estimated: Bool,
+        usdTodayByRole: [String: Double]? = nil
+    ) {
         self.usdSession = usdSession
         self.usdHour = usdHour
         self.usdToday = usdToday
         self.capHourUsd = capHourUsd
         self.capDayUsd = capDayUsd
         self.estimated = estimated
+        self.usdTodayByRole = usdTodayByRole
     }
 
     enum CodingKeys: String, CodingKey {
         case usdSession = "usd_session", usdHour = "usd_hour", usdToday = "usd_today"
         case capHourUsd = "cap_hour_usd", capDayUsd = "cap_day_usd", estimated
+        case usdTodayByRole = "usd_today_by_role"
     }
 }
 

@@ -187,11 +187,22 @@ public struct MeterReading: Equatable, Sendable {
     public let today: MeterRow
     public let hour: MeterRow
     public let level: Display.Level
+    /// Today's spending by role, in the meter's order, roles that spent nothing left out; empty when the
+    /// brain sends no split (the ring then lights in one colour).
+    public let slices: [MeterSlice]
 
     public init(_ usage: Usage) {
         today = MeterRow(title: "Today", used: usage.usdToday, cap: usage.capDayUsd, estimated: usage.estimated)
         hour = MeterRow(title: "This hour", used: usage.usdHour, cap: usage.capHourUsd, estimated: usage.estimated)
         level = Display.usage(usage).level
+        let spent = (usage.usdTodayByRole ?? [:]).filter { $0.value > 0 }.sorted { a, b in
+            let (ra, rb) = (MeterSlice.order.firstIndex(of: a.key) ?? .max, MeterSlice.order.firstIndex(of: b.key) ?? .max)
+            return ra != rb ? ra < rb : a.key < b.key
+        }
+        let segments = Meter.share(Meter.litSegments(today.fraction), among: spent.map(\.value))
+        slices = zip(spent, segments).map { entry, count in
+            MeterSlice(role: entry.key, usd: entry.value, segments: count, estimated: usage.estimated)
+        }
     }
 
     /// The ring's text: today's share of the day cap, or "no cap".
@@ -204,6 +215,33 @@ public struct MeterReading: Equatable, Sendable {
         guard let fraction = today.fraction else { return "No daily cost cap. \(today.text) today." }
         return "\(Int((fraction * 100).rounded())) percent of today's cap used: \(today.text)"
     }
+}
+
+/// One role's share of today's spending: its legend row and its run of lit ring segments.
+public struct MeterSlice: Equatable, Sendable {
+    /// The brain's role name.
+    public let role: String
+    public let usd: Double
+    public let segments: Int
+    public let estimated: Bool
+
+    /// The meter's order: the voice first, then the work roles.
+    public static let order = ["voice", "talk", "worker", "control", "vision", "summary", "unknown"]
+
+    public var title: String {
+        switch role {
+        case "voice": "Voice"
+        case "talk": "Talk"
+        case "worker": "Jobs"
+        case "control": "Apps"
+        case "vision": "Looking"
+        case "summary": "Memory"
+        case "unknown": "Not split"
+        default: role.prefix(1).uppercased() + role.dropFirst()
+        }
+    }
+
+    public var text: String { (estimated ? "est. " : "") + Meter.usd(usd) }
 }
 
 public enum Meter {

@@ -1,7 +1,8 @@
 import JarvisCore
 import SwiftUI
 
-/// The cost meter: a segmented ring for today's share of the day cap, and a row per cap.
+/// The cost meter: a segmented ring for today's share of the day cap, coloured by the role that spent it
+/// when the brain splits it, a legend row per role, and a row per cap.
 public struct MeterView: View {
     let reading: MeterReading
 
@@ -11,7 +12,7 @@ public struct MeterView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
                 ZStack {
-                    SegmentRing(fraction: reading.today.fraction, over: reading.level == .over)
+                    SegmentRing(lit: Self.ringColors(reading))
                     Text(reading.percentText).font(reading.today.fraction == nil ? Typeface.label : Font.system(size: 15, weight: .bold))
                         .monospacedDigit().foregroundStyle(Palette.text)
                 }
@@ -22,6 +23,20 @@ public struct MeterView: View {
                     Text("Today").font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text)
                     Text(reading.today.text).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
                 }
+            }
+            if !reading.slices.isEmpty {
+                VStack(spacing: 7) {
+                    ForEach(reading.slices, id: \.role) { slice in
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 2).fill(Palette.role(slice.role)).frame(width: 10, height: 10)
+                            Text(slice.title).font(Typeface.body).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(slice.text).font(Typeface.small).monospacedDigit().foregroundStyle(Palette.secondary)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(slice.title): \(slice.text) today")
+                    }
+                }
+                .padding(.horizontal, 4)
             }
             VStack(spacing: 10) {
                 MeterRowView(row: reading.today, over: reading.level == .over)
@@ -57,10 +72,21 @@ private struct MeterRowView: View {
     }
 }
 
-/// A ring of segments; the lit ones are the share spent.
+extension MeterView {
+    /// The colour of each lit segment: the roles' runs in order, or one colour without a split; red
+    /// past the cap.
+    static func ringColors(_ reading: MeterReading) -> [Color] {
+        let lit = Meter.litSegments(reading.today.fraction)
+        if reading.level == .over { return Array(repeating: Palette.stop, count: lit) }
+        if reading.slices.isEmpty { return Array(repeating: Palette.accent, count: lit) }
+        return reading.slices.flatMap { Array(repeating: Palette.role($0.role), count: $0.segments) }
+    }
+}
+
+/// A ring of segments; the lit ones, from the top clockwise, are the share spent.
 struct SegmentRing: View {
-    let fraction: Double?
-    let over: Bool
+    /// One colour per lit segment.
+    let lit: [Color]
 
     var body: some View {
         Canvas { context, size in
@@ -68,13 +94,12 @@ struct SegmentRing: View {
             let width = side * 0.16
             let radius = side / 2 - width / 2
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let lit = Meter.litSegments(fraction)
             let step = 360.0 / Double(Meter.segments)
             for index in 0..<Meter.segments {
                 let start = Angle.degrees(-90 + Double(index) * step)
                 var path = Path()
                 path.addArc(center: center, radius: radius, startAngle: start, endAngle: start + .degrees(step * 0.66), clockwise: false)
-                let color = index < lit ? (over ? Palette.stop : Palette.accent) : Palette.meterEmpty
+                let color = index < lit.count ? lit[index] : Palette.meterEmpty
                 context.stroke(path, with: .color(color), lineWidth: width)
             }
         }
