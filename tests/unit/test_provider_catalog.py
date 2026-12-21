@@ -282,7 +282,7 @@ class OnThisMacTest(unittest.TestCase):
         talk = [m["id"] for m in whole["models"] if (m["role"], m["provider"]) == ("talk", "local")]
         self.assertEqual(talk, ["qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev", "qwen3:8b", "my-model", cut_id])
         self.assertNotIn("gpt-oss:120b-cloud", [m["id"] for m in whole["models"]])
-        self.assertEqual({k: v for k, v in whole["local"].items() if k != "models"}, {
+        self.assertEqual({k: v for k, v in whole["local"].items() if k not in ("models", "decision")}, {
             "server": {
                 "url": "http://127.0.0.1:11434/v1", "reachable": True, "kind": "ollama", "version": "0.13.5",
                 "models": ["qwen3:8b", "my-model", cut_id], "refused": ["gpt-oss:120b-cloud"], "reason": None,
@@ -360,8 +360,14 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
     def test_the_lists_their_defaults_and_states(self) -> None:
         rows = message()["local"]["models"]
         defaults = [r["id"] for r in rows if r["default"]]
-        self.assertEqual(defaults, ["qwen3-asr-0.6b", "qwen3-tts:Ryan", "qwen3.5-4b-selfjev"])
-        self.assertEqual({r["kind"] for r in rows}, {"speech", "voice", "llm"})  # the decision row comes from another change
+        self.assertEqual(defaults, ["qwen3-asr-0.6b", "qwen3-tts:Ryan", "qwen3.5-4b-selfjev", "selfjev-4b-vision"])
+        decision = next(r for r in rows if r["kind"] == "decision")
+        self.assertEqual((decision["id"], decision["state"], decision["selectable"]), (catalog.LOCAL_DECISION, "missing", True))
+        self.assertEqual(
+            decision["command"],
+            f"hf download {catalog.HF_QWEN35_4B} --revision {catalog.REVISIONS[catalog.HF_QWEN35_4B]}"
+            f" && hf download {catalog.HF_SELFJEV} --revision {catalog.REVISIONS[catalog.HF_SELFJEV]}",
+        )
         by_id = {r["id"]: r for r in rows}
         self.assertEqual(by_id["qwen3-asr-0.6b"]["state"], "missing")
         self.assertEqual(by_id["qwen3-asr-0.6b"]["command"], "hf download mlx-community/Qwen3-ASR-0.6B-8bit")
@@ -410,6 +416,28 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         for m in sent:
             schema.validate("brain", m)
 
+    async def test_the_decision_model_fetches_only_the_adapter_when_the_base_is_here(self) -> None:
+        sent: list[dict] = []
+        fetched: list[str] = []
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        def fetch(repo: str) -> None:
+            fetched.append(repo)
+            self.snapshot(repo, catalog.REVISIONS[repo])
+
+        self.snapshot(catalog.HF_QWEN35_4B, catalog.REVISIONS[catalog.HF_QWEN35_4B])
+        await (await catalog.start_download(catalog.LOCAL_DECISION, send, offline=False, fetch=fetch, every_s=0.01))
+        self.assertEqual(fetched, [catalog.HF_SELFJEV])
+        self.assertEqual(sent[-1]["state"], "done")
+        self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID[catalog.LOCAL_DECISION], ()), "installed")
+        # Offline mode refuses with a sentence and fetches nothing.
+        sent.clear()
+        self.assertIsNone(await catalog.start_download(catalog.LOCAL_DECISION, send, offline=True, fetch=fetch))
+        self.assertEqual(sent, [{"type": "model.progress", "id": catalog.LOCAL_DECISION, "state": "failed", "message": catalog.DOWNLOAD_OFFLINE}])
+        self.assertEqual(fetched, [catalog.HF_SELFJEV])
+
     async def test_offline_unknown_and_builtin_are_refused_and_nothing_is_fetched(self) -> None:
         sent: list[dict] = []
 
@@ -438,3 +466,27 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["state"], "failed")
         self.assertEqual(sent[-1]["message"], "The download failed: no network")
         self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID["kokoro:af_heart"], ()), "missing")
+
+
+class DecisionStatusTest(unittest.TestCase):
+    """The decision line of Settings is never silent: the engine's own reason, or that the adapter is missing."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.tmp)}))
+
+    def test_the_engine_s_reason_and_the_adapter(self) -> None:
+        engine = mock.Mock()
+        engine.problem.return_value = "the mlx-vlm package is not installed: pip install 'jarvis[selfjev]'"
+        with mock.patch.object(catalog.mlx_model, "engine", return_value=engine):
+            local = message()["local"]["decision"]
+            self.assertEqual(local, {"adapter": False, "problem": "the mlx-vlm package is not installed: pip install 'jarvis[selfjev]'"})
+            engine.problem.return_value = None
+            folder = self.tmp / ("models--" + catalog.HF_SELFJEV.replace("/", "--")) / "snapshots" / catalog.REVISIONS[catalog.HF_SELFJEV]
+            folder.mkdir(parents=True)
+            (folder / "adapter_config.json").write_text("{}")
+            self.assertEqual(message()["local"]["decision"], {"adapter": True})
+            engine.problem.side_effect = RuntimeError("boom")
+            self.assertEqual(message()["local"]["decision"]["problem"], "its engine could not be checked (RuntimeError)")
+        settings_example = next(e for e in schema.examples("brain") if e["type"] == "settings")
+        schema.validate("brain", {**settings_example, "catalog": message()})

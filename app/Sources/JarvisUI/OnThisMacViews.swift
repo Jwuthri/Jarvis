@@ -262,6 +262,14 @@ public struct LocalModelsSection: View {
                 if !rows.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(kind.title).font(Typeface.bodyStrong)
+                        if kind.kind == "decision", let line = status.decisionLine {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Circle().fill(line.ready ? Palette.done : Palette.stop).frame(width: 6, height: 6)
+                                Text(line.text).font(Typeface.small).foregroundStyle(line.ready ? Palette.secondary : Palette.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
                         VStack(spacing: 0) {
                             ForEach(rows) { model in
                                 LocalModelRow(model: model, inUse: status.inUse(model), progress: downloads[model.id], enabled: enabled, action: action)
@@ -334,7 +342,8 @@ struct LocalModelRow: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        if inUse {
+        // A model chosen but not on this Mac shows Download: In use only when it can run.
+        if inUse && state != "missing" && state != "downloading" {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.done)
                 Text("In use").font(Typeface.smallStrong).foregroundStyle(Palette.done)

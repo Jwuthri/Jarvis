@@ -794,13 +794,23 @@ class Supervisor:
                 voice_platform=start.gemini_platform, xai_secret_source=start.xai_secret_source, live_prices=start.live_prices,
                 local=self._local_catalog(),
             ),
-            "running": copy.deepcopy(self._running),
+            "running": self._running_now(),
             "missing": list(resolved.missing),
             "egress": settings.egress(resolved.values, fake=start.fake, server=self._status),
         }
         if self._last_apply is not None:
             message["last_apply"] = dict(self._last_apply)
         return message
+
+    def _running_now(self) -> list[dict[str, Any]]:
+        """settings.running, with the decision line brought up to date: the decider may have fallen back to the
+        heuristic since it was built (Guarded keeps the newest reason)."""
+        running = copy.deepcopy(self._running)
+        fallback = getattr(self._decider, "fallback", None)
+        for entry in running:
+            if entry["role"] == "decision" and fallback and entry["state"] == "ready":
+                entry["state"], entry["reason"] = "unavailable", settings.cap_message(f"heuristic fallback: {fallback}")
+        return running
 
     def _local_catalog(self) -> catalog.LocalCatalog:
         """This Mac in the catalogue: the server as last probed, each speech engine's readiness for the settings

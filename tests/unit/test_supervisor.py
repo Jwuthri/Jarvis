@@ -770,3 +770,16 @@ class ServerHoldTest(SupervisorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DecisionLineTest(unittest.TestCase):
+    def test_a_fallback_after_the_build_shows_in_the_next_settings_message(self) -> None:
+        from types import SimpleNamespace
+
+        ready = {"role": "decision", "state": "ready", "provider": "local", "model": "selfjev-4b-vision"}
+        holder = SimpleNamespace(_running=[{"role": "talk", "state": "ready"}, ready], _decider=SimpleNamespace(fallback=None))
+        self.assertEqual(sup.Supervisor._running_now(holder), holder._running)  # type: ignore[arg-type]
+        holder._decider.fallback = "no answer within 8 s"
+        running = sup.Supervisor._running_now(holder)  # type: ignore[arg-type]
+        self.assertEqual(running[1], {**ready, "state": "unavailable", "reason": "heuristic fallback: no answer within 8 s"})
+        self.assertEqual(holder._running[1]["state"], "ready")  # the kept list is not changed

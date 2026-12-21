@@ -1023,4 +1023,32 @@ private final class Harness {
         h.receive(#"{"type":"model.progress","id":"qwen3.5-4b-selfjev","state":"failed","message":"Offline mode is on."}"#)
         #expect(h.m.downloads[model.id]?.message == "Offline mode is on.")
     }
+
+    @Test func theDecisionLineIsNeverSilent() throws {
+        func status(_ running: String, _ local: String, role: String = #"{"provider":"local","model":"selfjev-4b-vision"}"#) throws -> BrainStatus {
+            let json = #"{"type":"settings","values":{"roles":{"decision":"# + role + #"}},"running":["# + running + #"],"catalog":{"local":{"decision":"# + local + "}}}"
+            return BrainStatus(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        }
+        let unavailable = #"{"role":"decision","state":"unavailable","provider":"local","model":"selfjev-4b-vision","reason":"heuristic fallback: no answer within 8 s"}"#
+        #expect(try status(unavailable, #"{"adapter":true}"#).decisionLine?.text == "Decisions run on the heuristic fallback: no answer within 8 s.")
+        let problem = try status("", #"{"adapter":false,"problem":"the mlx-vlm package is not installed"}"#).decisionLine
+        #expect(problem?.text == "Decisions run on the heuristic fallback: SelfJev cannot load: the mlx-vlm package is not installed" && problem?.ready == false)
+        #expect(try status("", #"{"adapter":false}"#).decisionLine?.text == "Decisions run on Qwen3.5-4B without the SelfJev adapter until you download it.")
+        #expect(try status("", #"{"adapter":true}"#).decisionLine?.ready == true)
+        let cloud = try status("", #"{"adapter":true}"#, role: #"{"provider":"openai","model":"gpt-6-luna"}"#).decisionLine
+        #expect(cloud?.text == "Decisions: openai:gpt-6-luna, checked when Jarvis acts in apps.")
+    }
+
+    @Test func usingSelfJevSetsTheDecisionRole() throws {
+        let h = Harness()
+        h.open()
+        h.receive(Self.settings)
+        h.effects.sent = []
+        let selfJev = LocalModel(kind: "decision", id: "selfjev-4b-vision", label: "SelfJev-4B Vision", sizeMB: 230, note: "", recommended: true,
+                                 state: "installed", selectable: true, command: nil)
+        h.m.useModel(selfJev)
+        guard case .settingsApply(let apply) = h.effects.sent.last else { Issue.record("no settings.apply"); return }
+        #expect(apply["values"]?["roles"]?["decision"] == .object(["provider": .string("local"), "model": .string("selfjev-4b-vision")]))
+        #expect(apply["values"]?["roles"]?["talk"]?["provider"]?.stringValue == "openai")
+    }
 }

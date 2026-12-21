@@ -358,7 +358,6 @@ PRESETS: tuple[Preset, ...] = (
 
 # The models of this Mac that Settings lists for download, per list, default first (docs/offline-models.md,
 # "The models we propose"; sizes are the files of each Hugging Face repo, read on 2026-12-21).
-# More kinds (a decision model) are added by appending to OFFLINE_MODELS; the app lists kinds in its own order.
 OfflineKind = Literal["speech", "voice", "llm", "decision"]
 HF_QWEN35_4B, HF_SELFJEV = mlx_model.BASE[0], mlx_model.ADAPTER[0]
 # The revisions the engine loads: a download fetches exactly these.
@@ -395,6 +394,9 @@ OFFLINE_MODELS: tuple[OfflineModel, ...] = (
       for m in TTS_MODELS),
     OfflineModel("llm", LOCAL_LLM, "Qwen3.5-4B with SelfJev", 3291,
                  "Answers, images and decisions from one model in the brain; 3 to 4 GB of memory.", (HF_QWEN35_4B, HF_SELFJEV)),
+    OfflineModel("decision", LOCAL_DECISION, "SelfJev-4B Vision", 230,
+                 "Quick checks while Jarvis acts in apps: a 230 MB adapter on the Qwen3.5-4B above (downloaded too if missing).",
+                 (HF_QWEN35_4B, HF_SELFJEV)),
     OfflineModel("llm", _QWEN_SMALL, "Qwen3 4B (Ollama)", 2500, "Quick text answers; no images.", ollama=True),
     OfflineModel("llm", _QWEN, "Qwen3 8B (Ollama)", 5200, "Better text answers, slower; no images.", ollama=True),
     OfflineModel("llm", _QWEN_VL_SMALL, "Qwen3-VL 4B (Ollama)", 3300, "Reads images.", ollama=True),
@@ -457,12 +459,29 @@ def offline_state(entry: OfflineModel, server_models: Sequence[str]) -> str:
 
 
 def _selectable(entry: OfflineModel) -> bool:
-    """Whether settings accept this model now (a speech model once its engine knows it; decisions have no setting yet)."""
+    """Whether settings accept this model now (a speech model once its engine knows it)."""
     if entry.kind == "speech":
         return entry.id in SPEECH_ENGINES
     if entry.kind == "voice":
         return entry.id in VOICES["local"]
-    return entry.kind == "llm"
+    return True
+
+
+def local_decision() -> dict[str, Any]:
+    """What SelfJev on this Mac lacks, for the decision line of Settings: problem (the engine cannot load, so the
+    heuristic answers; mlx_model's own sentence) or adapter false (it runs on the base model without SelfJev)."""
+    try:
+        problem = mlx_model.engine().problem()
+    except Exception as exc:  # never silent: the reason is the line
+        problem = f"its engine could not be checked ({type(exc).__name__})"
+    out: dict[str, Any] = {"adapter": repo_downloaded(HF_SELFJEV)}
+    if problem is not None:
+        out["problem"] = settings_text(problem)
+    return out
+
+
+def settings_text(text: str, limit: int = 300) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _offline_models(server_models: Sequence[str]) -> list[dict[str, Any]]:
@@ -786,5 +805,5 @@ def catalog_message(
             for preset in PRESETS
         ],
         "control_apps": [{"id": bundle_id, "name": name} for bundle_id, name in DENIED_APPS.items()],
-        "local": {**_local_object(local, usable, refused), "models": _offline_models(usable)},
+        "local": {**_local_object(local, usable, refused), "models": _offline_models(usable), "decision": local_decision()},
     }

@@ -29,6 +29,9 @@ public struct BrainSettingsMessage: Sendable, Equatable {
             values = values.setting(["roles", "voice", "model"], .string(model.id))
         case "voice":
             values = values.setting(["roles", "voice", "voice"], .string(model.id))
+        case "decision":
+            values = values.setting(["roles", "decision", "provider"], .string("local"))
+            values = values.setting(["roles", "decision", "model"], .string(model.id))
         case "llm":
             // Control keeps its own model: it needs a vision model that calls tools.
             for role in Self.textRoles where role != "control" {
@@ -67,7 +70,7 @@ public struct BrainSettingsMessage: Sendable, Equatable {
 
 /// One model of this Mac in the download lists of Settings (catalog.local.models).
 public struct LocalModel: Sendable, Equatable, Identifiable {
-    /// "speech", "voice" or "llm"; a kind Settings does not title is listed after these under its own name.
+    /// "speech", "voice", "llm" or "decision"; a kind Settings does not title is listed after these under its own name.
     public let kind: String
     public let id: String
     public let label: String
@@ -105,7 +108,7 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
 
     /// The list titles of Settings, in order.
     public static let titles: [(kind: String, title: String)] = [
-        ("speech", "Speech to text"), ("voice", "Text to speech"), ("llm", "Answers, zoom and jobs"),
+        ("speech", "Speech to text"), ("voice", "Text to speech"), ("llm", "Answers, zoom and jobs"), ("decision", "Decision model"),
     ]
 
     /// The lists to show for ``models``: the titled kinds first, then any other kind the brain sends, in its order.
@@ -181,6 +184,9 @@ public struct BrainStatus: Sendable, Equatable {
     public let speech: [SpeechEngine]
     /// The models of this Mac Settings lists for download.
     public let models: [LocalModel]
+    /// SelfJev on this Mac (catalog.local.decision): why its engine cannot load, and whether the adapter is here.
+    public let selfJevProblem: String?
+    public let selfJevAdapter: Bool?
     /// The values of one role in force.
     public struct RoleValues: Sendable, Equatable {
         public let provider: String?
@@ -202,6 +208,8 @@ public struct BrainStatus: Sendable, Equatable {
         server = local?["server"].flatMap(Self.server)
         speech = local?["speech"]?.arrayValue?.compactMap(Self.speechEngine) ?? []
         models = local?["models"]?.arrayValue?.compactMap(Self.localModel) ?? []
+        selfJevProblem = local?["decision"]?["problem"]?.stringValue
+        selfJevAdapter = local?["decision"]?["adapter"]?.boolValue
         var roles: [String: RoleValues] = [:]
         if case .object(let values)? = raw["values"]?["roles"] {
             for (role, fields) in values {
@@ -246,9 +254,32 @@ public struct BrainStatus: Sendable, Equatable {
         switch model.kind {
         case "speech": return voice?.provider == "local" && voice?.model == model.id
         case "voice": return voice?.provider == "local" && voice?.voice == model.id
+        case "decision": return roles["decision"]?.provider == "local" && roles["decision"]?.model == model.id
         case "llm": return BrainSettingsMessage.textRoles.filter { $0 != "control" }.contains { roles[$0]?.provider == "local" && roles[$0]?.model == model.id }
         default: return false
         }
+    }
+
+    /// What answers Jarvis's quick decisions, in one sentence, and whether that is the model chosen. Never nil
+    /// while a decision model is set: the heuristic fallback is always said, with the brain's reason.
+    public var decisionLine: (text: String, ready: Bool)? {
+        let entry = running.first { $0.role == "decision" }
+        if let entry, entry.state == "unavailable" {
+            let reason = (entry.reason ?? "the chosen model cannot run").replacingOccurrences(of: "heuristic fallback: ", with: "")
+            return ("Decisions run on the heuristic fallback: \(reason).", false)
+        }
+        guard let chosen = roles["decision"] ?? entry.map({ RoleValues(provider: $0.provider, model: $0.model, voice: nil) }) else { return nil }
+        let name = [chosen.provider, chosen.model].compactMap { $0 }.joined(separator: ":")
+        guard chosen.provider == "local" else {
+            return entry?.state == "ready" ? ("Decisions: \(name).", true) : ("Decisions: \(name), checked when Jarvis acts in apps.", true)
+        }
+        if let problem = selfJevProblem {
+            return ("Decisions run on the heuristic fallback: SelfJev cannot load: \(problem)", false)
+        }
+        if selfJevAdapter == false {
+            return ("Decisions run on Qwen3.5-4B without the SelfJev adapter until you download it.", false)
+        }
+        return ("Decisions run on SelfJev-4B Vision on this Mac.", true)
     }
 
     private static func role(_ value: JSONValue) -> Role? {

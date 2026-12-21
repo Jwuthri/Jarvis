@@ -2195,7 +2195,7 @@
                 },
                 "models": {
                   "type": "array",
-                  "description": "The models of this Mac Settings lists for download, per kind (speech: voice.model; voice: voice.voice; llm: the model of a role on this Mac; decision: SelfJev, no setting yet), the first of each kind its default. size_mb is on disk (0: nothing to download). state: builtin (nothing to download), installed, missing or downloading (bytes so far). command downloads it in Terminal. selectable: whether the settings accept it now.",
+                  "description": "The models of this Mac Settings lists for download, per kind (speech: voice.model; voice: voice.voice; llm: the model of the text roles on this Mac but control; decision: roles.decision.model), the first of each kind its default. size_mb is on disk (0: nothing to download). state: builtin (nothing to download), installed, missing or downloading (bytes so far). command downloads it in Terminal. selectable: whether the settings accept it now.",
                   "items": {
                     "type": "object",
                     "properties": {
@@ -2212,6 +2212,15 @@
                     },
                     "required": ["kind", "id", "label", "size_mb", "note", "default", "state", "selectable"]
                   }
+                },
+                "decision": {
+                  "type": "object",
+                  "description": "SelfJev on this Mac, for the decision line of Settings: problem says why its engine cannot load (the heuristic answers instead when the decision model is local); adapter false means decisions run on the Qwen3.5-4B base without the SelfJev adapter. What runs now is the decision entry of running.",
+                  "properties": {
+                    "adapter": {"type": "boolean"},
+                    "problem": {"type": "string", "minLength": 1, "maxLength": 300}
+                  },
+                  "required": ["adapter"]
                 }
               },
               "required": [
