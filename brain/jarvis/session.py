@@ -74,6 +74,7 @@ from jarvis.lifecycle.frames import (
     RateGate,
     is_jpeg,
 )
+from jarvis.lifecycle import aec
 from jarvis.lifecycle.echo_guard import DEFAULT_ECHO_GUARD, EchoGuard, has_words, own_words
 from jarvis.lifecycle.stop_phrase import is_stop_phrase
 from jarvis.lifecycle.turns import HeardTurn, TurnLog, replay_text
@@ -728,6 +729,8 @@ class Session:
             log.info("session %s resumed by a reconnecting client", self._session_id)
         self._seq = SeqCounter()
         self._last_mic_seq = None
+        # The echo canceller of this protocol session; it starts with the client's first kind-6 (played) frame.
+        self._aec: aec.EchoCanceller | None = None
 
         caps = self._backend.caps
         self._pace = self._current_pace()
@@ -742,7 +745,7 @@ class Session:
                 "provider": self._provider,
                 "model": self._model,
                 "voice": self._voice,
-                "audio": {"in_rate": caps.audio_in_rate, "out_rate": caps.audio_out_rate},
+                "audio": {"in_rate": caps.audio_in_rate, "out_rate": caps.audio_out_rate, "echo_cancel": aec.available()},
                 "caps": {"video": caps.video, "max_fps": caps.max_fps},
                 "sync": {
                     "confirms": [] if self._confirm is None else [self._confirm.pending(self._clock())],
@@ -906,6 +909,16 @@ class Session:
         log.info("settings accepted: the brain restarts with them")
         await self._send({"type": "settings.result", "status": "restarting", "revision": message["base_revision"] + 1})
 
+    def _played(self, pcm: bytes) -> None:
+        """A kind-6 frame: what the client's speakers played, the echo canceller's reference."""
+        if self._aec is None:
+            if not aec.available():
+                return
+            caps = self._backend.caps
+            self._aec = aec.EchoCanceller(in_rate=caps.audio_in_rate, out_rate=caps.audio_out_rate)
+            log.info("echo cancellation on: the client sends what it plays (WebRTC AEC3)")
+        self._aec.played(pcm)
+
     async def handle_binary(self, link: ClientLink, data: bytes) -> None:
         received_us = now_us()
         if link is not self._link or self._closing:
@@ -924,21 +937,25 @@ class Session:
         if frame.kind is Kind.SNAPSHOT:
             self._snapshots.piece(frame)
             return
+        if frame.kind is Kind.PLAYED:
+            self._played(frame.payload)
+            return
         self._count_mic_seq(frame.seq)
+        # Every mic frame goes through the canceller, whatever happens to it next, so its two streams stay in step.
+        payload = frame.payload if self._aec is None else self._aec.mic(frame.payload)
         wake = self._wake
         if wake is not None and wake.audio is not None:
             # A voice wake is connecting: the new connection gets this audio after the pre-roll.
             if not self._halted:
-                wake.audio.append(frame.payload)
+                wake.audio.append(payload)
             return
         if self._live == "standby":
             self.metrics.mic_frames_standby += 1
-            await self._listen_for_wake(frame.payload)
+            await self._listen_for_wake(payload)
             return
         if not (self._connected and self._mic_on and not self._halted):
             self.metrics.mic_frames_dropped += 1
             return
-        payload = frame.payload
         # While a control job runs, "Jarvis, stop" must stay possible by voice, so even in half-duplex a voice
         # clearly louder than the echo gets through.
         listen = self._jobs is not None and self._jobs.control_running

@@ -53,7 +53,7 @@ class HeaderTest(unittest.TestCase):
 
 class EncodeErrorsTest(unittest.TestCase):
     def test_unknown_kind(self) -> None:
-        for kind in (0, 6, 255):
+        for kind in (0, 7, 255):
             with self.subTest(kind=kind), self.assertRaises(WireError):
                 encode_frame(kind, b"", seq=0, t_us=0)
 
@@ -89,7 +89,7 @@ class DecodeErrorsTest(unittest.TestCase):
         self.assertEqual(decode_frame(encode_frame(Kind.MIC, b"", seq=0, t_us=0)).payload, b"")
 
     def test_unknown_kind(self) -> None:
-        for kind in (0, 6, 255):
+        for kind in (0, 7, 255):
             with self.subTest(kind=kind), self.assertRaises(WireError):
                 decode_frame(bytes([kind]) + bytes(15))
 
@@ -282,7 +282,7 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual((FLAG_FIRST, FLAG_LAST), (1, 2))
         self.assertEqual(
             [(k.name, int(k)) for k in Kind],
-            [("MIC", 1), ("SCREEN", 2), ("CAMERA", 3), ("VOICE", 4), ("SNAPSHOT", 5)],
+            [("MIC", 1), ("SCREEN", 2), ("CAMERA", 3), ("VOICE", 4), ("SNAPSHOT", 5), ("PLAYED", 6)],
         )
         self.assertEqual(
             {c.name: int(c) for c in CloseCode},

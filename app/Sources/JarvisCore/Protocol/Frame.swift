@@ -7,6 +7,7 @@ public enum FrameKind: UInt8, Sendable, CaseIterable {
     case camera = 3    // client to brain: camera JPEG piece, stream = frame id
     case voice = 4     // brain to client: PCM16 LE mono at welcome.audio.out_rate, stream = response & 0xFFFF
     case snapshot = 5  // client to brain: snapshot piece (PNG or JPEG), stream = snapshot id
+    case played = 6    // client to brain: PCM16 LE mono at welcome.audio.out_rate that the speakers played, stream 0
 }
 
 public enum FrameFlag {

@@ -82,7 +82,9 @@ HANG_S = 0.4  # the gate stays open this long after the last near-speech frame
 # FIRST_MARGIN_DB. So a user who talks over the first words of Jarvis raises it only until a block without the
 # voice ends. Frames with only the floor in them are left out, as long as the client may simply not play yet;
 # a block also ends after FIRST_WAIT_FRAMES frames of learning, and then all of its frames count.
-ECHO_LEVEL_MIN_DB = -40.0
+# The lowest echo level. With the brain's echo canceller on, the learned level sits here and rare residual bursts reach
+# 30 dB under the reference; -35 keeps them out (app/scripts/echo-check.swift, 4 runs: 1 opening at -40, 0 at -35).
+ECHO_LEVEL_MIN_DB = -35.0
 ECHO_LEVEL_MAX_DB = 12.0
 FIRST_FRAMES = 25
 FIRST_BLOCKS = 4

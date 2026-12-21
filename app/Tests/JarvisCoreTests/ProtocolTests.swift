@@ -198,3 +198,13 @@ private func sameJSON(_ a: Data, _ b: Data) throws -> Bool {
         #expect(!ResponseNumber.newer(0x8000, than: 0))
     }
 }
+
+@Suite struct AudioRatesTests {
+    @Test func echoCancelIsReadAndOptional() throws {
+        let decoder = JSONDecoder()
+        let on = try decoder.decode(AudioRates.self, from: Data(#"{"in_rate":24000,"out_rate":24000,"echo_cancel":true}"#.utf8))
+        #expect(on.echoCancel == true)
+        let old = try decoder.decode(AudioRates.self, from: Data(#"{"in_rate":24000,"out_rate":24000}"#.utf8))
+        #expect(old.echoCancel == nil)  // a brain that cannot cancel: the app keeps Apple's voice processing
+    }
+}

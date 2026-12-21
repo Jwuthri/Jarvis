@@ -54,6 +54,20 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         var cameraOn = false
         var inRate = 24000
         var outRate = 24000
+        /// The brain cancels the echo from what the speakers played (welcome.audio.echo_cancel).
+        var brainCancelsEcho = false
+    }
+
+    /// What the speakers played, for the brain's echo canceller: the render thread appends, the tick
+    /// drains. Only filled while the engine runs without Apple's voice processing.
+    private struct Played {
+        static let limit = 48_000
+        var on = false
+        var samples: [Float] = {
+            var samples: [Float] = []
+            samples.reserveCapacity(2 * limit)
+            return samples
+        }()
     }
 
     /// The microphone stream between the audio input thread and the I/O tick.
@@ -73,6 +87,11 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
     let voice = Locked(Voice())
     private let send = Locked(Send())
     private let mic = Locked(Mic())
+    private let played = Locked(Played())
+    /// Played audio drained by the tick that waits for the next mic chunk (I/O queue only).
+    private var playedPending: [Float] = []
+    /// Called (on any queue) when a welcome changes whether the brain cancels the echo.
+    let echoModeChanged = Locked<(@Sendable () -> Void)?>(nil)
     private let queue = DispatchQueue(label: "jarvis.io", qos: .userInteractive)
     private let encoder = DispatchQueue(label: "jarvis.encode", qos: .userInitiated)
     private var timer: DispatchSourceTimer?
@@ -91,11 +110,18 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
 
     // MARK: - Voice path (socket queue)
 
+    /// Whether the brain cancels the echo itself, so the engine should run without voice processing.
+    var brainCancelsEcho: Bool { send.with { $0.brainCancelsEcho } }
+
     func welcomed(_ welcome: Welcome) {
-        send.with { state in
+        let changed = send.with { state -> Bool in
             state.inRate = welcome.audio.inRate
             state.outRate = welcome.audio.outRate
+            let cancels = welcome.audio.echoCancel == true
+            defer { state.brainCancelsEcho = cancels }
+            return state.brainCancelsEcho != cancels
         }
+        if changed { echoModeChanged.with { $0 }?() }
         let reports = voice.with { voice -> [Playback] in
             if !welcome.resumed {
                 voice.router.reset()
@@ -218,6 +244,21 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
                 voice.level = count > 0 ? (sum / Float(count)).squareRoot() : 0
             }
         }
+        played.with { played in
+            guard played.on else { return }
+            // A stalled tick loses the oldest audio, never blocks.
+            let overflow = played.samples.count + count - Played.limit
+            if overflow > 0 { played.samples.removeFirst(min(overflow, played.samples.count)) }
+            played.samples.append(contentsOf: UnsafeBufferPointer(start: out, count: count))
+        }
+    }
+
+    /// The engine runs without voice processing (`on`): send what the speakers play as the echo reference.
+    func setPlayedReference(_ on: Bool) {
+        played.with { played in
+            played.on = on
+            played.samples.removeAll(keepingCapacity: true)
+        }
     }
 
     /// The last input and output levels (RMS), read by the UI a few times a second.
@@ -326,6 +367,12 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
             mic.samples.removeAll(keepingCapacity: true)
             return (copy, mic.sampleRate)
         }
+        playedPending += played.with { played -> [Float] in
+            let copy = Array(played.samples)
+            played.samples.removeAll(keepingCapacity: true)
+            return copy
+        }
+        if playedPending.count > Played.limit { playedPending.removeFirst(playedPending.count - Played.limit) }
         let inRate = send.with { $0.inRate }
         var chunks: [Data] = []
         if !samples.isEmpty, sampleRate > 0 {
@@ -337,19 +384,27 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
         }
         // One scheduler tick per 20 ms mic chunk, as the protocol's sender model says: audio first, then
         // at most 2 image pieces.
+        // What the speakers played since the last chunk goes with the next chunk, just before it, so the
+        // brain's canceller gets both streams in step.
         if let link = link.with({ $0 }), link.isWelcomed {
-            for chunk in chunks { sendTick(link: link, mic: chunk) }
+            for chunk in chunks {
+                let playedPCM = playedPending.isEmpty ? nil : PCM.pcm16LE(playedPending)
+                playedPending.removeAll(keepingCapacity: true)
+                sendTick(link: link, mic: chunk, played: playedPCM)
+            }
+        } else {
+            playedPending.removeAll(keepingCapacity: true)
         }
         reportFinished()
         pollFrames()
     }
 
-    private func sendTick(link: BrainLink, mic chunk: Data) {
+    private func sendTick(link: BrainLink, mic chunk: Data, played playedPCM: Data?) {
         let buffered = link.bufferedBytes
         let messages = send.with { state -> [Data] in
             let upload = state.gate.upload ? chunk : nil
             guard upload != nil || state.sender.queuedPieces > 0 else { return [] }
-            return state.sender.tick(micPCM: upload, bufferedBytes: buffered, nowUs: UInt64(BrainLink.monotonicMicros()))
+            return state.sender.tick(micPCM: upload, playedPCM: playedPCM, bufferedBytes: buffered, nowUs: UInt64(BrainLink.monotonicMicros()))
         }
         guard !messages.isEmpty else { return }
         link.send(frames: messages)

@@ -70,11 +70,17 @@ public struct Sender: Sendable {
         return ids
     }
 
-    /// One tick: the binary messages to send now, in order. `micPCM` goes first when given;
-    /// `bufferedBytes` is what the socket has not sent yet.
-    public mutating func tick(micPCM: Data?, bufferedBytes: Int, nowUs: UInt64) -> [Data] {
+    /// One tick: the binary messages to send now, in order. `playedPCM` (what the speakers played, the
+    /// brain's echo reference) and then `micPCM` go first when given; `bufferedBytes` is what the socket
+    /// has not sent yet.
+    public mutating func tick(micPCM: Data?, playedPCM: Data? = nil, bufferedBytes: Int, nowUs: UInt64) -> [Data] {
         var out: [Data] = []
         var buffered = bufferedBytes
+        if let playedPCM, micPCM != nil {
+            let frame = Frame(kind: .played, seq: seq.take(.played), tUs: nowUs, payload: playedPCM)
+            out.append(try! frame.encoded())  // flags are 0
+            buffered += Frame.headerSize + playedPCM.count
+        }
         if let micPCM {
             let frame = Frame(kind: .mic, seq: seq.take(.mic), tUs: nowUs, payload: micPCM)
             out.append(try! frame.encoded())  // flags are 0

@@ -4,3 +4,5 @@
 websockets==17.4
 openai==3.42.1
 anthropic==2.3.0
+# WebRTC AEC3 (LiveKit's prebuilt build): the brain cancels Jarvis's echo from the Mac app's mic (brain/jarvis/lifecycle/aec.py).
+livekit==1.4.0

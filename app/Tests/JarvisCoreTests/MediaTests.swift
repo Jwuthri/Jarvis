@@ -138,6 +138,15 @@ private func check(_ gate: inout FrameGate, _ now: Double) -> Bool { gate.wantsT
         #expect(sender.queuedPieces == 0)
     }
 
+    @Test func playedAudioGoesJustBeforeTheMicAndOnlyWithIt() throws {
+        var sender = Sender()
+        let frames = try decode(sender.tick(micPCM: Data(count: 960), playedPCM: Data(count: 480), bufferedBytes: 0, nowUs: 0))
+        #expect(frames.map(\.kind) == [.played, .mic])
+        #expect(frames[0].payload.count == 480 && frames[0].seq == 0 && frames[1].seq == 0)
+        // The mic is muted: what was played goes nowhere, so the brain's canceller sees neither stream.
+        #expect(sender.tick(micPCM: nil, playedPCM: Data(count: 480), bufferedBytes: 0, nowUs: 0).isEmpty)
+    }
+
     @Test func onePieceImageHasBothFlags() throws {
         var sender = Sender()
         sender.enqueueSnapshot(id: 9, image: Data([1, 2, 3]))

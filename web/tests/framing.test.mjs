@@ -89,7 +89,7 @@ test('encode rejects bad fields', () => {
   const ok = { stream: 0, seq: 0, tUs: 0n };
   const bad = [
     [0, ok],
-    [6, ok],
+    [7, ok],
     [Kind.MIC, { ...ok, stream: 0x10000 }],
     [Kind.MIC, { ...ok, seq: U32_MAX + 1 }],
     [Kind.MIC, { ...ok, seq: -1 }],

@@ -4,6 +4,7 @@ import asyncio
 import json
 from typing import Any
 
+from jarvis.lifecycle import aec
 from jarvis.live.local_voice.backend import LocalVoiceBackend
 from jarvis.live.local_voice.vad import VadSettings
 from jarvis.live.openai_codec import heard_words
@@ -75,7 +76,7 @@ class LocalVoiceSessionTest(SessionTestCase):
         link = await self.start()
         welcome = link.messages("welcome")[0]
         self.assertEqual((welcome["provider"], welcome["model"], welcome["voice"]), ("local", "fake", "default"))
-        self.assertEqual(welcome["audio"], {"in_rate": 16000, "out_rate": 24000})
+        self.assertEqual(welcome["audio"], {"in_rate": 16000, "out_rate": 24000, "echo_cancel": aec.available()})
         self.assertEqual(welcome["caps"], {"video": "none", "max_fps": 0.0})
         await self.say(link)
         end = await link.wait_for(is_type("audio.end"))

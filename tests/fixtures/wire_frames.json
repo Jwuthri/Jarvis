@@ -90,6 +90,16 @@
       "t_us": "123456789",
       "payload_hex": "89504e470d0a1a0a",
       "frame_hex": "050100090000000000000000075bcd1589504e470d0a1a0a"
+    },
+    {
+      "name": "played_audio",
+      "kind": 6,
+      "flags": 0,
+      "stream": 0,
+      "seq": 3,
+      "t_us": "20000",
+      "payload_hex": "0100ff7f",
+      "frame_hex": "06000000000000030000000000004e200100ff7f"
     }
   ]
 }

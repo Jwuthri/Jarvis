@@ -117,14 +117,17 @@ public struct WelcomeSync: Codable, Sendable, Equatable {
 public struct AudioRates: Codable, Sendable, Equatable {
     public var inRate: Int
     public var outRate: Int
+    /// The brain cancels the echo itself from kind-6 (played) frames; nil from a brain that cannot.
+    public var echoCancel: Bool?
 
-    public init(inRate: Int, outRate: Int) {
+    public init(inRate: Int, outRate: Int, echoCancel: Bool? = nil) {
         self.inRate = inRate
         self.outRate = outRate
+        self.echoCancel = echoCancel
     }
 
     enum CodingKeys: String, CodingKey {
-        case inRate = "in_rate", outRate = "out_rate"
+        case inRate = "in_rate", outRate = "out_rate", echoCancel = "echo_cancel"
     }
 }
 

@@ -14,6 +14,7 @@ from unittest import mock
 
 from jarvis import schema, settings
 from jarvis import session as session_module
+from jarvis.lifecycle import aec
 from jarvis.lifecycle.echo_guard import TAIL_S
 from jarvis.lifecycle.frames import Pacer, RateGate
 from jarvis.live import openai_realtime as rt
@@ -248,7 +249,7 @@ class WelcomeTest(SessionTestCase):
         self.assertEqual(welcome["session_id"], self.session.session_id)
         self.assertFalse(welcome["resumed"])
         self.assertEqual((welcome["provider"], welcome["model"], welcome["voice"]), ("fake", "parrot", "none"))
-        self.assertEqual(welcome["audio"], {"in_rate": 24000, "out_rate": 24000})
+        self.assertEqual(welcome["audio"], {"in_rate": 24000, "out_rate": 24000, "echo_cancel": aec.available()})
         self.assertEqual(welcome["caps"], {"video": "images", "max_fps": 0.5})
         self.assertEqual(welcome["sync"]["halted"], False)
         self.assertEqual(welcome["sync"]["pace"], {"screen_fps": 0.0, "camera_fps": 0.0, "heartbeat_s": 30.0})
@@ -318,6 +319,20 @@ class AudioPathTest(SessionTestCase):
         end = await link.wait_for(is_type("audio.end"))
         self.assertEqual(backend.texts, [("hello", "user")])
         self.assertEqual(end["total_samples"], RATE * 600 // 1000)
+
+    @unittest.skipUnless(aec.available(), "livekit is not installed")
+    async def test_played_frames_start_the_echo_canceller_on_the_mic(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        backend = await self.start_live(link)
+        await self.mic(link, silence(40))
+        self.assertIsNone(self.session._aec)  # a client that sends no played audio keeps its mic as it is
+        for seq in range(2):
+            await self.session.handle_binary(link, encode_frame(Kind.PLAYED, silence(20), seq=seq, t_us=0))
+            await self.mic(link, voiced(20))
+        self.assertIsNotNone(self.session._aec)
+        self.assertEqual(backend.audio_in_bytes, 4 * CHUNK_BYTES)  # 10 ms blocks: 20 ms frames come out whole
+        self.assertEqual(self.session.metrics.mic_frames_lost, 0)  # played frames have their own seq
 
     async def test_mic_is_forwarded_only_while_live_unmuted_and_counts_seq_gaps(self) -> None:
         self.make_session()

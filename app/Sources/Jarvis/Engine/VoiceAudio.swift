@@ -2,9 +2,16 @@ import AVFoundation
 import JarvisCore
 import os
 
-/// Microphone and voice through one AVAudioEngine with Apple's voice processing (echo cancellation and
-/// noise suppression) on its input, so Jarvis hears as little of itself as the canceller allows. What it
-/// leaves, the brain's echo guard handles.
+/// Microphone and voice through one AVAudioEngine. Jarvis must not hear itself from the speakers:
+///
+/// - With a brain that cancels the echo (welcome.audio.echo_cancel), the engine runs without voice
+///   processing and the hub sends what the speakers play next to the mic audio; the brain runs WebRTC AEC3.
+///   Apple's voice processing measured too weak for a USB webcam mic with the built-in speakers: bursts of
+///   echo 5 to 15 dB under the raw mic came through and opened the brain's echo guard
+///   (app/scripts/echo-check.swift measures it).
+/// - Otherwise Apple's voice processing (echo cancellation and noise suppression) runs on the input.
+///
+/// What either leaves, the brain's echo guard handles.
 ///
 /// The input goes to a sink node that copies the first channel to the media hub; the voice comes from a
 /// source node at the brain's output rate, which the engine converts to the device rate. Both blocks run
@@ -37,8 +44,21 @@ final class VoiceAudio {
     /// Called when the engine could not be restarted after a device change.
     var onFailure: (@MainActor (String) -> Void)?
 
+    /// The running engine was built for the brain's canceller (no voice processing).
+    private var brainCancels = false
+
     init(hub: MediaHub) {
         self.hub = hub
+        hub.echoModeChanged.with { $0 = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.echoModeChanged() } }
+        } }
+    }
+
+    /// A welcome changed who cancels the echo: rebuild a running engine for it.
+    private func echoModeChanged() {
+        guard engine != nil, brainCancels != hub.brainCancelsEcho else { return }
+        log.info("the brain \(self.hub.brainCancelsEcho ? "cancels" : "does not cancel", privacy: .public) the echo; rebuilding the engine")
+        scheduleRebuild()
     }
 
     var isRunning: Bool { engine?.isRunning == true }
@@ -74,17 +94,22 @@ final class VoiceAudio {
         // Reproduced on a Mac with a USB microphone and the built-in speakers; touching the mixer fixes it.
         _ = engine.mainMixerNode
         let input = engine.inputNode
-        // Voice processing must be on before the engine starts; it also applies to the output, which is
-        // how the echo canceller knows what Jarvis is saying.
-        try logged("enabling voice processing") { try input.setVoiceProcessingEnabled(true) }
-        // Set after voice processing is on (the property reads false before). Gain control raises the
-        // echo the canceller leaves while nobody talks and makes its level wander, which the brain's echo
-        // guard then takes for speech; so it is off unless the user turns it on.
-        let agc = VoiceSettings.agcEnabled(defaults: UserDefaults.standard.dictionaryRepresentation())
-        input.isVoiceProcessingAGCEnabled = agc
-        log.info("voice processing on, automatic gain control \(agc ? "on" : "off", privacy: .public) (\(VoiceSettings.agcKey, privacy: .public))")
-        // Other apps' audio is lowered as little as the voice processor allows.
-        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        let brainCancels = hub.brainCancelsEcho
+        if brainCancels {
+            log.info("voice processing off: the brain cancels the echo from what the speakers play")
+        } else {
+            // Voice processing must be on before the engine starts; it also applies to the output, which is
+            // how the echo canceller knows what Jarvis is saying.
+            try logged("enabling voice processing") { try input.setVoiceProcessingEnabled(true) }
+            // Set after voice processing is on (the property reads false before). Gain control raises the
+            // echo the canceller leaves while nobody talks and makes its level wander, which the brain's echo
+            // guard then takes for speech; so it is off unless the user turns it on.
+            let agc = VoiceSettings.agcEnabled(defaults: UserDefaults.standard.dictionaryRepresentation())
+            input.isVoiceProcessingAGCEnabled = agc
+            log.info("voice processing on, automatic gain control \(agc ? "on" : "off", privacy: .public) (\(VoiceSettings.agcKey, privacy: .public))")
+            // Other apps' audio is lowered as little as the voice processor allows.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { throw Failure.noInput }
         log.info("microphone: \(inputFormat.sampleRate) Hz, \(inputFormat.channelCount) channels")
@@ -102,8 +127,10 @@ final class VoiceAudio {
         engine.connect(source, to: engine.mainMixerNode, format: voiceFormat)
 
         engine.prepare()
+        hub.setPlayedReference(brainCancels)
         try logged("starting the audio engine") { try engine.start() }
         self.engine = engine
+        self.brainCancels = brainCancels
         let latency = engine.outputNode.presentationLatency
         let latencyMs = Playback.latencyMs(seconds: latency)
         hub.playerStarted(latencyMs: latencyMs)
@@ -202,6 +229,7 @@ final class VoiceAudio {
     }
 
     private func teardown() {
+        hub.setPlayedReference(false)
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
         engine?.stop()

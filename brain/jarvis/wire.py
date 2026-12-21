@@ -35,6 +35,7 @@ class Kind(IntEnum):
     CAMERA = 3  # client to brain: camera JPEG piece, stream = frame id
     VOICE = 4  # brain to client: PCM16 LE mono at welcome.audio.out_rate, stream = response number & 0xFFFF
     SNAPSHOT = 5  # client to brain: snapshot piece (PNG or JPEG), stream = snapshot id
+    PLAYED = 6  # client to brain: PCM16 LE mono at welcome.audio.out_rate that its speakers played, stream 0
 
 
 class CloseCode(IntEnum):

@@ -17,7 +17,9 @@ gemini = ["google-genai==3.9.0"]
 # The Claude models of the zoom tool, jobs, control jobs and summaries (imported only when one is used).
 anthropic = ["anthropic==2.3.0"]
 # Everything a local run needs (the same pins as requirements.txt).
-local = ["openai==3.42.1", "anthropic==2.3.0"]
+local = ["openai==3.42.1", "anthropic==2.3.0", "livekit==1.4.0"]
+# Echo cancellation in the brain (WebRTC AEC3) for clients that send what they play (kind-6 frames).
+aec = ["livekit==1.4.0"]
 # Speech to text on this Mac with MLX, for the local voice (imported only when that engine is used).
 mlx = ["mlx-whisper==0.4.3"]
 parakeet = ["parakeet-mlx==0.8.2"]
