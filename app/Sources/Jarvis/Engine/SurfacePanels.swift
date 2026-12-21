@@ -1,7 +1,6 @@
 import AppKit
 import JarvisCore
 import JarvisUI
-import Observation
 import SwiftUI
 
 /// The capsule under the menu bar (under the camera notch when there is one) and the console that opens
@@ -10,44 +9,57 @@ import SwiftUI
 /// Both are non-activating panels on all Spaces, above app windows and left out of screen captures, so
 /// the screenshots a job takes do not show them. They never activate Jarvis: a background job ends when
 /// the app in front changes. The capsule never becomes key; the console becomes key only so that Esc
-/// closes it, which a non-activating panel does without bringing Jarvis to the front.
+/// closes it and a job's question can be typed, which a non-activating panel does without bringing
+/// Jarvis to the front. Each panel follows the size its content reports.
 @MainActor
 final class SurfacePanels {
     /// Space between the menu bar (or the notch) and the capsule, and between the capsule and the console.
     private static let gap = 6.0
+    /// Room around the content for its shadow.
+    private static let margin = 20.0
     /// How long the capsule's morph takes; the panel keeps the larger frame until it is over.
     private static let morph = 0.35
+    /// After Esc closes the console it stays key, unseen, this long, so a second Esc still means STOP.
+    static let escapeWindow = 1.0
 
-    private let model: SessionModel
-    private let capsule: SurfacePanel
-    private let capsuleHost: FirstClickHostingView<AnyView>
-    private let console: SurfacePanel
+    private let capsule = SurfacePanel.make(canBecomeKey: false)
+    private let console = SurfacePanel.make(canBecomeKey: true)
+    private var capsuleSize = CGSize.zero
+    private var consoleSize = CGSize.zero
     private var clickMonitors: [Any] = []
     private var shrink: DispatchWorkItem?
+    private var hideAfterEscape: DispatchWorkItem?
+    private(set) var consoleIsOpen = false
 
     init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState) {
-        self.model = model
-        capsule = SurfacePanel.make(canBecomeKey: false)
-        // Top-centred at its ideal size, so while the panel is larger during a morph the capsule hangs from the top.
-        capsuleHost = FirstClickHostingView(rootView: AnyView(
-            CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).jarvisRoot()
-        ))
-        capsuleHost.sizingOptions = []
-        capsule.contentView = capsuleHost
-        console = SurfacePanel.make(canBecomeKey: true)
-        let consoleHost = FirstClickHostingView(rootView: AnyView(ConsoleView(model: model, commands: commands).fixedSize().jarvisRoot()))
-        consoleHost.sizingOptions = []
-        console.contentView = consoleHost
+        let capsuleRoot = CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui)
+            .fixedSize()
+            .reportingSize { [weak self] size in self?.capsuleChanged(size) }
+            .padding(Self.margin)
+            // While the panel is larger during a morph, the capsule hangs from the top.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .jarvisRoot()
+        capsule.contentView = Self.host(capsuleRoot)
+        let consoleRoot = ConsoleView(model: model, commands: commands, ui: ui)
+            .fixedSize()
+            .reportingSize { [weak self] size in self?.consoleChanged(size) }
+            .padding(Self.margin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .jarvisRoot()
+        console.contentView = Self.host(consoleRoot)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    var consoleIsOpen: Bool { console.isVisible }
+    private static func host(_ view: some View) -> NSView {
+        let host = FirstClickHostingView(rootView: AnyView(view))
+        // The panels keep the frames set here.
+        host.sizingOptions = []
+        return host
+    }
 
     func show() {
-        fitCapsule(animated: false)
+        placeCapsule(animated: false)
         capsule.orderFrontRegardless()
-        watchCapsule()
     }
 
     func hide() {
@@ -61,9 +73,12 @@ final class SurfacePanels {
 
     func openConsole() {
         guard !consoleIsOpen else { return }
-        fitConsole()
+        hideAfterEscape?.cancel()
+        consoleIsOpen = true
+        console.alphaValue = 1
+        console.ignoresMouseEvents = false
+        placeConsole()
         console.makeKeyAndOrderFront(nil)
-        watchConsole()
         // A click anywhere else closes it: in another app (global) or in another Jarvis window (local).
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.closeConsole() }
@@ -82,58 +97,57 @@ final class SurfacePanels {
         }
     }
 
-    /// The console's size follows its content (the meter and the scope come and go), under the capsule.
-    private func fitConsole() {
-        guard let content = console.contentView else { return }
-        content.layoutSubtreeIfNeeded()
-        let size = content.fittingSize
-        let top = capsule.frame.minY - Self.gap
-        console.setFrame(NSRect(x: capsule.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height), display: true)
-    }
-
-    private func watchConsole() {
-        withObservationTracking {
-            _ = model.usage == nil
-            _ = model.job?.isLive
-            _ = model.job?.state
-            _ = model.share
-        } onChange: { [weak self] in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.consoleIsOpen else { return }
-                    self.fitConsole()
-                    self.watchConsole()
-                }
-            }
-        }
-    }
-
     func closeConsole() {
-        for monitor in clickMonitors { NSEvent.removeMonitor(monitor) }
-        clickMonitors = []
+        endWatchingClicks()
+        consoleIsOpen = false
+        hideAfterEscape?.cancel()
         console.orderOut(nil)
     }
 
-    /// Re-fit the capsule each time the state it shows changes.
-    private func watchCapsule() {
-        withObservationTracking {
-            _ = model.capsule
-        } onChange: { [weak self] in
-            // The hosting view lays out the new state on the next pass; measure after it.
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.fitCapsule(animated: true)
-                    self?.watchCapsule()
-                }
+    /// Esc closed the console: it goes out of sight at once but keeps the keyboard for a moment, so a
+    /// second Esc still reaches Jarvis and stops everything.
+    func closeConsoleByEscape() {
+        endWatchingClicks()
+        consoleIsOpen = false
+        console.alphaValue = 0
+        console.ignoresMouseEvents = true
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.consoleIsOpen else { return }
+                self.console.orderOut(nil)
+                self.console.alphaValue = 1
+                self.console.ignoresMouseEvents = false
             }
         }
+        hideAfterEscape = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.escapeWindow, execute: work)
     }
 
-    private func fitCapsule(animated: Bool) {
-        guard let anchor = Self.anchor() else { return }
-        capsuleHost.layoutSubtreeIfNeeded()
-        let size = capsuleHost.fittingSize
-        let target = NSRect(x: anchor.x - size.width / 2, y: anchor.y - size.height, width: size.width, height: size.height)
+    private func endWatchingClicks() {
+        for monitor in clickMonitors { NSEvent.removeMonitor(monitor) }
+        clickMonitors = []
+    }
+
+    // MARK: - Size and place
+
+    private func capsuleChanged(_ size: CGSize) {
+        guard size != capsuleSize, size.width > 0 else { return }
+        capsuleSize = size
+        placeCapsule(animated: true)
+    }
+
+    private func consoleChanged(_ size: CGSize) {
+        guard size != consoleSize, size.width > 0 else { return }
+        consoleSize = size
+        if consoleIsOpen { placeConsole() }
+    }
+
+    private func placeCapsule(animated: Bool) {
+        guard let anchor = Self.anchor(), capsuleSize.width > 0 else { return }
+        let width = capsuleSize.width + 2 * Self.margin
+        let height = capsuleSize.height + 2 * Self.margin
+        // The capsule's visible top sits at the anchor; the margin above it is shadow room.
+        let target = NSRect(x: anchor.x - width / 2, y: anchor.y + Self.margin - height, width: width, height: height)
         shrink?.cancel()
         guard animated, capsule.isVisible else {
             capsule.setFrame(target, display: true)
@@ -144,16 +158,25 @@ final class SurfacePanels {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 self?.capsule.setFrame(target, display: true)
-                if self?.consoleIsOpen == true { self?.fitConsole() }
+                if self?.consoleIsOpen == true { self?.placeConsole() }
             }
         }
         shrink = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.morph, execute: work)
     }
 
+    private func placeConsole() {
+        guard consoleSize.width > 0 else { return }
+        let width = consoleSize.width + 2 * Self.margin
+        let height = consoleSize.height + 2 * Self.margin
+        // Under the capsule's visible bottom, which is the margin above the panel's bottom.
+        let top = capsule.frame.minY + Self.margin - Self.gap + Self.margin
+        console.setFrame(NSRect(x: capsule.frame.midX - width / 2, y: top - height, width: width, height: height), display: true)
+    }
+
     @objc private func screensChanged() {
-        fitCapsule(animated: false)
-        if consoleIsOpen { closeConsole() }
+        placeCapsule(animated: false)
+        if consoleIsOpen { placeConsole() }
     }
 
     /// The top-centre point the capsule hangs from: under the camera notch when the menu-bar screen has

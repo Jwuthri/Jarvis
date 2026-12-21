@@ -42,6 +42,7 @@ private final class QuietCommands: AppCommands {
     func showTranscript() {}
     func showSettings() {}
     func toggleConsole() {}
+    func openConsole() {}
     func closeConsole() {}
     var cameraSession: AVCaptureSession? { nil }
 }
@@ -209,7 +210,7 @@ private final class Clock {
 
     @Test func console() async throws {
         let sample = await Sample()
-        try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands) }
+        try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
     }
 
     @Test func meterAndScope() async throws {

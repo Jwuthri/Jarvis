@@ -11,7 +11,7 @@ public enum OrbMood: String, Sendable, CaseIterable {
 
 /// The one button a paused capsule offers.
 public enum CapsuleAction: Equatable, Sendable {
-    case start, resume, resumeAtCap, restartBrain, reconnect, openTranscript
+    case start, resume, resumeAtCap, restartBrain, reconnect, answer
 
     public var title: String {
         switch self {
@@ -19,7 +19,7 @@ public enum CapsuleAction: Equatable, Sendable {
         case .resume, .resumeAtCap: "Resume"
         case .restartBrain: "Restart"
         case .reconnect: "Reconnect"
-        case .openTranscript: "Open"
+        case .answer: "Answer"
         }
     }
 }
@@ -77,7 +77,7 @@ extension SessionModel {
         guard connected else { return .paused("Starting…", action: nil) }
         if halted { return .paused("Stopped. Nothing runs.", action: .resume) }
         if brainLive == "capped" { return .paused("I stopped at your cost limit.", action: .resumeAtCap) }
-        if questions.contains(where: { !$0.answered }) { return .paused("A job asks you something.", action: .openTranscript) }
+        if questions.contains(where: { !$0.answered }) { return .paused("A job asks you something.", action: .answer) }
         if brainLive == "speaking" { return .speaking(caption: Caption.live(spokenText)) }
         if let job, job.state == .running {
             return .working(

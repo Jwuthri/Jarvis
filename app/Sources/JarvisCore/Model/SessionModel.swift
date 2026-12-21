@@ -348,6 +348,11 @@ public final class SessionModel {
     private func replaceJob(with id: String) {
         guard job?.id != id else { return }
         retireJob()
+        // A job that comes back (a later phase, a resync) leaves the history: it is shown once.
+        if jobHistory.contains(where: { $0.id == id }) {
+            jobHistory.removeAll { $0.id == id }
+            return
+        }
         jobAnchors[id] = transcript.last(where: { $0.role != .system })?.id
     }
 

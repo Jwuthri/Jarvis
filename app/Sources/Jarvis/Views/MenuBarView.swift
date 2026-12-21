@@ -28,14 +28,17 @@ struct MenuBarLabel: View {
     let controller: AppController
     let model: SessionModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Image(systemName: symbol)
             .onAppear {
                 // SwiftUI keeps the menu-bar label alive for the app's life, so the panels open the
-                // transcript window through it.
+                // transcript and settings windows through it.
                 let open = openWindow
+                let settings = openSettings
                 controller.openTranscriptWindow = { open(id: "main") }
+                controller.openSettingsWindow = { settings() }
             }
             // A new job opens the window so its steps can be watched. Not for a job that uses the mouse
             // and keyboard: the window would cover the app it works in.

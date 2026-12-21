@@ -181,7 +181,7 @@ itself, so there is no terminal and no URL. The web page stays and keeps working
 |---|---|
 | Needs | macOS 14 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed), and the `.venv` from [Quick start](#quick-start) |
 | What it is | Swift 6, SwiftUI and AppKit, Apple frameworks only: AVAudioEngine with voice processing (echo cancellation), ScreenCaptureKit, AVFoundation for the camera, Metal for the orb. No web view, no third-party package |
-| Size | About 2.3 MB, one process plus the brain. While no session runs it has no audio or capture thread, only a ping every 5 s |
+| Size | About 3.7 MB, one process plus the brain. While no session runs it has no audio or capture thread, only a ping every 5 s |
 
 **Build and test**
 
@@ -240,12 +240,12 @@ front, so a background job keeps running while you use the capsule. It shows one
 | One line of what Jarvis says, and a `space` key | It speaks; Space cuts it off |
 | The app, the current step, the time, a stop button | A job runs ("Notes · Type 4 characters · 0:42") |
 | The permission card | Jarvis asks: the brain's question, **Allow once**, **For this session** when the brain offers it, **No**, and the seconds left |
-| A short line and one button | Stopped (**Resume**), at the cost cap (**Resume**, asked in the transcript window), not listening (**Start**), brain stopped (**Restart**), connection lost (**Reconnect**) |
+| A short line and one button | Stopped (**Resume**), at the cost cap (**Resume**, asked in the transcript window), not listening (**Start**), brain stopped (**Restart**), connection lost (**Reconnect**), a job asks you something (**Answer**: the question opens in the console) |
 
 Changes between them take about 0.3 s; with Reduce Motion they cross-fade. VoiceOver announces each
 state. The capsule and the console ask to be left out of screen captures, like Jarvis's pointer.
 
-**The console.** A click on the capsule opens it; a click elsewhere or Esc closes it.
+**The console.** A click on the capsule opens it; a click elsewhere or Esc closes it (Esc twice is still STOP). A job's question is typed here too: the console takes typing without bringing Jarvis to the front.
 
 | Row | Choices | What the brain is started with |
 |---|---|---|
@@ -270,7 +270,7 @@ since a restart would end it. Earlier versions' switch "Let Jarvis use the mouse
 **My mouse** (on) or **Off** once. The app's control choice wins over the brain's settings file; read
 and write folders stay as set there. Do not put a control option in `JarvisBrainArguments`.
 
-**The transcript window** (menu bar > **Transcript**, or the console). Your words small, Jarvis's
+**The transcript window** (menu bar > **Transcript**, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
 words large, and what it did as notes in the margin beside the sentence that started it: the live job
 with each step, its scope and **Stop this job**; ended jobs with a check, their result and time, and
 **Undo changes** for the last write job. Jarvis's orb sits at the bottom with its state, next to

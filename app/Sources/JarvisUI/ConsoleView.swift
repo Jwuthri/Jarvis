@@ -6,18 +6,24 @@ import SwiftUI
 public struct ConsoleView: View {
     let model: SessionModel
     let commands: AppCommands
+    let ui: UIState
     @AppStorage(BrainSettings.controlKey) private var control: ControlChoice = .off
     @AppStorage(BrainSettings.echoKey) private var echo: EchoChoice = .speakers
 
-    public init(model: SessionModel, commands: AppCommands) {
+    public init(model: SessionModel, commands: AppCommands, ui: UIState) {
         self.model = model
         self.commands = commands
+        self.ui = ui
     }
 
     public var body: some View {
         // A change restarts the brain, which would end a job that runs or waits for its OK.
         let locked = model.job?.isLive == true
         VStack(alignment: .leading, spacing: 0) {
+            // A job's question is answered here, where typing does not bring Jarvis to the front.
+            ForEach(model.questions.filter { !$0.answered }) { card in
+                QuestionCardView(card: card, model: model, ui: ui, width: Metrics.consoleWidth - 40).padding(.bottom, 12)
+            }
             section("I see") { SeeRow(model: model) }
             divider
             section("Jarvis can use apps") {
@@ -45,12 +51,12 @@ public struct ConsoleView: View {
             }
             divider
             HStack(spacing: 4) {
-                Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
-                Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
+                Button("Transcript") { commands.showTranscript() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
+                Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
                 Spacer()
                 HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.accessibilityHidden(true)
                 Button("STOP") { model.halt(reason: "console") }
-                    .buttonStyle(JarvisButtonStyle(.stop, height: 30, compact: true))
+                    .buttonStyle(JarvisButtonStyle(.stop, height: 30, compact: true)).focusable(false)
                     .accessibilityLabel("Stop everything")
                     .help("Stops speech, tools and jobs. Also Esc twice.")
             }
@@ -84,13 +90,13 @@ private struct SeeRow: View {
             switch model.share {
             case .on:
                 Button("Change") { Task { model.stopSharing(); await model.startSharing() } }
-                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).disabled(!model.canStartSource)
-                Button("Stop") { model.stopSharing() }.buttonStyle(JarvisButtonStyle(.quiet, height: 28, compact: true))
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).focusable(false).disabled(!model.canStartSource)
+                Button("Stop") { model.stopSharing() }.buttonStyle(JarvisButtonStyle(.quiet, height: 28, compact: true)).focusable(false)
             case .starting:
                 Text("Choosing…").font(Typeface.small).foregroundStyle(Palette.secondary)
             case .off:
                 Button("Share a window") { Task { await model.startSharing() } }
-                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).disabled(!model.canStartSource)
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).focusable(false).disabled(!model.canStartSource)
             }
         }
     }
@@ -122,6 +128,7 @@ struct ReachSlots: View {
                         .contentShape(RoundedRectangle(cornerRadius: Radius.slot, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
                     .disabled(locked)
                     .accessibilityLabel("Jarvis can use apps: \(choice.title)")
                     .accessibilityAddTraits(on ? .isSelected : [])
@@ -154,6 +161,7 @@ struct VoiceSegments: View {
                             .contentShape(RoundedRectangle(cornerRadius: Radius.slot + 1, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .focusable(false)
                     .disabled(locked)
                     .accessibilityLabel("My voice plays on: \(choice.title)")
                     .accessibilityAddTraits(on ? .isSelected : [])
