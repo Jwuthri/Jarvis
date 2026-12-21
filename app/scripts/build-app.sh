@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build Jarvis.app: a release build of the Swift package, the app bundle with its Info.plist and the speech
-# helper in Contents/Helpers, and an ad-hoc code signature. The bundle is written to app/build/Jarvis.app and records the repository's
+# helper in Contents/Helpers, and a code signature (your Apple Development identity when there is one). The bundle is written to app/build/Jarvis.app and records the repository's
 # folder, so the app finds the brain and its Python environment.
 #
 #   app/scripts/build-app.sh                  build and bundle
@@ -55,10 +55,14 @@ cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
 plutil -insert JarvisRepository -string "$REPO" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 
-# Ad-hoc signature: no developer identity. macOS ties privacy permissions to this signature, which
-# changes with every build, so it may ask again for the microphone after a rebuild.
-codesign --force --sign - --timestamp=none --identifier dev.jarvis.app.speech "$OUT/Contents/Helpers/jarvis-speech"
-codesign --force --sign - --timestamp=none "$OUT"
+# Signature: JARVIS_SIGN_IDENTITY, else the first "Apple Development" identity in the keychain, else ad hoc.
+# macOS ties privacy permissions (microphone, Screen Recording, Accessibility) to the signature: a developer
+# identity keeps them across rebuilds; an ad-hoc signature changes with every build, so they are asked again.
+IDENTITY="${JARVIS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Apple Development/ {print $2; exit}')}"
+IDENTITY="${IDENTITY:--}"
+echo "Signing with: $([ "$IDENTITY" = "-" ] && echo "ad hoc (permissions reset on every rebuild)" || echo "$IDENTITY")"
+codesign --force --sign "$IDENTITY" --timestamp=none --identifier dev.jarvis.app.speech "$OUT/Contents/Helpers/jarvis-speech"
+codesign --force --sign "$IDENTITY" --timestamp=none "$OUT"
 codesign --verify --strict "$OUT"
 
 echo "Built $OUT ($(du -sh "$OUT" | cut -f1))"
