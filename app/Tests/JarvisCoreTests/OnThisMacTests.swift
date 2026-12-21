@@ -191,6 +191,6 @@ private func line(_ text: String) -> Data { Data((text + "\n").utf8) }
     }
 
     @Test func samplesBecomeFloats() {
-        #expect(SpeechPCM.floats(Data([0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F])) == [0.5, -0.5, 32767.0 / 32768])
+        #expect(SpeechPCM.floats(Data([0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F])) == [Float(0.5), -0.5, Float(32767) / 32768])
     }
 }
