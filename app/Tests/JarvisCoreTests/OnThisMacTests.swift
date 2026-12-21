@@ -147,17 +147,55 @@ private func line(_ text: String) -> Data { Data((text + "\n").utf8) }
         #expect(inputs == expected)
     }
 
-    @Test func aBrokenStreamIsFatal() {
-        var reader = SpeechInputReader()
-        #expect(throws: SpeechHelperProtocol.StreamError.self) { try reader.feed(Data("not json\n".utf8)) }
-        var big = SpeechInputReader()
-        #expect(throws: SpeechHelperProtocol.StreamError.self) { try big.feed(line(#"{"type":"audio","id":"u-1","bytes":1048578}"#)) }
-        var odd = SpeechInputReader()
-        #expect(throws: SpeechHelperProtocol.StreamError.self) { try odd.feed(line(#"{"type":"audio","id":"u-1","bytes":3}"#)) }
-        var long = SpeechInputReader()
-        #expect(throws: SpeechHelperProtocol.StreamError.self) { try long.feed(Data(repeating: 0x41, count: 65_537)) }
-        var unknown = SpeechInputReader()
-        #expect(throws: SpeechHelperProtocol.StreamError.self) { try unknown.feed(line(#"{"type":"stop","id":"u-1"}"#)) }
+    @Test func aBrokenStreamIsFatalWithTheReferenceWords() {
+        func problem(_ data: Data) -> String? {
+            var reader = SpeechInputReader()
+            do throws(SpeechHelperProtocol.StreamError) {
+                _ = try reader.feed(data)
+                try reader.finish()
+                return nil
+            } catch {
+                return error.message
+            }
+        }
+        #expect(problem(Data("not json\n".utf8)) == "a line is not JSON")
+        #expect(problem(Data("\n".utf8)) == "a line is not JSON")
+        #expect(problem(line(#"{"type":"end"}"#)) == "a message has no id")
+        #expect(problem(line("5")) == "a message has no id")
+        #expect(problem(line(#"{"type":"audio","id":"u-1","bytes":1048577}"#)) == "an audio message has a bad size")
+        #expect(problem(line(#"{"type":"audio","id":"u-1","bytes":2.0}"#)) == "an audio message has a bad size")
+        #expect(problem(line(#"{"type":"audio","id":"u-1","bytes":-2}"#)) == "an audio message has a bad size")
+        #expect(problem(Data(repeating: 0x41, count: 65_536)) == "a line is longer than 64 KiB")
+        #expect(problem(Data(#"{"type":"end","id":"u-1"}"#.utf8)) == "a line is longer than 64 KiB", "a line cut short by the end of stdin")
+        var longest = Data(repeating: 0x20, count: 65_535)
+        longest.append(0x0A)
+        #expect(problem(longest) == "a line is not JSON", "65,536 bytes with the newline is still a line")
+        var cut = line(#"{"type":"audio","id":"u-1","bytes":8}"#)
+        cut.append(contentsOf: [1, 2])
+        #expect(problem(cut) == nil, "audio cut short by the end of stdin ends quietly")
+    }
+
+    @Test func badMessagesThatKeepTheFramingAreAnswered() throws {
+        var session = SpeechSession(rate: 16000)
+        var stream = Data()
+        stream.append(line(#"{"type":"stop","id":"u-1"}"#))
+        stream.append(line(#"{"id":"u-2"}"#))
+        stream.append(line(#"{"type":"audio","id":"u-3","bytes":3}"#))
+        stream.append(Data([1, 2, 3]))
+        stream.append(line(#"{"type":"end","id":"u-3"}"#))
+        stream.append(line(#"{"type":"audio","id":"u-4","bytes":true}"#))
+        stream.append(Data([9]))
+        stream.append(line(#"{"type":"audio","id":"u-4","bytes":1}"#))
+        stream.append(Data([9]))
+        stream.append(line(#"{"type":"end","id":"u-4"}"#))
+        let actions: [SpeechSession.Action] = try session.feed(stream)
+        let expected: [SpeechSession.Action] = [
+            .send(.error(id: "u-1", code: .badInput, message: "an unknown message type")),
+            .send(.error(id: "u-2", code: .badInput, message: "an unknown message type")),
+            .send(.error(id: "u-3", code: .badInput, message: "the audio is not PCM16 of at most 30 s")),
+            .recognize(id: "u-4", pcm: Data([9, 9])),
+        ]
+        #expect(actions == expected)
     }
 
     @Test func answersAreOneLineOfJSONEach() throws {
@@ -174,16 +212,17 @@ private func line(_ text: String) -> Data { Data((text + "\n").utf8) }
         #expect(fatal["id"] is NSNull && fatal["code"] as? String == "no_on_device")
     }
 
-    @Test func anUtteranceKeepsItsAudioUpTo30Seconds() throws {
+    @Test func anUtteranceIsPCM16OfAtMost30Seconds() throws {
         var utterances = SpeechUtterances(rate: 10)
         #expect(utterances.maxBytes == 600)
         utterances.append("u-1", Data(repeating: 1, count: 400))
         utterances.append("u-1", Data(repeating: 2, count: 200))
         #expect(try utterances.end("u-1").get().count == 600)
-        utterances.append("u-2", Data(repeating: 1, count: 601))
-        utterances.append("u-2", Data(repeating: 1, count: 2))
+        utterances.append("u-2", Data(repeating: 1, count: 602))
         guard case .failure(let problem) = utterances.end("u-2") else { Issue.record("a long utterance passed"); return }
-        #expect(problem.message == "the utterance is longer than 30 s")
+        #expect(problem.message == "the audio is not PCM16 of at most 30 s")
+        utterances.append("u-5", Data(repeating: 1, count: 3))
+        #expect((try? utterances.end("u-5").get()) == nil, "an odd byte count is not PCM16")
         #expect(try utterances.end("u-3").get().isEmpty, "an end with no audio is an empty utterance")
         utterances.append("u-4", Data(repeating: 1, count: 2))
         utterances.cancel("u-4")
@@ -192,5 +231,80 @@ private func line(_ text: String) -> Data { Data((text + "\n").utf8) }
 
     @Test func samplesBecomeFloats() {
         #expect(SpeechPCM.floats(Data([0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F])) == [Float(0.5), -0.5, Float(32767) / 32768])
+    }
+}
+
+/// The brain's stand-in helper is the reference for the protocol. CI records its answers to a set of
+/// exchanges (app/scripts/speech_exchange.py) into $JARVIS_SPEECH_EXCHANGE; this replays the same bytes
+/// through the helper's protocol code, with the stand-in's text as the recognised text, and must answer
+/// with the same lines and exit code.
+@Suite struct SpeechExchangeTests {
+    private static let folder = ProcessInfo.processInfo.environment["JARVIS_SPEECH_EXCHANGE"]
+
+    /// What the helper answers for `data`, read in pieces of `chunk` bytes, and its exit code.
+    private func replay(_ data: Data, chunk: Int, text: String) -> (lines: [SpeechHelperProtocol.Output], exit: Int32) {
+        var session = SpeechSession(rate: 16000)
+        var lines: [SpeechHelperProtocol.Output] = []
+        var offset = 0
+        do throws(SpeechHelperProtocol.StreamError) {
+            while offset < data.count {
+                let piece = data.subdata(in: offset..<min(data.count, offset + chunk))
+                offset += piece.count
+                for action in try session.feed(piece) {
+                    switch action {
+                    case .recognize(let id, _): lines.append(.final(id: id, text: text))
+                    case .send(let output): lines.append(output)
+                    case .cancel: break
+                    }
+                }
+            }
+            try session.finish()
+            return (lines, 0)
+        } catch {
+            lines.append(.error(id: nil, code: .badInput, message: error.message))
+            return (lines, 1)
+        }
+    }
+
+    @Test(.enabled(if: folder != nil, "set JARVIS_SPEECH_EXCHANGE to a folder written by app/scripts/speech_exchange.py"))
+    func answersLikeTheReferenceHelper() throws {
+        let folder = URL(fileURLWithPath: try #require(Self.folder), isDirectory: true)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".bin") }.sorted()
+        #expect(names.count >= 20, "the exchanges were not all written")
+        for name in names {
+            let stem = String(name.dropLast(4))
+            let input = try Data(contentsOf: folder.appending(path: name))
+            let expected = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: stem + ".json"))) as! [String: Any]
+            let expectedLines = expected["lines"] as! [[String: Any]]
+            for chunk in [input.count, 997, 1] where chunk > 0 {
+                let (lines, exit) = replay(input, chunk: chunk, text: "hello there")
+                #expect(exit == (expected["exit"] as! NSNumber).int32Value, "\(stem): exit code")
+                let ours = try lines.map { try JSONSerialization.jsonObject(with: $0.line) as! NSDictionary }
+                #expect(ours == expectedLines.map { $0 as NSDictionary }, "\(stem) in pieces of \(chunk): \(ours) is not \(expectedLines)")
+            }
+        }
+    }
+}
+
+/// The start flags the app builds, written for the brain's own parser to check
+/// (app/scripts/check_brain_flags.py) when $JARVIS_BRAIN_ARGUMENTS names a file.
+@Suite struct BrainArgumentsForTheParserTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["JARVIS_BRAIN_ARGUMENTS"] != nil, "set JARVIS_BRAIN_ARGUMENTS to a file to write"))
+    func writeTheFlagsTheAppPasses() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["JARVIS_BRAIN_ARGUMENTS"])
+        let helper = "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech"
+        let cases: [(String, BrainSettings)] = [
+            ("cloud-voice-defaults", BrainSettings(repository: nil, backend: "openai", extraArguments: [])),
+            ("cloud-voice-background", BrainSettings(repository: nil, backend: "openai", extraArguments: [], control: .background, echo: .speakersNoTalkingOver, ask: .each, memory: false, dayCap: 5)),
+            ("voice-on-this-mac", BrainSettings(repository: nil, backend: "local", extraArguments: [], control: .dryRun, echo: .headset, speechHelper: helper)),
+            ("voice-on-this-mac-offline", BrainSettings(repository: nil, backend: "local", extraArguments: [], control: .off, offline: true, speechHelper: helper)),
+            ("my-mouse", BrainSettings(repository: nil, backend: "gemini", extraArguments: [], control: .drive, dayCap: 0)),
+        ]
+        let entries = cases.map { name, settings -> [String: Any] in
+            let arguments = BrainLaunch.arguments(settings)
+            #expect(Array(arguments.prefix(3)) == ["-m", "jarvis", "serve"])
+            return ["name": name, "argv": Array(arguments.dropFirst(2))]
+        }
+        try JSONSerialization.data(withJSONObject: entries, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: path))
     }
 }

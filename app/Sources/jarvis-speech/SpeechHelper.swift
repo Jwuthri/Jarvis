@@ -235,61 +235,64 @@ enum Audio {
     }
 }
 
-/// Runs the utterances one after another: the audio of each id until its end, then its text.
+/// Runs the session's actions in the order they came: answers wait behind the utterances before them,
+/// so the lines go out in the order of the brain's messages.
 actor Dispatcher {
+    private enum Job {
+        case recognize(id: String, pcm: Data)
+        case send(SpeechHelperProtocol.Output)
+    }
+
     private let recognizer: any Recognizer
-    private var utterances: SpeechUtterances
-    private var queue: [(id: String, pcm: Data)] = []
+    private var queue: [Job] = []
     private var current: (id: String, task: Task<Void, Never>)?
     private var cancelled: Set<String> = []
 
-    init(recognizer: any Recognizer, rate: Int) {
+    init(recognizer: any Recognizer) {
         self.recognizer = recognizer
-        utterances = SpeechUtterances(rate: rate)
     }
 
-    func handle(_ input: SpeechHelperProtocol.Input) {
-        switch input {
-        case .audio(let id, let pcm):
-            utterances.append(id, pcm)
-        case .end(let id):
-            switch utterances.end(id) {
-            case .success(let pcm):
-                queue.append((id, pcm))
-                startNext()
-            case .failure(let problem):
-                Lines.shared.send(.error(id: id, code: .badInput, message: problem.message))
-            }
+    func handle(_ action: SpeechSession.Action) {
+        switch action {
+        case .recognize(let id, let pcm):
+            queue.append(.recognize(id: id, pcm: pcm))
+        case .send(let output):
+            queue.append(.send(output))
         case .cancel(let id):
-            utterances.cancel(id)
-            queue.removeAll { $0.id == id }
+            queue.removeAll { if case .recognize(id, _) = $0 { true } else { false } }
             if let current, current.id == id {
                 cancelled.insert(id)
                 current.task.cancel()
             }
         }
+        runNext()
     }
 
-    private func startNext() {
-        guard current == nil, !queue.isEmpty else { return }
-        let next = queue.removeFirst()
-        let recognizer = self.recognizer
-        let task = Task {
-            let output: SpeechHelperProtocol.Output
-            do {
-                output = .final(id: next.id, text: try await recognizer.transcribe(next.pcm))
-            } catch {
-                output = .error(id: next.id, code: .failed, message: String(error.localizedDescription.prefix(200)))
+    private func runNext() {
+        while current == nil, !queue.isEmpty {
+            switch queue.removeFirst() {
+            case .send(let output):
+                Lines.shared.send(output)
+            case .recognize(let id, let pcm):
+                let recognizer = self.recognizer
+                let task = Task {
+                    let output: SpeechHelperProtocol.Output
+                    do {
+                        output = .final(id: id, text: try await recognizer.transcribe(pcm))
+                    } catch {
+                        output = .error(id: id, code: .failed, message: String(error.localizedDescription.prefix(200)))
+                    }
+                    self.finished(id, output)
+                }
+                current = (id, task)
             }
-            self.finished(next.id, output)
         }
-        current = (next.id, task)
     }
 
     private func finished(_ id: String, _ output: SpeechHelperProtocol.Output) {
         if cancelled.remove(id) == nil { Lines.shared.send(output) }
         current = nil
-        startNext()
+        runNext()
     }
 }
 
@@ -316,24 +319,27 @@ struct SpeechHelper {
         recognizer = onDeviceRecognizer(language: language, rate: Double(rate))
         #endif
 
-        let dispatcher = Dispatcher(recognizer: recognizer, rate: rate)
-        let (inputs, sink) = AsyncStream<SpeechHelperProtocol.Input>.makeStream()
+        let dispatcher = Dispatcher(recognizer: recognizer)
+        let (actions, sink) = AsyncStream<SpeechSession.Action>.makeStream()
         Lines.shared.send(.ready(engine: recognizer.engine, locale: language))
         Lines.shared.note("ready (\(recognizer.engine), \(language))")
 
         // stdin is read on its own thread, in order; at its end the helper exits at once.
         Thread.detachNewThread {
-            var reader = SpeechInputReader()
+            var session = SpeechSession(rate: rate)
             while true {
                 let data = FileHandle.standardInput.availableData
-                if data.isEmpty { exit(0) }
                 do throws(SpeechHelperProtocol.StreamError) {
-                    for input in try reader.feed(data) { sink.yield(input) }
+                    if data.isEmpty {
+                        try session.finish()
+                        exit(0)
+                    }
+                    for action in try session.feed(data) { sink.yield(action) }
                 } catch {
                     Lines.shared.fail(.badInput, error.message)
                 }
             }
         }
-        for await input in inputs { await dispatcher.handle(input) }
+        for await action in actions { await dispatcher.handle(action) }
     }
 }
