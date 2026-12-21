@@ -113,6 +113,8 @@ private struct OrbBlock: View {
                 Text("stops everything")
             }
             .font(Typeface.small).foregroundStyle(Palette.secondary)
+            // One line as on the board: about 342 pt, a little wider than the console's column.
+            .lineLimit(1).fixedSize()
             .accessibilityElement(children: .combine)
         }
         .padding(.top, 6)
