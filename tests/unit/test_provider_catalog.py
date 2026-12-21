@@ -14,6 +14,7 @@ from jarvis.lifecycle.cost import LIVE_PRICES
 from jarvis.live import gemini_codec
 from jarvis.memory import DEFAULT_SUMMARY_MODEL
 from jarvis.providers import catalog
+from jarvis.providers.local_server import ServerStatus
 from jarvis.tools.look import DEFAULT_LOOK_MODEL
 from jarvis.worker.agent import DEFAULT_WORKER_MODEL
 
@@ -21,8 +22,13 @@ SENTINEL = "sentinel-credential-value-0001"
 BRAIN = Path(__file__).resolve().parents[2] / "brain"
 
 
+NO_SERVER = ServerStatus("http://127.0.0.1:11434/v1", False, None, None, (), (), "no local server answers at 127.0.0.1:11434: start Ollama or LM Studio", 1.0)
+SPEECH = tuple((engine, None) for engine in catalog.SPEECH_ENGINES)
+LOCAL = catalog.LocalCatalog(NO_SERVER, SPEECH, ())
+
+
 def message(**options: object) -> dict:
-    return catalog.catalog_message(voice_platform=None, xai_secret_source=None, **options)  # type: ignore[arg-type]
+    return catalog.catalog_message(voice_platform=None, xai_secret_source=None, **{"local": LOCAL, **options})  # type: ignore[arg-type]
 
 
 class ModelsTest(unittest.TestCase):
@@ -44,7 +50,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(catalog.default_model("control", "anthropic"), DEFAULT_CONTROL_MODEL)
         self.assertEqual(catalog.default_model("summary", "anthropic"), DEFAULT_SUMMARY_MODEL)
         self.assertEqual(catalog.default_model("voice", "openai"), "gpt-realtime-2.1")
-        self.assertEqual([catalog.default_voice(p) for p in catalog.VOICE_PROVIDERS], ["marin", "Zephyr", "eve"])
+        self.assertEqual([catalog.default_voice(p) for p in catalog.VOICE_PROVIDERS], ["marin", "Zephyr", "eve", "default"])
 
     def test_tested_exactly_where_measured(self) -> None:
         tested = {(m.role, m.provider, m.id, m.tested_note) for m in catalog.MODELS if m.tested}
@@ -58,7 +64,7 @@ class ModelsTest(unittest.TestCase):
         for model in message()["models"]:
             with self.subTest(model=model["id"], role=model["role"]):
                 self.assertEqual(model["priced"], catalog.is_priced(model["role"], model["provider"], model["id"]))
-                if model["provider"] == "openrouter":
+                if model["provider"] in ("openrouter", "local"):
                     self.assertTrue(model["priced"])
                 elif model["role"] == "voice":
                     self.assertEqual(model["priced"], model["id"] in LIVE_PRICES)
@@ -75,7 +81,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(by_key[("vision", "anthropic", "claude-haiku-5-5")].label, "Haiku 5.5")
         self.assertEqual(by_key[("worker", "openrouter", "anthropic/claude-sonnet-5.5")].label, "anthropic/claude-sonnet-5.5")
         self.assertEqual(by_key[("control", "openai", "gpt-6.1-terra")].hint, "visual reasoning, computer use")
-        hints = {m.id: m.hint for m in catalog.MODELS if m.hint is not None}
+        hints = {m.id: m.hint for m in catalog.MODELS if m.hint is not None and m.provider != "local"}
         self.assertEqual(hints, {
             "gpt-6.3-astra": "flagship", "gpt-6.2-sol": "agents at scale", "gpt-6.1-terra": "visual reasoning, computer use",
             "gpt-6-luna": "most efficient", "gemini-4-carbon": "strongest reasoning", "gemini-4-neon": "frontier, fast",
@@ -89,16 +95,20 @@ class ModelsTest(unittest.TestCase):
 class ChoicesTest(unittest.TestCase):
     def test_every_role_and_provider_pair(self) -> None:
         choices = {(c["role"], c["provider"]): c for c in message()["choices"]}
-        self.assertEqual(len(choices), 3 + 4 * 5)
+        self.assertEqual(len(choices), 4 + 5 * 6)
         self.assertNotIn(("voice", "openrouter"), choices)
         self.assertNotIn(("voice", "anthropic"), choices)
         unavailable = {pair: c["reason"] for pair, c in choices.items() if not c["available"]}
-        self.assertEqual(unavailable, {("control", "xai"): (
-            "xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool call, "
-            "so control jobs cannot use xAI in this version."
-        )})
+        talk_refused = "In this version the talk model runs on this Mac or on OpenAI only."
+        self.assertEqual(unavailable, {
+            ("control", "xai"): (
+                "xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool call, "
+                "so control jobs cannot use xAI in this version."
+            ),
+            **{("talk", provider): talk_refused for provider in ("anthropic", "gemini", "xai", "openrouter")},
+        })
         self.assertTrue(choices[("control", "openrouter")]["available"])
-        self.assertEqual([pair for pair, c in choices.items() if not c["other_model"]], [("voice", "gemini")])
+        self.assertEqual([pair for pair, c in choices.items() if not c["other_model"]], [("voice", "gemini"), ("voice", "local")])
         self.assertNotIn("package", choices[("voice", "xai")])
         self.assertEqual(choices[("voice", "openai")]["package"], "openai==3.42.1")
         self.assertEqual(choices[("vision", "gemini")]["package"], "google-genai==3.9.0")
@@ -108,7 +118,7 @@ class ChoicesTest(unittest.TestCase):
 
     def test_presets_in_order(self) -> None:
         presets = message()["presets"]
-        self.assertEqual([p["id"] for p in presets], ["recommended", "all_openai", "all_google", "all_xai", "openrouter"])
+        self.assertEqual([p["id"] for p in presets], ["recommended", "all_openai", "all_google", "all_xai", "openrouter", "on_this_mac"])
         curated = {(m.role, m.provider, m.id) for m in catalog.MODELS}
         for preset in presets:
             for role, fields in preset["roles"].items():
@@ -120,9 +130,26 @@ class ChoicesTest(unittest.TestCase):
         self.assertNotIn("control", by_id["all_xai"]["roles"])
         self.assertEqual(by_id["openrouter"]["roles"]["voice"], {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"})
         self.assertEqual({r["provider"] for k, r in by_id["openrouter"]["roles"].items() if k != "voice"}, {"openrouter"})
+        self.assertEqual([p["limits"] for p in presets], [{"offline": False}] * 5 + [{"offline": True}])
+
+    def test_the_on_this_mac_preset_puts_every_role_on_this_mac(self) -> None:
+        preset = next(p for p in message()["presets"] if p["id"] == "on_this_mac")
+        self.assertEqual(preset["label"], "On this Mac (offline)")
+        self.assertEqual(preset["limits"], {"offline": True})
+        self.assertEqual(preset["roles"], {
+            "voice": {"provider": "local", "model": "whisper-server", "voice": "default"},
+            "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
+            "vision": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
+            "worker": {"provider": "local", "model": "qwen3:8b"},
+            # One vision model serves zoom and control: the three models the README pulls, about 11 GB.
+            "control": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
+            "summary": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
+        })
+        self.assertIn("about 11 GB", preset["note"])
+        self.assertLessEqual(len(preset["note"]), 300)
 
     def test_a_voice_on_vertex_lists_only_the_live_models_of_that_platform(self) -> None:
-        vertex = catalog.catalog_message(voice_platform="vertex", xai_secret_source=None)
+        vertex = catalog.catalog_message(voice_platform="vertex", xai_secret_source=None, local=LOCAL)
         gemini_voice = [(m["id"], m["default"]) for m in vertex["models"] if m["role"] == "voice" and m["provider"] == "gemini"]
         self.assertEqual(gemini_voice, [(gemini_codec.DEFAULT_VERTEX_MODEL, True)])
         all_google = next(p for p in vertex["presets"] if p["id"] == "all_google")
@@ -140,10 +167,12 @@ class ChoicesTest(unittest.TestCase):
 
     def test_roles_providers_voices_apps_and_the_pass_on_sentence(self) -> None:
         catalog_message = message()
-        self.assertEqual([r["short"] for r in catalog_message["roles"]], ["Voice", "Zoom", "Jobs", "Control", "Memory"])
+        self.assertEqual([r["short"] for r in catalog_message["roles"]], ["Voice", "Zoom", "Jobs", "Control", "Memory", "Talk"])
         self.assertEqual([p["id"] for p in catalog_message["providers"]], list(catalog.PROVIDERS))
-        self.assertEqual([p.company for p in catalog.PROVIDER_INFO.values()], ["Anthropic", "OpenAI", "Google", "xAI", "OpenRouter"])
-        self.assertEqual([v["id"] for v in catalog_message["voices"] if v["default"]], ["marin", "Zephyr", "eve"])
+        self.assertEqual(
+            [p.company for p in catalog.PROVIDER_INFO.values()], ["Anthropic", "OpenAI", "Google", "xAI", "OpenRouter", "a model on this Mac"],
+        )
+        self.assertEqual([v["id"] for v in catalog_message["voices"] if v["default"]], ["marin", "Zephyr", "eve", "default"])
         self.assertEqual([a["id"] for a in catalog_message["control_apps"]], list(DENIED_APPS))
         self.assertEqual(catalog.OPENROUTER_PASS_ON, (
             "OpenRouter passes what it receives on to the company that runs the chosen model: its maker, or a cloud that "
@@ -153,7 +182,111 @@ class ChoicesTest(unittest.TestCase):
     def test_the_catalog_validates_in_a_settings_message(self) -> None:
         settings_example = next(e for e in schema.examples("brain") if e["type"] == "settings")
         schema.validate("brain", {**settings_example, "catalog": message()})
-        schema.validate("brain", {**settings_example, "catalog": catalog.catalog_message(voice_platform="vertex", xai_secret_source="m:f")})
+        schema.validate("brain", {**settings_example, "catalog": catalog.catalog_message(voice_platform="vertex", xai_secret_source="m:f", local=LOCAL)})
+
+
+class OnThisMacTest(unittest.TestCase):
+    def test_the_lists_and_the_new_role(self) -> None:
+        self.assertEqual(catalog.PROVIDERS, ("anthropic", "openai", "gemini", "xai", "openrouter", "local"))
+        self.assertEqual(catalog.VOICE_PROVIDERS, ("openai", "gemini", "xai", "local"))
+        self.assertEqual(catalog.ROLES, ("voice", "vision", "worker", "control", "summary", "talk"))
+        self.assertEqual(catalog.CHAT_ROLES, ("vision", "worker", "control", "summary"))
+        self.assertEqual(catalog.providers_for("talk"), catalog.PROVIDERS)
+        info = catalog.PROVIDER_INFO["local"]
+        self.assertEqual(
+            (info.label, info.short, info.company, info.package, info.module, info.credential_names, info.credential_hint),
+            ("On this Mac (Ollama, LM Studio)", "This Mac", "a model on this Mac", None, None, (), "no key needed"),
+        )
+        self.assertEqual(catalog.ROLE_INFO["talk"].label, "Talk (answers when the voice is on this Mac)")
+
+    def test_local_choices_need_no_key_and_carry_their_notes(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            choices = {(c["role"], c["provider"]): c for c in message()["choices"]}
+            ready = catalog.readiness("worker", "local", voice_platform=None, xai_secret_source=None)
+        self.assertEqual((ready.package, ready.package_installed, ready.credential_found, ready.credential_hint), (None, True, True, "no key needed"))
+        for role in catalog.ROLES:
+            with self.subTest(role=role):
+                choice = choices[(role, "local")]
+                self.assertTrue(choice["available"] and choice["credential_found"] and choice["package_installed"])
+                self.assertEqual(choice["credential_hint"], "no key needed")
+                self.assertNotIn("package", choice)
+        notes = {pair: c["note"] for pair, c in choices.items() if "note" in c}
+        self.assertEqual(notes, {
+            ("control", "local"): (
+                "Not tested. Small local models often miss clicks: start with Dry run, and use a vision model with tool "
+                "calling, such as qwen3-vl:8b."
+            ),
+            ("talk", "local"): (
+                "Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on "
+                "Ask every time."
+            ),
+            ("worker", "local"): (
+                "Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click "
+                "still apply."
+            ),
+        })
+        self.assertTrue(choices[("talk", "openai")]["available"])
+
+    def test_the_curated_models_of_this_mac(self) -> None:
+        def curated(role: str, provider: str) -> list[str]:
+            return [m.id for m in catalog.MODELS if (m.role, m.provider) == (role, provider)]
+
+        self.assertEqual(curated("talk", "local"), ["qwen3:4b-instruct-2507"])
+        self.assertEqual(curated("talk", "openai"), ["gpt-6-luna", "gpt-6.1-terra"])
+        self.assertEqual(curated("voice", "local"), ["whisper-server", "mlx-whisper", "parakeet-mlx", "apple-speech"])
+        self.assertEqual(curated("vision", "local"), ["qwen3-vl:4b-instruct", "qwen3-vl:8b"])
+        self.assertEqual(curated("worker", "local"), ["qwen3:8b", "qwen3:30b-a3b-instruct-2507", "qwen3:4b-instruct-2507"])
+        self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct"])
+        self.assertEqual(curated("summary", "local"), ["qwen3:4b-instruct-2507", "qwen3:8b"])
+        self.assertEqual([catalog.default_model(role, "local") for role in catalog.TEXT_ROLES], [
+            "qwen3-vl:4b-instruct", "qwen3:8b", "qwen3-vl:8b", "qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507",
+        ])
+        local = [m for m in catalog.MODELS if m.provider == "local"]
+        self.assertFalse(any(m.tested for m in local))
+        self.assertEqual({m.hint for m in local if m.role != "voice"}, {"suggested, not tested"})
+        self.assertEqual({m.hint for m in local if m.role == "voice"}, {None})
+        self.assertEqual(catalog.owner_of_model("qwen3:8b"), {"local"})
+        self.assertTrue(catalog.is_priced("talk", "local", "anything"))
+        self.assertTrue(catalog.is_priced("talk", "openai", "gpt-6-luna"))
+        self.assertFalse(catalog.is_priced("talk", "openai", "typed-model"))
+
+    def test_the_server_models_are_merged_and_the_ids_jarvis_cannot_use_left_out(self) -> None:
+        long_id, cut_id = "m" * 140, "x" * 70
+        status = ServerStatus(
+            "http://127.0.0.1:11434/v1", True, "ollama", "0.13.5",
+            ("qwen3:8b", "my-model", cut_id, long_id, "bad id"), ("gpt-oss:120b-cloud",), None, 42.0,
+        )
+        local = catalog.LocalCatalog(status, (("whisper-server", None), ("mlx-whisper", "not installed")), ("Samantha", "default"))
+        with self.assertLogs("jarvis.providers.catalog", "INFO") as logs:
+            whole = message(local=local)
+            message(local=local)  # the same probe: logged once
+        self.assertEqual(logs.output, ["INFO:jarvis.providers.catalog:local server at http://127.0.0.1:11434/v1: left out 2 model ids that Jarvis cannot use"])
+        worker = [(m["id"], m["label"], m["default"], m.get("hint")) for m in whole["models"] if (m["role"], m["provider"]) == ("worker", "local")]
+        self.assertEqual(worker, [
+            ("qwen3:8b", "qwen3:8b", True, "on your server"),
+            ("qwen3:30b-a3b-instruct-2507", "qwen3:30b-a3b-instruct-2507", False, "suggested, not tested"),
+            ("qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507", False, "suggested, not tested"),
+            ("my-model", "my-model", False, "on your server"),
+            (cut_id, "x" * 63 + "…", False, "on your server"),
+        ])
+        talk = [m["id"] for m in whole["models"] if (m["role"], m["provider"]) == ("talk", "local")]
+        self.assertEqual(talk, ["qwen3:4b-instruct-2507", "qwen3:8b", "my-model", cut_id])
+        self.assertNotIn("gpt-oss:120b-cloud", [m["id"] for m in whole["models"]])
+        self.assertEqual(whole["local"], {
+            "server": {
+                "url": "http://127.0.0.1:11434/v1", "reachable": True, "kind": "ollama", "version": "0.13.5",
+                "models": ["qwen3:8b", "my-model", cut_id], "refused": ["gpt-oss:120b-cloud"], "reason": None,
+            },
+            "speech": [{"engine": "whisper-server", "ready": True}, {"engine": "mlx-whisper", "ready": False, "reason": "not installed"}],
+        })
+        voices = [(v["id"], v["default"]) for v in whole["voices"] if v["provider"] == "local"]
+        self.assertEqual(voices, [("default", True), ("Samantha", False)])
+        settings_example = next(e for e in schema.examples("brain") if e["type"] == "settings")
+        schema.validate("brain", {**settings_example, "catalog": whole})
+
+    def test_the_apps_of_the_local_servers_are_denied(self) -> None:
+        self.assertEqual(DENIED_APPS["com.electron.ollama"], "Ollama")
+        self.assertEqual(DENIED_APPS["ai.elementlabs.lmstudio"], "LM Studio")
 
 
 class ReadinessTest(unittest.TestCase):

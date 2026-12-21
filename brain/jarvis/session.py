@@ -254,10 +254,11 @@ SETTINGS_ENDS_UNDO = (
 # The field paths of settingsValues (protocol/jarvis.v1.json), as a schema error of a settings.apply names them
 # after "$.values.". Only these become field errors: no other text of the message is echoed as a field.
 _SETTINGS_FIELD = re.compile(
-    r"roles\.(?:voice\.(?:provider|model|voice)|(?:vision|worker|control|summary)\.(?:provider|model))"
+    r"roles\.(?:voice\.(?:provider|model|voice)|(?:vision|worker|control|summary|talk)\.(?:provider|model))"
     r"|language"
     r"|access\.(?:(?:read_roots|write_roots|control_allow_apps)(?:\[\d+\])?|worker_network|control|control_mode)"
-    r"|limits\.(?:cap_hour_usd|cap_day_usd|standby_after_s|wake_on_voice|memory)"
+    r"|limits\.(?:cap_hour_usd|cap_day_usd|standby_after_s|wake_on_voice|memory|offline)"
+    r"|local\.(?:server_url|stt_url|stt_model|speech_helper|speech_rate)"
 )
 
 

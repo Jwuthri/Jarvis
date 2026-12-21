@@ -70,13 +70,21 @@ class DefaultsTest(Folders):
                 "worker": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
                 "control": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
                 "summary": {"provider": "anthropic", "model": "claude-haiku-5-5"},
+                "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
             },
             "language": "en-US",
             "access": {
                 "read_roots": [str(self.home)], "write_roots": [], "worker_network": False, "control": False,
                 "control_mode": "dry-run", "control_allow_apps": [],
             },
-            "limits": {"cap_hour_usd": 3.0, "cap_day_usd": 10.0, "standby_after_s": 90.0, "wake_on_voice": True, "memory": True},
+            "limits": {
+                "cap_hour_usd": 3.0, "cap_day_usd": 10.0, "standby_after_s": 90.0, "wake_on_voice": True, "memory": True,
+                "offline": False,
+            },
+            "local": {
+                "server_url": "http://127.0.0.1:11434/v1", "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+                "stt_model": "", "speech_helper": "", "speech_rate": 0,
+            },
         })
         self.assertEqual(settings.validate(values, self.start()), ([], []))
 
@@ -109,7 +117,7 @@ class FileTest(Folders):
         self.assertEqual(os.listdir(self.state), [settings.SETTINGS_FILE])  # no temporary file left
         self.assertEqual(settings.load_file(self.state), (values, 3, sha))
         self.assertEqual(settings.file_sha(self.state), sha)
-        self.assertEqual(json.loads(self.path().read_text())["version"], 1)
+        self.assertEqual(json.loads(self.path().read_text())["version"], 2)
 
     def test_no_file(self) -> None:
         self.assertEqual(settings.load_file(self.state), (None, 0, None))
@@ -148,7 +156,7 @@ class FileTest(Folders):
         cases = {
             b"{not json": "it is not valid JSON (line 1, column 2)",
             b"[]": "it must hold one JSON object",
-            b'{"version": 2, "revision": 0, "values": {}}': "version: must be 1",
+            b'{"version": 3, "revision": 0, "values": {}}': "version: must be 1 or 2",
             b'{"version": 1, "revision": -1, "values": {}}': "revision: must be a whole number of at least 0",
             b'{"version": 1, "revision": 0}': "values: this field is missing",
             b'{"version": 1, "revision": 0, "values": {}, "extra": 1}': "extra: unknown field",
@@ -242,7 +250,7 @@ class ValidateTest(Folders):
     def test_providers_per_role(self) -> None:
         values = self.values()
         values["roles"]["voice"]["provider"] = "openrouter"
-        self.assertEqual(self.error_of(values, "roles.voice.provider"), "must be one of openai, gemini, xai")
+        self.assertEqual(self.error_of(values, "roles.voice.provider"), "must be one of openai, gemini, xai, local")
         for role in catalog.CHAT_ROLES:
             if role == "control":
                 continue
@@ -593,6 +601,45 @@ class StartTest(Folders):
         without_file = self.resolve("--look-model", "claude-opus-5-5")
         self.assertEqual(without_file.locks, ({"field": "roles.vision.model", "flag": "--look-model"},))
 
+    def test_each_flag_of_this_mac_sets_and_locks_its_field(self) -> None:
+        file = self.file()
+        file["roles"]["talk"] = {"provider": "openai", "model": "gpt-6.1-terra"}
+        helper = self.top / "helper" / "jarvis-speech"
+        cases = [
+            (("--talk-provider", "local"), "roles.talk.provider", "local", "openai"),
+            (("--talk-model", "gpt-6-luna"), "roles.talk.model", "gpt-6-luna", "gpt-6.1-terra"),
+            (("--local-url", "http://127.0.0.1:1234/v1"), "local.server_url", "http://127.0.0.1:1234/v1", SERVER),
+            (("--stt-url", "http://[::1]:9000/inference"), "local.stt_url", "http://[::1]:9000/inference", "http://127.0.0.1:8178/v1/audio/transcriptions"),
+            (("--stt-model", "mlx-community/whisper-turbo"), "local.stt_model", "mlx-community/whisper-turbo", ""),
+            (("--speech-helper", str(helper)), "local.speech_helper", str(helper), ""),
+            (("--speech-rate", "200"), "local.speech_rate", 200, 0),
+        ]
+        for flags, field, value, saved in cases:
+            with self.subTest(flags=flags):
+                resolved = self.resolve(*flags, file=file)
+                self.assertEqual(settings.get_field(resolved.values, field), value)
+                self.assertIn({"field": field, "flag": flags[0], "saved": saved}, resolved.locks)
+        # A provider flag takes that provider's default talk model.
+        self.assertEqual(self.resolve("--talk-provider", "local", file=file).values["roles"]["talk"], {"provider": "local", "model": "qwen3:4b-instruct-2507"})
+        # The helper is stored absolute, whatever folder Jarvis is started in.
+        with contextlib.chdir(self.top):
+            relative = self.resolve("--speech-helper", "helper/jarvis-speech")
+        self.assertEqual(relative.values["local"]["speech_helper"], str(helper))
+        self.assertIn("--speech-rate: must be 0 (the system's rate) or 90 to 360", self.usage_error("--speech-rate", "20"))
+        self.assertIn("--talk-provider: In this version the talk model runs on this Mac or on OpenAI only.", self.usage_error("--talk-provider", "xai"))
+
+    def test_the_voice_on_this_mac_and_offline_mode_from_the_flags(self) -> None:
+        resolved = self.resolve("--backend", "local")
+        self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "whisper-server", "voice": "default"})
+        config = config_from(self.start(), resolved)
+        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "whisper-server", "default", None))
+        local = ("--backend", "local", *(f for role in ("look", "worker", "control", "summary") for f in (f"--{role}-provider", "local")))
+        offline = self.resolve(*local, "--offline", "--vad-silence-ms", "900")
+        self.assertTrue(offline.values["limits"]["offline"])
+        self.assertIn({"field": "limits.offline", "flag": "--offline"}, offline.locks)
+        self.assertIn("offline mode allows only models on this Mac", self.usage_error("--offline"))
+        self.assertIn("--vad-silence-ms must be from 200 to 3000", self.usage_error("--backend", "local", "--vad-silence-ms", "100"))
+
     def test_openrouter_is_accepted_by_each_chat_flag_and_refused_for_the_voice(self) -> None:
         for flag, role in (("--look-provider", "vision"), ("--worker-provider", "worker"), ("--control-provider", "control"), ("--summary-provider", "summary")):
             with self.subTest(flag=flag):
@@ -842,6 +889,326 @@ class ValuesForFileTest(Folders):
         self.assertEqual(saved["language"], "en-US")
         self.assertEqual(settings.validate(saved, self.start()), ([], []))
         self.assertEqual(settings.changed_fields(base, new), ["roles.vision.provider", "roles.vision.model", "roles.worker.model", "language"])
+
+
+
+def all_local(values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` with every role on this Mac (the voice on whisper-server) and offline mode on."""
+    for role in catalog.ROLES:
+        values["roles"][role] = {"provider": "local", "model": catalog.default_model(role, "local")}
+    values["roles"]["voice"]["voice"] = "default"
+    values["limits"]["offline"] = True
+    return values
+
+
+SERVER = "http://127.0.0.1:11434/v1"
+
+
+class LocalValidateTest(Folders):
+    def test_a_version_1_file_gets_the_new_fields_and_keeps_its_revision_and_sha(self) -> None:
+        values = self.values()
+        old = copy.deepcopy(values)
+        del old["roles"]["talk"], old["limits"]["offline"], old["local"]
+        self.state.mkdir(mode=0o700)
+        data = json.dumps({"version": 1, "revision": 4, "values": old}).encode()
+        (self.state / settings.SETTINGS_FILE).write_bytes(data)
+        os.chmod(self.state / settings.SETTINGS_FILE, 0o600)
+        loaded, revision, sha = settings.load_file(self.state)
+        self.assertEqual((loaded, revision, sha), (values, 4, settings.hashlib.sha256(data).hexdigest()))
+        self.assertEqual(settings.validate(loaded, self.start()), ([], []))
+        for malformed in ([], {"roles": [], "limits": {}}, {"roles": {}, "limits": None}):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(settings.migrate_v1(malformed), malformed)
+
+    def test_the_talk_role_runs_on_this_mac_or_openai(self) -> None:
+        values = self.values()
+        values["roles"]["talk"] = {"provider": "anthropic", "model": "claude-haiku-5-5"}
+        self.assertEqual(self.error_of(values, "roles.talk.provider"), "In this version the talk model runs on this Mac or on OpenAI only.")
+        values["roles"]["talk"] = {"provider": "openai", "model": "gpt-6-luna"}
+        self.assertEqual(self.errors(values), [])
+        values["roles"]["talk"] = {"provider": "openai", "model": "qwen3:4b-instruct-2507"}
+        self.assertEqual(self.error_of(values, "roles.talk.model"), "qwen3:4b-instruct-2507 is a model for this Mac; choose an OpenAI model")
+        values["roles"]["talk"] = {"provider": "local", "model": "gpt-6-luna"}
+        self.assertEqual(self.error_of(values, "roles.talk.model"), "gpt-6-luna is an OpenAI model; choose a model on this Mac")
+        values["roles"]["talk"] = {"provider": "local", "model": f"sk-{SENTINEL}"}
+        self.assertNotIn(SENTINEL, self.error_of(values, "roles.talk.model"))
+
+    def test_a_cloud_model_of_ollama_is_refused_for_every_role_on_this_mac(self) -> None:
+        for role in catalog.TEXT_ROLES:
+            values = self.values()
+            values["roles"][role] = {"provider": "local", "model": "gpt-oss:120b-cloud"}
+            with self.subTest(role=role):
+                self.assertEqual(
+                    self.error_of(values, f"roles.{role}.model"),
+                    "gpt-oss:120b-cloud is an Ollama cloud model: its prompts go to ollama.com. Choose a model that runs on this Mac.",
+                )
+        values = self.values()
+        values["roles"]["worker"] = {"provider": "local", "model": "my-model-Cloud"}
+        self.assertIn("is an Ollama cloud model", self.error_of(values, "roles.worker.model"))
+        values["roles"]["worker"] = {"provider": "local", "model": "my-own-model:latest"}
+        self.assertEqual(self.errors(values), [])
+
+    def test_the_voice_on_this_mac(self) -> None:
+        values = self.values()
+        values["roles"]["voice"] = {"provider": "local", "model": "whisper-server", "voice": "Samantha (Enhanced)"}
+        self.assertEqual(self.errors(values), [])
+        values["roles"]["voice"]["model"] = "whisper-large"
+        self.assertEqual(self.error_of(values, "roles.voice.model"), "must be one of whisper-server, mlx-whisper, parakeet-mlx, apple-speech")
+        values["roles"]["voice"] = {"provider": "local", "model": "apple-speech", "voice": "-x"}
+        self.assertEqual(self.error_of(values, "roles.voice.voice"), (
+            "is not a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64)"
+        ))
+        values["roles"]["voice"] = {"provider": "local", "model": "gpt-realtime-2.1", "voice": "default"}
+        self.assertEqual(self.error_of(values, "roles.voice.model"), "gpt-realtime-2.1 is an OpenAI model; choose a model on this Mac")
+        values["roles"]["voice"] = {"provider": "openai", "model": "whisper-server", "voice": "default"}
+        self.assertEqual(self.error_of(values, "roles.voice.model"), "whisper-server is a model for this Mac; choose an OpenAI model")
+        self.assertEqual(self.error_of(values, "roles.voice.voice"), "default is a voice of this Mac; choose an OpenAI voice")
+
+    def test_offline_and_the_settings_of_this_mac(self) -> None:
+        values = self.values()
+        values["limits"]["offline"] = "yes"
+        self.assertEqual(self.error_of(values, "limits.offline"), "must be true or false")
+        cases = {
+            "server_url": [
+                ("https://127.0.0.1:11434/v1", "the local address must start with http://"),
+                ("http://192.168.1.2:11434/v1", "the local address must be on this Mac (127.0.0.1, ::1 or localhost); 192.168.1.2 is not"),
+                ("http://me:pw@127.0.0.1:1/v1", "the local address must not hold a user name, a query or a fragment"),
+                ("http://127.0.0.1:1/" + "a" * 300, "must be an address of 1 to 300 characters"),
+            ],
+            "stt_model": [("not a model!", "must be a model id or an absolute folder path"), (KEY_LIKE, settings.key_message())],
+            "speech_helper": [
+                ("bin/jarvis-speech", "must be an absolute path of at most 4096 characters"),
+                ("~/bin/jarvis-speech", "must be an absolute path of at most 4096 characters"), (3, "must be text"),
+            ],
+            "speech_rate": [(rate, "must be 0 (the system's rate) or 90 to 360 words per minute") for rate in (89, 361, True, 200.0)],
+        }
+        for key, rows in cases.items():
+            for value, message in rows:
+                values = self.values()
+                values["local"][key] = value
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(self.error_of(values, f"local.{key}"), message)
+        values = self.values()
+        values["local"].update(
+            server_url="http://localhost:1234/v1", stt_url="http://[::1]:8178/inference", stt_model="~/models/whisper",
+            speech_helper="/Applications/Jarvis.app/Contents/Helpers/jarvis-speech", speech_rate=90,
+        )
+        self.assertEqual(self.errors(values), [])
+        values["local"]["stt_model"] = "mlx-community/whisper-turbo"
+        self.assertEqual(self.errors(values), [])
+        values["local"]["unknown"] = 1
+        self.assertEqual(self.error_of(values, "local.unknown"), "unknown field")
+
+    def test_offline_mode_needs_every_role_on_this_mac_and_no_network(self) -> None:
+        values = self.values()
+        values["limits"]["offline"] = True
+        self.assertEqual([(e.field, e.message) for e in self.errors(values)], [
+            ("roles.voice.provider", "offline mode allows only models on this Mac: choose On this Mac"),
+        ])
+        self.assertEqual([e.field for e in self.errors(values, fake=True)], ["roles.vision.provider"])
+        values = all_local(self.values())
+        self.assertEqual(self.errors(values), [])
+        values["roles"]["talk"] = {"provider": "openai", "model": "gpt-6-luna"}
+        self.assertEqual([e.field for e in self.errors(values)], ["roles.talk.provider"])
+        values = all_local(self.values())
+        values["access"].update(write_roots=[str(self.site)], worker_network=True)
+        self.assertEqual(self.error_of(values, "access.worker_network"), "commands may not use the internet in offline mode")
+
+    def test_the_speech_helper_may_not_lie_in_or_hold_a_write_folder(self) -> None:
+        refused = "the speech helper may not lie in a folder Jarvis can write: a write job could replace it"
+        (self.site / "bin").mkdir()
+        values = self.values()
+        values["access"]["write_roots"] = [str(self.site)]
+        values["local"]["speech_helper"] = str(self.site / "bin" / "jarvis-speech")
+        self.assertEqual(self.error_of(values, "local.speech_helper"), refused)
+        values["access"]["write_roots"] = [str(self.site / "bin")]
+        values["local"]["speech_helper"] = str(self.site / "jarvis-speech")  # its folder holds the write folder
+        self.assertEqual(self.error_of(values, "local.speech_helper"), refused)
+        values["local"]["speech_helper"] = str(self.docs / "jarvis-speech")
+        self.assertEqual(self.errors(values), [])
+
+
+class LocalWideningTest(Folders):
+    def local_voice(self, talk: str = "local") -> dict[str, Any]:
+        values = self.values()
+        values["roles"]["voice"] = {"provider": "local", "model": "whisper-server", "voice": "default"}
+        values["roles"]["talk"] = {"provider": talk, "model": catalog.default_model("talk", talk)}
+        return values
+
+    def test_a_move_to_this_mac_narrows(self) -> None:
+        old = self.values()
+        old["access"]["control"] = True
+        new = copy.deepcopy(old)
+        for role in catalog.CHAT_ROLES:
+            new["roles"][role] = {"provider": "local", "model": catalog.default_model(role, "local")}
+        new["roles"]["voice"] = {"provider": "local", "model": "whisper-server", "voice": "default"}
+        self.assertEqual(settings.widening_lines(old, new), [])
+        # The voice on this Mac with OpenAI's talk model: OpenAI still hears the user, as before.
+        self.assertEqual(settings.widening_lines(self.values(), self.local_voice("openai")), [])
+
+    def test_from_the_voice_on_this_mac_to_a_realtime_voice(self) -> None:
+        line = "Your voice, and the window or camera images the voice takes, now go to OpenAI."
+        self.assertEqual(settings.widening_lines(self.local_voice("openai"), self.values()), [line])
+        self.assertEqual(settings.widening_lines(self.local_voice("local"), self.values()), [line])
+
+    def test_a_new_listener_of_the_voice_on_this_mac(self) -> None:
+        old = self.values()
+        old["roles"]["voice"] = {"provider": "gemini", "model": "gemini-live-1", "voice": "Zephyr"}
+        self.assertEqual(settings.widening_lines(old, self.local_voice("openai")), [
+            "What you say, what Jarvis remembers about you, and the answers of zoom and jobs now go to OpenAI as text instead of Google.",
+        ])
+        self.assertEqual(settings.widening_lines(self.local_voice("local"), self.local_voice("openai")), [
+            "What you say, what Jarvis remembers about you, and the answers of zoom and jobs now go to OpenAI as text instead of this Mac.",
+        ])
+        unpriced = self.local_voice("openai")
+        unpriced["roles"]["talk"]["model"] = "typed-model"
+        # The hour cap counts a local voice by its talk model, so an unpriced one turns the cap off.
+        self.assertEqual(settings.widening_lines(self.local_voice("openai"), unpriced), [
+            "The hourly spending cap is off while the talk model typed-model has no price.",
+            "Calls to typed-model (Talk (answers when the voice is on this Mac)) are not counted in the spending caps.",
+        ])
+        self.assertEqual(settings.widening_lines(self.local_voice("local"), unpriced)[-2:], [
+            "The hourly spending cap is off while the talk model typed-model has no price.",
+            "Calls to typed-model (Talk (answers when the voice is on this Mac)) are not counted in the spending caps.",
+        ])
+
+    def test_read_folders_and_control_with_models_on_this_mac(self) -> None:
+        for talk, read, seen in (
+            ("local", "What it reads stays on this Mac.", "Screenshots stay on this Mac."),
+            ("openai", "What it reads goes to a model on this Mac; a short summary of each job's result goes to OpenAI.",
+             "Screenshots go to a model on this Mac; a short summary of each job's result goes to OpenAI."),
+        ):
+            old = self.local_voice(talk)
+            for role in ("worker", "control", "summary"):
+                old["roles"][role] = {"provider": "local", "model": catalog.default_model(role, "local")}
+            new = copy.deepcopy(old)
+            new["access"].update(read_roots=[str(self.docs), str(self.home)], control=True)
+            with self.subTest(talk=talk):
+                self.assertEqual(settings.widening_lines(old, new), [
+                    f"Jarvis can read files in {self.home}. {read}",
+                    f"Jarvis can see your whole screen during a control job. {seen}",
+                ])
+        old = self.values()
+        old["roles"]["worker"] = {"provider": "local", "model": "qwen3:8b"}
+        old["limits"]["memory"] = False
+        new = copy.deepcopy(old)
+        new["access"]["read_roots"] = [str(self.docs), str(self.home)]
+        self.assertEqual(settings.widening_lines(old, new), [
+            f"Jarvis can read files in {self.home}. What it reads goes to a model on this Mac; a short summary of each job's result goes to OpenAI.",
+        ])
+
+    def test_a_cloud_summary_model_still_gets_what_models_on_this_mac_found(self) -> None:
+        old = self.local_voice("local")
+        for role in ("worker", "control"):
+            old["roles"][role] = {"provider": "local", "model": catalog.default_model(role, "local")}
+        old["limits"]["memory"] = True
+        summary = catalog.PROVIDER_INFO[old["roles"]["summary"]["provider"]].company  # type: ignore[index]
+        new = copy.deepcopy(old)
+        new["access"].update(read_roots=[str(self.docs), str(self.home)], control=True)
+        self.assertEqual(settings.widening_lines(old, new), [
+            f"Jarvis can read files in {self.home}. What it reads goes to a model on this Mac; conversation summaries go to {summary}.",
+            f"Jarvis can see your whole screen during a control job. Screenshots go to a model on this Mac; conversation summaries go to {summary}.",
+        ])
+
+    def test_the_speech_helper_and_offline_mode_going_off(self) -> None:
+        old = self.local_voice()
+        new = copy.deepcopy(old)
+        new["roles"]["voice"]["model"] = "apple-speech"
+        new["local"]["speech_helper"] = "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech"
+        line = "Jarvis will run /Applications/Jarvis.app/Contents/Helpers/jarvis-speech and give it what you say."
+        self.assertEqual(settings.widening_lines(old, new), [line])
+        self.assertEqual(settings.widening_lines(new, copy.deepcopy(new)), [])
+        moved = copy.deepcopy(new)
+        moved["local"]["speech_helper"] = "/Applications/Other.app/jarvis-speech"
+        self.assertEqual(settings.widening_lines(new, moved), ["Jarvis will run /Applications/Other.app/jarvis-speech and give it what you say."])
+        offline = all_local(self.values())
+        online = copy.deepcopy(offline)
+        online["limits"]["offline"] = False
+        self.assertEqual(settings.widening_lines(offline, online), ["Offline mode goes off: Jarvis may connect to services outside this Mac again."])
+        self.assertEqual(settings.widening_lines(online, offline), [])
+
+
+def status(kind: str | None, url: str = SERVER) -> settings.ServerStatus:
+    return settings.ServerStatus(url, kind is not None, kind, None, (), (), None, 1.0)
+
+
+class EgressTest(Folders):
+    def test_a_realtime_voice_and_cloud_roles(self) -> None:
+        values = self.values()
+        values["access"]["control"] = True
+        values["roles"]["control"] = {"provider": "openai", "model": "gpt-6.1-terra"}
+        self.assertEqual(settings.egress(values, fake=False, server=None), {"offline": False, "nothing_leaves": False, "lines": [
+            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, and the window or camera images you share go to OpenAI.",
+            "Images you ask Jarvis to look at closely go to Anthropic.",
+            "Files Jarvis reads in jobs go to Anthropic.",
+            "Screenshots of control jobs go to OpenAI.",
+            "Conversation summaries go to Anthropic.",
+        ]})
+
+    def test_the_voice_on_this_mac_with_a_cloud_talk_model(self) -> None:
+        values = all_local(self.values())
+        values["limits"]["offline"] = False
+        values["roles"]["talk"] = {"provider": "openai", "model": "gpt-6-luna"}
+        values["access"].update(write_roots=[str(self.site)], worker_network=True)
+        self.assertEqual(settings.egress(values, fake=False, server=status("ollama")), {"offline": False, "nothing_leaves": False, "lines": [
+            "What you say, what Jarvis remembers about you, and the answers of zoom and jobs go to OpenAI as text; your voice stays on this Mac.",
+            "Commands of write jobs can use the internet and the programs on this Mac's loopback address.",
+        ]})
+
+    def test_offline_with_ollama(self) -> None:
+        self.assertEqual(settings.egress(all_local(self.values()), fake=False, server=status("ollama")), {"offline": True, "nothing_leaves": True, "lines": [
+            "Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (Ollama), 127.0.0.1:8178 (speech to text).",
+            "Jarvis cannot see whether those programs send anything on.",
+            "Jarvis cannot tell whether the program at 127.0.0.1:8178 runs its model on this Mac.",
+            "Jarvis refuses the Ollama cloud models it can see, but does not check Ollama's own cloud setting: set OLLAMA_NO_CLOUD=1.",
+        ]})
+
+    def test_offline_with_another_server_and_the_speech_server(self) -> None:
+        values = all_local(self.values())
+        values["local"]["server_url"] = "http://[::1]:8080/v1"
+        for server in (status("other", "http://[::1]:8080/v1"), None):
+            with self.subTest(server=server):
+                self.assertEqual(settings.egress(values, fake=False, server=server)["lines"], [
+                    "Jarvis connects only to programs on this Mac: [::1]:8080 (a model server), 127.0.0.1:8178 (speech to text).",
+                    "Jarvis cannot see whether those programs send anything on.",
+                    "Jarvis cannot tell whether the program at [::1]:8080 runs its model on this Mac.",
+                    "Jarvis cannot tell whether the program at 127.0.0.1:8178 runs its model on this Mac.",
+                ])
+        values["local"]["server_url"] = "http://127.0.0.1:1234/v1"
+        self.assertEqual(settings.egress(values, fake=False, server=status("lmstudio"))["lines"][0], (
+            "Jarvis connects only to programs on this Mac: 127.0.0.1:1234 (LM Studio), 127.0.0.1:8178 (speech to text)."
+        ))
+
+    def test_control_jobs_that_use_other_apps(self) -> None:
+        line = "Control jobs can use other apps on this Mac, and those apps can send what Jarvis types into them."
+        values = all_local(self.values())
+        values["access"]["control"] = True
+        self.assertNotIn(line, settings.egress(values, fake=False, server=status("ollama"))["lines"])  # dry run
+        for mode in ("background", "drive"):
+            values["access"]["control_mode"] = mode
+            with self.subTest(mode=mode):
+                answer = settings.egress(values, fake=False, server=status("ollama"))
+                self.assertTrue(answer["nothing_leaves"])
+                self.assertEqual(answer["lines"][-1], line)
+        cloud = self.values()
+        cloud["access"].update(control=True, control_mode="drive")
+        self.assertEqual(settings.egress(cloud, fake=False, server=None)["lines"][-1], line)
+
+    def test_the_apple_speech_helper_and_the_fake_voice(self) -> None:
+        values = all_local(self.values())
+        values["roles"]["voice"]["model"] = "apple-speech"
+        values["local"]["speech_helper"] = "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech"
+        self.assertEqual(settings.egress(values, fake=False, server=status("lmstudio"))["lines"], [
+            "Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (LM Studio); and it runs the speech helper "
+            "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech.",
+            "Jarvis cannot see whether those programs send anything on.",
+        ])
+        values = all_local(self.values())
+        values["roles"]["voice"] = {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"}
+        self.assertEqual(settings.egress(values, fake=True, server=status("lmstudio"))["lines"], [
+            "Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (LM Studio).",
+            "Jarvis cannot see whether those programs send anything on.",
+        ])
 
 
 if __name__ == "__main__":

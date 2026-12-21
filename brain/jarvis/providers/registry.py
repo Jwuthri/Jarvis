@@ -2,7 +2,10 @@
 
 Anthropic keeps its own classes (ClaudeVision, ClaudeWorkerModel, the control model, ClaudeSummaryModel).
 OpenAI, xAI and OpenRouter go through ``jarvis.providers.openai_chat``, Gemini through
-``jarvis.providers.gemini_chat``; those modules are imported only when chosen. A role that cannot run on
+``jarvis.providers.gemini_chat``; those modules are imported only when chosen. A model server on this Mac
+goes through ``jarvis.providers.local_chat``, which needs only the standard library. The talk model (the
+chat model of the local voice) runs on this Mac or on OpenAI (``jarvis.providers.openai_talk``, imported
+only when chosen). A role that cannot run on
 its provider here (its package is missing, or this version does not support the pair) raises
 RoleUnavailable with a short reason that is safe to show. Credentials are never checked here: a missing
 key makes the first call fail with the provider's own error.
@@ -17,8 +20,11 @@ from typing import Any
 from jarvis import claude_prices
 from jarvis.control.guards import ControlLimits
 from jarvis.control.loop import claude_control_model
+from jarvis.live.local_voice.base import TalkModel
 from jarvis.memory import ClaudeSummaryModel, SummaryModel
-from jarvis.providers import catalog
+from jarvis.providers import catalog, local_chat
+from jarvis.providers.local_chat import LOCAL_CONTROL_TIMEOUT_S, LOCAL_WORKER_TIMEOUT_S
+from jarvis.providers.local_server import LocalServer
 from jarvis.tools.look import ClaudeVision, VisionClient
 from jarvis.worker.agent import CALL_TIMEOUT_S, ClaudeWorkerModel, WorkerModel
 
@@ -26,6 +32,7 @@ OnUsage = Callable[[str, claude_prices.Usage], None]  # (model id to price the c
 
 _OPENAI_CHAT = "jarvis.providers.openai_chat"  # OpenAI, xAI and OpenRouter
 _GEMINI_CHAT = "jarvis.providers.gemini_chat"
+_OPENAI_TALK = "jarvis.providers.openai_talk"
 
 
 class RoleUnavailable(Exception):
@@ -60,9 +67,18 @@ def _module(provider: str) -> Any:
     return importlib.import_module(_GEMINI_CHAT if provider == "gemini" else _OPENAI_CHAT)
 
 
-def vision_client(provider: str, model: str, *, on_usage: OnUsage) -> VisionClient:
-    """The client behind look_closely."""
+def _server(local: LocalServer | None) -> LocalServer:
+    """The model server of a role on this Mac. ValueError when none was given (a bug)."""
+    if local is None:
+        raise ValueError("a role on this Mac needs the local server")
+    return local
+
+
+def vision_client(provider: str, model: str, *, on_usage: OnUsage, local: LocalServer | None = None) -> VisionClient:
+    """The client behind look_closely. ``local``: the model server on this Mac, for the provider "local"."""
     _check("vision", provider)
+    if provider == "local":
+        return local_chat.vision_client(_server(local), model, on_usage=on_usage)
     if provider == "anthropic":
         return ClaudeVision(model, on_usage=on_usage)
     if provider == "gemini":
@@ -70,34 +86,48 @@ def vision_client(provider: str, model: str, *, on_usage: OnUsage) -> VisionClie
     return _module(provider).vision_client(provider, model, on_usage=on_usage)
 
 
-def _chat_worker(role: str, provider: str, model: str, timeout_s: float) -> WorkerModel:
+def _chat_worker(role: str, provider: str, model: str, timeout_s: float, local: LocalServer | None) -> WorkerModel:
     _check(role, provider)
+    if provider == "local":
+        return local_chat.worker_model(_server(local), model, timeout_s=timeout_s)
     if provider == "gemini":
         return _module(provider).worker_model(model, timeout_s=timeout_s)
     return _module(provider).worker_model(provider, model, timeout_s=timeout_s)
 
 
-def worker_model(provider: str, model: str) -> WorkerModel:
-    """The model of file jobs (run_task)."""
+def worker_model(provider: str, model: str, *, local: LocalServer | None = None) -> WorkerModel:
+    """The model of file jobs (run_task); a model on this Mac gets a longer call timeout."""
     if provider == "anthropic":
         _check("worker", provider)
         return ClaudeWorkerModel(model)
-    return _chat_worker("worker", provider, model, CALL_TIMEOUT_S)
+    timeout_s = LOCAL_WORKER_TIMEOUT_S if provider == "local" else CALL_TIMEOUT_S
+    return _chat_worker("worker", provider, model, timeout_s, local)
 
 
-def control_model(provider: str, model: str) -> WorkerModel:
+def control_model(provider: str, model: str, *, local: LocalServer | None = None) -> WorkerModel:
     """The model of control jobs, with the control call timeout (a turn carries every screenshot)."""
     if provider == "anthropic":
         _check("control", provider)
         return claude_control_model(model)
-    return _chat_worker("control", provider, model, ControlLimits().call_timeout_s)
+    timeout_s = LOCAL_CONTROL_TIMEOUT_S if provider == "local" else ControlLimits().call_timeout_s
+    return _chat_worker("control", provider, model, timeout_s, local)
 
 
-def summary_model(provider: str, model: str) -> SummaryModel:
+def summary_model(provider: str, model: str, *, local: LocalServer | None = None) -> SummaryModel:
     """The model that writes the summary of a live run for memory."""
     _check("summary", provider)
+    if provider == "local":
+        return local_chat.summary_model(_server(local), model)
     if provider == "anthropic":
         return ClaudeSummaryModel(model)
     if provider == "gemini":
         return _module(provider).summary_model(model)
     return _module(provider).summary_model(provider, model)
+
+
+def talk_model(provider: str, model: str, *, local: LocalServer | None = None) -> TalkModel:
+    """The chat model that answers when the voice is on this Mac: on this Mac, or on OpenAI."""
+    _check("talk", provider)  # refuses every provider but these two
+    if provider == "local":
+        return local_chat.talk_model(_server(local), model)
+    return importlib.import_module(_OPENAI_TALK).talk_model(model)

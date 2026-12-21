@@ -38,10 +38,15 @@ SETTINGS_VALUES = {
         "worker": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
         "control": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
         "summary": {"provider": "anthropic", "model": "claude-haiku-5-5"},
+        "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
     },
     "language": "en-US",
     "access": {"read_roots": ["/tmp"], "write_roots": [], "worker_network": False, "control": True, "control_mode": "drive", "control_allow_apps": []},
-    "limits": {"cap_hour_usd": 3, "cap_day_usd": 10, "standby_after_s": 90, "wake_on_voice": True, "memory": True},
+    "limits": {"cap_hour_usd": 3, "cap_day_usd": 10, "standby_after_s": 90, "wake_on_voice": True, "memory": True, "offline": False},
+    "local": {
+        "server_url": "http://127.0.0.1:11434/v1", "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+        "stt_model": "", "speech_helper": "", "speech_rate": 0,
+    },
 }
 
 

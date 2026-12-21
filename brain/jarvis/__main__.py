@@ -1,4 +1,4 @@
-"""Command line: ``python -m jarvis serve [--port N] [--backend fake|openai|gemini|xai] [...]`` and ``python -m jarvis undo``."""
+"""Command line: ``python -m jarvis serve [--port N] [--backend fake|openai|gemini|xai|local] [...]`` and ``python -m jarvis undo``."""
 
 from __future__ import annotations
 

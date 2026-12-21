@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from jarvis import settings
+from jarvis import claude_prices, settings
 from jarvis.control.dry_run import CONTROL_MODES, DEFAULT_CONTROL_MODE, ControlMode
 from jarvis.control.guards import deny_list
 from jarvis.control.loop import DEFAULT_CONTROL_MODEL
@@ -28,6 +29,7 @@ from jarvis.lifecycle.cost import (
     load_prices,
 )
 from jarvis.live import gemini_codec, xai_codec
+from jarvis.live.local_voice.engines import DEFAULT_STT_URL, SPEECH_ENGINES
 from jarvis.live.openai_codec import (
     DEFAULT_TRANSCRIPTION_MODEL,
     EAGERNESS_LEVELS,
@@ -38,6 +40,7 @@ from jarvis.live.openai_codec import (
 from jarvis.lifecycle.echo_guard import DEFAULT_ECHO_GUARD, ECHO_GUARD_MODES
 from jarvis.memory import DEFAULT_SUMMARY_MODEL
 from jarvis.providers import catalog
+from jarvis.providers.local_server import DEFAULT_LOCAL_URL
 from jarvis.session import STANDBY_AFTER_S
 from jarvis.settings import DEFAULT_LANGUAGE, Resolved, SettingsFileError, StartOptions
 from jarvis.tools.look import DEFAULT_LOOK_MODEL
@@ -46,19 +49,19 @@ from jarvis.worker.approval import APPROVALS, DEFAULT_APPROVAL, Approval, contro
 from jarvis.worker.policy import check_tool_paths, default_protected
 from jarvis.worker.undo import DEFAULT_STATE_DIR
 
-Backend = Literal["fake", "openai", "gemini", "xai"]
+Backend = Literal["fake", "openai", "gemini", "xai", "local"]
 # Who can let control jobs look inside apps when they cannot now (see voice_instructions).
 ControlChoice = Literal["settings", "locked", "unavailable"]
-BACKENDS = ("fake", "openai", "gemini", "xai")
+BACKENDS = ("fake", "openai", "gemini", "xai", "local")
 NO_NOISE_REDUCTION = "off"
 DEFAULT_NOISE_REDUCTION = "far_field"  # laptop speakers and a webcam or laptop mic
 NO_TRANSCRIPTION = "none"  # --transcription-model none: xAI then sends no transcripts of the user's speech
 # The serve flags that depend on the voice backend, each with the backends it applies to.
 BACKEND_FLAGS = {
-    "--model": ("openai", "gemini", "xai"),
-    "--voice": ("openai", "gemini", "xai"),
+    "--model": ("openai", "gemini", "xai", "local"),
+    "--voice": ("openai", "gemini", "xai", "local"),
     "--turn-detection": ("openai",),
-    "--vad-silence-ms": ("openai", "gemini"),
+    "--vad-silence-ms": ("openai", "gemini", "local"),
     "--vad-eagerness": ("openai",),
     "--vad-threshold": ("openai",),
     "--noise-reduction": ("openai",),
@@ -80,6 +83,13 @@ DEFAULT_WEB_ROOT = Path(__file__).resolve().parents[2] / "web"
 DEFAULT_OPENAI_MODEL = "gpt-realtime-2.1"
 DEFAULT_OPENAI_VOICE = "marin"
 DEFAULT_CLIENT_GRACE_S = 60.0
+# The local voice: the silence that ends the user's turn (--vad-silence-ms), and the range the flag accepts.
+LOCAL_END_SILENCE_MS = 700
+LOCAL_SILENCE_RANGE_MS = (200, 3000)
+# The live price of the local voice. Its backend reports the talk model's cost in micro-USD as tokens of
+# "cost_micro_usd" (a model on this Mac reports 0), so the meter counts it as live spending under the
+# hour cap.
+LOCAL_VOICE_PRICE = LivePrice({"cost_micro_usd": 1.0, "text_in": 0.0, "text_out": 0.0})
 
 # The voice system prompt is the lines below. The screen-reading lines depend on whether look_closely
 # is offered: without the tool the model refused a 16 px value it could read and promised to zoom in.
@@ -181,6 +191,11 @@ _WITH_MEMORY = (
     " When the user asks you to remember something for later sessions, call remember with one short fact in "
     "their words, and never with a password, key or other secret."
 )
+# One sentence when the answer is read aloud by a speech program (the local voice).
+_SPOKEN_TEXT = (
+    " Your words are read aloud by a speech program: write plain spoken sentences only, with no markdown, lists, "
+    "code, emoji or symbols to read out."
+)
 # One sentence when the live model takes images, so the user can turn on the camera.
 _WITH_CAMERA = (
     " The user can also turn on their camera: describe only the newest camera image, and only when asked."
@@ -190,7 +205,7 @@ _WITH_CAMERA = (
 def voice_instructions(
     *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
     memory: bool = False, camera: bool = False, sees_screen: bool = True, control_background: bool = False,
-    control_choice: ControlChoice = "settings",
+    control_choice: ControlChoice = "settings", spoken_text: bool = False,
 ) -> str:
     """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
     offered it. ``control_dry_run``: control jobs only show what they would do; ``control_background``: they
@@ -198,7 +213,7 @@ def voice_instructions(
     sees a shared window itself. With the task tools, one sentence says whether a job can look inside an app.
     ``control_choice``, when no job can look inside an app: "settings" when the user can change that on the
     settings screen, "locked" when start flags fix it, "unavailable" when control jobs are allowed but cannot
-    run here."""
+    run here. ``spoken_text``: a speech program reads the answers aloud (the local voice)."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
     if control_choice == "unavailable" and control:
@@ -219,6 +234,7 @@ def voice_instructions(
         + ((_WITH_CONTROL_DRY_RUN if control_dry_run else _WITH_CONTROL_BACKGROUND if control_background else _WITH_CONTROL) if control else "")
         + (_apps_text(control, control_dry_run, control_background, control_choice, reads_window=sees_screen or look_closely) if tasks else "")
         + (_WITH_MEMORY if memory else "")
+        + (_SPOKEN_TEXT if spoken_text else "")
     )
 
 
@@ -300,6 +316,20 @@ class Config:
     wake_on_voice: bool = True
     # How the mic is kept from passing on Jarvis's own voice while it speaks (lifecycle/echo_guard.py).
     echo_guard: str = DEFAULT_ECHO_GUARD
+    # The local voice ("local" backend): the talk model that answers, and the silence that ends a turn (None:
+    # LOCAL_END_SILENCE_MS). The model is the speech-to-text engine and the voice a say voice or "default".
+    talk_provider: str = "local"
+    talk_model: str = catalog.default_model("talk", "local")
+    vad_silence_ms: int | None = None
+    # On this Mac: the model server, the speech-to-text server, the speech model ("": the engine's
+    # default), the Apple speech helper ("": none) and the rate of say (0: the system's rate).
+    local_url: str = DEFAULT_LOCAL_URL
+    stt_url: str = DEFAULT_STT_URL
+    stt_model: str = ""
+    speech_helper: str = ""
+    speech_rate: int = 0
+    # Offline mode: every role on this Mac, and the brain refuses any connection to another computer.
+    offline: bool = False
 
     @property
     def host(self) -> str:
@@ -335,7 +365,11 @@ class Config:
                     raise ValueError("xai_secret_source must be module:function")
         elif (self.xai_reasoning_effort, self.xai_secret_source) != (None, None):
             raise ValueError("xai options apply only to the xai backend")
-        for role, name in (("vision", "look_provider"), ("worker", "worker_provider"), ("control", "control_provider"), ("summary", "summary_provider")):
+        roles = (
+            ("vision", "look_provider"), ("worker", "worker_provider"), ("control", "control_provider"),
+            ("summary", "summary_provider"), ("talk", "talk_provider"),
+        )
+        for role, name in roles:
             if getattr(self, name) not in catalog.providers_for(role):
                 raise ValueError(f"{name} must be one of {catalog.providers_for(role)}, got {getattr(self, name)!r}")
         if (self.tool_paths or self.worker_network) and not self.write_roots:
@@ -344,9 +378,10 @@ class Config:
             raise ValueError("transcription_model must not be empty")
         if self.client_grace_s <= 0:
             raise ValueError(f"client_grace_s must be positive, got {self.client_grace_s}")
-        for name in ("model", "voice", "language", "look_model", "worker_model", "control_model", "summary_model"):
+        for name in ("model", "voice", "language", "look_model", "worker_model", "control_model", "summary_model", "talk_model"):
             if not getattr(self, name):
                 raise ValueError(f"{name} must not be empty")
+        self._check_local(roles)
         if self.echo_guard not in ECHO_GUARD_MODES:
             raise ValueError(f"echo_guard must be one of {ECHO_GUARD_MODES}, got {self.echo_guard!r}")
         if self.noise_reduction is not None and self.noise_reduction not in NOISE_REDUCTION_TYPES:
@@ -372,6 +407,28 @@ class Config:
         if refusal is not None:
             raise ValueError(refusal)
 
+    def _check_local(self, roles: Sequence[tuple[str, str]]) -> None:
+        """The rules of the local voice and of offline mode. ``roles``: (role, provider field) of each chat role."""
+        if self.backend == "local" and self.model not in SPEECH_ENGINES:
+            raise ValueError(f"the local voice's model must be one of {', '.join(SPEECH_ENGINES)}, got {self.model!r}")
+        if self.vad_silence_ms is not None:
+            low, high = LOCAL_SILENCE_RANGE_MS
+            if self.backend != "local":
+                raise ValueError("vad_silence_ms applies only to the local backend")
+            if not low <= self.vad_silence_ms <= high:
+                raise ValueError(f"--vad-silence-ms must be from {low} to {high} with --backend local, got {self.vad_silence_ms}")
+        if self.speech_rate != 0 and not settings.SPEECH_RATE_MIN <= self.speech_rate <= settings.SPEECH_RATE_MAX:
+            raise ValueError(f"speech_rate must be 0 or {settings.SPEECH_RATE_MIN} to {settings.SPEECH_RATE_MAX}, got {self.speech_rate}")
+        if not self.offline:
+            return
+        if self.backend not in ("local", "fake"):
+            raise ValueError("offline mode needs the voice on this Mac (--backend local)")
+        for role, name in roles:
+            if getattr(self, name) != "local":
+                raise ValueError(f"offline mode allows only models on this Mac: the {role} role is on {getattr(self, name)}")
+        if self.worker_network:
+            raise ValueError("commands may not use the internet in offline mode")
+
 
 def build_parser() -> argparse.ArgumentParser:
     """The command line. A flag that sets a field of the settings screen defaults to None ("not given"): the
@@ -391,20 +448,24 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"TCP port on 127.0.0.1 (default {DEFAULT_PORT})")
     serve.add_argument(
         "--backend", choices=BACKENDS,
-        help="live-model backend of the voice (default: the settings, else openai; fake needs no provider)",
+        help=(
+            "live-model backend of the voice (default: the settings, else openai; fake needs no provider; local: speech "
+            "to text, a talk model and the say program on this Mac)"
+        ),
     )
     serve.add_argument(
         "--model",
         help=(
             f"provider model id of the voice (default: {DEFAULT_OPENAI_MODEL} for openai; {gemini_codec.DEFAULT_MODEL} for gemini, "
-            f"{gemini_codec.DEFAULT_VERTEX_MODEL} with --gemini-platform vertex; {xai_codec.DEFAULT_MODEL} for xai)"
+            f"{gemini_codec.DEFAULT_VERTEX_MODEL} with --gemini-platform vertex; {xai_codec.DEFAULT_MODEL} for xai); "
+            f"with local, the speech-to-text engine: {', '.join(SPEECH_ENGINES)} (default {SPEECH_ENGINES[0]})"
         ),
     )
     serve.add_argument(
         "--voice",
         help=(
             f"voice preset (default: {DEFAULT_OPENAI_VOICE} for openai, {gemini_codec.DEFAULT_VOICE} for gemini, "
-            f"{xai_codec.DEFAULT_VOICE} for xai)"
+            f"{xai_codec.DEFAULT_VOICE} for xai; with local, default (the system voice) or a voice that say -v ? lists)"
         ),
     )
     serve.add_argument(
@@ -413,7 +474,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--vad-silence-ms", type=int,
-        help="silence that ends the user's turn, in ms (openai with server_vad, and gemini; default: the provider's)",
+        help=(
+            "silence that ends the user's turn, in ms (openai with server_vad, and gemini; default: the provider's; "
+            f"local: {LOCAL_SILENCE_RANGE_MS[0]} to {LOCAL_SILENCE_RANGE_MS[1]}, default {LOCAL_END_SILENCE_MS})"
+        ),
     )
     serve.add_argument(
         "--vad-eagerness", choices=EAGERNESS_LEVELS,
@@ -471,6 +535,37 @@ def build_parser() -> argparse.ArgumentParser:
     ):
         serve.add_argument(f"{flag}-provider", choices=catalog.PROVIDERS, help=f"provider of {what} (default: the settings, else anthropic)")
         serve.add_argument(f"{flag}-model", help=f"model of {what} (default: the settings, else {default})")
+    serve.add_argument(
+        "--talk-provider", choices=catalog.PROVIDERS,
+        help="provider of the talk model, which answers when the voice is local: local or openai (default: the settings, else local)",
+    )
+    serve.add_argument(
+        "--talk-model", help=f"model of the talk model (default: the settings, else {catalog.default_model('talk', 'local')})",
+    )
+    serve.add_argument(
+        "--local-url", metavar="URL",
+        help=f"the model server on this Mac, a loopback http address ending in its API base /v1 (default {DEFAULT_LOCAL_URL}; LM Studio: http://127.0.0.1:1234/v1)",
+    )
+    serve.add_argument(
+        "--stt-url", metavar="URL",
+        help=f"the speech-to-text server of whisper-server, a loopback http address (default {DEFAULT_STT_URL})",
+    )
+    serve.add_argument(
+        "--stt-model", metavar="ID_OR_PATH",
+        help="model of mlx-whisper or parakeet-mlx: a Hugging Face repo id already downloaded, or an absolute folder (default: the engine's)",
+    )
+    serve.add_argument(
+        "--speech-helper", metavar="PATH", type=_absolute,
+        help="the Apple speech helper of the Mac app, for apple-speech (default: none)",
+    )
+    serve.add_argument(
+        "--speech-rate", type=int, metavar="WPM",
+        help=f"words per minute of say, {settings.SPEECH_RATE_MIN} to {settings.SPEECH_RATE_MAX}; 0 means the system's rate (default 0)",
+    )
+    serve.add_argument(
+        "--offline", action="store_const", const=True,
+        help="every model on this Mac, and the brain refuses any connection to another computer (default: the settings, else off)",
+    )
     serve.add_argument(
         "--read-root", type=Path, action="append", dest="read_roots",
         help=(
@@ -583,6 +678,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _absolute(path: str) -> str:
+    """A path given on the command line, made absolute (a relative one is read from the current folder)."""
+    return os.path.abspath(os.path.expanduser(path))
+
+
 def turn_detection_from_flags(
     kind: str | None, silence_ms: int | None, eagerness: str | None, threshold: float | None = None
 ) -> TurnDetection:
@@ -677,6 +777,11 @@ def resolve_start(
     if errors:
         error = errors[0]
         source = sources.get(settings.leaf_of(error.field), "default")
+        if error.message == settings.OFFLINE_ROLE and sources.get("limits.offline") == "--offline":
+            role = error.field.split(".")[1]
+            flag = "--backend" if role == "voice" else next(f for r, f, _ in settings.ROLE_PROVIDER_FLAGS if r == role)
+            provider = values["roles"][role]["provider"]
+            parser.error(f"--offline: the {role} role is on {provider}, and offline mode allows only models on this Mac; give {flag} local")
         if source == "file":
             # The file alone passed above: its value does not fit a start flag (the Gemini platform).
             parser.error(f"{error.field} of {settings.display_path(path)} does not fit the start flags: {error.message}")
@@ -697,7 +802,7 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
     """The Config of the settings in force. Folders that no longer exist are left out (their access is off).
     Raises ValueError for a combination the brain cannot run."""
     values = resolved.values
-    roles, access, limits = values["roles"], values["access"], values["limits"]
+    roles, access, limits, local = values["roles"], values["access"], values["limits"], values["local"]
     missing = set(settings.missing_folders(values, resolved.missing))
     read_roots = tuple(Path(path) for path in access["read_roots"] if path not in missing)
     write_roots = tuple(Path(path) for path in access["write_roots"] if path not in missing)
@@ -709,8 +814,16 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
     gemini_platform: gemini_codec.Platform | None = None
     gemini_vad: gemini_codec.Vad | None = None
     xai_effort: str | None = None
+    vad_silence_ms: int | None = None
+    talk = roles["talk"]
+    live_prices = start.live_prices
     if backend == "fake":
         model, voice = ("script" if start.fake_script is not None else "parrot"), "none"
+    elif backend == "local":
+        vad_silence_ms = start.vad_silence_ms
+        # The talk model's cost is live spending: counted when it runs on this Mac (free) or has a price.
+        if talk["provider"] == "local" or talk["model"] in claude_prices.PRICES:
+            live_prices = {**start.live_prices, model: LOCAL_VOICE_PRICE}
     elif backend == "openai":
         transcription_model = start.transcription_model or DEFAULT_TRANSCRIPTION_MODEL
         turn_detection = turn_detection_from_flags(
@@ -766,10 +879,19 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         memory=limits["memory"],
         summary_provider=roles["summary"]["provider"],
         summary_model=roles["summary"]["model"],
-        live_prices=start.live_prices,
+        live_prices=live_prices,
         cap_hour_usd=limits["cap_hour_usd"],
         cap_day_usd=limits["cap_day_usd"],
         standby_after_s=limits["standby_after_s"],
         wake_on_voice=limits["wake_on_voice"],
         echo_guard=start.echo_guard,
+        talk_provider=talk["provider"],
+        talk_model=talk["model"],
+        vad_silence_ms=vad_silence_ms,
+        local_url=local["server_url"],
+        stt_url=local["stt_url"],
+        stt_model=local["stt_model"],
+        speech_helper=local["speech_helper"],
+        speech_rate=local["speech_rate"],
+        offline=limits["offline"],
     )
