@@ -63,7 +63,7 @@ struct MenuBarLabel: View {
     }
 }
 
-/// The agreement letter with live permission and key states, as the first-launch window and as Settings.
+/// The settings form with live permission and key states, as the first-launch window and as Settings.
 struct AgreementScreen: View {
     let controller: AppController
     let keys: KeysModel
@@ -73,7 +73,8 @@ struct AgreementScreen: View {
         let model = controller.model
         let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
         let language = model.brainStatus?.language ?? Locale.current.identifier(.bcp47)
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
+        // Scrolls, so every part stays reachable at any window height.
+        ScrollView { TimelineView(.periodic(from: .now, by: 2)) { _ in
             AgreementView(
                 draft: controller.agreement, senses: Senses.current(), keys: keys.rows,
                 reportedDayCap: model.usage?.capDayUsd, locked: model.job?.isLive == true,
@@ -92,8 +93,10 @@ struct AgreementScreen: View {
                     done()
                 }
             )
-        }
-        .frame(minWidth: 960, minHeight: 700)
+        } }
+        .background(Palette.background)
+        .background(ResizableWindow())
+        .frame(minWidth: 560, idealWidth: 720, minHeight: 520, idealHeight: 820)
         .sheet(isPresented: Binding(get: { controller.ui.showKeys }, set: { controller.ui.showKeys = $0 })) {
             VStack(alignment: .trailing, spacing: 16) {
                 KeysView(keys: keys, controller: controller)
@@ -129,5 +132,14 @@ enum Senses {
 
     private static func page(_ anchor: String) -> URL {
         URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+    }
+}
+
+/// Makes the window that holds it resizable. SwiftUI's Settings window is fixed-size on its own.
+private struct ResizableWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.styleMask.insert(.resizable) }
     }
 }

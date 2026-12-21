@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <span id="badge" class="badge" data-state="starting">starting the brain</span>
+    <span id="mic-light" class="mic-light" title="microphone audio is being sent"></span>
+    <button id="start" type="button" disabled>Start</button>
+    <label class="mic-pick">Microphone <select id="mic"><option value="">System default</option></select></label>
+    <label class="mic-pick" title="How Jarvis keeps its own voice, coming back through the speakers, from sounding like you. Changing it restarts the brain.">Sound
+      <select id="echo">
+        <option value="auto">Speakers (Jarvis ignores its own echo)</option>
+        <option value="half-duplex">Speakers, no talking over Jarvis</option>
+        <option value="off">Headset</option>
+      </select>
+    </label>
+    <button id="interrupt" type="button" hidden title="Stop Jarvis talking (Space)">Interrupt</button>
+    <button id="share" type="button" disabled>Share window</button>
+    <span id="sharing-chip" class="chip" hidden></span>
+    <button id="camera" type="button" disabled>Camera</button>
+    <span id="camera-chip" class="chip" hidden></span>
+    <span class="spacer"></span>
+    <span id="cost" class="cost" hidden></span>
+    <button id="wake" type="button" hidden>Wake</button>
+    <button id="resume" type="button" hidden>Resume</button>
+    <button id="halt" type="button" class="halt" title="Stop everything (Esc twice, or Control+Option+Esc from anywhere).">STOP</button>
+  </header>
+
+  <div id="control-banner" class="banner control" role="alert" hidden></div>
+  <div id="notice" class="banner notice" role="status" hidden>
+    <span id="notice-text"></span>
+    <button id="notice-close" type="button" aria-label="Dismiss">×</button>
+  </div>
+  <div id="link-actions" class="banner link" hidden>
+    <pre id="link-text"></pre>
+    <button id="reconnect" type="button" hidden>Reconnect</button>
+    <button id="restart" type="button">Restart brain</button>
+  </div>
+
+  <main class="layout">
+    <section class="conversation">
+      <div id="cards" class="cards" aria-live="assertive" hidden></div>
+      <div class="transcript-panel" id="transcript-panel">
+        <ol id="transcript" class="transcript"></ol>
+      </div>
+      <p id="tool-status" class="tool-status" hidden></p>
+      <form id="text-form" class="text-form">
+        <input id="text-input" type="text" maxlength="4000" placeholder="Type to Jarvis" autocomplete="off" disabled>
+        <button id="text-send" type="submit" disabled>Send</button>
+      </form>
+    </section>
+
+    <aside class="side">
+      <section id="job" class="panel" hidden>
+        <h2>Job <span id="job-state" class="job-state"></span></h2>
+        <p id="job-goal" class="job-goal"></p>
+        <p><span id="job-access" class="job-access"></span> <span id="job-app" class="job-app" hidden></span> <span id="job-meta" class="job-meta"></span></p>
+        <ol id="job-notes" class="job-notes"></ol>
+        <p id="job-result" class="job-result" hidden></p>
+        <p id="job-undone" class="job-undone" hidden></p>
+        <div class="row">
+          <button id="job-stop" type="button" hidden>Stop job</button>
+          <button id="job-undo" type="button" hidden>Undo changes</button>
+          <button id="job-dismiss" type="button" hidden>Dismiss</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2><button id="memory-toggle" type="button" class="link-button">Memory</button></h2>
+        <div id="memory" hidden>
+          <p id="memory-status" class="muted"></p>
+          <ul id="memory-list" class="memory-list"></ul>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2><button id="keys-toggle" type="button" class="link-button">Keys</button></h2>
+        <div id="keys" hidden>
+          <p class="muted">Keys are kept in the system's key store and given only to the brain. They are never shown again.</p>
+          <ul id="keys-list" class="keys-list"></ul>
+          <p id="keys-error" class="error" hidden></p>
+          <div class="row"><button id="keys-restart" type="button">Restart brain</button></div>
+          <p class="muted">A saved or removed key is used from the brain's next start.</p>
+        </div>
+      </section>
+
+      <section id="approvals-panel" class="panel" hidden>
+        <h2>Allowed without asking</h2>
+        <ul id="approvals" class="approvals"></ul>
+      </section>
+
+      <section class="panel">
+        <h2>Mouse and keyboard</h2>
+        <fieldset id="control" class="control-pick">
+          <label><input type="radio" name="control" value="off"> Off: Jarvis only reads</label>
+          <label><input type="radio" name="control" value="background"> In the background: Jarvis works in one app with its own orange cursor; your mouse stays yours</label>
+          <label><input type="radio" name="control" value="drive"> With my mouse: Jarvis moves your real pointer and types</label>
+        </fieldset>
+        <p id="control-busy" class="muted" hidden>Locked while a mouse-and-keyboard job waits or runs: changing this restarts the brain.</p>
+        <p id="control-error" class="error" hidden></p>
+        <p class="muted">Off by default. A job asks for your Allow click first: in the background once per app if you pick "Allow for this session", with your mouse every time. STOP, or moving the mouse during a "with my mouse" job, stops it. Changing this restarts the brain. Both need <b>Jarvis</b> allowed in System Settings &gt; Privacy &amp; Security &gt; Screen Recording and &gt; Accessibility.</p>
+      </section>
+
+      <section class="panel" id="camera-panel" hidden>
+        <h2>Camera</h2>
+        <img id="camera-preview" class="camera-preview" alt="What the camera sees">
+      </section>
+
+      <section id="settings" class="panel" hidden>
+        <!-- Settings (provider and model per role, access, limits) come with the settings messages of the protocol. -->
+      </section>
+    </aside>
+  </main>
+
+  <footer id="stats" class="stats">not connected</footer>
+
+  <dialog id="ask">
+    <p id="ask-text"></p>
+    <div class="row">
+      <button id="ask-no" type="button">Cancel</button>
+      <button id="ask-yes" type="button" class="primary">OK</button>
+    </div>
+  </dialog>
+</body>
+</html>

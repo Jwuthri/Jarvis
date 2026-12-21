@@ -280,11 +280,12 @@ private final class Clock {
             Sense(title: "Act", permission: "Accessibility", state: .off, settingsURL: page),
         ]
         let keys = [KeyRow(label: "OpenAI", status: "In your Keychain", ready: true), KeyRow(label: "Anthropic", status: "Not added yet", ready: false)]
-        try render("agreement", width: 1040, height: 780) {
+        // Native pickers and switches are AppKit views: only a window draws them.
+        try renderInWindow("agreement", width: 760, height: 1520) {
             AgreementView(
                 draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
                 status: nil, changed: false, speech: nil, speechAction: { _ in },
-                openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
+                openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}, showLeaves: true
             )
             .padding(-24)
         }
@@ -323,7 +324,7 @@ private final class Clock {
             ("agreement-this-mac", SpeechSetup.Model.notInstalled, sample.model.brainStatus),
             ("agreement-this-mac-ready", SpeechSetup.Model.installed, sample.model.brainStatus),
         ] {
-            try render(name, width: 1040, height: 900) {
+            try renderInWindow(name, width: 760, height: 1520) {
                 AgreementView(
                     draft: draft, senses: senses, keys: keys, reportedDayCap: nil, locked: false,
                     status: status, changed: false,
@@ -338,6 +339,21 @@ private final class Clock {
     @Test func transcriptWindow() async throws {
         let sample = await Sample()
         try renderInWindow("transcript", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+        try renderInWindow("transcript-wide", width: 1600, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+    }
+
+    /// The smallest window, stopped: STOP is grey, Resume leads, nothing clips.
+    @Test func transcriptNarrowStopped() async throws {
+        let sample = await Sample(controlRunning: false)
+        sample.model.halt(reason: "test")
+        #expect(sample.model.showsResume)
+        try renderInWindow("transcript-narrow-stopped", width: 760, height: 600) {
             TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
                 .padding(-24)
         }
@@ -420,9 +436,8 @@ private final class Clock {
         #expect(AgreementView.leaves(.openai).hasPrefix("your voice and the shared window go to OpenAI."))
         #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
         #expect(AgreementView.leaves(.local).hasPrefix("your voice stays on this Mac."))
-        #expect(AgreementView.controlWords(.off) == "never use your apps")
-        #expect(Set(ControlChoice.allCases.map(AgreementView.controlWords)).count == ControlChoice.allCases.count)
-        #expect(Set(EchoChoice.allCases.map(AgreementView.echoWords)).count == EchoChoice.allCases.count)
+        #expect(Set(VoiceBackend.allCases.map(AgreementView.backendTitle)).count == VoiceBackend.allCases.count)
+        #expect(Set(AskChoice.allCases.map(AgreementView.askTitle)).count == AskChoice.allCases.count)
     }
 }
 

@@ -129,7 +129,7 @@ public struct Keycap: View {
     public init(_ text: String) { self.text = text }
 
     public var body: some View {
-        Text(text).font(Typeface.keycap).foregroundStyle(Palette.text)
+        Text(text).font(Typeface.keycap).foregroundStyle(Palette.text).lineLimit(1).fixedSize()
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(Palette.chip, in: RoundedRectangle(cornerRadius: Radius.keycap, style: .continuous))
     }

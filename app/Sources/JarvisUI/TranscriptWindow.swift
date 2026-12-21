@@ -43,13 +43,13 @@ public struct TranscriptLayoutView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            TopBar(model: model)
+            TopBar(model: model, commands: commands)
             if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() } }
             if let banner = model.controlBanner { QuietLine(text: banner) }
             Conversation(model: model, ui: ui, now: now)
             if let status = model.toolStatus(now: now) {
                 Text(status.text).font(Typeface.small).foregroundStyle(status.isNotice ? Palette.stop : Palette.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 80).padding(.bottom, 6)
+                    .frame(maxWidth: 900, alignment: .leading).padding(.horizontal, 32).frame(maxWidth: .infinity).padding(.bottom, 6)
             }
             if !model.confirms.isEmpty || !model.questions.isEmpty { Cards(model: model, ui: ui, now: now) }
             if model.camera.isOn {
@@ -73,6 +73,7 @@ public struct TranscriptLayoutView: View {
 
 private struct TopBar: View {
     let model: SessionModel
+    let commands: AppCommands
 
     var body: some View {
         HStack(spacing: 8) {
@@ -87,6 +88,9 @@ private struct TopBar: View {
                 let today = MeterReading(usage).today
                 Chip { Text("Today ").foregroundStyle(Palette.secondary) + Text(today.text).bold() }.monospacedDigit()
             }
+            Button("Settings") { commands.showSettings() }
+                .buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
+                .help("Jarvis Settings: senses, keys, what Jarvis may do")
         }
         .frame(height: 52)
         .padding(.horizontal, 20)
@@ -126,8 +130,8 @@ private struct QuietLine: View {
             Circle().fill(Palette.accent).frame(width: 6, height: 6)
             Text(text).font(Typeface.small).foregroundStyle(Palette.secondary).lineLimit(2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 80).padding(.trailing, 40).padding(.bottom, 4)
+        .frame(maxWidth: 900, alignment: .leading)
+        .padding(.horizontal, 32).frame(maxWidth: .infinity).padding(.bottom, 4)
     }
 }
 
@@ -163,12 +167,14 @@ private struct Conversation: View {
 
     var body: some View {
         let blocks = TranscriptBlock.blocks(model.transcript, jobs: model.feedJobs, anchors: model.jobAnchors)
+        // The margin for job notes only takes room when there is a note to put in it.
+        let margin = !model.approvals.isEmpty || blocks.contains { !$0.jobs.isEmpty }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if !model.approvals.isEmpty {
                         HStack(alignment: .top, spacing: 40) {
-                            Color.clear.frame(maxWidth: 560, maxHeight: 1)
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                             ApprovalsNote(model: model).frame(width: 220, alignment: .leading)
                         }
                     }
@@ -180,17 +186,21 @@ private struct Conversation: View {
                             Group {
                                 if let line = block.line { LineView(line: line) } else { Color.clear.frame(height: 1) }
                             }
-                            .frame(maxWidth: 560, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 14) {
-                                ForEach(block.jobs, id: \.id) { job in JobNote(job: job, model: model, ui: ui, now: now) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            if margin {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    ForEach(block.jobs, id: \.id) { job in JobNote(job: job, model: model, ui: ui, now: now) }
+                                }
+                                .frame(width: 220, alignment: .leading)
                             }
-                            .frame(width: 220, alignment: .leading)
                         }
                         .id(block.id)
                     }
                 }
-                .padding(EdgeInsets(top: 24, leading: 80, bottom: 24, trailing: 40))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // One centred column that grows with the window up to a reading width.
+                .frame(maxWidth: margin ? 900 : 680, alignment: .leading)
+                .padding(.horizontal, 32).padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: model.transcript.last) { _, last in
                 if let last { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -205,8 +215,9 @@ private struct LineView: View {
     var body: some View {
         switch line.role {
         case .user, .typed:
-            HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Rectangle().fill(Palette.secondary).frame(width: 12, height: 1.5)
+                    .alignmentGuide(.firstTextBaseline) { d in d.height / 2 + 4 }
                 Group {
                     if line.noWords {
                         Text("(no words heard)")
@@ -217,6 +228,7 @@ private struct LineView: View {
                     }
                 }
                 .font(.system(size: 14)).foregroundStyle(Palette.secondary).opacity(line.final ? 1 : 0.7)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .textSelection(.enabled)
             .accessibilityLabel("You said: \(line.text)")
@@ -436,10 +448,11 @@ private struct BottomBar: View {
     let levels: LiveLevels
     let commands: AppCommands
     let ui: UIState
+    @AppStorage(BrainSettings.controlKey) private var control: ControlChoice = .off
 
     var body: some View {
         let mood = model.capsule.mood
-        HStack(alignment: .center, spacing: 24) {
+        HStack(alignment: .center, spacing: 16) {
             HStack(spacing: 10) {
                 RoundIconButton(
                     label: model.liveRequested ? "End the session" : "Start listening", size: Metrics.buttonHeight,
@@ -463,6 +476,18 @@ private struct BottomBar: View {
                     Button(cameraTitle) { Task { model.camera.isOn ? model.stopCamera() : await model.startCamera() } }
                         .disabled(model.camera == .starting || (!model.camera.isOn && !model.canStartSource))
                     Button(model.memory.open ? "Hide memory" : "Memory") { model.toggleMemory() }
+                    // The same choice as the console's "Jarvis can use apps"; a change restarts the brain,
+                    // which would end a live job, so it is locked while one runs or waits.
+                    Picker("Jarvis can use apps", selection: Binding(get: { control }, set: { choice in
+                        guard choice != control else { return }
+                        control = choice
+                        commands.restartBrain()
+                    })) {
+                        ForEach(ControlChoice.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(model.job?.isLive == true)
+                    Divider()
                     Button("Diagnostics") { commands.showDiagnostics() }
                 } label: {
                     Text("More").font(Typeface.smallStrong).foregroundStyle(Palette.secondary)
@@ -470,18 +495,32 @@ private struct BottomBar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .accessibilityLabel("More: camera, memory, diagnostics")
+                .accessibilityLabel("More: camera, memory, Jarvis can use apps, diagnostics")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(spacing: 6) {
-                OrbView(mood: mood, level: levels.level(for: mood), size: 104, live: true)
-                Text(stateText).sectionLabel()
+                OrbView(mood: mood, level: levels.level(for: mood), size: 96, live: true)
+                Text(stateText).sectionLabel().multilineTextAlignment(.center).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(width: 128)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Jarvis: \(stateText)")
 
-            HStack(spacing: 10) {
+            // The keycap hints go first when the bar runs out of room.
+            ViewThatFits(in: .horizontal) {
+                controls(hints: true)
+                controls(hints: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+    }
+
+    private func controls(hints: Bool) -> some View {
+        HStack(spacing: 10) {
                 if model.showsWake { Button("Wake") { model.wake(reason: "click") }.buttonStyle(JarvisButtonStyle(.secondary)) }
                 if case .stopped = model.brainProcess {
                     Button("Restart brain") { commands.restartBrain() }.buttonStyle(JarvisButtonStyle(.secondary))
@@ -492,22 +531,22 @@ private struct BottomBar: View {
                     Button("Resume") { if model.brainLive == "capped" { ui.askCap = true } else { model.resume() } }
                         .buttonStyle(JarvisButtonStyle(.primary))
                 }
-                Button { model.interrupt() } label: { HStack(spacing: 8) { Text("Interrupt"); Keycap("space") } }
-                    .buttonStyle(PillButtonStyle())
+                Button { model.interrupt() } label: { HStack(spacing: 8) { Text("Interrupt"); if hints { Keycap("space") } } }
+                    .buttonStyle(PillButtonStyle(trailing: hints ? 7 : 14))
                     .disabled(!model.canInterrupt)
                     .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
-                VStack(spacing: 4) {
-                    Button("STOP") { model.halt(reason: "stop button") }
-                        .buttonStyle(JarvisButtonStyle(.stop))
-                        .accessibilityLabel("Stop everything")
-                        .help("Stops speech, tools and jobs. Also Esc twice.")
-                    HStack(spacing: 3) { Keycap("esc"); Keycap("esc") }.scaleEffect(0.85).accessibilityHidden(true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+                // Red only while there is something to stop; once stopped, Resume is the way on.
+                Button("STOP") { model.halt(reason: "stop button") }
+                    .buttonStyle(JarvisButtonStyle(model.halted ? .secondary : .stop))
+                    .disabled(model.halted)
+                    .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")
+                    .help(model.halted ? "Stopped. Resume to go on." : "Stops speech, tools and jobs. Also Esc twice.")
+                    .overlay(alignment: .bottom) {
+                        if hints && !model.halted {
+                            Keycap("esc ×2").scaleEffect(0.85).offset(y: 22).accessibilityHidden(true)
+                        }
+                    }
         }
-        .padding(.horizontal, 24).padding(.vertical, 14)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
     }
 
     private var stateText: String { Display.badge(model.stateLabel) }
@@ -523,18 +562,21 @@ private struct BottomBar: View {
 
 /// A capsule-shaped button with a hairline ring, for Interrupt.
 private struct PillButtonStyle: ButtonStyle {
+    var trailing: CGFloat = 7
+
     func makeBody(configuration: Configuration) -> some View {
-        PillButton(configuration: configuration)
+        PillButton(configuration: configuration, trailing: trailing)
     }
 
     private struct PillButton: View {
         let configuration: Configuration
+        let trailing: CGFloat
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
                 .font(Typeface.bodyStrong).foregroundStyle(Palette.text).lineLimit(1).fixedSize()
-                .padding(.leading, 14).padding(.trailing, 7)
+                .padding(.leading, 14).padding(.trailing, trailing)
                 .frame(height: 34)
                 .background(Palette.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
