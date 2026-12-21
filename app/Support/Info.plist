@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jarvis listens to you while a session runs. Your voice goes to the voice provider you chose; nothing is recorded on this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>With the voice on this Mac, Jarvis turns your speech into text with Apple's speech recognition on this Mac. Your voice does not leave it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>When you turn the camera on, Jarvis sends a still picture now and then to the voice provider you chose. It is off until you turn it on.</string>
 	<key>NSAppTransportSecurity</key>

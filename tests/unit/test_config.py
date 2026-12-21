@@ -42,8 +42,16 @@ def config_of(argv: list[str]) -> Config:
     return config_from(start, resolve_start(parser, args, start, None, 0))
 
 
+NO_SERVER = sup._not_probed("http://127.0.0.1:11434/v1")
+
+
+def voice_parts(config: Config) -> Any:
+    """The voice parts of a config whose roles do not use the model server on this Mac."""
+    return sup.voice_parts(config, status=NO_SERVER, say_voices=())
+
+
 def backend_factory(config: Config) -> Any:
-    return sup.voice_parts(config)[0]
+    return voice_parts(config)[0]
 
 
 def task_worker(config: Config) -> tuple[agent.AgentWorker | None, AuditLog]:
@@ -328,18 +336,18 @@ class XaiOptionsTest(ConfigTestCase):
         with mock.patch.dict(sys.modules, {"jarvis.providers.xai_secret": fake}), \
                 mock.patch.dict(os.environ, {"XAI_API_KEY": "sentinel-credential-value-0001"}), \
                 mock.patch.object(xai_realtime.XaiRealtimeTransport, "factory", wraps=xai_realtime.XaiRealtimeTransport.factory) as made:
-            factory, reason = sup.voice_parts(config)
+            factory, reason = voice_parts(config)
         made.assert_called_once_with(mint_client_secret)
         self.assertIsNone(reason)
         self.assertIsInstance(factory(), XaiRealtimeBackend)
         with mock.patch.dict(sys.modules, {"jarvis.providers.xai_secret": fake}), mock.patch.dict(os.environ, {"XAI_API_KEY": ""}):
-            _, reason = sup.voice_parts(config)
+            _, reason = voice_parts(config)
         self.assertEqual(reason, sup.XAI_KEY_MISSING)
 
     def test_a_secret_source_that_cannot_be_used_makes_the_voice_unavailable(self) -> None:
         for spec, why in (("jarvis_no_such_module:mint", "it cannot be imported"), (f"{__name__}:not_async", "it is not an async function")):
             with self.subTest(spec=spec), self.assertLogs("jarvis", "WARNING"):
-                factory, reason = sup.voice_parts(config_of(["serve", "--backend", "xai", "--xai-secret-source", spec]))
+                factory, reason = voice_parts(config_of(["serve", "--backend", "xai", "--xai-secret-source", spec]))
                 self.assertEqual(reason, f"the --xai-secret-source function {spec} cannot be used: {why}")
                 self.assertIsInstance(factory(), XaiRealtimeBackend)
 
@@ -974,3 +982,81 @@ class SeesScreenInstructionsTest(unittest.TestCase):
                 "certainty in the normal view you may read directly. ", "",
             ),
         )
+
+
+ALL_LOCAL = ["--backend", "local", *(flag for role in ("look", "worker", "control", "summary") for flag in (f"--{role}-provider", "local"))]
+
+
+class LocalOptionsTest(ConfigTestCase):
+    def test_the_voice_on_this_mac(self) -> None:
+        config = config_of(["serve", "--backend", "local", "--model", "apple-speech", "--voice", "Samantha", "--vad-silence-ms", "900"])
+        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "apple-speech", "Samantha", 900))
+        self.assertEqual((config.talk_provider, config.talk_model), ("local", "qwen3:4b-instruct-2507"))
+        self.assertIsNone(config.turn_detection)
+        self.assertEqual(
+            (config.local_url, config.stt_url, config.stt_model, config.speech_helper, config.speech_rate, config.offline),
+            ("http://127.0.0.1:11434/v1", "http://127.0.0.1:8178/v1/audio/transcriptions", "", "", 0, False),
+        )
+        self.assertIsNone(config_of(["serve", "--backend", "local"]).vad_silence_ms)  # LOCAL_END_SILENCE_MS then
+        self.assertEqual(sup.LOCAL_END_SILENCE_MS, 700)
+
+    def test_the_flags_that_apply_to_the_voice_on_this_mac(self) -> None:
+        for flag, value in (("--turn-detection", "server_vad"), ("--gemini-platform", "vertex"), ("--transcription-model", "x")):
+            with self.subTest(flag):
+                self.assertIn(f"{flag} applies only to --backend", self.usage_error(["serve", "--backend", "local", flag, value]))
+        self.assertIn("--vad-silence-ms must be from 200 to 3000", self.usage_error(["serve", "--backend", "local", "--vad-silence-ms", "3001"]))
+        self.assertIn(
+            "--model: gpt-realtime-2.1 is an OpenAI model; choose a model on this Mac",
+            self.usage_error(["serve", "--backend", "local", "--model", "gpt-realtime-2.1"]),
+        )
+
+    def test_offline_names_the_flag_to_give(self) -> None:
+        self.assertIn("jarvis: error: --offline: the voice role is on openai, and offline mode allows only models on this Mac; give --backend local", self.usage_error(["serve", "--offline"]))
+        self.assertIn(
+            "jarvis: error: --offline: the vision role is on anthropic, and offline mode allows only models on this Mac; give --look-provider local",
+            self.usage_error(["serve", "--backend", "local", "--offline"]),
+        )
+        self.assertIn(
+            "jarvis: error: --offline: the talk role is on openai, and offline mode allows only models on this Mac; give --talk-provider local",
+            self.usage_error(["serve", *ALL_LOCAL, "--talk-provider", "openai", "--talk-model", "gpt-6-luna", "--offline"]),
+        )
+
+    def test_config_checks_the_voice_on_this_mac_and_offline_mode(self) -> None:
+        config = config_of(["serve", *ALL_LOCAL, "--offline"])
+        self.assertTrue(config.offline)
+        cases = {
+            "the local voice's model must be one of": {"model": "gpt-realtime-2.1"},
+            "vad_silence_ms applies only to the local backend": {"backend": "fake", "model": "parrot", "vad_silence_ms": 700},
+            "--vad-silence-ms must be from 200 to 3000": {"vad_silence_ms": 100},
+            "speech_rate must be 0 or 90 to 360": {"speech_rate": 50},
+            "offline mode needs the voice on this Mac": {
+                "backend": "openai", "model": "gpt-realtime-2.1", "transcription_model": "gpt-transcribe", "vad_silence_ms": None,
+                "turn_detection": TurnDetection(type="server_vad", silence_duration_ms=None, eagerness=None, threshold=None),
+            },
+            "the vision role is on anthropic": {"look_provider": "anthropic"},
+            "the talk role is on openai": {"talk_provider": "openai"},
+            "talk_provider must be one of": {"talk_provider": "nobody"},
+        }
+        for message, changes in cases.items():
+            with self.subTest(message), self.assertRaises(ValueError) as raised:
+                dataclasses.replace(config, **changes)
+            self.assertIn(message, str(raised.exception))
+        self.assertTrue(dataclasses.replace(config, backend="fake", model="parrot").offline)  # the fake voice sends nothing
+
+    def test_the_live_price_of_the_voice_on_this_mac_follows_its_talk_model(self) -> None:
+        local = config_of(["serve", "--backend", "local"])
+        self.assertIs(local.live_prices["whisper-server"], sup.LOCAL_VOICE_PRICE)
+        self.assertEqual(dict(sup.LOCAL_VOICE_PRICE.usd_per_million_tokens), {"cost_micro_usd": 1.0, "text_in": 0.0, "text_out": 0.0})
+        priced = config_of(["serve", "--backend", "local", "--talk-provider", "openai", "--talk-model", "gpt-6-luna"])
+        self.assertIs(priced.live_prices["whisper-server"], sup.LOCAL_VOICE_PRICE)
+        unpriced = config_of(["serve", "--backend", "local", "--talk-provider", "openai", "--talk-model", "typed-model"])
+        self.assertNotIn("whisper-server", unpriced.live_prices)
+        self.assertEqual(config_of(["serve"]).live_prices, LIVE_PRICES)
+
+    def test_spoken_text_adds_one_sentence(self) -> None:
+        plain = voice_instructions(look_closely=True, sees_screen=False)
+        spoken = voice_instructions(look_closely=True, sees_screen=False, spoken_text=True)
+        self.assertEqual(spoken, plain + (
+            " Your words are read aloud by a speech program: write plain spoken sentences only, with no markdown, lists, code, "
+            "emoji or symbols to read out."
+        ))

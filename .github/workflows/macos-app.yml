@@ -38,6 +38,36 @@ jobs:
       - name: Build the app bundle
         # build-app.sh checks that the repository holds the brain; it does not need the Python environment.
         run: app/scripts/build-app.sh
+      - name: Speech helper with the newest Xcode
+        # The default toolchain predates macOS 26, so the helper's SpeechAnalyzer path is compiled only by
+        # a newer Xcode. When the runner has one, the helper must build with it too.
+        run: |
+          newest=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$newest" ]; then
+            echo "no Xcode 26 or later on this runner: the macOS 26 path of the helper was not compiled here"
+            ls -d /Applications/Xcode*.app
+            exit 0
+          fi
+          echo "building the helper with $newest"
+          DEVELOPER_DIR="$newest/Contents/Developer" swift build --package-path app --product jarvis-speech --scratch-path app/.build-newest
+      - name: Speech helper answers in its protocol
+        # No microphone, no model: with no audio and stdin closed at once, the helper must answer with one
+        # protocol line (ready, or a fatal error with a known code) and exit.
+        run: |
+          set +e
+          app/build/Jarvis.app/Contents/Helpers/jarvis-speech --rate 16000 --language en-US < /dev/null > helper.out 2> helper.err
+          code=$?
+          set -e
+          echo "exit $code"; cat helper.out; cat helper.err
+          python3 - <<'EOF'
+          import json
+          lines = open("helper.out").read().splitlines()
+          assert lines, "the helper wrote nothing"
+          first = json.loads(lines[0])
+          codes = {"not_authorized", "no_on_device", "locale_unsupported", "assets_missing", "bad_input", "failed"}
+          assert first["type"] == "ready" and first["on_device"] is True or first["type"] == "error" and first["id"] is None and first["code"] in codes, first
+          print("protocol line ok:", first["type"], first.get("engine") or first.get("code"))
+          EOF
       - name: Size of the app
         run: |
           du -sh app/build/Jarvis.app

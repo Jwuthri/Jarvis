@@ -1,13 +1,25 @@
-// The settings screen: provider and model of each role, the voice name, language, access and limits.
+// The settings screen: what leaves this Mac, provider and model of each role, the voice name, the programs on
+// this Mac that run local models, language, access and limits.
 // Everything it shows comes from the brain's settings message (the values in force, the fields locked by
-// start flags, the catalogue of providers and models, what runs now); the page keeps no list of its own.
+// start flags, the catalogue of providers and models, what runs now, what leaves this Mac); the page keeps no
+// list of its own.
 // Apply sends settings.apply. The brain checks the values, asks for a confirmation when the change widens
 // access, and restarts with them; the page then reconnects by itself and gets the next settings message.
 
 // The model and voice selects use this value for their "Other…" entry: no model id or voice name is empty.
 const OTHER = '';
-// Roles that only run with an access or limit switched on (section "Keys needed for this setup").
-const ROLE_NEEDS = Object.freeze({ control: (values) => values.access.control, summary: (values) => values.limits.memory });
+// The talk model answers only while the voice runs on this Mac.
+const talkUsed = (values) => values.roles.voice.provider === 'local';
+// Roles that only run with an access or limit switched on, or with the voice on this Mac (section "Keys needed for this setup").
+const ROLE_NEEDS = Object.freeze({ control: (values) => values.access.control, summary: (values) => values.limits.memory, talk: talkUsed });
+// Roles whose row and roles-line entry are shown only with these values; every other role is always shown.
+const ROLE_SHOWN = Object.freeze({ talk: talkUsed });
+const roleShown = (values, role) => ROLE_SHOWN[role]?.(values) ?? true;
+// The provider of models served on this Mac: it needs no key.
+const LOCAL = 'local';
+const OFFLINE_LABEL = 'Offline: the brain connects to nothing outside this Mac';
+const EGRESS_TITLE = 'What leaves your Mac';
+const EGRESS_OFFLINE = ' (offline mode: the brain refuses other connections)';
 const MISSING_TEXT = ' (missing: access off until the folder is back)';
 const KEYS_TITLE = 'Keys needed for this setup';
 const APPLY_BLOCKED_TEXT = Object.freeze({ sending: 'Applying…', restarting: 'Restarting Jarvis…' });
@@ -41,6 +53,8 @@ function errorId(path) {
 const choiceOf = (catalog, role, provider) => catalog.choices.find((c) => c.role === role && c.provider === provider);
 const modelOf = (catalog, role, provider, id) => catalog.models.find((m) => m.role === role && m.provider === provider && m.id === id);
 const modelsFor = (catalog, role, provider) => catalog.models.filter((m) => m.role === role && m.provider === provider);
+// The readiness of a speech engine of the voice on this Mac, {engine, ready, reason}; undefined for any other model.
+const engineOf = (catalog, role, provider, id) => (role === 'voice' && provider === LOCAL ? catalog.local.speech.find((s) => s.engine === id) : undefined);
 
 /** The id of the model a provider change selects for (role, provider): the catalogue entry with default true. */
 function defaultModel(catalog, role, provider) {
@@ -97,6 +111,7 @@ function runningText(settings, run) {
 export function rolesLine(settings) {
   const parts = [];
   for (const role of settings.catalog.roles) {
+    if (!roleShown(settings.values, role.id)) continue;
     const run = settings.running.find((entry) => entry.role === role.id);
     if (run !== undefined) parts.push(`${role.short}: ${runningText(settings, run)}`);
   }
@@ -138,6 +153,7 @@ export function chipFor(settings, draft, role) {
 export function providerStatus(settings, draft) {
   return readiness(settings.catalog, usedPairs(draft)).map(({ provider, noPackage, noKey }) => {
     const line = { provider: provider.id, label: provider.label };
+    if (provider.id === LOCAL) return { ...line, text: `${provider.label}: no key needed`, level: 'ok' };
     if (noPackage !== undefined) return { ...line, text: `${provider.label}: package missing (pip install ${noPackage.package})`, level: 'warn' };
     if (noKey !== undefined) {
       const text = `${provider.label}: key not found (set ${noKey.credential_hint} where Jarvis is started: in the terminal, `
@@ -148,20 +164,47 @@ export function providerStatus(settings, draft) {
   });
 }
 
-/** The text of a model option: its label, its hint, and whether it is untested or unpriced. */
-export function modelOptionText(model) {
+/**
+ * The text of a model option: its label, its hint, whether it is untested or unpriced, and for a speech
+ * engine on this Mac whether it is ready (engine is its catalog.local.speech entry).
+ */
+export function modelOptionText(model, engine = undefined) {
   return [
     model.label,
     model.hint === undefined ? '' : ` (${model.hint})`,
     model.tested ? '' : ' (not tested yet)',
     model.priced ? '' : ' (not priced)',
+    engine === undefined || engine.ready ? '' : ' (not ready)',
   ].join('');
+}
+
+/** The heading of the "What leaves your Mac" box, from the settings message's egress. */
+export function egressHeading(egress) {
+  if (!egress.nothing_leaves) return EGRESS_TITLE;
+  return `${EGRESS_TITLE}: nothing${egress.offline ? EGRESS_OFFLINE : ''}`;
+}
+
+/** The lines that say what the model server on this Mac is, from catalog.local.server. */
+export function serverStatusLines(server) {
+  const host = new URL(server.url).host;
+  const count = `${server.models.length} ${server.models.length === 1 ? 'model' : 'models'}`;
+  let line;
+  if (!server.reachable) line = server.reason ?? `No local server answers at ${host}.`;
+  else if (server.kind === 'ollama') line = `Ollama${server.version === null ? '' : ` ${server.version}`} at ${host}: ${count}`;
+  else if (server.kind === 'lmstudio') line = `LM Studio at ${host}: ${count}`;
+  else line = `A server at ${host} (Jarvis cannot tell what it runs): ${count}`;
+  if (server.refused.length === 0) return [line];
+  return [line, `Refused (they run outside this Mac): ${server.refused.join(', ')}`];
 }
 
 /**
  * A preset applied to values: {values, kept}. A role whose locked field the preset would change is kept
  * whole, since a locked provider with the preset's model of another provider is not a valid choice; kept
  * counts the locked fields the preset would have changed. A role the preset leaves out stays as it is.
+ * The preset also sets offline mode, unless a start flag locks it, or turning it on would not fit: offline mode
+ * needs every role on this Mac, and a flag kept one elsewhere (offlineHeldBy names that flag), and it needs
+ * commands without the internet, and a flag turned that on (networkHeldBy names that flag). When the preset
+ * turns offline mode on, it turns the commands' internet off.
  */
 export function applyPreset(values, preset, locked) {
   const lockedPaths = new Set(locked.map((lock) => lock.field));
@@ -174,12 +217,41 @@ export function applyPreset(values, preset, locked) {
     if (lockedChanges > 0) kept += lockedChanges;
     else next.roles[role] = { ...current, ...target };
   }
+  if (preset.limits.offline !== next.limits.offline) {
+    const fits = !preset.limits.offline || (
+      Object.values(next.roles).every((fields) => fields.provider === 'local') && networkHeldBy(next, locked) === null
+    );
+    if (lockedPaths.has('limits.offline') || !fits) kept += 1;
+    else {
+      next.limits.offline = preset.limits.offline;
+      // The brain refuses the internet for commands in offline mode.
+      if (next.limits.offline) next.access.worker_network = false;
+    }
+  }
   return { values: next, kept };
 }
 
-/** The id of the first preset whose roles all equal the values (a role it leaves out is ignored), or null. */
+/** The start flag that turned on the internet for commands of values, so offline mode cannot go on; null when none did. */
+export function networkHeldBy(values, locked) {
+  const lock = locked.find(({ field }) => field === 'access.worker_network');
+  return lock !== undefined && values.access.worker_network ? lock.flag : null;
+}
+
+/** The start flag that keeps a role of values off this Mac, so offline mode cannot go on; null when none does. */
+export function offlineHeldBy(values, locked) {
+  const lock = locked.find(({ field }) => {
+    const [top, role] = field.split('.');
+    return top === 'roles' && values.roles[role] !== undefined && values.roles[role].provider !== 'local';
+  });
+  return lock === undefined ? null : lock.flag;
+}
+
+/**
+ * The id of the first preset whose roles all equal the values (a role it leaves out is ignored) and whose
+ * offline mode is the values' one, or null.
+ */
 export function matchingPreset(values, presets) {
-  const match = presets.find((preset) => Object.entries(preset.roles).every(
+  const match = presets.find((preset) => preset.limits.offline === values.limits.offline && Object.entries(preset.roles).every(
     ([role, target]) => Object.entries(target).every(([field, value]) => values.roles[role][field] === value),
   ));
   return match === undefined ? null : match.id;
@@ -339,7 +411,7 @@ export class SettingsPanel {
     if (this.phase !== 'idle') return APPLY_BLOCKED_TEXT[this.phase];
     if (!this.isConnected() || this.current === null) return 'Not connected.';
     if (!this.isDirty()) return 'No changes.';
-    if (Object.values(this.draft.roles).some((fields) => fields.model === OTHER)) return 'Type a model id.';
+    if (Object.entries(this.draft.roles).some(([role, fields]) => roleShown(this.draft, role) && fields.model === OTHER)) return 'Type a model id.';
     if (this.draft.roles.voice.voice === OTHER) return 'Type a voice name.';
     return null;
   }
@@ -492,10 +564,21 @@ export class SettingsPanel {
   }
 
   choosePreset(preset) {
-    const { values, kept } = applyPreset(this.draft, preset, this.current.locked);
+    const { locked } = this.current;
+    const { values, kept } = applyPreset(this.draft, preset, locked);
+    const networkOff = this.draft.access.worker_network && !values.access.worker_network;
     this.draft = values;
     this.other.clear();
-    const keptText = kept === 0 ? '' : ` ${kept} ${kept === 1 ? 'setting' : 'settings'} kept: set at start by a flag.`;
+    let keptText = kept === 0 ? '' : ` ${kept} ${kept === 1 ? 'setting' : 'settings'} kept: set at start by a flag.`;
+    if (preset.limits.offline && !values.limits.offline) {
+      const roleFlag = offlineHeldBy(values, locked);
+      const networkFlag = networkHeldBy(values, locked);
+      if (roleFlag !== null) keptText += ` Offline mode stays off: it needs every role on this Mac, and ${roleFlag} sets one at start.`;
+      else if (networkFlag !== null) {
+        keptText += ` Offline mode stays off: commands may not use the internet in offline mode, and ${networkFlag} lets them at start.`;
+      }
+    }
+    if (networkOff) keptText += ' Commands may no longer use the internet: offline mode allows none.';
     this.presetNote = `${preset.note}${keptText}`;
     this.draw();
   }
@@ -553,7 +636,7 @@ export class SettingsPanel {
     this.byId.clear();
     this.drawPresets();
     this.drawKeys();
-    this.body(this.ui.settingsRoles).replaceChildren(...this.roleRows());
+    this.body(this.ui.settingsRoles).replaceChildren(...this.roleRows(), this.localSection());
     this.body(this.ui.settingsAccess).replaceChildren(...this.accessFields());
     this.body(this.ui.settingsLimits).replaceChildren(...this.limitFields());
     this.render();
@@ -572,6 +655,18 @@ export class SettingsPanel {
       this.bodies.set(fieldset, body);
     }
     return body;
+  }
+
+  /** What leaves this Mac with the values in force, in the brain's words. */
+  egressBox() {
+    const { egress } = this.current;
+    const box = element(
+      'section', { className: 'settings-egress', id: 'settings-egress' },
+      element('h3', { className: 'settings-egress-title', id: 'settings-egress-title', textContent: egressHeading(egress) }),
+      ...egress.lines.map((line) => element('p', { className: 'egress-line', textContent: line })),
+    );
+    box.setAttribute('aria-labelledby', 'settings-egress-title');
+    return box;
   }
 
   drawPresets() {
@@ -593,7 +688,8 @@ export class SettingsPanel {
       line.dataset.level = level;
       return line;
     });
-    this.ui.settingsKeys.replaceChildren(element('h3', { className: 'settings-keys-title', textContent: KEYS_TITLE }), ...lines);
+    // What leaves this Mac comes first: it is what the user agrees to with these settings.
+    this.ui.settingsKeys.replaceChildren(this.egressBox(), element('h3', { className: 'settings-keys-title', textContent: KEYS_TITLE }), ...lines);
   }
 
   lockOf(path) {
@@ -637,7 +733,7 @@ export class SettingsPanel {
 
   roleRows() {
     const { catalog } = this.current;
-    return catalog.roles.filter((role) => role.id in this.draft.roles).map((role) => {
+    return catalog.roles.filter((role) => role.id in this.draft.roles && roleShown(this.draft, role.id)).map((role) => {
       const row = element('div', { className: 'settings-role' });
       row.dataset.role = role.id;
       row.append(this.providerField(role), this.modelField(role));
@@ -667,7 +763,10 @@ export class SettingsPanel {
       this.other.delete(`roles.${role.id}.voice`);
       this.edited();
     });
-    return this.field(path, role.label, select, { inMore: false });
+    // What to know about this provider in this role, such as how well small local models do it.
+    const note = choiceOf(catalog, role.id, this.draft.roles[role.id].provider)?.note;
+    const extra = note === undefined ? [] : [element('p', { className: 'settings-note choice-note', textContent: note })];
+    return this.field(path, role.label, select, { inMore: false, extra });
   }
 
   modelField(role) {
@@ -677,7 +776,7 @@ export class SettingsPanel {
     const curated = modelsFor(catalog, role.id, provider);
     const choice = choiceOf(catalog, role.id, provider);
     const other = this.other.has(path) || !curated.some((entry) => entry.id === model);
-    const options = curated.map((entry) => ({ value: entry.id, text: modelOptionText(entry) }));
+    const options = curated.map((entry) => ({ value: entry.id, text: modelOptionText(entry, engineOf(catalog, role.id, provider, entry.id)) }));
     if (choice?.other_model) options.push({ value: OTHER, text: 'Other model…' });
     const select = selectElement(options, other ? OTHER : model);
     select.id = fieldId(path);
@@ -687,7 +786,12 @@ export class SettingsPanel {
       this.draft.roles[role.id].model = select.value;
       this.edited();
     });
-    if (!other) return this.field(path, `${role.short} model`, select, { inMore: false });
+    if (!other) {
+      // A speech engine on this Mac that cannot run yet says why under the select.
+      const engine = engineOf(catalog, role.id, provider, model);
+      const extra = engine === undefined || engine.ready ? [] : [element('p', { className: 'settings-note engine-note', textContent: `Not ready: ${engine.reason}` })];
+      return this.field(path, `${role.short} model`, select, { inMore: false, extra });
+    }
     // "Other model…": the typed id is the field; the select only leads back to the list.
     this.trackControl(select, () => this.lockOf(path) !== undefined);
     const input = element('input', {
@@ -884,18 +988,38 @@ export class SettingsPanel {
     ];
   }
 
-  textField(path, label, maxLength) {
+  /**
+   * The section "On this Mac": what the model server on this Mac is, offline mode, and where Jarvis finds the
+   * programs on this Mac that run the local roles.
+   */
+  localSection() {
+    const status = serverStatusLines(this.current.catalog.local.server)
+      .map((text) => element('p', { className: 'settings-note local-status', textContent: text }));
+    return element(
+      'fieldset', { className: 'settings-local' },
+      element('legend', { textContent: 'On this Mac' }),
+      ...status,
+      this.checkbox('limits.offline', OFFLINE_LABEL, { inMore: false }),
+      this.textField('local.server_url', 'Model server address (Ollama or LM Studio)', 300, { inMore: false }),
+      this.textField('local.stt_url', 'Speech-to-text server address', 300, { inMore: false }),
+      this.textField('local.stt_model', "Speech-to-text model: a Hugging Face id already downloaded, or a folder (empty: the engine's default)", 4096, { inMore: false }),
+      this.textField('local.speech_helper', 'Apple speech helper: its full path (empty: none)', 4096, { inMore: false }),
+      this.numberField('local.speech_rate', "Speech rate in words per minute (0 = the system's rate)", 360, { inMore: false, step: '1' }),
+    );
+  }
+
+  textField(path, label, maxLength, { inMore = true } = {}) {
     const input = element('input', { type: 'text', maxLength, autocomplete: 'off', spellcheck: false, value: readPath(this.draft, path) });
     input.addEventListener('input', () => {
       writePath(this.draft, path, input.value);
       this.edited({ redraw: false });
     });
-    return this.field(path, label, input, { inMore: true });
+    return this.field(path, label, input, { inMore });
   }
 
   /** A number field: the draft takes each finite number typed; leaving the field shows the draft's number again. */
-  numberField(path, label, max) {
-    const input = element('input', { type: 'number', min: '0', max: String(max), step: 'any', value: String(readPath(this.draft, path)) });
+  numberField(path, label, max, { inMore = true, step = 'any' } = {}) {
+    const input = element('input', { type: 'number', min: '0', max: String(max), step, value: String(readPath(this.draft, path)) });
     input.addEventListener('input', () => {
       const value = input.value.trim() === '' ? NaN : Number(input.value);
       if (!Number.isFinite(value)) return;
@@ -903,7 +1027,7 @@ export class SettingsPanel {
       this.edited({ redraw: false });
     });
     input.addEventListener('change', () => this.edited());
-    return this.field(path, label, input, { inMore: true });
+    return this.field(path, label, input, { inMore });
   }
 
   /** Update texts and states; the fields themselves are drawn by draw(). */

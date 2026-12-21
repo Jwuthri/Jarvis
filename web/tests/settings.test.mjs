@@ -4,8 +4,9 @@ import { mock, test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
-  CONTROL_MODES, LOST_DURING_RESTART_TEXT, SettingsPanel, applyPreset, chipFor, confirmText, fieldId, matchingPreset, modelOptionText,
-  normalizeDraft, onProviderChange, problemKey, providerStatus, rolesLine, runningNote,
+  CONTROL_MODES, LOST_DURING_RESTART_TEXT, SettingsPanel, applyPreset, chipFor, confirmText, egressHeading, fieldId, matchingPreset,
+  networkHeldBy, offlineHeldBy,
+  modelOptionText, normalizeDraft, onProviderChange, problemKey, providerStatus, rolesLine, runningNote, serverStatusLines,
 } from '../settings.js';
 
 const PROTOCOL = JSON.parse(readFileSync(new URL('../../protocol/jarvis.v1.json', import.meta.url)));
@@ -85,6 +86,7 @@ const PROVIDERS = [
   { id: 'gemini', label: 'Google (Gemini)', short: 'Google' },
   { id: 'xai', label: 'xAI (Grok)', short: 'xAI' },
   { id: 'openrouter', label: 'OpenRouter', short: 'OpenRouter' },
+  { id: 'local', label: 'On this Mac (Ollama, LM Studio)', short: 'This Mac' },
 ];
 const ROLES = [
   { id: 'voice', label: 'Voice', short: 'Voice' },
@@ -92,32 +94,46 @@ const ROLES = [
   { id: 'worker', label: 'Jobs (read and write files)', short: 'Jobs' },
   { id: 'control', label: 'Control (mouse and keyboard)', short: 'Control' },
   { id: 'summary', label: 'Memory summaries', short: 'Memory' },
+  { id: 'talk', label: 'Talk (answers when the voice is on this Mac)', short: 'Talk' },
 ];
 const PACKAGES = { anthropic: 'anthropic==2.3.0', openai: 'openai==3.42.1', gemini: 'google-genai==3.9.0', xai: 'openai==3.42.1', openrouter: 'openai==3.42.1' };
 const CREDENTIALS = {
   anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY or GOOGLE_API_KEY', xai: 'XAI_API_KEY', openrouter: 'OPENROUTER_API_KEY',
+  local: 'no key needed',
 };
 const XAI_CONTROL_REASON = 'xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool call, so control jobs cannot use xAI in this version.';
+const TALK_REASON = 'In this version the talk model runs on this Mac or on OpenAI only.';
+const UNAVAILABLE = new Map([
+  ['control/xai', XAI_CONTROL_REASON], ['talk/anthropic', TALK_REASON], ['talk/gemini', TALK_REASON], ['talk/xai', TALK_REASON], ['talk/openrouter', TALK_REASON],
+]);
+const CHOICE_NOTES = {
+  'control/local': 'Not tested. Small local models often miss clicks: start with Dry run, and use a vision model with tool calling, such as qwen3-vl:8b.',
+  'talk/local': 'Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on Ask every time.',
+  'worker/local': 'Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click still apply.',
+};
+const ENGINES = ['whisper-server', 'mlx-whisper', 'parakeet-mlx', 'apple-speech'];
 const CURATED = {
-  voice: { openai: ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'], gemini: ['gemini-live-1', 'gemini-4-live', 'gemini-3.8-live'], xai: ['grok-voice-3.0'] },
+  voice: { openai: ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'], gemini: ['gemini-live-1', 'gemini-4-live', 'gemini-3.8-live'], xai: ['grok-voice-3.0'], local: ENGINES },
   vision: {
     anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'], openai: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol'],
     gemini: ['gemini-4-hydrogen', 'gemini-helium', 'gemini-4-neon'], xai: ['grok-4.7'],
-    openrouter: ['anthropic/claude-haiku-5.5', 'openai/gpt-6.1-terra', 'google/gemini-4-hydrogen'],
+    openrouter: ['anthropic/claude-haiku-5.5', 'openai/gpt-6.1-terra', 'google/gemini-4-hydrogen'], local: ['qwen3-vl:4b-instruct', 'qwen3-vl:8b'],
   },
   worker: {
     anthropic: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'], openai: ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra'],
     gemini: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'], xai: ['grok-4.7'],
     openrouter: ['anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'openai/gpt-6.2-sol', 'google/gemini-4-neon'],
+    local: ['qwen3:8b', 'qwen3:30b-a3b-instruct-2507', 'qwen3:4b-instruct-2507'],
   },
   control: {
     anthropic: ['claude-sonnet-5-5', 'claude-opus-5-5'], openai: ['gpt-6.1-terra', 'gpt-6.2-sol'], gemini: ['gemini-4-hydrogen', 'gemini-4-neon'],
-    xai: [], openrouter: ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.1-terra', 'google/gemini-4-hydrogen'],
+    xai: [], openrouter: ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.1-terra', 'google/gemini-4-hydrogen'], local: ['qwen3-vl:8b', 'qwen3-vl:4b-instruct'],
   },
   summary: {
     anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'], openai: ['gpt-6-luna', 'gpt-6.1-terra'], gemini: ['gemini-helium', 'gemini-4-hydrogen'],
-    xai: ['grok-4.7'], openrouter: ['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'google/gemini-helium'],
+    xai: ['grok-4.7'], openrouter: ['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'google/gemini-helium'], local: ['qwen3:4b-instruct-2507', 'qwen3:8b'],
   },
+  talk: { anthropic: [], openai: ['gpt-6-luna', 'gpt-6.1-terra'], gemini: [], xai: [], openrouter: [], local: ['qwen3:4b-instruct-2507'] },
 };
 const LABELS = { 'claude-haiku-5-5': 'Haiku 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2' };
 const HINTS = {
@@ -126,7 +142,10 @@ const HINTS = {
 };
 const TESTED = new Map([['voice/openai/gpt-realtime-2.1', null], ['vision/anthropic/claude-haiku-5-5', null], ['worker/anthropic/claude-sonnet-5-5', 'read jobs only']]);
 const UNPRICED = new Set(['gemini-4-live']);
-const VOICES = { openai: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'], gemini: ['Zephyr', 'Kore'], xai: ['eve', 'ara', 'rex'] };
+const VOICES = {
+  openai: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'], gemini: ['Zephyr', 'Kore'], xai: ['eve', 'ara', 'rex'],
+  local: ['default', 'Samantha', 'Daniel'],
+};
 const role = (provider, model) => ({ provider, model });
 const PRESETS = [
   {
@@ -136,6 +155,7 @@ const PRESETS = [
       voice: { provider: 'openai', model: 'gpt-realtime-2.1', voice: 'marin' }, vision: role('anthropic', 'claude-haiku-5-5'),
       worker: role('anthropic', 'claude-sonnet-5-5'), control: role('anthropic', 'claude-sonnet-5-5'), summary: role('anthropic', 'claude-haiku-5-5'),
     },
+    limits: { offline: false },
   },
   {
     id: 'all_openai', label: 'All OpenAI', note: 'Everything on OpenAI: one key. Not tested yet.',
@@ -143,6 +163,7 @@ const PRESETS = [
       voice: { provider: 'openai', model: 'gpt-realtime-2.1', voice: 'marin' }, vision: role('openai', 'gpt-6.1-terra'),
       worker: role('openai', 'gpt-6.2-sol'), control: role('openai', 'gpt-6.1-terra'), summary: role('openai', 'gpt-6-luna'),
     },
+    limits: { offline: false },
   },
   {
     id: 'all_google', label: 'All Google', note: 'Everything on Google Gemini: one key. Not tested yet.',
@@ -150,6 +171,7 @@ const PRESETS = [
       voice: { provider: 'gemini', model: 'gemini-live-1', voice: 'Zephyr' }, vision: role('gemini', 'gemini-4-hydrogen'),
       worker: role('gemini', 'gemini-4-neon'), control: role('gemini', 'gemini-4-hydrogen'), summary: role('gemini', 'gemini-helium'),
     },
+    limits: { offline: false },
   },
   {
     id: 'all_xai', label: 'All xAI',
@@ -157,6 +179,7 @@ const PRESETS = [
     roles: {
       voice: { provider: 'xai', model: 'grok-voice-3.0', voice: 'eve' }, vision: role('xai', 'grok-4.7'), worker: role('xai', 'grok-4.7'), summary: role('xai', 'grok-4.7'),
     },
+    limits: { offline: false },
   },
   {
     id: 'openrouter', label: 'OpenRouter',
@@ -166,28 +189,73 @@ const PRESETS = [
       worker: role('openrouter', 'anthropic/claude-sonnet-5.5'), control: role('openrouter', 'anthropic/claude-sonnet-5.5'),
       summary: role('openrouter', 'anthropic/claude-haiku-5.5'),
     },
+    limits: { offline: false },
+  },
+  {
+    id: 'on_this_mac', label: 'On this Mac (offline)',
+    note: "Every model runs on this Mac through Ollama or LM Studio, speech through a whisper server or the Mac app's Apple speech, and Jarvis "
+      + 'refuses other connections. The models take about 11 GB of disk; 16 GB of memory or more is likely needed (not measured). Not tested yet.',
+    roles: {
+      voice: { provider: 'local', model: 'whisper-server', voice: 'default' }, talk: role('local', 'qwen3:4b-instruct-2507'),
+      vision: role('local', 'qwen3-vl:4b-instruct'), worker: role('local', 'qwen3:8b'), control: role('local', 'qwen3-vl:4b-instruct'),
+      summary: role('local', 'qwen3:4b-instruct-2507'),
+    },
+    limits: { offline: true },
   },
 ];
 const CONTROL_APPS = [{ id: 'com.apple.Terminal', name: 'Terminal' }, { id: 'com.apple.systempreferences', name: 'System Settings' }];
+const LOCAL_VALUES = {
+  server_url: 'http://127.0.0.1:11434/v1', stt_url: 'http://127.0.0.1:8178/v1/audio/transcriptions', stt_model: '', speech_helper: '', speech_rate: 0,
+};
 const RECOMMENDED = {
-  roles: structuredClone(PRESETS[0].roles),
+  roles: { ...structuredClone(PRESETS[0].roles), talk: role('local', 'qwen3:4b-instruct-2507') },
   language: 'en-US',
   access: { read_roots: ['/Users/you'], write_roots: [], worker_network: false, control: false, control_mode: 'dry-run', control_allow_apps: [] },
-  limits: { cap_hour_usd: 3, cap_day_usd: 10, standby_after_s: 90, wake_on_voice: true, memory: true },
+  limits: { cap_hour_usd: 3, cap_day_usd: 10, standby_after_s: 90, wake_on_voice: true, memory: true, offline: false },
+  local: LOCAL_VALUES,
+};
+const LOCAL_VOICE = { provider: 'local', model: 'whisper-server', voice: 'default' };
+const SERVER = {
+  url: 'http://127.0.0.1:11434/v1', reachable: true, kind: 'ollama', version: '0.13.5', models: ['qwen3:4b-instruct-2507', 'qwen3-vl:4b-instruct'],
+  refused: [], reason: null,
+};
+const SPEECH = [
+  { engine: 'whisper-server', ready: true },
+  { engine: 'mlx-whisper', ready: false, reason: 'the mlx-whisper package is not installed: pip install mlx-whisper==0.4.3' },
+  { engine: 'parakeet-mlx', ready: false, reason: 'the parakeet-mlx package is not installed: pip install parakeet-mlx==0.8.2' },
+  { engine: 'apple-speech', ready: false, reason: 'no Apple speech helper is set: start Jarvis from the Mac app, or give --speech-helper PATH' },
+];
+const CLOUD_EGRESS = {
+  offline: false, nothing_leaves: false, lines: [
+    'What you say, what Jarvis remembers about you, the answers of zoom and jobs, and the window or camera images you share go to OpenAI.',
+    'Images you ask Jarvis to look at closely go to Anthropic.', 'Files Jarvis reads in jobs go to Anthropic.', 'Conversation summaries go to Anthropic.',
+  ],
+};
+const OFFLINE_EGRESS = {
+  offline: true, nothing_leaves: true, lines: [
+    'Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (Ollama), 127.0.0.1:8178 (speech to text).',
+    'Jarvis cannot see whether those programs send anything on.',
+    'Jarvis cannot tell whether the program at 127.0.0.1:8178 runs its model on this Mac.',
+    "Jarvis refuses the Ollama cloud models it can see, but does not check Ollama's own cloud setting: set OLLAMA_NO_CLOUD=1.",
+  ],
 };
 
-function catalog({ missingPackages = [], missingKeys = [] } = {}) {
+function catalog({ missingPackages = [], missingKeys = [], server = SERVER } = {}) {
   const choices = [];
   const models = [];
   for (const { id: roleId } of ROLES) {
     for (const [provider, ids] of Object.entries(CURATED[roleId])) {
-      const unavailable = roleId === 'control' && provider === 'xai';
+      const reason = UNAVAILABLE.get(`${roleId}/${provider}`);
+      const fixedModels = roleId === 'voice' && ['gemini', 'local'].includes(provider);
       const choice = {
-        role: roleId, provider, available: !unavailable, other_model: !(roleId === 'voice' && provider === 'gemini') && !unavailable,
-        package_installed: !missingPackages.includes(provider), credential_found: !missingKeys.includes(provider), credential_hint: CREDENTIALS[provider],
+        role: roleId, provider, available: reason === undefined, other_model: !fixedModels && reason === undefined,
+        package_installed: !missingPackages.includes(provider), credential_found: provider === 'local' || !missingKeys.includes(provider),
+        credential_hint: CREDENTIALS[provider],
       };
-      if (unavailable) choice.reason = XAI_CONTROL_REASON;
-      if (roleId === 'voice' && provider === 'xai') choice.package_installed = true;
+      if (reason !== undefined) choice.reason = reason;
+      const note = CHOICE_NOTES[`${roleId}/${provider}`];
+      if (note !== undefined) choice.note = note;
+      if ((roleId === 'voice' && provider === 'xai') || provider === 'local') choice.package_installed = true;
       else choice.package = PACKAGES[provider];
       choices.push(choice);
       ids.forEach((id, index) => {
@@ -196,6 +264,7 @@ function catalog({ missingPackages = [], missingKeys = [] } = {}) {
           priced: provider === 'openrouter' || !UNPRICED.has(id),
         };
         if (HINTS[id] !== undefined) model.hint = HINTS[id];
+        else if (provider === 'local' && roleId !== 'voice') model.hint = server.models.includes(id) ? 'on your server' : 'suggested, not tested';
         const note = TESTED.get(`${roleId}/${provider}/${id}`);
         if (note) model.tested_note = note;
         models.push(model);
@@ -203,7 +272,9 @@ function catalog({ missingPackages = [], missingKeys = [] } = {}) {
     }
   }
   const voices = Object.entries(VOICES).flatMap(([provider, ids]) => ids.map((id, index) => ({ provider, id, default: index === 0 })));
-  return { roles: ROLES, providers: PROVIDERS, choices, models, voices, presets: PRESETS, control_apps: CONTROL_APPS };
+  return {
+    roles: ROLES, providers: PROVIDERS, choices, models, voices, presets: PRESETS, control_apps: CONTROL_APPS, local: { server, speech: SPEECH },
+  };
 }
 
 /** What runs for each role with these values, every role ready. */
@@ -211,14 +282,15 @@ function runningFor(values) {
   return ROLES.map(({ id }) => {
     if (id === 'control' && !values.access.control) return { role: id, state: 'off', reason: 'control jobs are not allowed' };
     if (id === 'summary' && !values.limits.memory) return { role: id, state: 'off', reason: 'memory is off' };
+    if (id === 'talk' && values.roles.voice.provider !== 'local') return { role: id, state: 'off', reason: 'used only when the voice is On this Mac' };
     return { role: id, state: 'ready', provider: values.roles[id].provider, model: values.roles[id].model };
   });
 }
 
-function makeSettings({ values = RECOMMENDED, revision = 2, locked = [], missing = [], running, lastApply, ...readiness } = {}) {
+function makeSettings({ values = RECOMMENDED, revision = 2, locked = [], missing = [], running, lastApply, egress = CLOUD_EGRESS, ...readiness } = {}) {
   const message = {
     type: 'settings', revision, file: '~/.jarvis/settings.json', values: structuredClone(values), locked, catalog: catalog(readiness),
-    running: running ?? runningFor(values), missing,
+    running: running ?? runningFor(values), missing, egress,
   };
   if (lastApply !== undefined) message.last_apply = lastApply;
   return checkMessage('brain', message);
@@ -502,7 +574,7 @@ test('a model option says its hint, and whether it is untested or unpriced', () 
   assert.equal(modelOptionText({ label: 'gemini-4-live', tested: false, priced: false }), 'gemini-4-live (not tested yet) (not priced)');
 });
 
-test('a preset fills the roles it names, skips locked fields and never touches access or limits', () => {
+test('a preset fills the roles it names, skips locked fields and never touches access or the other limits', () => {
   const source = withAccess({ control: true, write_roots: ['/Users/you/site'] });
   const before = structuredClone(source);
   const xai = applyPreset(source, PRESETS[3], []);
@@ -605,7 +677,7 @@ test('each role row has a labelled provider select, the model select with option
   const provider = byId(ui, 'set-roles-control-provider');
   assert.deepEqual(provider.children.map((o) => [o.value, o.textContent, o.disabled]), [
     ['anthropic', 'Anthropic (Claude)', false], ['openai', 'OpenAI', false], ['gemini', 'Google (Gemini)', false],
-    ['xai', 'xAI (Grok) (not available)', true], ['openrouter', 'OpenRouter', false],
+    ['xai', 'xAI (Grok) (not available)', true], ['openrouter', 'OpenRouter', false], ['local', 'On this Mac (Ollama, LM Studio)', false],
   ]);
   const labels = nodes(ui).filter((node) => node.tagName === 'LABEL');
   for (const control of nodes(ui).filter((node) => ['SELECT', 'INPUT'].includes(node.tagName))) {
@@ -992,7 +1064,7 @@ test('the panel opens by itself once per problem, with the focus on its heading'
 test('a preset click fills the draft and says what it kept; an edit away from every preset shows Custom', () => {
   const { panel, ui } = openPanel(makeSettings({ locked: [{ field: 'roles.vision.model', flag: '--look-model', saved: 'claude-haiku-5-5' }] }));
   const presetButton = (label) => ui.settingsPresets.children.find((button) => button.textContent === label);
-  assert.deepEqual(ui.settingsPresets.children.map((b) => b.type), ['button', 'button', 'button', 'button', 'button']);
+  assert.deepEqual(ui.settingsPresets.children.map((b) => b.type), ['button', 'button', 'button', 'button', 'button', 'button']);
   assert.equal(presetButton('Recommended').getAttribute('aria-pressed'), 'true');
   assert.equal(ui.settingsPresetNote.textContent, PRESETS[0].note);
   presetButton('All OpenAI').click();
@@ -1044,4 +1116,271 @@ test('a redraw gives the focus back to the control that had it', () => {
 test('the panel sets text only with textContent', () => {
   const source = readFileSync(new URL('../settings.js', import.meta.url), 'utf8');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(source));
+});
+
+// ---- models, speech and offline mode on this Mac ----
+
+const ON_THIS_MAC = PRESETS.find((preset) => preset.id === 'on_this_mac');
+const ALL_LOCAL = { ...applyPreset(RECOMMENDED, ON_THIS_MAC, []).values };
+
+test('the talk row, its roles-line entry and its keys line appear only with the voice on this Mac', () => {
+  const { panel, ui } = openPanel(makeSettings({ missingKeys: ['openai'] }));
+  assert.equal(byId(ui, 'set-roles-talk-provider'), null);
+  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 5);
+  change(byId(ui, 'set-roles-voice-provider'), 'local');
+  assert.deepEqual(panel.draft.roles.voice, LOCAL_VOICE);
+  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 6);
+  const talk = byId(ui, 'set-roles-talk-provider');
+  assert.deepEqual(talk.children.map((o) => [o.value, o.disabled]), [
+    ['anthropic', true], ['openai', false], ['gemini', true], ['xai', true], ['openrouter', true], ['local', false],
+  ]);
+  assert.equal(nodes(ui).find((node) => node.tagName === 'LABEL' && node.htmlFor === talk.id).textContent, 'Talk (answers when the voice is on this Mac)');
+  assert.deepEqual(texts(ui, 'key-line'), ['Anthropic (Claude): ready', 'On this Mac (Ollama, LM Studio): no key needed']);
+  change(talk, 'openai');
+  assert.deepEqual(panel.draft.roles.talk, role('openai', 'gpt-6-luna'));
+  assert.deepEqual(texts(ui, 'key-line'), ['Anthropic (Claude): ready', KEY_NOT_FOUND('OpenAI', 'OPENAI_API_KEY'), 'On this Mac (Ollama, LM Studio): no key needed']);
+  // Back on a realtime voice, the talk model runs nowhere: no row, and its key is not needed.
+  change(byId(ui, 'set-roles-voice-provider'), 'gemini');
+  assert.equal(byId(ui, 'set-roles-talk-provider'), null);
+  assert.deepEqual(texts(ui, 'key-line'), ['Anthropic (Claude): ready', 'Google (Gemini): ready']);
+
+  const values = withRoles({ voice: LOCAL_VOICE, talk: role('openai', 'gpt-6-luna') });
+  assert.equal(
+    rolesLine(makeSettings({ values })),
+    'Voice: This Mac whisper-server | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: Claude Haiku 5.5 | Talk: OpenAI gpt-6-luna',
+  );
+  assert.doesNotMatch(rolesLine(makeSettings()), /Talk/);
+});
+
+test('a talk model id left empty blocks Apply only while the talk row is shown', () => {
+  const { ui } = openPanel(makeSettings({ values: withRoles({ voice: LOCAL_VOICE }) }));
+  change(byId(ui, 'set-roles-talk-model'), '');
+  assert.equal(ui.settingsApplyNote.textContent, 'Type a model id.');
+  change(byId(ui, 'set-roles-voice-provider'), 'openai');
+  assert.notEqual(ui.settingsApplyNote.textContent, 'Type a model id.');
+});
+
+test('the voice on this Mac lists the four speech engines with their readiness, and the voices of this Mac', () => {
+  const { panel, ui } = openPanel(makeSettings({ values: withRoles({ voice: LOCAL_VOICE }) }));
+  const model = byId(ui, 'set-roles-voice-model');
+  assert.deepEqual(model.children.map((o) => [o.value, o.textContent]), [
+    ['whisper-server', 'whisper-server (not tested yet)'],
+    ['mlx-whisper', 'mlx-whisper (not tested yet) (not ready)'],
+    ['parakeet-mlx', 'parakeet-mlx (not tested yet) (not ready)'],
+    ['apple-speech', 'apple-speech (not tested yet) (not ready)'],
+  ]);
+  assert.deepEqual(texts(ui, 'engine-note'), []);
+  change(model, 'apple-speech');
+  assert.equal(panel.draft.roles.voice.model, 'apple-speech');
+  assert.deepEqual(texts(ui, 'engine-note'), ['Not ready: no Apple speech helper is set: start Jarvis from the Mac app, or give --speech-helper PATH']);
+  const voice = byId(ui, 'set-roles-voice-voice');
+  assert.deepEqual(voice.children.map((o) => o.textContent), ['default', 'Samantha', 'Daniel', 'Other voice…']);
+  assert.equal(voice.value, 'default');
+  change(voice, '');
+  type(byId(ui, 'set-roles-voice-voice-other'), 'Moira');
+  assert.equal(panel.draft.roles.voice.voice, 'Moira');
+  // The readiness note is for engines on this Mac only.
+  assert.equal(modelOptionText({ label: 'gpt-realtime-2.1', tested: true, priced: true }), 'gpt-realtime-2.1');
+});
+
+test('a local model select lists the models of its role, the ones on the server marked', () => {
+  const { ui } = openPanel(makeSettings({ values: withRoles({ vision: role('local', 'qwen3-vl:4b-instruct') }) }));
+  assert.deepEqual(byId(ui, 'set-roles-vision-model').children.map((o) => o.textContent), [
+    'qwen3-vl:4b-instruct (on your server) (not tested yet)', 'qwen3-vl:8b (suggested, not tested) (not tested yet)', 'Other model…',
+  ]);
+});
+
+test('a choice note shows under the provider select of its role', () => {
+  const { ui } = openPanel(makeSettings({ values: withRoles({ voice: LOCAL_VOICE }) }));
+  assert.deepEqual(texts(ui, 'choice-note'), [CHOICE_NOTES['talk/local']]);
+  change(byId(ui, 'set-roles-worker-provider'), 'local');
+  change(byId(ui, 'set-roles-control-provider'), 'local');
+  assert.deepEqual(texts(ui, 'choice-note'), [CHOICE_NOTES['worker/local'], CHOICE_NOTES['control/local'], CHOICE_NOTES['talk/local']]);
+  change(byId(ui, 'set-roles-talk-provider'), 'openai');
+  assert.deepEqual(texts(ui, 'choice-note'), [CHOICE_NOTES['worker/local'], CHOICE_NOTES['control/local']]);
+});
+
+test('the server status says what answers on this Mac, or why nothing does, and which models it refused', () => {
+  const server = (fields) => ({ ...SERVER, ...fields });
+  assert.deepEqual(serverStatusLines(SERVER), ['Ollama 0.13.5 at 127.0.0.1:11434: 2 models']);
+  assert.deepEqual(serverStatusLines(server({ version: null, models: ['qwen3:8b'] })), ['Ollama at 127.0.0.1:11434: 1 model']);
+  assert.deepEqual(
+    serverStatusLines(server({ url: 'http://127.0.0.1:1234/v1', kind: 'lmstudio', version: null })), ['LM Studio at 127.0.0.1:1234: 2 models'],
+  );
+  assert.deepEqual(
+    serverStatusLines(server({ url: 'http://[::1]:8080/v1', kind: 'other', version: null, models: [] })),
+    ['A server at [::1]:8080 (Jarvis cannot tell what it runs): 0 models'],
+  );
+  const reason = 'no local server answers at 127.0.0.1:11434: start Ollama or LM Studio if a role is On this Mac';
+  assert.deepEqual(serverStatusLines(server({ reachable: false, kind: null, version: null, models: [], reason })), [reason]);
+  assert.deepEqual(serverStatusLines(server({ refused: ['gpt-oss:120b-cloud', 'qwen3:cloud-alias'] })), [
+    'Ollama 0.13.5 at 127.0.0.1:11434: 2 models', 'Refused (they run outside this Mac): gpt-oss:120b-cloud, qwen3:cloud-alias',
+  ]);
+  const { ui } = openPanel(makeSettings({ server: server({ refused: ['gpt-oss:120b-cloud'] }) }));
+  assert.deepEqual(texts(ui, 'local-status'), ['Ollama 0.13.5 at 127.0.0.1:11434: 2 models', 'Refused (they run outside this Mac): gpt-oss:120b-cloud']);
+  assert.ok(nodes(ui).some((node) => node.tagName === 'LEGEND' && node.textContent === 'On this Mac'));
+});
+
+test('the On this Mac section edits the five local fields, each locked by its start flag', () => {
+  const { panel, ui, state } = openPanel();
+  const ids = ['server_url', 'stt_url', 'stt_model', 'speech_helper', 'speech_rate'].map((key) => `set-local-${key}`);
+  assert.deepEqual(ids.map((id) => byId(ui, id).value), [LOCAL_VALUES.server_url, LOCAL_VALUES.stt_url, '', '', '0']);
+  type(byId(ui, 'set-local-server_url'), 'http://127.0.0.1:1234/v1');
+  type(byId(ui, 'set-local-speech_helper'), '/Applications/Jarvis.app/Contents/Helpers/jarvis-speech');
+  const rate = byId(ui, 'set-local-speech_rate');
+  assert.deepEqual([rate.min, rate.max, rate.step], ['0', '360', '1']);
+  type(rate, '180');
+  panel.apply();
+  const { local } = checkMessage('client', state.sent[0]).values;
+  assert.deepEqual(local, {
+    ...LOCAL_VALUES, server_url: 'http://127.0.0.1:1234/v1', speech_helper: '/Applications/Jarvis.app/Contents/Helpers/jarvis-speech', speech_rate: 180,
+  });
+
+  const locked = [
+    { field: 'local.stt_url', flag: '--stt-url', saved: 'http://127.0.0.1:9000/v1/audio/transcriptions' },
+    { field: 'local.speech_rate', flag: '--speech-rate', saved: 0 },
+  ];
+  const { ui: fixed } = openPanel(makeSettings({ locked }));
+  assert.deepEqual(ids.map((id) => byId(fixed, id).disabled), [false, true, false, false, true]);
+  assert.deepEqual(texts(fixed, 'lock-note'), [
+    'Set at start by --stt-url. Restart Jarvis without --stt-url to change this here.',
+    'Saved value, used when Jarvis starts without --stt-url: http://127.0.0.1:9000/v1/audio/transcriptions',
+    'Set at start by --speech-rate. Restart Jarvis without --speech-rate to change this here.',
+    'Saved value, used when Jarvis starts without --speech-rate: 0',
+  ]);
+});
+
+test('an invalid local field is marked in the On this Mac section, which stays in view', () => {
+  const { panel, ui } = openPanel();
+  type(byId(ui, 'set-local-server_url'), 'http://10.0.0.5:11434/v1');
+  panel.apply();
+  panel.onResult(checkMessage('brain', {
+    type: 'settings.result', status: 'invalid', errors: [{ field: 'local.server_url', message: 'must be a loopback address of this Mac' }],
+  }));
+  const input = byId(ui, 'set-local-server_url');
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(byId(ui, 'err-local-server_url').textContent, 'must be a loopback address of this Mac');
+  assert.equal(ui.settingsMore.open, false);
+  assert.equal(globalThis.document.activeElement, input);
+});
+
+test('the offline checkbox sets limits.offline and honours --offline', () => {
+  const { panel, ui, state } = openPanel(makeSettings({ values: ALL_LOCAL }));
+  const box = byId(ui, 'set-limits-offline');
+  assert.equal(box.checked, true);
+  assert.equal(nodes(ui).find((node) => node.tagName === 'LABEL' && node.htmlFor === box.id).textContent, 'Offline: the brain connects to nothing outside this Mac');
+  change(box, false);
+  assert.equal(panel.draft.limits.offline, false);
+  panel.apply();
+  assert.equal(checkMessage('client', state.sent[0]).values.limits.offline, false);
+  const { ui: fixed } = openPanel(makeSettings({ values: ALL_LOCAL, locked: [{ field: 'limits.offline', flag: '--offline', saved: false }] }));
+  assert.equal(byId(fixed, 'set-limits-offline').disabled, true);
+  assert.ok(texts(fixed, 'lock-note').includes('Saved value, used when Jarvis starts without --offline: off'));
+});
+
+test('the box "What leaves your Mac" comes first and shows the brain\'s heading case and lines', () => {
+  assert.equal(egressHeading(CLOUD_EGRESS), 'What leaves your Mac');
+  assert.equal(egressHeading(OFFLINE_EGRESS), 'What leaves your Mac: nothing (offline mode: the brain refuses other connections)');
+  assert.equal(egressHeading({ ...OFFLINE_EGRESS, offline: false }), 'What leaves your Mac: nothing');
+
+  const { ui } = openPanel();
+  assert.equal(ui.settingsKeys.children[0].id, 'settings-egress');
+  assert.deepEqual(texts(ui, 'settings-egress-title'), ['What leaves your Mac']);
+  assert.deepEqual(texts(ui, 'egress-line'), CLOUD_EGRESS.lines);
+  const { ui: offline } = openPanel(makeSettings({ values: ALL_LOCAL, egress: OFFLINE_EGRESS }));
+  assert.deepEqual(texts(offline, 'settings-egress-title'), ['What leaves your Mac: nothing (offline mode: the brain refuses other connections)']);
+  assert.deepEqual(texts(offline, 'egress-line'), OFFLINE_EGRESS.lines);
+  const nothing = { ...OFFLINE_EGRESS, offline: false, lines: ['Jarvis connects to nothing outside this Mac.'] };
+  const { ui: plain } = openPanel(makeSettings({ values: { ...ALL_LOCAL, limits: { ...ALL_LOCAL.limits, offline: false } }, egress: nothing }));
+  assert.deepEqual(texts(plain, 'settings-egress-title'), ['What leaves your Mac: nothing']);
+  assert.deepEqual(texts(plain, 'egress-line'), nothing.lines);
+});
+
+test('the page never says that offline mode enforces anything', () => {
+  const source = readFileSync(new URL('../settings.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /enforc/i);
+  const { ui } = openPanel(makeSettings({ values: ALL_LOCAL, egress: OFFLINE_EGRESS }));
+  for (const node of nodes(ui)) assert.doesNotMatch(node.textContent, /enforc/i);
+});
+
+test('the On this Mac preset sets offline mode and the talk model, unless a flag locks offline mode', () => {
+  const { values, kept } = applyPreset(RECOMMENDED, ON_THIS_MAC, []);
+  assert.equal(kept, 0);
+  assert.equal(values.limits.offline, true);
+  assert.deepEqual(values.roles.talk, role('local', 'qwen3:4b-instruct-2507'));
+  assert.deepEqual(values.roles.voice, LOCAL_VOICE);
+  assert.equal(matchingPreset(values, PRESETS), 'on_this_mac');
+  assert.equal(matchingPreset({ ...values, limits: { ...values.limits, offline: false } }, PRESETS), null);
+  // Back to a cloud preset: offline mode goes off with it.
+  assert.equal(applyPreset(values, PRESETS[0], []).values.limits.offline, false);
+  const lockedOffline = applyPreset(RECOMMENDED, ON_THIS_MAC, [{ field: 'limits.offline', flag: '--offline', saved: false }]);
+  assert.deepEqual([lockedOffline.kept, lockedOffline.values.limits.offline], [1, false]);
+
+  const { panel, ui } = openPanel();
+  ui.settingsPresets.children.find((button) => button.textContent === 'On this Mac (offline)').click();
+  assert.equal(panel.draft.limits.offline, true);
+  assert.equal(byId(ui, 'set-limits-offline').checked, true);
+  assert.ok(byId(ui, 'set-roles-talk-provider') !== null);
+  assert.equal(ui.settingsPresetNote.textContent, ON_THIS_MAC.note);
+});
+
+test('the On this Mac preset leaves offline mode off when a flag keeps a role elsewhere', () => {
+  const locked = [{ field: 'roles.voice.provider', flag: '--backend', saved: false }];
+  const { values, kept } = applyPreset(RECOMMENDED, ON_THIS_MAC, locked);
+  assert.equal(values.roles.voice.provider, RECOMMENDED.roles.voice.provider);
+  assert.equal(values.limits.offline, false);
+  assert.equal(kept, 2);
+  assert.equal(offlineHeldBy(values, locked), '--backend');
+  assert.equal(offlineHeldBy(applyPreset(RECOMMENDED, ON_THIS_MAC, []).values, []), null);
+
+  const { panel, ui } = openPanel(makeSettings({ locked }));
+  ui.settingsPresets.children.find((button) => button.textContent === 'On this Mac (offline)').click();
+  assert.equal(panel.draft.limits.offline, false);
+  assert.equal(
+    ui.settingsPresetNote.textContent,
+    `${ON_THIS_MAC.note} 2 settings kept: set at start by a flag. Offline mode stays off: it needs every role on this Mac, and --backend sets one at start.`,
+  );
+});
+
+test('the On this Mac preset turns the internet for commands off with offline mode, and says so', () => {
+  const network = withAccess({ write_roots: ['/Users/you/site'], worker_network: true });
+  const { values, kept } = applyPreset(network, ON_THIS_MAC, []);
+  assert.deepEqual([kept, values.limits.offline, values.access.worker_network], [0, true, false]);
+  assert.deepEqual(values.access.write_roots, ['/Users/you/site']);
+  // A cloud preset never turns it back on.
+  assert.equal(applyPreset(values, PRESETS[0], []).values.access.worker_network, false);
+
+  const { panel, ui } = openPanel(makeSettings({ values: network }));
+  ui.settingsPresets.children.find((button) => button.textContent === 'On this Mac (offline)').click();
+  assert.deepEqual([panel.draft.limits.offline, panel.draft.access.worker_network], [true, false]);
+  assert.equal(byId(ui, 'set-access-worker_network').checked, false);
+  assert.equal(
+    ui.settingsPresetNote.textContent,
+    `${ON_THIS_MAC.note} Commands may no longer use the internet: offline mode allows none.`,
+  );
+});
+
+test('the On this Mac preset leaves offline mode off when a flag lets commands use the internet', () => {
+  const network = withAccess({ write_roots: ['/Users/you/site'], worker_network: true });
+  const locked = ['read_roots', 'write_roots', 'worker_network'].map((name) => ({ field: `access.${name}`, flag: '--worker-network', saved: false }));
+  const { values, kept } = applyPreset(network, ON_THIS_MAC, locked);
+  assert.deepEqual([kept, values.limits.offline, values.access.worker_network], [1, false, true]);
+  assert.equal(networkHeldBy(values, locked), '--worker-network');
+  assert.equal(networkHeldBy(withAccess({ worker_network: false }), locked), null);
+
+  const { panel, ui } = openPanel(makeSettings({ values: network, locked }));
+  ui.settingsPresets.children.find((button) => button.textContent === 'On this Mac (offline)').click();
+  assert.deepEqual([panel.draft.limits.offline, panel.draft.access.worker_network], [false, true]);
+  assert.equal(
+    ui.settingsPresetNote.textContent,
+    `${ON_THIS_MAC.note} 1 setting kept: set at start by a flag. `
+      + 'Offline mode stays off: commands may not use the internet in offline mode, and --worker-network lets them at start.',
+  );
+});
+
+test('the keys block says a role on this Mac needs no key', () => {
+  assert.deepEqual(providerStatus(makeSettings({ missingKeys: ['openai', 'anthropic'] }), ALL_LOCAL), [
+    { provider: 'local', label: 'On this Mac (Ollama, LM Studio)', text: 'On this Mac (Ollama, LM Studio): no key needed', level: 'ok' },
+  ]);
+  assert.equal(problemKey(makeSettings({ values: ALL_LOCAL, missingKeys: ['openai', 'anthropic'] })), '');
 });

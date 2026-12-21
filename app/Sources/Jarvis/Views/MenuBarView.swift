@@ -71,10 +71,15 @@ struct AgreementScreen: View {
 
     var body: some View {
         let model = controller.model
+        let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
+        let language = model.brainStatus?.language ?? Locale.current.identifier(.bcp47)
         TimelineView(.periodic(from: .now, by: 2)) { _ in
             AgreementView(
                 draft: controller.agreement, senses: Senses.current(), keys: keys.rows,
                 reportedDayCap: model.usage?.capDayUsd, locked: model.job?.isLive == true,
+                status: model.brainStatus, changed: controller.agreement.differs(from: current),
+                speech: controller.speechSetup.setup,
+                speechAction: { controller.speechSetup.perform($0, language: language) },
                 openSense: { NSWorkspace.shared.open($0.settingsURL) },
                 manageKeys: { controller.ui.showKeys = true },
                 agree: {
@@ -99,6 +104,7 @@ struct AgreementScreen: View {
             .background(Palette.background)
             .jarvisRoot()
         }
+        .task(id: language) { await controller.speechSetup.refresh(language: language) }
         .onAppear {
             keys.refresh()
             controller.agreement.reload(BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:]))

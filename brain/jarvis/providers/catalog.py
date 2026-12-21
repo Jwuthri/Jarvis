@@ -15,8 +15,10 @@ names of https://platform.claude.com/docs/en/about-claude/pricing.md .
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
@@ -25,14 +27,24 @@ from jarvis import claude_prices
 from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.cost import LIVE_PRICES, LivePrice
 from jarvis.live import gemini_codec
+from jarvis.live.local_voice.engines import SPEECH_ENGINES
+from jarvis.providers.local_server import ServerStatus
 
-Role = Literal["voice", "vision", "worker", "control", "summary"]
-Provider = Literal["anthropic", "openai", "gemini", "xai", "openrouter"]
+log = logging.getLogger(__name__)
 
-ROLES: tuple[Role, ...] = ("voice", "vision", "worker", "control", "summary")
+Role = Literal["voice", "vision", "worker", "control", "summary", "talk"]
+Provider = Literal["anthropic", "openai", "gemini", "xai", "openrouter", "local"]
+
+ROLES: tuple[Role, ...] = ("voice", "vision", "worker", "control", "summary", "talk")
 CHAT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary")
-PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "gemini", "xai", "openrouter")
-VOICE_PROVIDERS: tuple[Provider, ...] = ("openai", "gemini", "xai")
+PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "gemini", "xai", "openrouter", "local")
+VOICE_PROVIDERS: tuple[Provider, ...] = ("openai", "gemini", "xai", "local")
+# The roles that answer through a chat model: the work roles and the talk model.
+TEXT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary", "talk")
+
+# A model id as the settings accept it.
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
+MODEL_LABEL_CHARS = 64
 
 OPENROUTER_PASS_ON = (
     "OpenRouter passes what it receives on to the company that runs the chosen model: its maker, or a cloud that "
@@ -53,6 +65,7 @@ ROLE_INFO: Mapping[Role, RoleInfo] = MappingProxyType({
     "worker": RoleInfo("worker", "Jobs (read and write files)", "Jobs"),
     "control": RoleInfo("control", "Control (mouse and keyboard)", "Control"),
     "summary": RoleInfo("summary", "Memory summaries", "Memory"),
+    "talk": RoleInfo("talk", "Talk (answers when the voice is on this Mac)", "Talk"),
 })
 
 
@@ -64,7 +77,7 @@ class ProviderInfo:
     company: str  # in every sentence that says where data goes
     package: str | None  # the pip pin the chat roles need
     module: str | None  # the module that package provides
-    credential_names: tuple[str, ...]  # any one of them, set and not empty
+    credential_names: tuple[str, ...]  # any one of them, set and not empty; none: no key is needed
     credential_hint: str
 
 
@@ -89,6 +102,8 @@ PROVIDER_INFO: Mapping[Provider, ProviderInfo] = MappingProxyType({
     "openrouter": ProviderInfo(
         "openrouter", "OpenRouter", "OpenRouter", "OpenRouter", _OPENAI_PIN, "openai", ("OPENROUTER_API_KEY",), "OPENROUTER_API_KEY",
     ),
+    # A model server on this Mac, reached through the standard library: no package and no key.
+    "local": ProviderInfo("local", "On this Mac (Ollama, LM Studio)", "This Mac", "a model on this Mac", None, None, (), "no key needed"),
 })
 
 # The package of each voice (xAI's voice needs none: websockets and the standard library).
@@ -96,6 +111,7 @@ VOICE_PACKAGES: Mapping[Provider, tuple[str, str] | None] = MappingProxyType({
     "openai": (_OPENAI_PIN, "openai"),
     "gemini": (_GENAI_PIN, "google.genai"),
     "xai": None,
+    "local": None,
 })
 VERTEX_CREDENTIALS = ("GOOGLE_CLOUD_PROJECT",)
 VERTEX_HINT = "application default credentials and GOOGLE_CLOUD_PROJECT"
@@ -106,6 +122,20 @@ UNAVAILABLE: Mapping[tuple[Role, Provider], str] = MappingProxyType({
     ("control", "xai"): (
         "xAI has no computer-use tool, and its documentation does not say a screenshot can be returned to a tool "
         "call, so control jobs cannot use xAI in this version."
+    ),
+    **{("talk", provider): "In this version the talk model runs on this Mac or on OpenAI only." for provider in ("anthropic", "gemini", "xai", "openrouter")},
+})
+# A few words shown under the provider select of a role.
+CHOICE_NOTES: Mapping[tuple[Role, Provider], str] = MappingProxyType({
+    ("control", "local"): (
+        "Not tested. Small local models often miss clicks: start with Dry run, and use a vision model with tool calling, "
+        "such as qwen3-vl:8b."
+    ),
+    ("talk", "local"): (
+        "Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on Ask every time."
+    ),
+    ("worker", "local"): (
+        "Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click still apply."
     ),
 })
 
@@ -137,12 +167,23 @@ _TESTED: dict[tuple[Role, Provider, str], str | None] = {
     ("vision", "anthropic", "claude-haiku-5-5"): None,
     ("worker", "anthropic", "claude-sonnet-5-5"): "read jobs only",
 }
-# Per role and provider, the curated ids in order; the first is the default.
+# Model tags of Ollama's library (https://ollama.com/library/qwen3/tags ,
+# https://ollama.com/library/qwen3-vl/tags). The talk model is an instruct model, which answers without
+# thinking first: only Ollama can turn a thinking model's thinking off.
+_QWEN_SMALL = "qwen3:4b-instruct-2507"
+_QWEN = "qwen3:8b"
+_QWEN_VL_SMALL = "qwen3-vl:4b-instruct"
+_QWEN_VL = "qwen3-vl:8b"
+LOCAL_HINT = "suggested, not tested"
+SERVER_HINT = "on your server"
+# Per role and provider, the curated ids in order; the first is the default. The voice "models" of this Mac
+# are its speech-to-text engines.
 _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
     "voice": {
         "openai": ("gpt-realtime-2.1", "gpt-realtime-2.1-mini"),
         "gemini": ("gemini-live-1", "gemini-4-live", "gemini-3.8-live"),
         "xai": ("grok-voice-3.0",),
+        "local": SPEECH_ENGINES,
     },
     "vision": {
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"),
@@ -150,6 +191,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-4-hydrogen", "gemini-helium", "gemini-4-neon"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
+        "local": (_QWEN_VL_SMALL, _QWEN_VL),
     },
     "worker": {
         "anthropic": ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"),
@@ -157,12 +199,14 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.2-sol", "google/gemini-4-neon"),
+        "local": (_QWEN, "qwen3:30b-a3b-instruct-2507", _QWEN_SMALL),
     },
     "control": {
         "anthropic": ("claude-sonnet-5-5", "claude-opus-5-5"),
         "openai": ("gpt-6.1-terra", "gpt-6.2-sol"),
         "gemini": ("gemini-4-hydrogen", "gemini-4-neon"),
         "openrouter": ("anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
+        "local": (_QWEN_VL, _QWEN_VL_SMALL),
     },
     "summary": {
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5"),
@@ -170,12 +214,24 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-helium", "gemini-4-hydrogen"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "google/gemini-helium"),
+        "local": (_QWEN_SMALL, _QWEN),
+    },
+    "talk": {
+        "openai": ("gpt-6-luna", "gpt-6.1-terra"),
+        "local": (_QWEN_SMALL,),
     },
 }
 
+
+def _hint(role: str, provider: str, model: str) -> str | None:
+    if provider == "local":
+        return None if role == "voice" else LOCAL_HINT
+    return _HINTS.get(model)
+
+
 MODELS: tuple[ModelEntry, ...] = tuple(
     ModelEntry(
-        role, provider, model, _CLAUDE_LABELS.get(model, model), _HINTS.get(model),
+        role, provider, model, _CLAUDE_LABELS.get(model, model), _hint(role, provider, model),
         (role, provider, model) in _TESTED, _TESTED.get((role, provider, model)),
     )
     for role, by_provider in _CURATED.items()
@@ -189,6 +245,8 @@ VOICES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "openai": ("marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"),
     "gemini": (gemini_codec.DEFAULT_VOICE, "Kore"),
     "xai": ("eve", "ara", "rex"),
+    # The system voice of this Mac (no -v option for say); catalog_message adds the voices say lists.
+    "local": ("default",),
 })
 
 
@@ -198,6 +256,7 @@ class Preset:
     label: str
     note: str
     roles: Mapping[Role, Mapping[str, str]]  # a role left out stays as it is
+    offline: bool = False  # the value the preset gives limits.offline
 
 
 def _role(provider: str, model: str, voice: str | None = None) -> Mapping[str, str]:
@@ -250,11 +309,23 @@ PRESETS: tuple[Preset, ...] = (
             "summary": _role("openrouter", "anthropic/claude-haiku-5.5"),
         }),
     ),
+    Preset(
+        "on_this_mac", "On this Mac (offline)",
+        "Every model runs on this Mac through Ollama or LM Studio, speech through a whisper server or the Mac app's Apple "
+        "speech, and Jarvis refuses other connections. The models take about 11 GB of disk; 16 GB of memory or more is "
+        "likely needed (not measured). Not tested yet.",
+        MappingProxyType({
+            "voice": _role("local", SPEECH_ENGINES[0], "default"), "talk": _role("local", _QWEN_SMALL),
+            "vision": _role("local", _QWEN_VL_SMALL), "worker": _role("local", _QWEN),
+            "control": _role("local", _QWEN_VL_SMALL), "summary": _role("local", _QWEN_SMALL),
+        }),
+        offline=True,
+    ),
 )
 
 
 def providers_for(role: str) -> tuple[Provider, ...]:
-    """The providers a role can be set to (the voice: OpenAI, Google and xAI only)."""
+    """The providers a role can be set to (the voice: OpenAI, Google, xAI and this Mac only)."""
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}")
     return VOICE_PROVIDERS if role == "voice" else PROVIDERS
@@ -284,8 +355,9 @@ def owner_of_voice(voice: str) -> set[str]:
 
 def is_priced(role: str, provider: str, model: str, live_prices: Mapping[str, LivePrice] = LIVE_PRICES) -> bool:
     """Whether the cost meter counts ``model``'s calls: OpenRouter always (it reports the cost of each
-    call); a voice model when ``live_prices`` has it; any other model when the chat price table has it."""
-    if provider == "openrouter":
+    call); a model on this Mac always (it costs nothing); a voice model when ``live_prices`` has it; any
+    other model when the chat price table has it."""
+    if provider in ("openrouter", "local"):
         return True
     if role == "voice":
         return model in live_prices
@@ -321,7 +393,7 @@ def readiness(role: str, provider: str, *, voice_platform: str | None, xai_secre
         if provider == "xai" and xai_secret_source is not None:
             return Readiness(None, True, True, SECRET_SOURCE_HINT)
     installed = module is None or module_installed(module)
-    found = any(os.environ.get(name) for name in names)
+    found = not names or any(os.environ.get(name) for name in names)
     return Readiness(package, installed, found, hint)
 
 
@@ -357,18 +429,64 @@ def _on_platform(role: str, fields: Mapping[str, str], voice_platform: str | Non
     return out
 
 
+@dataclass(frozen=True)
+class LocalCatalog:
+    """What the catalogue says about this Mac: the model server as last probed, the readiness of each
+    speech-to-text engine, and the voices ``say`` lists."""
+
+    status: ServerStatus
+    speech: tuple[tuple[str, str | None], ...]  # (engine, reason it cannot run or None), every engine
+    say_voices: tuple[str, ...]
+
+
+_left_out_logged: set[float] = set()  # checked_at of each probe whose left-out ids were logged
+
+
+def server_ids(status: ServerStatus) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The ids of the server's usable and refused models that Jarvis can name (MODEL_ID). The others are
+    left out; their count is logged once per probe."""
+    usable = tuple(model for model in status.models if MODEL_ID.fullmatch(model))
+    refused = tuple(model for model in status.refused if MODEL_ID.fullmatch(model))
+    left_out = len(status.models) + len(status.refused) - len(usable) - len(refused)
+    if left_out and status.checked_at not in _left_out_logged:
+        _left_out_logged.add(status.checked_at)
+        log.info("local server at %s: left out %d model ids that Jarvis cannot use", status.url, left_out)
+    return usable, refused
+
+
+def _label(model: str) -> str:
+    return model if len(model) <= MODEL_LABEL_CHARS else model[: MODEL_LABEL_CHARS - 1] + "…"
+
+
+def _local_object(local: LocalCatalog, usable: Sequence[str], refused: Sequence[str]) -> dict[str, Any]:
+    status = local.status
+    speech: list[dict[str, Any]] = []
+    for engine, reason in local.speech:
+        speech.append({"engine": engine, "ready": reason is None, **({} if reason is None else {"reason": reason})})
+    return {
+        "server": {
+            "url": status.url, "reachable": status.reachable, "kind": status.kind, "version": status.version,
+            "models": list(usable), "refused": list(refused), "reason": status.reason,
+        },
+        "speech": speech,
+    }
+
+
 def catalog_message(
     *, voice_platform: str | None, xai_secret_source: str | None, live_prices: Mapping[str, LivePrice] = LIVE_PRICES,
+    local: LocalCatalog,
 ) -> dict[str, Any]:
     """The ``catalog`` object of the ``settings`` message. A Gemini voice started on Vertex AI lists only the
-    Live models of that platform, and the presets choose that platform's default."""
+    Live models of that platform, and the presets choose that platform's default. The roles on this Mac list
+    the curated models and then every other model of the local server; ``local`` adds the server, the
+    speech engines and the voices of ``say``."""
     choices: list[dict[str, Any]] = []
     for role in ROLES:
         for provider in providers_for(role):
             ready = readiness(role, provider, voice_platform=voice_platform, xai_secret_source=xai_secret_source)
             choice: dict[str, Any] = {
                 "role": role, "provider": provider, "available": (role, provider) not in UNAVAILABLE,
-                "other_model": not (role == "voice" and provider == "gemini"),
+                "other_model": not (role == "voice" and provider in ("gemini", "local")),
                 "package_installed": ready.package_installed, "credential_found": ready.credential_found,
                 "credential_hint": ready.credential_hint,
             }
@@ -376,7 +494,11 @@ def catalog_message(
                 choice["reason"] = UNAVAILABLE[(role, provider)]  # type: ignore[index]
             if ready.package is not None:
                 choice["package"] = ready.package
+            if (role, provider) in CHOICE_NOTES:
+                choice["note"] = CHOICE_NOTES[(role, provider)]  # type: ignore[index]
             choices.append(choice)
+    usable, refused = server_ids(local.status)
+    on_server = set(usable)
     models: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for entry in _listed_models(voice_platform):
@@ -386,11 +508,21 @@ def catalog_message(
             "priced": is_priced(entry.role, entry.provider, entry.id, live_prices),
         }
         seen.add((entry.role, entry.provider))
-        if entry.hint is not None:
-            model["hint"] = entry.hint
+        hint = SERVER_HINT if entry.provider == "local" and entry.role != "voice" and entry.id in on_server else entry.hint
+        if hint is not None:
+            model["hint"] = hint
         if entry.tested_note is not None:
             model["tested_note"] = entry.tested_note
         models.append(model)
+    for role in TEXT_ROLES:
+        curated = set(_CURATED[role].get("local", ()))
+        models.extend(
+            {"role": role, "provider": "local", "id": model_id, "label": _label(model_id), "default": False,
+             "tested": False, "priced": True, "hint": SERVER_HINT}
+            for model_id in usable if model_id not in curated
+        )
+    voices = {provider: list(names) for provider, names in VOICES.items()}
+    voices["local"] += [name for name in local.say_voices if name not in voices["local"]]
     return {
         "roles": [{"id": info.id, "label": info.label, "short": info.short} for info in ROLE_INFO.values()],
         "providers": [{"id": info.id, "label": info.label, "short": info.short} for info in PROVIDER_INFO.values()],
@@ -398,12 +530,14 @@ def catalog_message(
         "models": models,
         "voices": [
             {"provider": provider, "id": voice, "default": index == 0}
-            for provider, voices in VOICES.items() for index, voice in enumerate(voices)
+            for provider, names in voices.items() for index, voice in enumerate(names)
         ],
         "presets": [
             {"id": preset.id, "label": preset.label, "note": preset.note,
-             "roles": {role: _on_platform(role, fields, voice_platform) for role, fields in preset.roles.items()}}
+             "roles": {role: _on_platform(role, fields, voice_platform) for role, fields in preset.roles.items()},
+             "limits": {"offline": preset.offline}}
             for preset in PRESETS
         ],
         "control_apps": [{"id": bundle_id, "name": name} for bundle_id, name in DENIED_APPS.items()],
+        "local": _local_object(local, usable, refused),
     }

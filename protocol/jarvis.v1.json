@@ -945,7 +945,7 @@
 
     "settingsRole": {
       "title": "settingsRole (part of settingsValues)",
-      "description": "The provider and model of one role (vision, worker, control, summary). model is a model id of that provider: one from the catalogue or one typed by the user (other model). OpenRouter ids are vendor/model, for example anthropic/claude-sonnet-5.5.",
+      "description": "The provider and model of one role (vision, worker, control, summary, talk). model is a model id of that provider: one from the catalogue or one typed by the user (other model). OpenRouter ids are vendor/model, for example anthropic/claude-sonnet-5.5. Provider local is a model server on this Mac (Ollama, LM Studio); its model is an id of that server, for example qwen3:8b. The talk role runs on local or openai only.",
       "type": "object",
       "properties": {
         "provider": {
@@ -954,7 +954,8 @@
             "openai",
             "gemini",
             "xai",
-            "openrouter"
+            "openrouter",
+            "local"
           ]
         },
         "model": {
@@ -979,19 +980,24 @@
         {
           "provider": "openrouter",
           "model": "anthropic/claude-sonnet-5.5"
+        },
+        {
+          "provider": "local",
+          "model": "qwen3:8b"
         }
       ]
     },
     "settingsVoice": {
       "title": "settingsVoice (part of settingsValues)",
-      "description": "The live voice provider, its model id and the voice name. The fake backend is a start flag only and never appears here.",
+      "description": "The live voice provider, its model id and the voice name. The fake backend is a start flag only and never appears here. With provider local (the voice on this Mac), model is the speech-to-text engine (whisper-server, mlx-whisper, parakeet-mlx or apple-speech) and voice is default (the system voice) or a voice of the say program.",
       "type": "object",
       "properties": {
         "provider": {
           "enum": [
             "openai",
             "gemini",
-            "xai"
+            "xai",
+            "local"
           ]
         },
         "model": {
@@ -1020,12 +1026,17 @@
           "provider": "gemini",
           "model": "gemini-live-1",
           "voice": "Zephyr"
+        },
+        {
+          "provider": "local",
+          "model": "whisper-server",
+          "voice": "default"
         }
       ]
     },
     "settingsValues": {
       "title": "settingsValues (part of settings and settings.apply)",
-      "description": "Every value the settings screen can change; the same object is stored in settings.json under 'values'. The brain rejects unknown fields and lists longer than 32 entries itself (this validator has no additionalProperties or maxItems). Paths are absolute. A cap of 0 means no cap; standby_after_s 0 means never.",
+      "description": "Every value the settings screen can change; the same object is stored in settings.json under 'values'. The brain rejects unknown fields and lists longer than 32 entries itself (this validator has no additionalProperties or maxItems). Paths are absolute. A cap of 0 means no cap; standby_after_s 0 means never. roles.talk is the chat model that answers when the voice is on this Mac. limits.offline: every role on this Mac, and the brain refuses any connection to another computer. local: the programs on this Mac Jarvis uses: the model server (server_url, ending in its API base /v1), the speech-to-text server of whisper-server (stt_url), the model of mlx-whisper or parakeet-mlx ('' for the engine's default), the Apple speech helper ('' for none) and the rate of say in words per minute (0 for the system's rate, else 90 to 360).",
       "type": "object",
       "properties": {
         "roles": {
@@ -1045,6 +1056,9 @@
             },
             "summary": {
               "$ref": "#/$defs/settingsRole"
+            },
+            "talk": {
+              "$ref": "#/$defs/settingsRole"
             }
           },
           "required": [
@@ -1052,7 +1066,8 @@
             "vision",
             "worker",
             "control",
-            "summary"
+            "summary",
+            "talk"
           ]
         },
         "language": {
@@ -1135,6 +1150,9 @@
             },
             "memory": {
               "type": "boolean"
+            },
+            "offline": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1142,7 +1160,43 @@
             "cap_day_usd",
             "standby_after_s",
             "wake_on_voice",
-            "memory"
+            "memory",
+            "offline"
+          ]
+        },
+        "local": {
+          "type": "object",
+          "properties": {
+            "server_url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "stt_url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "stt_model": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "speech_helper": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "speech_rate": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 360
+            }
+          },
+          "required": [
+            "server_url",
+            "stt_url",
+            "stt_model",
+            "speech_helper",
+            "speech_rate"
           ]
         }
       },
@@ -1150,7 +1204,8 @@
         "roles",
         "language",
         "access",
-        "limits"
+        "limits",
+        "local"
       ],
       "examples": [
         {
@@ -1175,6 +1230,10 @@
             "summary": {
               "provider": "anthropic",
               "model": "claude-haiku-5-5"
+            },
+            "talk": {
+              "provider": "local",
+              "model": "qwen3:4b-instruct-2507"
             }
           },
           "language": "en-US",
@@ -1193,7 +1252,70 @@
             "cap_day_usd": 10,
             "standby_after_s": 90,
             "wake_on_voice": true,
-            "memory": true
+            "memory": true,
+            "offline": false
+          },
+          "local": {
+            "server_url": "http://127.0.0.1:11434/v1",
+            "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+            "stt_model": "",
+            "speech_helper": "",
+            "speech_rate": 0
+          }
+        },
+        {
+          "roles": {
+            "voice": {
+              "provider": "local",
+              "model": "whisper-server",
+              "voice": "default"
+            },
+            "vision": {
+              "provider": "local",
+              "model": "qwen3-vl:4b-instruct"
+            },
+            "worker": {
+              "provider": "local",
+              "model": "qwen3:8b"
+            },
+            "control": {
+              "provider": "local",
+              "model": "qwen3-vl:8b"
+            },
+            "summary": {
+              "provider": "local",
+              "model": "qwen3:4b-instruct-2507"
+            },
+            "talk": {
+              "provider": "local",
+              "model": "qwen3:4b-instruct-2507"
+            }
+          },
+          "language": "en-US",
+          "access": {
+            "read_roots": [
+              "/Users/you"
+            ],
+            "write_roots": [],
+            "worker_network": false,
+            "control": false,
+            "control_mode": "dry-run",
+            "control_allow_apps": []
+          },
+          "limits": {
+            "cap_hour_usd": 3,
+            "cap_day_usd": 10,
+            "standby_after_s": 90,
+            "wake_on_voice": true,
+            "memory": true,
+            "offline": true
+          },
+          "local": {
+            "server_url": "http://127.0.0.1:11434/v1",
+            "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+            "stt_model": "",
+            "speech_helper": "",
+            "speech_rate": 0
           }
         }
       ]
@@ -1245,7 +1367,7 @@
     },
     "settingsChoice": {
       "title": "settingsChoice (part of settings.catalog)",
-      "description": "One provider for one role. available false: this version cannot run the role on this provider (reason says why). other_model: whether a model id outside the catalogue may be typed. package: the pinned pip requirement this choice needs, absent when it needs none. credential_found is presence only, read from the brain's environment, which is set where Jarvis is started (the terminal, or the Keys section of the desktop app); credential_hint names the variable (or the --xai-secret-source function that replaces it). No secret value ever appears.",
+      "description": "One provider for one role. available false: this version cannot run the role on this provider (reason says why). other_model: whether a model id outside the catalogue may be typed. package: the pinned pip requirement this choice needs, absent when it needs none. credential_found is presence only, read from the brain's environment, which is set where Jarvis is started (the terminal, or the Keys section of the desktop app); credential_hint names the variable (or the --xai-secret-source function that replaces it). No secret value ever appears. note: a short remark shown under the provider select, absent when there is none. A choice of provider local needs no package and no key (credential_hint 'no key needed').",
       "type": "object",
       "properties": {
         "role": {
@@ -1254,7 +1376,8 @@
             "vision",
             "worker",
             "control",
-            "summary"
+            "summary",
+            "talk"
           ]
         },
         "provider": {
@@ -1263,7 +1386,8 @@
             "openai",
             "gemini",
             "xai",
-            "openrouter"
+            "openrouter",
+            "local"
           ]
         },
         "available": {
@@ -1291,6 +1415,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
         }
       },
       "required": [
@@ -1333,12 +1462,22 @@
           "package_installed": true,
           "credential_found": false,
           "credential_hint": "OPENROUTER_API_KEY"
+        },
+        {
+          "role": "talk",
+          "provider": "local",
+          "available": true,
+          "other_model": true,
+          "package_installed": true,
+          "credential_found": true,
+          "credential_hint": "no key needed",
+          "note": "Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on Ask every time."
         }
       ]
     },
     "settingsModel": {
       "title": "settingsModel (part of settings.catalog)",
-      "description": "A curated model of one provider for one role. label: a short name (Claude names from the pricing page, otherwise the model id). hint: a few words from the provider's description of the model, absent when there is none. default: the model a provider change selects; exactly one per role and provider. tested: measured on the real model in this role; tested_note narrows what was measured. priced: the cost meter has its list price, or the provider reports the cost of each call (every OpenRouter model); an unpriced model is not counted toward the caps.",
+      "description": "A curated model of one provider for one role. label: a short name (Claude names from the pricing page, otherwise the model id). hint: a few words from the provider's description of the model, absent when there is none. default: the model a provider change selects; exactly one per role and provider. tested: measured on the real model in this role; tested_note narrows what was measured. priced: the cost meter has its list price, or the provider reports the cost of each call (every OpenRouter model); an unpriced model is not counted toward the caps. Provider local lists the curated ids (hint 'suggested, not tested', or 'on your server' when the server has it) and then every other model of the local server (hint 'on your server').",
       "type": "object",
       "properties": {
         "role": {
@@ -1347,7 +1486,8 @@
             "vision",
             "worker",
             "control",
-            "summary"
+            "summary",
+            "talk"
           ]
         },
         "provider": {
@@ -1356,7 +1496,8 @@
             "openai",
             "gemini",
             "xai",
-            "openrouter"
+            "openrouter",
+            "local"
           ]
         },
         "id": {
@@ -1436,12 +1577,22 @@
           "default": true,
           "tested": false,
           "priced": true
+        },
+        {
+          "role": "worker",
+          "provider": "local",
+          "id": "qwen3:8b",
+          "label": "qwen3:8b",
+          "hint": "on your server",
+          "default": true,
+          "tested": false,
+          "priced": true
         }
       ]
     },
     "settingsPreset": {
       "title": "settingsPreset (part of settings.catalog)",
-      "description": "One click fills every role that no start flag locks. A role absent from roles stays as it is.",
+      "description": "One click fills every role that no start flag locks, and offline mode unless a start flag locks it. A role absent from roles stays as it is.",
       "type": "object",
       "properties": {
         "id": {
@@ -1450,7 +1601,8 @@
             "all_openai",
             "all_google",
             "all_xai",
-            "openrouter"
+            "openrouter",
+            "on_this_mac"
           ]
         },
         "label": {
@@ -1480,6 +1632,9 @@
             },
             "summary": {
               "$ref": "#/$defs/settingsRole"
+            },
+            "talk": {
+              "$ref": "#/$defs/settingsRole"
             }
           },
           "required": [
@@ -1488,13 +1643,25 @@
             "worker",
             "summary"
           ]
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "offline": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "offline"
+          ]
         }
       },
       "required": [
         "id",
         "label",
         "note",
-        "roles"
+        "roles",
+        "limits"
       ],
       "examples": [
         {
@@ -1519,6 +1686,9 @@
               "provider": "xai",
               "model": "grok-4.7"
             }
+          },
+          "limits": {
+            "offline": false
           }
         },
         {
@@ -1547,13 +1717,51 @@
               "provider": "openrouter",
               "model": "anthropic/claude-haiku-5.5"
             }
+          },
+          "limits": {
+            "offline": false
+          }
+        },
+        {
+          "id": "on_this_mac",
+          "label": "On this Mac (offline)",
+          "note": "Every model runs on this Mac through Ollama or LM Studio, speech through a whisper server or the Mac app's Apple speech, and Jarvis refuses other connections. The models take about 11 GB of disk; 16 GB of memory or more is likely needed (not measured). Not tested yet.",
+          "roles": {
+            "voice": {
+              "provider": "local",
+              "model": "whisper-server",
+              "voice": "default"
+            },
+            "talk": {
+              "provider": "local",
+              "model": "qwen3:4b-instruct-2507"
+            },
+            "vision": {
+              "provider": "local",
+              "model": "qwen3-vl:4b-instruct"
+            },
+            "worker": {
+              "provider": "local",
+              "model": "qwen3:8b"
+            },
+            "control": {
+              "provider": "local",
+              "model": "qwen3-vl:4b-instruct"
+            },
+            "summary": {
+              "provider": "local",
+              "model": "qwen3:4b-instruct-2507"
+            }
+          },
+          "limits": {
+            "offline": true
           }
         }
       ]
     },
     "settingsRunning": {
       "title": "settingsRunning (part of settings)",
-      "description": "What runs now for one role. off: switched off by a setting (control not allowed, memory off). unavailable: chosen but it cannot run here (reason says why). provider is a free string because a voice started with --backend fake shows 'fake'.",
+      "description": "What runs now for one role. off: switched off by a setting (control not allowed, memory off, the talk model while the voice is not on this Mac). unavailable: chosen but it cannot run here (reason says why). A role that is ready may have a reason too: a remark on what Jarvis cannot check. provider is a free string because a voice started with --backend fake shows 'fake'.",
       "type": "object",
       "properties": {
         "role": {
@@ -1562,7 +1770,8 @@
             "vision",
             "worker",
             "control",
-            "summary"
+            "summary",
+            "talk"
           ]
         },
         "state": {
@@ -1609,12 +1818,44 @@
           "provider": "gemini",
           "model": "gemini-helium",
           "reason": "the google-genai package is not installed: pip install google-genai==3.9.0"
+        },
+        {
+          "role": "talk",
+          "state": "off",
+          "reason": "used only when the voice is On this Mac"
+        },
+        {
+          "role": "talk",
+          "state": "ready",
+          "provider": "local",
+          "model": "qwen3:4b-instruct-2507"
+        },
+        {
+          "role": "worker",
+          "state": "unavailable",
+          "provider": "local",
+          "model": "qwen3:8b",
+          "reason": "the model qwen3:8b is not on the local server at 127.0.0.1:11434: run ollama pull qwen3:8b, or load it in LM Studio"
+        },
+        {
+          "role": "vision",
+          "state": "ready",
+          "provider": "local",
+          "model": "qwen3-vl:4b-instruct",
+          "reason": "no local server answered at 127.0.0.1:11434 when Jarvis started; each call checks again"
+        },
+        {
+          "role": "summary",
+          "state": "ready",
+          "provider": "local",
+          "model": "my-model",
+          "reason": "Jarvis cannot tell whether the server at 127.0.0.1:1234 runs this model on this Mac"
         }
       ]
     },
     "settings": {
       "title": "settings (brain to client)",
-      "description": "Sent after every welcome, right after the first state message. revision counts the saved versions of settings.json (0: no file yet). values are the values in force: a field locked by a start flag shows the flag's value, except a voice started with --backend fake, which shows the saved voice. catalog lists roles, providers, the choices with their readiness, curated models, voice names, presets and the applications control jobs may be allowed to use. running says what runs now. missing lists the folder entries of values (field paths such as access.write_roots[1]) that no longer exist: they are kept, and that access is off until the folder is back. last_apply is the outcome of the latest settings.apply in this brain process, absent before the first one. Nothing secret is ever sent.",
+      "description": "Sent after every welcome, right after the first state message. revision counts the saved versions of settings.json (0: no file yet). values are the values in force: a field locked by a start flag shows the flag's value, except a voice started with --backend fake, which shows the saved voice. catalog lists roles, providers, the choices with their readiness, curated models, voice names, presets and the applications control jobs may be allowed to use. running says what runs now. missing lists the folder entries of values (field paths such as access.write_roots[1]) that no longer exist: they are kept, and that access is off until the folder is back. last_apply is the outcome of the latest settings.apply in this brain process, absent before the first one. Nothing secret is ever sent. catalog.local describes this Mac: the model server as last probed (kind ollama, lmstudio, other, or null when unknown; models holds the ids Jarvis can use, refused the ones that run outside this Mac; reason says why it is not reachable) and the readiness of each speech-to-text engine. egress says what leaves this Mac, in 1 to 10 lines: nothing_leaves true when no role sends anything to another computer (the lines then name the programs on this Mac Jarvis connects to), offline true in offline mode.",
       "type": "object",
       "properties": {
         "type": {
@@ -1652,7 +1893,8 @@
                       "vision",
                       "worker",
                       "control",
-                      "summary"
+                      "summary",
+                      "talk"
                     ]
                   },
                   "label": {
@@ -1684,7 +1926,8 @@
                       "openai",
                       "gemini",
                       "xai",
-                      "openrouter"
+                      "openrouter",
+                      "local"
                     ]
                   },
                   "label": {
@@ -1726,7 +1969,8 @@
                     "enum": [
                       "openai",
                       "gemini",
-                      "xai"
+                      "xai",
+                      "local"
                     ]
                   },
                   "id": {
@@ -1772,6 +2016,103 @@
                   "name"
                 ]
               }
+            },
+            "local": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    },
+                    "reachable": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "enum": [
+                        "ollama",
+                        "lmstudio",
+                        "other",
+                        null
+                      ]
+                    },
+                    "version": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 40
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "refused": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "reachable",
+                    "kind",
+                    "version",
+                    "models",
+                    "refused",
+                    "reason"
+                  ]
+                },
+                "speech": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "engine": {
+                        "enum": [
+                          "whisper-server",
+                          "mlx-whisper",
+                          "parakeet-mlx",
+                          "apple-speech"
+                        ]
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "ready"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "server",
+                "speech"
+              ]
             }
           },
           "required": [
@@ -1781,7 +2122,8 @@
             "models",
             "voices",
             "presets",
-            "control_apps"
+            "control_apps",
+            "local"
           ]
         },
         "running": {
@@ -1819,6 +2161,30 @@
             "minLength": 1,
             "maxLength": 128
           }
+        },
+        "egress": {
+          "type": "object",
+          "properties": {
+            "offline": {
+              "type": "boolean"
+            },
+            "nothing_leaves": {
+              "type": "boolean"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          "required": [
+            "offline",
+            "nothing_leaves",
+            "lines"
+          ]
         }
       },
       "required": [
@@ -1829,7 +2195,8 @@
         "locked",
         "catalog",
         "running",
-        "missing"
+        "missing",
+        "egress"
       ],
       "examples": [
         {
@@ -1858,6 +2225,10 @@
               "summary": {
                 "provider": "anthropic",
                 "model": "claude-haiku-5-5"
+              },
+              "talk": {
+                "provider": "local",
+                "model": "qwen3:4b-instruct-2507"
               }
             },
             "language": "en-US",
@@ -1876,7 +2247,15 @@
               "cap_day_usd": 10,
               "standby_after_s": 90,
               "wake_on_voice": true,
-              "memory": true
+              "memory": true,
+              "offline": false
+            },
+            "local": {
+              "server_url": "http://127.0.0.1:11434/v1",
+              "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+              "stt_model": "",
+              "speech_helper": "",
+              "speech_rate": 0
             }
           },
           "locked": [
@@ -1958,6 +2337,9 @@
                     "provider": "anthropic",
                     "model": "claude-haiku-5-5"
                   }
+                },
+                "limits": {
+                  "offline": false
                 }
               }
             ],
@@ -1966,7 +2348,44 @@
                 "id": "com.apple.Terminal",
                 "name": "Terminal"
               }
-            ]
+            ],
+            "local": {
+              "server": {
+                "url": "http://127.0.0.1:11434/v1",
+                "reachable": true,
+                "kind": "ollama",
+                "version": "0.13.5",
+                "models": [
+                  "qwen3:4b-instruct-2507",
+                  "qwen3-vl:4b-instruct"
+                ],
+                "refused": [
+                  "gpt-oss:120b-cloud"
+                ],
+                "reason": null
+              },
+              "speech": [
+                {
+                  "engine": "whisper-server",
+                  "ready": true
+                },
+                {
+                  "engine": "mlx-whisper",
+                  "ready": false,
+                  "reason": "the mlx-whisper package is not installed: pip install mlx-whisper==0.4.3"
+                },
+                {
+                  "engine": "parakeet-mlx",
+                  "ready": false,
+                  "reason": "the parakeet-mlx package is not installed: pip install parakeet-mlx==0.8.2"
+                },
+                {
+                  "engine": "apple-speech",
+                  "ready": false,
+                  "reason": "no Apple speech helper is set: start Jarvis from the Mac app, or give --speech-helper PATH"
+                }
+              ]
+            }
           },
           "running": [
             {
@@ -1997,6 +2416,11 @@
               "state": "ready",
               "provider": "anthropic",
               "model": "claude-haiku-5-5"
+            },
+            {
+              "role": "talk",
+              "state": "off",
+              "reason": "used only when the voice is On this Mac"
             }
           ],
           "last_apply": {
@@ -2004,7 +2428,17 @@
             "revision": 2,
             "message": "Applied. Jarvis restarted with the new settings."
           },
-          "missing": []
+          "missing": [],
+          "egress": {
+            "offline": false,
+            "nothing_leaves": false,
+            "lines": [
+              "What you say, what Jarvis remembers about you, the answers of zoom and jobs, and the window or camera images you share go to OpenAI.",
+              "Images you ask Jarvis to look at closely go to Anthropic.",
+              "Files Jarvis reads in jobs go to Anthropic.",
+              "Conversation summaries go to Anthropic."
+            ]
+          }
         }
       ]
     },
@@ -2065,6 +2499,10 @@
               "summary": {
                 "provider": "openai",
                 "model": "gpt-6-luna"
+              },
+              "talk": {
+                "provider": "local",
+                "model": "qwen3:4b-instruct-2507"
               }
             },
             "language": "en-US",
@@ -2085,7 +2523,15 @@
               "cap_day_usd": 10,
               "standby_after_s": 90,
               "wake_on_voice": true,
-              "memory": true
+              "memory": true,
+              "offline": false
+            },
+            "local": {
+              "server_url": "http://127.0.0.1:11434/v1",
+              "stt_url": "http://127.0.0.1:8178/v1/audio/transcriptions",
+              "stt_model": "",
+              "speech_helper": "",
+              "speech_rate": 0
             }
           }
         }

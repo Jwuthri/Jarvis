@@ -40,6 +40,10 @@ DENIED_APPS: Mapping[str, str] = MappingProxyType({
     "com.anthropic.claudefordesktop": "Claude",
     "com.microsoft.VSCode": "Visual Studio Code",
     "dev.zed.Zed": "Zed",
+    # Local model servers: their settings decide what leaves this Mac. These two bundle ids are not
+    # checked against the installed apps yet.
+    "com.electron.ollama": "Ollama",
+    "ai.elementlabs.lmstudio": "LM Studio",
 })
 
 TAKEOVER_DISTANCE_PT = 8.0

@@ -35,25 +35,33 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import settings
+from jarvis import net_guard, settings
 from jarvis.claude_prices import Usage
-from jarvis.config import Config, ControlChoice, config_from, voice_instructions
+from jarvis.config import LOCAL_END_SILENCE_MS, LOCAL_VOICE_PRICE, Config, ControlChoice, config_from, voice_instructions
 from jarvis.control.dry_run import DryRunDriver
-from jarvis.control.guards import deny_list
+from jarvis.control.guards import ControlLimits, deny_list
 from jarvis.control.loop import ControlWorker
 from jarvis.control.preflight import ControlStatus, preflight
 from jarvis.lifecycle.cost import CostMeter, unpriced_warning
 from jarvis.live.base import LiveBackend
 from jarvis.live.fake import FakeBackend, load_script
+from jarvis.live.local_voice import engines, tts_say
+from jarvis.live.local_voice.backend import LocalVoiceBackend
+from jarvis.live.local_voice.base import TalkError, TalkModel, TalkReply
+from jarvis.live.local_voice.engines import SpeechSetup
+from jarvis.live.local_voice.vad import VadSettings
 from jarvis.live.openai_realtime import ProviderConnectError
 from jarvis.memory import MemoryStore, SummaryModel
-from jarvis.providers import catalog, registry
+from jarvis.providers import catalog, local_server, registry
+from jarvis.providers.local_chat import LOCAL_CONTROL_TIMEOUT_S, LOCAL_WORKER_TIMEOUT_S
+from jarvis.providers.local_server import ServerStatus, model_problem, where
+from jarvis.providers.openai_talk import NO_KEY as TALK_NO_KEY
 from jarvis.providers.registry import RoleUnavailable
 from jarvis.session import Session, SettingsCheck
 from jarvis.settings import Resolved, StartOptions
 from jarvis.wire import CloseCode
 from jarvis.worker import undo
-from jarvis.worker.agent import AgentWorker, WorkerModel, WriteKit
+from jarvis.worker.agent import WRITE_MAX_TURNS, WRITE_WALL_CLOCK_S, AgentWorker, Limits, WorkerModel, WriteKit
 from jarvis.worker.approval import DEFAULT_APPROVAL, ApprovalPolicy
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
@@ -78,6 +86,9 @@ XAI_KEY_MISSING = (
 )
 CONTROL_NOT_ALLOWED = "control jobs are not allowed"
 MEMORY_OFF = "memory is off"
+TALK_OFF = "used only when the voice is On this Mac"
+NOT_PROBED = "Jarvis looks for a model server on this Mac when a role is On this Mac"
+REPROBE_INTERVAL_S = 10.0  # while no model server answers and a role is on this Mac
 SecretSource = Callable[[], Awaitable[str]]
 
 
@@ -126,7 +137,9 @@ def xai_secret(config: Config) -> tuple[SecretSource, str | None]:
 
 def backend_factory(config: Config, *, xai_source: SecretSource | None = None) -> Callable[[], LiveBackend]:
     """A factory for fresh backend instances (``xai_source``: the secret source of an xAI voice). A
-    provider's adapter is imported only when it is selected."""
+    provider's adapter is imported only when it is selected. The local voice is built by ``voice_parts``."""
+    if config.backend == "local":
+        raise ValueError("the local voice needs the model server and the say voices: use voice_parts")
     if config.backend == "openai":
         from jarvis.live.openai_realtime import OpenAIRealtimeBackend
 
@@ -157,9 +170,76 @@ def backend_factory(config: Config, *, xai_source: SecretSource | None = None) -
     return FakeBackend
 
 
-def voice_parts(config: Config) -> tuple[Callable[[], LiveBackend], str | None]:
+def speech_setup(config: Config) -> SpeechSetup:
+    """The speech engines of the local voice in ``config``."""
+    return SpeechSetup(
+        engine=config.model, stt_url=config.stt_url, stt_model=config.stt_model, helper=config.speech_helper,
+        language=config.language, voice=config.voice, rate=config.speech_rate,
+    )
+
+
+def local_role(status: ServerStatus, model: str) -> tuple[str | None, str | None]:
+    """For a role on this Mac: why ``model`` cannot run on the probed server (None: it can), and a note for
+    its running entry when Jarvis cannot check the server."""
+    problem = model_problem(status, model)
+    if problem is not None:
+        return problem, None
+    if not status.reachable:
+        return None, f"no local server answered at {where(status.url)} when Jarvis started; each call checks again"
+    if status.kind != "ollama":
+        return None, f"Jarvis cannot tell whether the server at {where(status.url)} runs this model on this Mac"
+    return None, None
+
+
+def talk_problem(config: Config, status: ServerStatus) -> str | None:
+    """Why the talk model of ``config`` cannot answer here, or None."""
+    provider, model = config.talk_provider, config.talk_model
+    reason = registry.unavailable_reason("talk", provider)
+    if reason is not None:
+        return reason
+    if provider == "openai" and not catalog.readiness("talk", provider, voice_platform=None, xai_secret_source=None).credential_found:
+        return TALK_NO_KEY
+    return local_role(status, model)[0] if provider == "local" else None
+
+
+class _RefusingTalk:
+    """The talk model of a local voice that cannot run: it never answers (the session refuses live.start)."""
+
+    def __init__(self, provider: str, model: str, reason: str) -> None:
+        self.provider = provider
+        self.model = model
+        self._reason = reason
+
+    async def check(self) -> None:
+        raise TalkError(self._reason)
+
+    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+        raise TalkError(self._reason)
+
+
+def _local_voice(config: Config, status: ServerStatus, say_voices: Sequence[str]) -> tuple[Callable[[], LiveBackend], str | None]:
+    setup = speech_setup(config)
+    refusal = talk_problem(config, status)
+    talk: TalkModel = (
+        _RefusingTalk(config.talk_provider, config.talk_model, refusal) if refusal is not None
+        else registry.talk_model(config.talk_provider, config.talk_model, local=status.server)
+    )
+    vad = VadSettings(end_silence_ms=config.vad_silence_ms or LOCAL_END_SILENCE_MS)
+
+    def new_backend() -> LiveBackend:
+        # The engines are cached for the process, so a wake reuses what is loaded.
+        stt, tts = engines.speech_engines(setup)
+        return LocalVoiceBackend(stt=stt, tts=tts, talk=talk, vad=vad, voice=setup.voice, language=setup.language)
+
+    return new_backend, refusal or engines.readiness(setup, say_voices=say_voices)
+
+
+def voice_parts(config: Config, *, status: ServerStatus, say_voices: Sequence[str]) -> tuple[Callable[[], LiveBackend], str | None]:
     """The voice backend factory, and why the voice cannot run here (None: it can). A voice that cannot run
-    still gets a factory, for its audio rates and capabilities; the session refuses live.start."""
+    still gets a factory, for its audio rates and capabilities; the session refuses live.start. ``status``:
+    the model server on this Mac; ``say_voices``: the voices ``say`` lists (both for the local voice)."""
+    if config.backend == "local":
+        return _local_voice(config, status, say_voices)
     if config.backend == "xai":
         source, reason = xai_secret(config)
         return backend_factory(config, xai_source=source), reason
@@ -186,8 +266,14 @@ def write_kit(config: Config) -> tuple[WriteKit | None, str | None]:
         return None, str(exc)
     if access.sandbox is None:
         return None, access.reason
-    policy = WritePolicy(list(config.write_roots), Path.home(), protected=write_protected(config.state_dir))
+    policy = WritePolicy(list(config.write_roots), Path.home(), protected=protected_folders(config))
     return WriteKit(policy, access.sandbox, undo.UndoStore(config.state_dir)), None
+
+
+def protected_folders(config: Config) -> list[Path]:
+    """The folders no write root may overlap; the speech helper's folder too, so a job cannot replace it."""
+    helper = [Path(config.speech_helper).parent] if config.speech_helper else []
+    return [*write_protected(config.state_dir), *helper]
 
 
 def _entry(role: str, state: str, provider: str | None = None, model: str | None = None, reason: str | None = None) -> dict[str, Any]:
@@ -210,19 +296,33 @@ def _control_choice(config: Config, control: ControlWorker | None, locks: Sequen
     return "locked" if any(lock["field"] == field for lock in locks) else "settings"
 
 
-def task_worker(config: Config, audit: AuditLog, missing_read: Sequence[str] = ()) -> tuple[AgentWorker | None, dict[str, Any]]:
+def task_worker(
+    config: Config, audit: AuditLog, missing_read: Sequence[str] = (), *, status: ServerStatus | None = None,
+) -> tuple[AgentWorker | None, dict[str, Any]]:
     """The worker behind run_task and its settings.running entry; None with one clear log line when it
     cannot work here (the voice model is then not offered the task tools). ``missing_read``: the read
-    folders of the settings that no longer exist. Blocking when write roots are configured (the sandbox
-    self-test)."""
+    folders of the settings that no longer exist; ``status``: the model server on this Mac, needed when the
+    worker runs there. Blocking when write roots are configured (the sandbox self-test)."""
     provider, model_id = config.worker_provider, config.worker_model
     off = "; write access is off" if config.write_roots else ""
     if not config.read_roots:
         reason = f"none of the read folders exists: {', '.join(settings.short_path(path) for path in missing_read)}"
         log.warning("the worker is unavailable: %s; the voice model is not offered run_task, task_status or stop_task", reason)
         return None, _entry("worker", "unavailable", provider, model_id, reason)
+    note = None
+    limits: dict[str, Limits] = {}
     try:
-        model = registry.worker_model(provider, model_id)
+        if provider == "local":
+            if status is None:
+                raise ValueError("a worker on this Mac needs the model server's status")
+            problem, note = local_role(status, model_id)
+            if problem is not None:
+                raise RoleUnavailable(problem)
+            limits = {
+                "limits": Limits(call_timeout_s=LOCAL_WORKER_TIMEOUT_S),
+                "write_limits": Limits(max_turns=WRITE_MAX_TURNS, wall_clock_s=WRITE_WALL_CLOCK_S, call_timeout_s=LOCAL_WORKER_TIMEOUT_S),
+            }
+        model = registry.worker_model(provider, model_id, local=None if status is None else status.server)
     except RoleUnavailable as exc:
         log.warning(
             "the worker is unavailable: %s; the voice model is not offered run_task, task_status or stop_task%s", exc.reason, off,
@@ -231,8 +331,9 @@ def task_worker(config: Config, audit: AuditLog, missing_read: Sequence[str] = (
     policy = ReadPolicy(list(config.read_roots), Path.home())
     log.info("worker: %s model %s, readable roots %s", provider, model_id, ", ".join(str(root) for root in policy.roots))
     kit, write_off = write_kit(config)
-    reason = None if write_off is None or not config.write_roots else f"write access is off: {write_off}"
-    return AgentWorker(model, policy, audit, write=kit), _entry("worker", "ready", provider, model_id, reason)
+    reasons = [note, None if write_off is None or not config.write_roots else f"write access is off: {write_off}"]
+    reason = "; ".join(part for part in reasons if part) or None
+    return AgentWorker(model, policy, audit, write=kit, **limits), _entry("worker", "ready", provider, model_id, reason)
 
 
 def control_status(config: Config, *, worker: bool) -> ControlStatus:
@@ -258,7 +359,8 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
     from jarvis.control.macos_background import MacBackgroundDriver
 
     driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacDriver, "background": MacBackgroundDriver}[config.control_mode]()
-    return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps))
+    limits = ControlLimits(call_timeout_s=LOCAL_CONTROL_TIMEOUT_S) if config.control_provider == "local" else ControlLimits()
+    return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits)
 
 
 def failure_reason(exc: BaseException) -> str:
@@ -273,6 +375,65 @@ def failure_reason(exc: BaseException) -> str:
     if settings.looks_like_key(text):
         text = settings.key_message()
     return text[:REASON_MAX_CHARS]
+
+
+def _uses_local(config: Config) -> bool:
+    """Whether a role of ``config`` runs on the model server of this Mac."""
+    providers = [config.look_provider, config.worker_provider, config.control_provider, config.summary_provider]
+    if config.backend == "local":
+        providers.append(config.talk_provider)
+    return "local" in providers
+
+
+def _not_probed(url: str) -> ServerStatus:
+    return ServerStatus(url, False, None, None, (), (), NOT_PROBED, time.monotonic())
+
+
+def _server_name(status: ServerStatus) -> str:
+    if status.kind == "ollama":
+        return f"Ollama {status.version}" if status.version else "Ollama"
+    return "LM Studio" if status.kind == "lmstudio" else "a server"
+
+
+def _log_server(status: ServerStatus) -> None:
+    if not status.reachable:
+        log.info("no local server answers at %s: start Ollama or LM Studio if a role is On this Mac", where(status.url))
+        return
+    # Only ids Jarvis can name are written: a program on loopback could otherwise write lines into the log.
+    usable, refused = catalog.server_ids(status)
+    log.info("local server at %s: %s, %d models", status.url, _server_name(status), len(usable))
+    if refused:
+        log.info(
+            "local server at %s: refused %d models that run outside this Mac: %s; set OLLAMA_NO_CLOUD=1 to hide them",
+            status.url, len(refused), ", ".join(refused),
+        )
+
+
+def _local_voice_line(config: Config) -> str:
+    """The start-up line of the local voice: its engines, its talk model and its voice."""
+    if config.model == "whisper-server":
+        detail = where(config.stt_url)
+    elif config.model == "apple-speech":
+        detail = config.speech_helper or "no helper"
+    else:
+        detail = config.stt_model or engines.MLX_DEFAULT_MODELS[config.model]
+    rate = f"{config.speech_rate} words per minute" if config.speech_rate else "the system rate"
+    return (
+        f"local voice: speech-to-text {config.model} ({detail}), talk {config.talk_provider} {config.talk_model}, "
+        f"voice say {config.voice} at {rate}"
+    )
+
+
+def _warn_approvals(config: Config) -> None:
+    """A warning for each kind of job that starts without a click while a talk model on this Mac starts jobs."""
+    if config.backend != "local" or config.talk_provider != "local":
+        return
+    for access, approval in (("write", config.write_approval), ("control", config.control_approval)):
+        if approval != DEFAULT_APPROVAL:
+            log.warning(
+                "the talk model runs on this Mac and %s jobs start without your click (--%s-approval %s): a small model "
+                "can start jobs you did not ask for", access, access, approval,
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,6 +476,9 @@ class Supervisor:
         self._restarting = False
         self._restart_task: asyncio.Task[None] | None = None
         self._unswapped: Session | None = None  # built by a restart and not yet handed to the server
+        self._status: ServerStatus | None = None  # the model server on this Mac; None: not probed
+        self._reprobe_task: asyncio.Task[None] | None = None
+        self._say_voices: tuple[str, ...] | None = None  # None: not listed yet
 
     # Building.
 
@@ -323,13 +487,20 @@ class Supervisor:
         an OSError (the memory store, the undo store)."""
         start = self._start
         config = config_from(start, resolved)
+        # First of all: in offline mode no part below may reach another computer.
+        net_guard.set_offline(config.offline)
+        if config.offline:
+            net_guard.assert_offline_ready()
+        status = await self._probe(config)
+        say_voices = await self._voices(config)
         built: list[Session] = []
 
         def on_look_usage(model: str, usage: Usage) -> None:
             # look_closely runs only once the session below serves a client.
             built[0].charge_claude(model, usage)
 
-        new_backend, voice_reason = voice_parts(config)
+        new_backend, voice_reason = voice_parts(config, status=status, say_voices=say_voices)
+        await engines.retain(speech_setup(config) if config.backend == "local" else None)
         sees = new_backend().caps.video != "none"
         running = [
             _entry("voice", "ready", config.backend, config.model) if voice_reason is None
@@ -337,10 +508,17 @@ class Supervisor:
         ]
         if voice_reason is not None:
             log.warning("the voice is unavailable: %s", voice_reason)
+        if config.backend == "local":
+            log.info("%s", _local_voice_line(config))
         vision = None
+        note = None
         try:
-            vision = registry.vision_client(config.look_provider, config.look_model, on_usage=on_look_usage)
-            running.append(_entry("vision", "ready", config.look_provider, config.look_model))
+            if config.look_provider == "local":
+                problem, note = local_role(status, config.look_model)
+                if problem is not None:
+                    raise RoleUnavailable(problem)
+            vision = registry.vision_client(config.look_provider, config.look_model, on_usage=on_look_usage, local=status.server)
+            running.append(_entry("vision", "ready", config.look_provider, config.look_model, note))
         except RoleUnavailable as exc:
             log.warning("look_closely is unavailable: %s; the voice model is not offered the tool", exc.reason)
             running.append(_entry("vision", "unavailable", config.look_provider, config.look_model, exc.reason))
@@ -348,12 +526,14 @@ class Supervisor:
             path for field, path in zip(resolved.missing, settings.missing_folders(resolved.values, resolved.missing))
             if field.startswith("access.read_roots")
         ]
-        worker, worker_entry = await asyncio.to_thread(task_worker, config, self._audit, missing_read)
+        worker, worker_entry = await asyncio.to_thread(task_worker, config, self._audit, missing_read, status=status)
         running.append(worker_entry)
-        control, control_entry = self._control(config, worker)
+        control, control_entry = self._control(config, worker, status)
         running.append(control_entry)
-        memory, summary_model, summary_entry = self._memory_parts(config)
+        memory, summary_model, summary_entry = self._memory_parts(config, status)
         running.append(summary_entry)
+        running.append(self._talk_entry(config, status))
+        _warn_approvals(config)
         self._reconfigure_meter(config, vision=vision is not None, worker=worker is not None,
                                 control=control is not None, summary=summary_model is not None)
         session = Session(
@@ -369,6 +549,7 @@ class Supervisor:
                 control_background=control is not None and control.mode == "background",
                 memory=memory is not None, camera=sees, sees_screen=sees,
                 control_choice=_control_choice(config, control, resolved.locks),
+                spoken_text=config.backend == "local",
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -392,6 +573,50 @@ class Supervisor:
         self._running = running
         return session
 
+    async def _probe(self, config: Config) -> ServerStatus:
+        """The model server on this Mac, probed when a role uses it (else a status that says it was not
+        probed). While it does not answer, a task probes again every REPROBE_INTERVAL_S until it does."""
+        self._cancel_reprobe()
+        if not _uses_local(config):
+            self._status = None
+            return _not_probed(config.local_url)
+        status = await local_server.probe(config.local_url)
+        self._status = status
+        _log_server(status)
+        if not status.reachable:
+            self._reprobe_task = asyncio.get_running_loop().create_task(self._reprobe(config.local_url), name="local-server-probe")
+        return status
+
+    async def _reprobe(self, url: str) -> None:
+        while True:
+            await asyncio.sleep(REPROBE_INTERVAL_S)
+            status = await local_server.probe(url)
+            if status.reachable:
+                self._status = status
+                log.info("local server at %s answers now: %s, %d models", where(url), _server_name(status), len(status.models))
+                return
+
+    def _cancel_reprobe(self) -> asyncio.Task[None] | None:
+        task, self._reprobe_task = self._reprobe_task, None
+        if task is not None:
+            task.cancel()
+        return task
+
+    async def _voices(self, config: Config) -> tuple[str, ...]:
+        """The voices ``say`` lists, read once per process when the voice is first on this Mac."""
+        if config.backend == "local" and self._say_voices is None:
+            self._say_voices = await tts_say.list_say_voices(tts_say.SAY_PROGRAM)
+        return self._say_voices or ()
+
+    def _talk_entry(self, config: Config, status: ServerStatus) -> dict[str, Any]:
+        provider, model = config.talk_provider, config.talk_model
+        if config.backend != "local":
+            return _entry("talk", "off", reason=TALK_OFF)
+        problem = talk_problem(config, status)
+        if problem is not None:
+            return _entry("talk", "unavailable", provider, model, problem)
+        return _entry("talk", "ready", provider, model, local_role(status, model)[1] if provider == "local" else None)
+
     def _approval_policy(self, config: Config, *, write: bool, control: bool) -> ApprovalPolicy:
         """New with every build, so a permission given for this session ends with it, also at an Apply. The
         access levels taken back before stay taken back until the brain stops. The setting of a start flag
@@ -403,7 +628,7 @@ class Supervisor:
         )
         return self._approvals
 
-    def _control(self, config: Config, worker: AgentWorker | None) -> tuple[ControlWorker | None, dict[str, Any]]:
+    def _control(self, config: Config, worker: AgentWorker | None, server: ServerStatus) -> tuple[ControlWorker | None, dict[str, Any]]:
         status = control_status(config, worker=worker is not None)
         log.info(status.log_line())
         provider, model_id = config.control_provider, config.control_model
@@ -412,9 +637,14 @@ class Supervisor:
         if not status.on:
             return None, _entry("control", "unavailable", provider, model_id, status.reason)
         assert worker is not None  # control_status refuses control without the worker
-        return control_worker(config, self._audit, registry.control_model(provider, model_id)), _entry("control", "ready", provider, model_id)
+        problem, note = local_role(server, model_id) if provider == "local" else (None, None)
+        if problem is not None:
+            log.warning("control jobs are unavailable: %s", problem)
+            return None, _entry("control", "unavailable", provider, model_id, problem)
+        model = registry.control_model(provider, model_id, local=server.server)
+        return control_worker(config, self._audit, model), _entry("control", "ready", provider, model_id, note)
 
-    def _memory_parts(self, config: Config) -> tuple[MemoryStore | None, SummaryModel | None, dict[str, Any]]:
+    def _memory_parts(self, config: Config, server: ServerStatus) -> tuple[MemoryStore | None, SummaryModel | None, dict[str, Any]]:
         if not config.memory:
             log.info("memory is off: nothing is remembered, read or added to the instructions")
             return None, None, _entry("summary", "off", reason=MEMORY_OFF)
@@ -422,24 +652,36 @@ class Supervisor:
             self._memory = MemoryStore(config.state_dir)  # one store for the process: MemoryStoreError stops the brain
         store = self._memory
         provider, model_id = config.summary_provider, config.summary_model
+        note = None
         try:
-            summary = registry.summary_model(provider, model_id)
+            if provider == "local":
+                problem, note = local_role(server, model_id)
+                if problem is not None:
+                    raise RoleUnavailable(problem)
+            summary = registry.summary_model(provider, model_id, local=server.server)
         except RoleUnavailable as exc:
             log.warning("session summaries are off: %s; facts are still remembered", exc.reason)
             return store, None, _entry("summary", "unavailable", provider, model_id, exc.reason)
         log.info("memory: %d facts and %d summaries in %s; summaries by %s %s", len(store.facts()), len(store.summaries()), store.folder, provider, model_id)
-        return store, summary, _entry("summary", "ready", provider, model_id)
+        return store, summary, _entry("summary", "ready", provider, model_id, note)
 
     def _reconfigure_meter(self, config: Config, *, vision: bool, worker: bool, control: bool, summary: bool) -> None:
-        """The meter gets the voice model and the caps of this build, with one line about unpriced models."""
+        """The meter gets the voice model and the caps of this build, with one line about unpriced models. The
+        local voice is priced by its talk model (config_from), so its line names that model."""
         in_use = [
             model for provider, model, on in (
                 (config.look_provider, config.look_model, vision), (config.worker_provider, config.worker_model, worker),
                 (config.control_provider, config.control_model, control), (config.summary_provider, config.summary_model, summary),
             )
-            if on and provider != "openrouter"  # OpenRouter reports the cost of each call
+            # OpenRouter reports the cost of each call; a model on this Mac costs nothing.
+            if on and provider not in ("openrouter", "local")
         ]
-        warning = unpriced_warning(config.model, config.live_prices, in_use)
+        local_voice = config.backend == "local"
+        if local_voice and config.model not in config.live_prices:
+            log.warning("cost meter: the talk model %s has no price: its cost is not counted and the hour cap is off", config.talk_model)
+        # The local voice's own line is above, so its live model counts as priced here.
+        prices = {**config.live_prices, config.model: LOCAL_VOICE_PRICE} if local_voice else config.live_prices
+        warning = unpriced_warning(config.model, prices, in_use)
         if warning is not None:
             log.warning("cost meter: %s", warning)
         log.info("cost caps: hour $%g, day $%g (0 means no cap)", config.cap_hour_usd, config.cap_day_usd)
@@ -456,6 +698,9 @@ class Supervisor:
         if task is not None and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        probe = self._cancel_reprobe()
+        if probe is not None:
+            await asyncio.gather(probe, return_exceptions=True)
 
     # The settings port of the Session.
 
@@ -474,13 +719,29 @@ class Supervisor:
             "locked": copy.deepcopy(list(resolved.locks)),
             "catalog": catalog.catalog_message(
                 voice_platform=start.gemini_platform, xai_secret_source=start.xai_secret_source, live_prices=start.live_prices,
+                local=self._local_catalog(),
             ),
             "running": copy.deepcopy(self._running),
             "missing": list(resolved.missing),
+            "egress": settings.egress(resolved.values, fake=start.fake, server=self._status),
         }
         if self._last_apply is not None:
             message["last_apply"] = dict(self._last_apply)
         return message
+
+    def _local_catalog(self) -> catalog.LocalCatalog:
+        """This Mac in the catalogue: the server as last probed, each speech engine's readiness for the settings
+        in force (a voice not on this Mac is checked as whisper-server with the system voice) and say's voices."""
+        values = self._resolved.values
+        voice, local = values["roles"]["voice"], values["local"]
+        on_mac = voice["provider"] == "local"
+        setup = SpeechSetup(
+            engine=voice["model"] if on_mac else engines.SPEECH_ENGINES[0], stt_url=local["stt_url"],
+            stt_model=local["stt_model"], helper=local["speech_helper"], language=values["language"],
+            voice=voice["voice"] if on_mac else tts_say.DEFAULT_VOICE, rate=local["speech_rate"],
+        )
+        status = self._status or _not_probed(local["server_url"])
+        return catalog.LocalCatalog(status, engines.engine_readiness(setup), self._say_voices or ())
 
     def check(
         self, values: Any, base_revision: int, *, confirmed: bool, confirm_id: str | None, extra_lines: tuple[str, ...],
@@ -604,6 +865,9 @@ class Supervisor:
 
     async def _rebuild(self, old: Session, pending: _Pending) -> Session:
         halted = old.halted
+        if pending.values["limits"]["offline"]:
+            # Before the old session closes, so its cloud calls still running fail at once.
+            net_guard.set_offline(True)
         try:
             await asyncio.wait_for(asyncio.shield(old.close(code=CloseCode.SERVICE_RESTART, reason=RESTART_REASON)), CLOSE_DEADLINE_S)
         except asyncio.CancelledError:

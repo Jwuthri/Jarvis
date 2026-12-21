@@ -8,7 +8,8 @@ from unittest import mock
 
 from jarvis.control.guards import ControlLimits
 from jarvis.memory import ClaudeSummaryModel
-from jarvis.providers import catalog, registry
+from jarvis.providers import catalog, local_chat, registry
+from jarvis.providers.local_server import LocalServer
 from jarvis.providers.registry import RoleUnavailable
 from jarvis.tools.look import ClaudeVision
 from jarvis.worker.agent import CALL_TIMEOUT_S, ClaudeWorkerModel
@@ -115,6 +116,39 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
         with self.assertRaises(ValueError):
             registry.unavailable_reason("voice", "openrouter")
+
+    def test_each_role_on_this_mac_uses_the_given_server(self) -> None:
+        server = LocalServer("http://127.0.0.1:1234/v1", "lmstudio")
+        vision = registry.vision_client("local", "qwen3-vl:4b-instruct", on_usage=on_usage, local=server)
+        worker = registry.worker_model("local", "qwen3:8b", local=server)
+        control = registry.control_model("local", "qwen3-vl:8b", local=server)
+        summary = registry.summary_model("local", "qwen3:4b-instruct-2507", local=server)
+        talk = registry.talk_model("local", "qwen3:4b-instruct-2507", local=server)
+        self.assertIsInstance(vision, local_chat.LocalVision)
+        self.assertEqual(vision.deadline_s, local_chat.LOCAL_VISION_DEADLINE_S)
+        self.assertIsInstance(worker, local_chat.LocalWorkerModel)
+        self.assertIsInstance(control, local_chat.LocalWorkerModel)
+        self.assertIsInstance(summary, local_chat.LocalSummaryModel)
+        self.assertIsInstance(talk, local_chat.LocalTalkModel)
+        self.assertEqual(
+            [(model._chat.server, model._chat.model, model._chat._timeout_s) for model in (worker, control)],  # type: ignore[attr-defined]
+            [(server, "qwen3:8b", local_chat.LOCAL_WORKER_TIMEOUT_S), (server, "qwen3-vl:8b", local_chat.LOCAL_CONTROL_TIMEOUT_S)],
+        )
+        self.assertEqual((talk.provider, talk.model), ("local", "qwen3:4b-instruct-2507"))
+        self.assertEqual(self.calls, [])
+        with self.assertRaises(ValueError):
+            registry.worker_model("local", "qwen3:8b")
+
+    def test_the_talk_model_runs_on_this_mac_or_openai_only(self) -> None:
+        talk = registry.talk_model("openai", "gpt-6-luna")
+        self.assertEqual((type(talk).__name__, talk.provider, talk.model), ("OpenAITalkModel", "openai", "gpt-6-luna"))
+        for provider in ("anthropic", "gemini", "xai", "openrouter"):
+            with self.subTest(provider=provider), self.assertRaises(RoleUnavailable) as raised:
+                registry.talk_model(provider, "m")
+            self.assertEqual(raised.exception.reason, "In this version the talk model runs on this Mac or on OpenAI only.")
+        with mock.patch.object(catalog.importlib.util, "find_spec", return_value=None), self.assertRaises(RoleUnavailable) as raised:
+            registry.talk_model("openai", "gpt-6-luna")
+        self.assertEqual(raised.exception.reason, "the openai package is not installed: pip install openai==3.42.1")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 #!/bin/bash
-# Build Jarvis.app: a release build of the Swift package, the app bundle with its Info.plist, and an
-# ad-hoc code signature. The bundle is written to app/build/Jarvis.app and records the repository's
+# Build Jarvis.app: a release build of the Swift package, the app bundle with its Info.plist and the speech
+# helper in Contents/Helpers, and an ad-hoc code signature. The bundle is written to app/build/Jarvis.app and records the repository's
 # folder, so the app finds the brain and its Python environment.
 #
 #   app/scripts/build-app.sh                  build and bundle
-#   app/scripts/build-app.sh --binary PATH    bundle an executable that is already built
+#   app/scripts/build-app.sh --binary PATH    bundle an executable that is already built (with its speech
+#                                             helper, jarvis-speech, next to it)
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,9 +33,12 @@ done
 
 if [ -z "$BINARY" ]; then
   swift build --package-path "$APP_DIR" --configuration release --product Jarvis
+  swift build --package-path "$APP_DIR" --configuration release --product jarvis-speech
   BINARY="$(swift build --package-path "$APP_DIR" --configuration release --show-bin-path)/Jarvis"
 fi
+HELPER="$(dirname "$BINARY")/jarvis-speech"
 [ -x "$BINARY" ] || { echo "no executable at $BINARY" >&2; exit 1; }
+[ -x "$HELPER" ] || { echo "no speech helper at $HELPER" >&2; exit 1; }
 [ -f "$REPO/brain/jarvis/__main__.py" ] || { echo "$REPO does not hold the brain" >&2; exit 1; }
 if [ ! -x "$REPO/.venv/bin/python" ]; then
   echo "warning: $REPO has no .venv yet; the app cannot start the brain until you create it:" >&2
@@ -42,14 +46,18 @@ if [ ! -x "$REPO/.venv/bin/python" ]; then
 fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" "$OUT/Contents/Helpers"
 cp "$BINARY" "$OUT/Contents/MacOS/Jarvis"
+# The brain refuses a helper that others can change: owner-only write, no link.
+cp "$HELPER" "$OUT/Contents/Helpers/jarvis-speech"
+chmod 755 "$OUT/Contents/Helpers/jarvis-speech"
 cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
 plutil -insert JarvisRepository -string "$REPO" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 
 # Ad-hoc signature: no developer identity. macOS ties privacy permissions to this signature, which
 # changes with every build, so it may ask again for the microphone after a rebuild.
+codesign --force --sign - --timestamp=none --identifier dev.jarvis.app.speech "$OUT/Contents/Helpers/jarvis-speech"
 codesign --force --sign - --timestamp=none "$OUT"
 codesign --verify --strict "$OUT"
 

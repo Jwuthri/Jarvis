@@ -72,7 +72,7 @@ import Testing
         #expect(arguments(["JarvisDayCap": 0.0]).suffix(2) == ["--cap-day-usd", "0"], "0 is no cap")
         #expect(arguments(["JarvisDayCap": -1.0]) == ["--no-control", "--echo-guard", "auto"], "a bad cap is left to the brain")
         #expect(DayCap.words(5) == "$5 a day" && DayCap.words(2.5) == "$2.50 a day" && DayCap.words(0) == nil)
-        #expect(VoiceBackend.allCases.map(\.rawValue) == ["openai", "gemini", "xai", "fake"])
+        #expect(VoiceBackend.allCases.map(\.rawValue) == ["openai", "gemini", "xai", "local", "fake"])
     }
 
     @Test func echoChoiceArguments() {

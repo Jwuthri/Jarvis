@@ -660,6 +660,27 @@ button.settings-preset[aria-pressed="true"] {
 .key-line[data-level="ok"] { color: var(--model); }
 .key-line[data-level="warn"] { color: var(--warn); }
 
+/* What leaves this Mac, in the brain's words, above the keys. */
+.settings-egress {
+  margin: 0 0 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
+.settings-egress-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.egress-line {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
 .settings-section {
   margin: 0.75rem 0 0;
   padding: 0.5rem 0.75rem 0.75rem;
@@ -668,7 +689,8 @@ button.settings-preset[aria-pressed="true"] {
 }
 
 .settings-section legend,
-.settings-apps legend {
+.settings-apps legend,
+.settings-local legend {
   padding: 0 0.3rem;
   color: var(--muted);
   font-size: 0.8rem;
@@ -825,6 +847,21 @@ button.settings-preset[aria-pressed="true"] {
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--line);
   border-radius: 0.4rem;
+}
+
+/* The programs on this Mac that run local models: their status, offline mode and their addresses. */
+.settings-local {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.4rem 0.6rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+
+.settings-local > .local-status {
+  margin: 0;
 }
 
 .settings-problems {

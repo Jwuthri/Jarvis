@@ -13,6 +13,8 @@ final class AppController: SessionEffects, AppCommands {
     let ui = UIState()
     /// The choices of the agreement letter while it is open.
     let agreement = AgreementDraft()
+    /// Apple's speech model and permission, for the voice on this Mac.
+    let speechSetup = SpeechSetupModel()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { camera.session }
     /// Open the transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive for

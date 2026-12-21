@@ -240,7 +240,7 @@ def look_closely_tool(snapshots: SnapshotBroker, vision: VisionClient) -> Tool:
         # "interrupt" cut that preamble off mid-sentence in every measured look.
         scheduling="when_idle",
         start_text=START_TEXT,
-        deadline_s=LOOK_DEADLINE_S,
+        deadline_s=getattr(vision, "deadline_s", LOOK_DEADLINE_S),
         precondition=_needs_screen,
         max_concurrent=LOOK_MAX_CONCURRENT,
         max_waiting=LOOK_MAX_WAITING,

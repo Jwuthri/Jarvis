@@ -40,13 +40,18 @@ from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.cost import DEFAULT_CAP_DAY_USD, DEFAULT_CAP_HOUR_USD, LIVE_PRICES, LivePrice
 from jarvis.lifecycle.echo_guard import DEFAULT_ECHO_GUARD
 from jarvis.live import gemini_codec
+from jarvis.live.local_voice.engines import DEFAULT_STT_URL, SPEECH_ENGINES
+from jarvis.live.local_voice.tts_say import LOCAL_VOICE_NAME
+from jarvis.net_guard import check_local_url
 from jarvis.providers import catalog
+from jarvis.providers.catalog import MODEL_ID
+from jarvis.providers.local_server import DEFAULT_LOCAL_URL, ServerStatus, cloud_sentence, is_cloud_id, where
 from jarvis.session import STANDBY_AFTER_S
 from jarvis.worker.approval import DEFAULT_APPROVAL, Approval, control_refusal
-from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
+from jarvis.worker.policy import ReadPolicy, WritePolicy, _overlaps, write_protected
 
 SETTINGS_FILE = "settings.json"
-SETTINGS_VERSION = 1
+SETTINGS_VERSION = 2
 MAX_FILE_BYTES = 65536
 MAX_LIST = 32
 MAX_PATH_CHARS = 4096
@@ -55,8 +60,11 @@ SHORT_PATH_CHARS = 120
 MESSAGE_MAX_CHARS = 300
 DEFAULT_LANGUAGE = "en-US"
 LIMITS_MAX = {"cap_hour_usd": 1000.0, "cap_day_usd": 10000.0, "standby_after_s": 86400.0}
+URL_MAX_CHARS = 300
+SPEECH_RATE_MIN, SPEECH_RATE_MAX = 90, 360  # words per minute of say -r; 0 is the system's rate
+LOCAL = "local"
+THIS_MAC = "this Mac"
 
-MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}")
 VOICE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}")
 _KEY_PREFIXES = ("sk-", "sk-ant-", "xai-", "AIza")
@@ -71,25 +79,33 @@ STALE_REVISION = "The settings changed since this page loaded them. Your edits a
 STALE_FILE = "settings.json was changed outside Jarvis. Restart Jarvis to load it, then apply again."
 _ADVICE_ENTRY = "Fix or remove that entry, or delete the file (Jarvis then starts with the defaults)."
 _ADVICE_FILE = "Fix it, or delete the file (Jarvis then starts with the defaults)."
+LOCAL_VOICE_WHAT = (
+    "a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64)"
+)
+OFFLINE_ROLE = "offline mode allows only models on this Mac: choose On this Mac"
+HELPER_IN_WRITE_ROOT = "the speech helper may not lie in a folder Jarvis can write: a write job could replace it"
 
 ROLE_KEYS: Mapping[str, tuple[str, ...]] = {
     role: ("provider", "model", "voice") if role == "voice" else ("provider", "model") for role in catalog.ROLES
 }
 ACCESS_KEYS = ("read_roots", "write_roots", "worker_network", "control", "control_mode", "control_allow_apps")
-LIMIT_KEYS = ("cap_hour_usd", "cap_day_usd", "standby_after_s", "wake_on_voice", "memory")
-TOP_KEYS = ("roles", "language", "access", "limits")
+LIMIT_KEYS = ("cap_hour_usd", "cap_day_usd", "standby_after_s", "wake_on_voice", "memory", "offline")
+LOCAL_KEYS = ("server_url", "stt_url", "stt_model", "speech_helper", "speech_rate")
+TOP_KEYS = ("roles", "language", "access", "limits", "local")
 # Every field a flag can set, as a path into the values.
 FIELDS: tuple[str, ...] = (
     *(f"roles.{role}.{key}" for role in catalog.ROLES for key in ROLE_KEYS[role]),
     "language",
     *(f"access.{key}" for key in ACCESS_KEYS),
     *(f"limits.{key}" for key in LIMIT_KEYS),
+    *(f"local.{key}" for key in LOCAL_KEYS),
 )
 
 # Flags (option string, argparse dest) that set one field, in the order their locks are listed.
 ROLE_PROVIDER_FLAGS = (
     ("vision", "--look-provider", "look_provider"), ("worker", "--worker-provider", "worker_provider"),
     ("control", "--control-provider", "control_provider"), ("summary", "--summary-provider", "summary_provider"),
+    ("talk", "--talk-provider", "talk_provider"),
 )
 VALUE_FLAGS: tuple[tuple[str, str, str], ...] = (
     ("--model", "model", "roles.voice.model"),
@@ -108,6 +124,14 @@ VALUE_FLAGS: tuple[tuple[str, str, str], ...] = (
     ("--standby-after-s", "standby_after_s", "limits.standby_after_s"),
     ("--no-wake-on-voice", "wake_on_voice", "limits.wake_on_voice"),
     ("--no-memory", "memory", "limits.memory"),
+    ("--talk-provider", "talk_provider", "roles.talk.provider"),
+    ("--talk-model", "talk_model", "roles.talk.model"),
+    ("--local-url", "local_url", "local.server_url"),
+    ("--stt-url", "stt_url", "local.stt_url"),
+    ("--stt-model", "stt_model", "local.stt_model"),
+    ("--speech-helper", "speech_helper", "local.speech_helper"),
+    ("--speech-rate", "speech_rate", "local.speech_rate"),
+    ("--offline", "offline", "limits.offline"),
 )
 # The flags that tune one voice provider: each locks the voice provider.
 VOICE_TUNING_FLAGS = (
@@ -241,6 +265,15 @@ def _company(provider: str) -> str:
     return catalog.PROVIDER_INFO[provider].company  # type: ignore[index]
 
 
+def _owner_message(model: str, owner: str, provider: str) -> str:
+    """The error of a model id that belongs to another provider than the role's."""
+    if provider == LOCAL:
+        return f"{model} is {_article(_company(owner))} model; choose a model on this Mac"
+    if owner == LOCAL:
+        return f"{model} is a model for this Mac; choose {_article(_company(provider))} model"
+    return f"{model} is {_article(_company(owner))} model; choose {_article(_company(provider))} model"
+
+
 # Paths into the values.
 
 
@@ -298,6 +331,7 @@ def default_values(home: Path) -> dict[str, Any]:
     }
     for role in catalog.CHAT_ROLES:
         roles[role] = {"provider": "anthropic", "model": catalog.default_model(role, "anthropic")}
+    roles["talk"] = _default_talk()
     return {
         "roles": roles,
         "language": DEFAULT_LANGUAGE,
@@ -307,9 +341,30 @@ def default_values(home: Path) -> dict[str, Any]:
         },
         "limits": {
             "cap_hour_usd": DEFAULT_CAP_HOUR_USD, "cap_day_usd": DEFAULT_CAP_DAY_USD, "standby_after_s": STANDBY_AFTER_S,
-            "wake_on_voice": True, "memory": True,
+            "wake_on_voice": True, "memory": True, "offline": False,
         },
+        "local": _default_local(),
     }
+
+
+def _default_talk() -> dict[str, str]:
+    return {"provider": LOCAL, "model": catalog.default_model("talk", LOCAL)}
+
+
+def _default_local() -> dict[str, Any]:
+    return {"server_url": DEFAULT_LOCAL_URL, "stt_url": DEFAULT_STT_URL, "stt_model": "", "speech_helper": "", "speech_rate": 0}
+
+
+def migrate_v1(values: Any) -> Any:
+    """The values of a version 1 file with the fields version 2 added, at their defaults: the talk model,
+    offline mode and the settings of this Mac. Anything malformed is left as it is, for ``validate``."""
+    if not (isinstance(values, dict) and isinstance(values.get("roles"), dict) and isinstance(values.get("limits"), dict)):
+        return values
+    migrated = copy.deepcopy(values)
+    migrated["roles"].setdefault("talk", _default_talk())
+    migrated["limits"].setdefault("offline", False)
+    migrated.setdefault("local", _default_local())
+    return migrated
 
 
 def voice_default_model(provider: str, start: StartOptions) -> str:
@@ -583,7 +638,7 @@ class _Check:
             owners = catalog.owner_of_model(model)
             if owners and provider not in owners:
                 owner = next(p for p in catalog.PROVIDERS if p in owners)
-                self.error(f"{path}.model", f"{model} is {_article(_company(owner))} model; choose {_article(_company(provider))} model")
+                self.error(f"{path}.model", _owner_message(model, owner, provider))
             elif role == "voice" and provider == "gemini":
                 try:
                     gemini_codec.profile(model, self.start.platform)
@@ -592,13 +647,22 @@ class _Check:
                     # only when it is in force.
                     if not (self.stored and model in gemini_codec.MODELS):
                         self.error(f"{path}.model", str(exc))
+            elif role == "voice" and provider == LOCAL and model not in SPEECH_ENGINES:
+                self.error(f"{path}.model", f"must be one of {', '.join(SPEECH_ENGINES)}")
+            elif provider == LOCAL and is_cloud_id(model):
+                self.error(f"{path}.model", cloud_sentence(model))
         if role == "voice":
+            if known and provider == LOCAL:
+                # Any name say may list; whether this Mac has the voice is checked when the voice starts.
+                self.text(fields["voice"], f"{path}.voice", LOCAL_VOICE_NAME, LOCAL_VOICE_WHAT, env)
+                return
             voice = self.text(fields["voice"], f"{path}.voice", VOICE_NAME, "a voice name (letters, digits and . _ -, at most 64)", env)
             if voice is not None and known:
                 owners = catalog.owner_of_voice(voice)
                 if owners and provider not in owners:
                     owner = next(p for p in catalog.VOICE_PROVIDERS if p in owners)
-                    self.error(f"{path}.voice", f"{voice} is {_article(_company(owner))} voice; choose {_article(_company(provider))} voice")
+                    kind = "a voice of this Mac" if owner == LOCAL else f"{_article(_company(owner))} voice"
+                    self.error(f"{path}.voice", f"{voice} is {kind}; choose {_article(_company(provider))} voice")
 
     def access(self, value: Any) -> None:
         access = self.obj(value, "access", ACCESS_KEYS)
@@ -714,6 +778,65 @@ class _Check:
             self.number(limits[key], f"limits.{key}", maximum)
         self.boolean(limits["wake_on_voice"], "limits.wake_on_voice")
         self.boolean(limits["memory"], "limits.memory")
+        self.boolean(limits["offline"], "limits.offline")
+
+    def local(self, value: Any) -> None:
+        local = self.obj(value, "local", LOCAL_KEYS)
+        if local is None:
+            return
+        for key in ("server_url", "stt_url"):
+            self.local_url(local[key], f"local.{key}")
+        stt_model = local["stt_model"]
+        if not isinstance(stt_model, str):
+            self.error("local.stt_model", "must be text")
+        elif looks_like_key(stt_model):
+            self.error("local.stt_model", key_message())
+        elif stt_model and not (_absolute_path(stt_model) or MODEL_ID.fullmatch(stt_model)):
+            self.error("local.stt_model", "must be a model id or an absolute folder path")
+        helper = local["speech_helper"]
+        if not isinstance(helper, str):
+            self.error("local.speech_helper", "must be text")
+        elif looks_like_key(helper):
+            self.error("local.speech_helper", key_message())
+        elif helper and not (helper.startswith("/") and _absolute_path(helper)):
+            # The helper is run by its path as written: ~ is not expanded there.
+            self.error("local.speech_helper", f"must be an absolute path of at most {MAX_PATH_CHARS} characters")
+        rate = local["speech_rate"]
+        if isinstance(rate, bool) or not isinstance(rate, int) or not (rate == 0 or SPEECH_RATE_MIN <= rate <= SPEECH_RATE_MAX):
+            self.error("local.speech_rate", f"must be 0 (the system's rate) or {SPEECH_RATE_MIN} to {SPEECH_RATE_MAX} words per minute")
+
+    def local_url(self, value: Any, path: str) -> None:
+        if not isinstance(value, str) or not 1 <= len(value) <= URL_MAX_CHARS:
+            self.error(path, f"must be an address of 1 to {URL_MAX_CHARS} characters")
+        elif looks_like_key(value):
+            self.error(path, key_message())
+        else:
+            try:
+                check_local_url(value, resolve=False)
+            except ValueError as exc:
+                self.error(path, str(exc))
+
+    def across(self, top: dict[str, Any]) -> None:
+        """The rules between parts: offline mode, and the speech helper outside every write folder. Parts
+        that are malformed were reported already and are skipped here."""
+        roles, access, limits, local = top["roles"], top["access"], top["limits"], top["local"]
+        access = access if isinstance(access, dict) else {}
+        if isinstance(limits, dict) and limits.get("offline") is True:
+            for role in catalog.ROLES:
+                fields = roles.get(role) if isinstance(roles, dict) else None
+                if (role == "voice" and self.start.fake) or not isinstance(fields, dict):
+                    continue
+                if fields.get("provider") != LOCAL:
+                    self.error(f"roles.{role}.provider", OFFLINE_ROLE)
+                    break
+            if access.get("worker_network") is True:
+                self.error("access.worker_network", "commands may not use the internet in offline mode")
+        helper = local.get("speech_helper") if isinstance(local, dict) else None
+        roots = access.get("write_roots")
+        if isinstance(helper, str) and helper.startswith("/") and _absolute_path(helper) and isinstance(roots, list):
+            folder = os.path.realpath(os.path.dirname(helper))
+            if any(isinstance(root, str) and root and _overlaps(_normal_path(root), folder) for root in roots):
+                self.error("local.speech_helper", HELPER_IN_WRITE_ROOT)
 
 
 def validate(
@@ -734,11 +857,18 @@ def validate(
         check.text(top["language"], "language", LANGUAGE, "a BCP-47 language tag such as en-US", GENERIC_KEY_ENV)
         check.access(top["access"])
         check.limits(top["limits"])
+        check.local(top["local"])
+        check.across(top)
     return check.errors, check.missing
 
 
 def _normal_path(path: str) -> str:
     return os.path.realpath(os.path.expanduser(path))
+
+
+def _absolute_path(path: str) -> bool:
+    """Whether ``path`` is an absolute path (``/`` or ``~`` first) of at most MAX_PATH_CHARS characters."""
+    return path.startswith(("/", "~")) and len(path) <= MAX_PATH_CHARS and os.path.isabs(os.path.expanduser(path))
 
 
 def normalize(values: dict[str, Any]) -> dict[str, Any]:
@@ -763,6 +893,15 @@ def missing_folders(values: Mapping[str, Any], missing: Iterable[str]) -> list[s
 
 def _priced(role: str, fields: Mapping[str, str], live_prices: Mapping[str, LivePrice]) -> bool:
     return catalog.is_priced(role, fields["provider"], fields["model"], live_prices)
+
+
+def _voice_priced(values: Mapping[str, Any], live_prices: Mapping[str, LivePrice]) -> bool:
+    """Whether the hour cap counts the voice: the voice model's price, or, with the voice on this Mac, the
+    talk model's (a talk model with no price turns the hour cap off, as config_from does)."""
+    roles = values["roles"]
+    if roles["voice"]["provider"] == LOCAL:
+        return _priced("talk", roles["talk"], live_prices)
+    return _priced("voice", roles["voice"], live_prices)
 
 
 # A new folder Jarvis may change, per --write-approval ({path}: the folder).
@@ -806,6 +945,41 @@ _CONTROL_WIDER: Mapping[tuple[ControlMode, ControlMode], str] = {
 }
 
 
+_SCREENSHOTS_GO = " Screenshots go to {company}."  # the last sentence of each _CONTROL_ON text
+
+
+def hears(values: Mapping[str, Any]) -> str:
+    """Who receives what the user says: the voice's company; with the voice on this Mac, the talk model's
+    company, or "this Mac" when the talk model runs here too."""
+    voice, talk = values["roles"]["voice"]["provider"], values["roles"]["talk"]["provider"]
+    if voice != LOCAL:
+        return _company(voice)
+    return THIS_MAC if talk == LOCAL else _company(talk)
+
+
+def _summary_goes(company: str) -> str:
+    return f"a short summary of each job's result goes to {company}"
+
+
+def _local_reach(values: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Who still gets what a model on this Mac found, as (company, clause): the company that hears the user
+    (a short summary of each job's result) and, with memory on, the summary model's company (the
+    conversation, with the results in it)."""
+    reach: list[tuple[str, str]] = []
+    if hears(values) != THIS_MAC:
+        reach.append((hears(values), _summary_goes(hears(values))))
+    summary = values["roles"]["summary"]["provider"]
+    if values["limits"]["memory"] and summary != LOCAL:
+        reach.append((_company(summary), f"conversation summaries go to {_company(summary)}"))
+    return reach
+
+
+def _runs_helper(values: Mapping[str, Any]) -> bool:
+    """Whether the voice of ``values`` runs the Apple speech helper."""
+    voice = values["roles"]["voice"]
+    return voice["provider"] == LOCAL and voice["model"] == "apple-speech"
+
+
 def widening_lines(
     old: dict[str, Any], new: dict[str, Any], live_prices: Mapping[str, LivePrice] = LIVE_PRICES, *,
     write_approval: Approval = DEFAULT_APPROVAL, control_approval: Approval = DEFAULT_APPROVAL,
@@ -825,24 +999,50 @@ def widening_lines(
     def company(values: Mapping[str, Any], role: str) -> str:
         return _company(values["roles"][role]["provider"])
 
+    def on_mac(values: Mapping[str, Any], role: str) -> bool:
+        return values["roles"][role]["provider"] == LOCAL
+
+    def local_reach() -> str:
+        """"" when what a model on this Mac finds stays here; else who still gets it."""
+        return "; ".join(clause for receiver, clause in _local_reach(new) if goes_to(receiver))
+
     old_access, new_access = old["access"], new["access"]
     for path in new_access["write_roots"]:
         if path not in old_access["write_roots"]:
             lines.append(_WRITE_ROOT_ADDED[write_approval].format(path=short_path(path)))
     for path in new_access["read_roots"]:
         if path not in old_access["read_roots"]:
-            lines.append(f"Jarvis can read files in {short_path(path)}. What it reads goes to {goes_to(company(new, 'worker'))}.")
+            read = f"Jarvis can read files in {short_path(path)}."
+            if not on_mac(new, "worker"):
+                lines.append(f"{read} What it reads goes to {goes_to(company(new, 'worker'))}.")
+            elif not (reach := local_reach()):
+                lines.append(f"{read} What it reads stays on this Mac.")
+            else:
+                lines.append(f"{read} What it reads goes to a model on this Mac; {reach}.")
     memory_on = new["limits"]["memory"] and not old["limits"]["memory"]
+    if on_mac(old, "voice") and not on_mac(new, "voice"):
+        lines.append(f"Your voice, and the window or camera images the voice takes, now go to {goes_to(company(new, 'voice'))}.")
+    elif on_mac(new, "voice"):
+        if hears(old) != hears(new) and hears(new) != THIS_MAC:
+            lines.append(
+                "What you say, what Jarvis remembers about you, and the answers of zoom and jobs now go to "
+                f"{goes_to(hears(new))} as text instead of {hears(old)}."
+            )
+    elif company(old, "voice") != company(new, "voice"):
+        lines.append(
+            f"What you say, and the window or camera images the voice takes, now go to {goes_to(company(new, 'voice'))} "
+            f"instead of {company(old, 'voice')}."
+        )
+    # A move to a model on this Mac narrows: it gets no line.
     moves = (
-        ("voice", "What you say, and the window or camera images the voice takes, now go to {new} instead of {old}.", True),
         ("worker", "Files Jarvis reads in jobs now go to {new} instead of {old}.", True),
         ("vision", "Images of a shared window that you ask about now go to {new} instead of {old}.", True),
         ("summary", "Conversation summaries now go to {new} instead of {old}.", new["limits"]["memory"] and not memory_on),
     )
     for role, text, applies in moves:
-        if applies and company(old, role) != company(new, role):
+        if applies and not on_mac(new, role) and company(old, role) != company(new, role):
             lines.append(text.format(new=goes_to(company(new, role)), old=company(old, role)))
-    if memory_on:
+    if memory_on and not on_mac(new, "summary"):
         lines.append(f"Conversation summaries go to {goes_to(company(new, 'summary'))}.")
     if new_access["worker_network"] and not old_access["worker_network"]:
         lines.append("Commands that Jarvis runs can use the internet.")
@@ -851,27 +1051,38 @@ def widening_lines(
     stays_on = new_access["control"] and old_access["control"]
     turned_on = new_access["control"] and not old_access["control"]
     wider = stays_on and CONTROL_MODES.index(new_mode) > CONTROL_MODES.index(old_mode)
-    if turned_on:
+    if turned_on and on_mac(new, "control"):
+        seen = _CONTROL_ON[new_mode].removesuffix(_SCREENSHOTS_GO)
+        if not (reach := local_reach()):
+            lines.append(f"{seen} Screenshots stay on this Mac.")
+        else:
+            lines.append(f"{seen} Screenshots go to a model on this Mac; {reach}.")
+    elif turned_on:
         lines.append(_CONTROL_ON[new_mode].format(company=goes_to(control_company)))
     if wider:
         lines.append(_CONTROL_WIDER[(old_mode, new_mode)])
     if (turned_on or wider) and (control_approval, new_mode) in _CONTROL_APPROVED:
         lines.append(_CONTROL_APPROVED[(control_approval, new_mode)])
-    if stays_on and company(old, "control") != control_company:
+    if stays_on and not on_mac(new, "control") and company(old, "control") != control_company:
         lines.append(f"Screenshots of control jobs now go to {goes_to(control_company)} instead of {company(old, 'control')}.")
     for app in new_access["control_allow_apps"]:
         if app not in old_access["control_allow_apps"]:
             lines.append(f"Control jobs can use {DENIED_APPS[app]} ({app}).")
+    helper = new["local"]["speech_helper"]
+    if helper and _runs_helper(new) and not (_runs_helper(old) and old["local"]["speech_helper"] == helper):
+        lines.append(f"Jarvis will run {short_path(helper)} and give it what you say.")
+    if old["limits"]["offline"] and not new["limits"]["offline"]:
+        lines.append("Offline mode goes off: Jarvis may connect to services outside this Mac again.")
     for key, window in (("cap_hour_usd", "per hour"), ("cap_day_usd", "per day")):
         before, after = old["limits"][key], new["limits"][key]
         if before > 0 and after == 0:
             lines.append(f"The spending cap {window} goes from ${before:.2f} to no limit.")
         elif before > 0 and after > before:
             lines.append(f"The spending cap {window} goes from ${before:.2f} to ${after:.2f}.")
-    old_voice, new_voice = old["roles"]["voice"], new["roles"]["voice"]
-    if new["limits"]["cap_hour_usd"] > 0 and _priced("voice", old_voice, live_prices) and not _priced("voice", new_voice, live_prices):
-        lines.append(f"The hourly spending cap is off while the voice model {new_voice['model']} has no price.")
-    for role in catalog.CHAT_ROLES:
+    if new["limits"]["cap_hour_usd"] > 0 and _voice_priced(old, live_prices) and not _voice_priced(new, live_prices):
+        kind, model = ("talk", new["roles"]["talk"]["model"]) if on_mac(new, "voice") else ("voice", new["roles"]["voice"]["model"])
+        lines.append(f"The hourly spending cap is off while the {kind} model {model} has no price.")
+    for role in (*catalog.CHAT_ROLES, *(("talk",) if on_mac(new, "voice") else ())):
         if (role == "summary" and not new["limits"]["memory"]) or (role == "control" and not new_access["control"]):
             continue
         before, after = old["roles"][role], new["roles"][role]
@@ -881,6 +1092,89 @@ def widening_lines(
     if to_openrouter:
         lines.append(catalog.OPENROUTER_PASS_ON)
     return lines
+
+
+# What leaves this Mac.
+
+_SERVER_NAMES = {"ollama": "Ollama", "lmstudio": "LM Studio"}
+CONTROL_APPS_SEND = "Control jobs can use other apps on this Mac, and those apps can send what Jarvis types into them."
+
+
+def egress(values: Mapping[str, Any], *, fake: bool, server: ServerStatus | None) -> dict[str, Any]:
+    """The ``egress`` object of the settings message: what leaves this Mac and to whom, in plain lines.
+    ``fake``: the voice is the fake backend, which sends nothing; ``server``: the model server on this Mac as
+    last probed (None: not probed). Jarvis checks addresses, not the programs behind them, and the lines
+    say so."""
+    roles, access, limits = values["roles"], values["access"], values["limits"]
+
+    def on_mac(role: str) -> bool:
+        return roles[role]["provider"] == LOCAL
+
+    def company(role: str) -> str:
+        return _company(roles[role]["provider"])
+
+    lines: list[str] = []
+    if not fake and not on_mac("voice"):
+        lines.append(
+            "What you say, what Jarvis remembers about you, the answers of zoom and jobs, and the window or camera "
+            f"images you share go to {company('voice')}."
+        )
+    elif not fake and not on_mac("talk"):
+        lines.append(
+            "What you say, what Jarvis remembers about you, and the answers of zoom and jobs go to "
+            f"{company('talk')} as text; your voice stays on this Mac."
+        )
+    if not on_mac("vision"):
+        lines.append(f"Images you ask Jarvis to look at closely go to {company('vision')}.")
+    if not on_mac("worker"):
+        lines.append(f"Files Jarvis reads in jobs go to {company('worker')}.")
+    if access["control"] and not on_mac("control"):
+        lines.append(f"Screenshots of control jobs go to {company('control')}.")
+    if limits["memory"] and not on_mac("summary"):
+        lines.append(f"Conversation summaries go to {company('summary')}.")
+    if access["worker_network"]:
+        lines.append("Commands of write jobs can use the internet and the programs on this Mac's loopback address.")
+    # Jarvis sends nothing through other apps itself, but what it types into them, they can send on.
+    apps = [CONTROL_APPS_SEND] if access["control"] and access["control_mode"] != "dry-run" else []
+    if lines:
+        return {"offline": limits["offline"], "nothing_leaves": False, "lines": [cap_message(line) for line in lines + apps]}
+    return {
+        "offline": limits["offline"], "nothing_leaves": True,
+        "lines": _local_lines(values, fake=fake, server=server) + apps,
+    }
+
+
+def _local_lines(values: Mapping[str, Any], *, fake: bool, server: ServerStatus | None) -> list[str]:
+    """The egress lines when nothing leaves this Mac: the programs on this Mac that Jarvis connects to."""
+    roles, local = values["roles"], values["local"]
+    voice = roles["voice"]
+    voice_engine = None if fake or voice["provider"] != LOCAL else voice["model"]
+    places: list[str] = []
+    unknown: list[str] = []
+    kind = None if server is None else server.kind
+    if any(roles[role]["provider"] == LOCAL for role in catalog.TEXT_ROLES):
+        chat = where(local["server_url"])
+        places.append(f"{chat} ({_SERVER_NAMES.get(kind or '', 'a model server')})")
+        if kind not in _SERVER_NAMES:
+            unknown.append(chat)
+    if voice_engine == "whisper-server":
+        speech = where(local["stt_url"])
+        places.append(f"{speech} (speech to text)")
+        unknown.append(speech)
+    if not places:
+        return ["Jarvis connects to nothing outside this Mac."]
+    helper = f"; and it runs the speech helper {short_path(local['speech_helper'])}" if voice_engine == "apple-speech" else ""
+    lines = [
+        f"Jarvis connects only to programs on this Mac: {', '.join(places)}{helper}.",
+        "Jarvis cannot see whether those programs send anything on.",
+        *(f"Jarvis cannot tell whether the program at {place} runs its model on this Mac." for place in unknown),
+    ]
+    if kind == "ollama":
+        lines.append(
+            "Jarvis refuses the Ollama cloud models it can see, but does not check Ollama's own cloud setting: "
+            "set OLLAMA_NO_CLOUD=1."
+        )
+    return [cap_message(line) for line in lines]
 
 
 # The file.
@@ -951,7 +1245,8 @@ def _read_checked(fd: int, path: Path) -> bytes:
 
 def load_file(state_dir: Path) -> tuple[dict[str, Any] | None, int, str | None]:
     """The file's values (not yet checked: see ``validate``), its revision and the sha256 of its bytes;
-    (None, 0, None) when there is no file. Raises SettingsFileError."""
+    (None, 0, None) when there is no file. A version 1 file gets the fields of version 2 at their defaults
+    (``migrate_v1``); it is written as version 2 at the next Apply. Raises SettingsFileError."""
     path = settings_path(state_dir)
     fd = _open_file(path)
     if fd is None:
@@ -975,11 +1270,12 @@ def load_file(state_dir: Path) -> tuple[dict[str, Any] | None, int, str | None]:
         if key not in document:
             raise _file_error(path, f"{key}: this field is missing")
     version, revision = document["version"], document["revision"]
-    if isinstance(version, bool) or version != SETTINGS_VERSION:
-        raise _file_error(path, f"version: must be {SETTINGS_VERSION}")
+    if isinstance(version, bool) or version not in (1, SETTINGS_VERSION):
+        raise _file_error(path, f"version: must be 1 or {SETTINGS_VERSION}")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         raise _file_error(path, "revision: must be a whole number of at least 0")
-    return document["values"], revision, hashlib.sha256(data).hexdigest()
+    values = migrate_v1(document["values"]) if version == 1 else document["values"]
+    return values, revision, hashlib.sha256(data).hexdigest()
 
 
 def file_sha(state_dir: Path) -> str | None:

@@ -270,9 +270,55 @@ private final class Clock {
         try render("agreement", width: 1040, height: 780) {
             AgreementView(
                 draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
+                status: nil, changed: false, speech: nil, speechAction: { _ in },
                 openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
             )
             .padding(-24)
+        }
+    }
+
+    /// The work on this Mac: the brain's report with Ollama, Apple speech waiting for its helper, offline on.
+    private static let localSettings = #"""
+    {"type":"settings","revision":3,"values":{"language":"en-US","limits":{"offline":true}},
+     "catalog":{"local":{
+       "server":{"url":"http://127.0.0.1:11434/v1","reachable":true,"kind":"ollama","version":"0.13.5",
+                 "models":["qwen3:4b-instruct-2507","qwen3-vl:4b-instruct","qwen3:8b"],"refused":["gpt-oss:120b-cloud"],"reason":null},
+       "speech":[{"engine":"apple-speech","ready":true}]}},
+     "running":[{"role":"voice","state":"ready","provider":"local","model":"apple-speech"},
+                {"role":"worker","state":"unavailable","provider":"local","model":"qwen3:8b","reason":"the model qwen3:8b is not on the local server at 127.0.0.1:11434: run ollama pull qwen3:8b, or load it in LM Studio"}],
+     "egress":{"offline":true,"nothing_leaves":true,
+       "lines":["Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (Ollama); and it runs the speech helper /Applications/Jarvis.app/Contents/Helpers/jarvis-speech.",
+                "Jarvis cannot see whether those programs send anything on.",
+                "Jarvis refuses the Ollama cloud models it can see, but does not check Ollama's own cloud setting: set OLLAMA_NO_CLOUD=1."]}}
+    """#
+
+    @Test func onThisMac() async throws {
+        let sample = await Sample(controlRunning: false)
+        sample.model.receive(try MessageCoding.decode(Self.localSettings))
+        try render("console-local", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+
+        let draft = AgreementDraft()
+        draft.reload(BrainSettings(repository: nil, backend: "local", extraArguments: [], control: .dryRun, echo: .speakers, offline: true))
+        let page = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+        let senses = [
+            Sense(title: "Hear", permission: "Microphone", state: .allowed, settingsURL: page),
+            Sense(title: "See", permission: "Screen Recording", state: .allowed, settingsURL: page),
+            Sense(title: "Act", permission: "Accessibility", state: .off, settingsURL: page),
+        ]
+        let keys = [KeyRow(label: "OpenAI", status: "Not added yet", ready: false), KeyRow(label: "Anthropic", status: "Not added yet", ready: false)]
+        for (name, model, status) in [
+            ("agreement-this-mac", SpeechSetup.Model.notInstalled, sample.model.brainStatus),
+            ("agreement-this-mac-ready", SpeechSetup.Model.installed, sample.model.brainStatus),
+        ] {
+            try render(name, width: 1040, height: 900) {
+                AgreementView(
+                    draft: draft, senses: senses, keys: keys, reportedDayCap: nil, locked: false,
+                    status: status, changed: false,
+                    speech: SpeechSetup(language: "English (United States)", model: model, permission: .notNeeded), speechAction: { _ in },
+                    openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
+                )
+                .padding(-24)
+            }
         }
     }
 
@@ -378,6 +424,11 @@ private final class Clock {
         #expect(draft.save(to: store, current: current))
         let saved = BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])
         #expect(saved.control == .dryRun && saved.dayCap == 5 && !saved.memory && saved.backend == "openai")
+        draft.backend = .local
+        draft.offline = true
+        #expect(draft.save(to: store, current: saved))
+        let local = BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])
+        #expect(local.backend == "local" && local.offline)
         draft.dayCap = nil
         _ = draft.save(to: store, current: saved)
         #expect(store.object(forKey: BrainSettings.dayCapKey) == nil, "the cap goes back to the brain's settings")
@@ -386,6 +437,7 @@ private final class Clock {
     @Test func theLetterSaysWhereThingsGo() {
         #expect(AgreementView.leaves(.openai).hasPrefix("your voice and the shared window go to OpenAI."))
         #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
+        #expect(AgreementView.leaves(.local).hasPrefix("your voice stays on this Mac."))
         #expect(AgreementView.controlWords(.off) == "never use your apps")
         #expect(Set(ControlChoice.allCases.map(AgreementView.controlWords)).count == ControlChoice.allCases.count)
         #expect(Set(EchoChoice.allCases.map(AgreementView.echoWords)).count == EchoChoice.allCases.count)

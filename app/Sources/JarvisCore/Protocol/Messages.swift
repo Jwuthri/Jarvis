@@ -633,16 +633,19 @@ public enum BrainMessage: Sendable, Equatable {
     case error(BrainError)
     case pong(Clock)
     case clientCall(ClientCall)
+    case settings(BrainSettingsMessage)
     case unknown(type: String)
 
     public static let allTypes: Set<String> = [
         "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
         "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals",
         "cursor", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
+        "settings",
     ]
 
-    /// Schema messages this client leaves alone (they decode as `unknown`): the settings screen's.
-    public static let ignoredTypes: Set<String> = ["settings", "settings.result"]
+    /// Schema messages this client leaves alone (they decode as `unknown`): the answer to a settings change,
+    /// which this client does not send.
+    public static let ignoredTypes: Set<String> = ["settings.result"]
 }
 
 // MARK: - Coding
@@ -744,12 +747,16 @@ extension BrainMessage: Codable {
         case "error": self = .error(try BrainError(from: decoder))
         case "pong": self = .pong(try Clock(from: decoder))
         case "client.call": self = .clientCall(try ClientCall(from: decoder))
+        case "settings": self = .settings(BrainSettingsMessage(raw: try JSONValue(from: decoder)))
         default: self = .unknown(type: type)
         }
     }
 
     public func encode(to encoder: Encoder) throws {
+        // The settings message is kept whole, its type included.
+        if case .settings(let m) = self { return try m.raw.encode(to: encoder) }
         let (type, body): (String, (any Encodable)?) = switch self {
+        case .settings: ("settings", nil)
         case .welcome(let m): ("welcome", m)
         case .state(let m): ("state", m)
         case .transcript(let m): ("transcript", m)
