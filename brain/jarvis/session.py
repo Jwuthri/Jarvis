@@ -240,8 +240,8 @@ IMAGE_LABEL: dict[FrameSource, str] = {
 # Recorded before the newest screenshot of a control job that ended, which the voice model gets so that
 # it can talk about what the job saw (the job's summary alone made it ask the user to share the window).
 JOB_VIEW_LABEL = (
-    "[task {job} screen at end] The next image is the screen as {job} left it, not a window the user shares. "
-    "Use it when the user asks what the job showed or what is on the screen."
+    "[task {job} screen at end] The next image is the user's screen as {job} left it, not a window the user shares. "
+    "You may describe it: use it when the user asks what you see, what the job showed or what is on the screen."
 )
 STANDBY_AFTER_S = 90.0  # quiet time before the provider connection is closed; 0 means never
 VOICE_HALT_REASON = "voice"  # the halt reason of the spoken stop phrase

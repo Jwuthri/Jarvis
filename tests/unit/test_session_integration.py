@@ -167,7 +167,8 @@ class ControlJobTest(LiveCase):
         label = (JOB_VIEW_LABEL.format(job="job-1"), "context")
         notice = next(i for i, (_, kind) in enumerate(self.backend.texts) if kind == "notify")
         self.assertLess(self.backend.texts.index(label), notice)
-        self.assertTrue(label[0].startswith("[task job-1 screen at end] The next image is the screen as job-1 left it"))
+        self.assertTrue(label[0].startswith("[task job-1 screen at end] The next image is the user's screen as job-1 left it"))
+        self.assertIn("You may describe it", label[0])
         # With no window shared, look_closely reads that screen instead of asking for one.
         self.said()
         self.call("call_look", "look_closely", {"question": "Which month does Calendar show?"})

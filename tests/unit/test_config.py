@@ -718,9 +718,13 @@ class IntegrationInstructionsTest(unittest.TestCase):
             'Put the whole request in the goal, with what to read, check or find, for example "Open Calendar and list '
             'next week\'s events", never only "Open Calendar". '
         )
+        # Measured before the hand-off: "I don't get a live feed of your screen from that job. I only see what you
+        # explicitly share". The voice must know the job's screenshot is a real image it may describe.
         seen = (
-            ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
-            "job showed from it, and never ask the user to share a window for that."
+            ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at '
+            "end]\" line: it is a real image of the user's screen, and you may describe it. When the user asks what you "
+            "see or what the job showed, describe that image. While you have it, never say you cannot see the screen, "
+            "never say you only see shared windows, and never ask the user to share a window."
         )
         self.assertIn(
             " To see, read or check what is inside an app, such as Calendar, Mail, Notes or a browser tab the user does not "
@@ -732,7 +736,7 @@ class IntegrationInstructionsTest(unittest.TestCase):
         blind_look = voice_instructions(look_closely=True, tasks=True, control=True, sees_screen=False)
         self.assertIn(" When no window is shared, look_closely reads the screen as the last control job left it", blind_look)
         self.assertNotIn(seen, blind_look)
-        self.assertNotIn("screen as it left it", voice_instructions(look_closely=False, tasks=True, control=True, sees_screen=False))
+        self.assertNotIn("last screenshot", voice_instructions(look_closely=False, tasks=True, control=True, sees_screen=False))
         off = voice_instructions(look_closely=True, tasks=True, write=True)
         self.assertIn(
             " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "
@@ -915,8 +919,10 @@ OLD_APPS_BY_CONTROL = (
     "folders only."
 )
 OLD_JOB_VIEW_SEEN = (
-    ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
-    "job showed from it, and never ask the user to share a window for that."
+    ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at end]" '
+    "line: it is a real image of the user's screen, and you may describe it. When the user asks what you see or what "
+    "the job showed, describe that image. While you have it, never say you cannot see the screen, never say you only "
+    "see shared windows, and never ask the user to share a window."
 )
 OLD_APPS_WITHOUT_CONTROL = (
     " No job can open an app or see what is inside one, such as Calendar, Mail, Notes or a browser tab: jobs work on "

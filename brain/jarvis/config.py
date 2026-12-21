@@ -174,8 +174,10 @@ _APPS_BY_CONTROL = (
 # One more sentence with control jobs, by how the voice model gets the screen a job left (session.JOB_VIEW_LABEL,
 # look_closely's job view): without it the model asked the user to share the window the job had just opened.
 _JOB_VIEW_SEEN = (
-    ' When a control job ends you get an image of the screen as it left it, after a "[task" line: answer what the '
-    "job showed from it, and never ask the user to share a window for that."
+    ' After a control job ends, its last screenshot is in the conversation, right after a "[task job-N screen at end]" '
+    "line: it is a real image of the user's screen, and you may describe it. When the user asks what you see or what "
+    "the job showed, describe that image. While you have it, never say you cannot see the screen, never say you only "
+    "see shared windows, and never ask the user to share a window."
 )
 _JOB_VIEW_LOOK = (
     " When no window is shared, look_closely reads the screen as the last control job left it: use it when the "
