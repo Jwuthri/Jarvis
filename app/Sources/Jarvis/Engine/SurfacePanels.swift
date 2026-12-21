@@ -45,8 +45,11 @@ final class SurfacePanels {
     private var hideAfterEscape: DispatchWorkItem?
     private(set) var consoleIsOpen = false
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "panels")
+    private let model: SessionModel
+    private var measureAfterMorph: DispatchWorkItem?
 
     init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, inCaptures: Bool) {
+        self.model = model
         capsule = SurfacePanel.make(canBecomeKey: false, inCaptures: inCaptures)
         console = SurfacePanel.make(canBecomeKey: true, inCaptures: inCaptures)
         capsuleContent = AnyView(CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize().jarvisRoot())
@@ -56,7 +59,7 @@ final class SurfacePanels {
         }
         let capsuleRoot = CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui)
             .fixedSize()
-            .reportingSize { [weak self] size in self?.capsuleChanged(size) }
+            .reportingSize { [weak self] size in self?.capsuleChanged(size, from: Self.report) }
             .padding(Self.margin)
             // While the panel is larger during a morph, the capsule hangs from the top.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -66,13 +69,14 @@ final class SurfacePanels {
         let consoleRoot = ScrollView(.vertical) {
             ConsoleView(model: model, levels: levels, commands: commands, ui: ui)
                 .fixedSize()
-                .reportingSize { [weak self] size in self?.consoleChanged(size) }
+                .reportingSize { [weak self] size in self?.consoleChanged(size, from: Self.report) }
                 .padding(Self.margin)
         }
         .scrollBounceBehavior(.basedOnSize)
         .jarvisRoot()
         console.contentView = Self.host(consoleRoot)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        followState()
     }
 
     private static func host(_ view: some View) -> NSView {
@@ -217,24 +221,63 @@ final class SurfacePanels {
 
     // MARK: - Size and place
 
-    private func capsuleChanged(_ size: CGSize) {
+    /// What told the panels a new size, for the log: the content's own report, or a measure after the
+    /// state changed.
+    private static let report = "its report"
+    private static let stateChange = "a state change"
+
+    /// A change of what the capsule or the console shows measures their content again, so a panel gets
+    /// its new size even when the content's own report does not arrive; a panel left at an old size cuts
+    /// its content off. The content is measured at once and again when the capsule's morph is over.
+    private func followState() {
+        withObservationTracking {
+            _ = model.capsule
+            _ = model.connected
+            _ = model.questions
+            _ = model.share
+            _ = model.job
+        } onChange: { [weak self] in
+            // This is called before the change is made: measure on the next turn of the main loop.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.measureAgain()
+                    self.measureAfterMorph?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        MainActor.assumeIsolated { self?.measureAgain() }
+                    }
+                    self.measureAfterMorph = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.morph + 0.05, execute: work)
+                    self.followState()
+                }
+            }
+        }
+    }
+
+    private func measureAgain() {
+        guard capsule.isVisible else { return }
+        capsuleChanged(Self.measure(capsuleContent), from: Self.stateChange)
+        if consoleIsOpen { consoleChanged(Self.measure(consoleContent), from: Self.stateChange) }
+    }
+
+    private func capsuleChanged(_ size: CGSize, from source: String) {
         guard size != capsuleSize else { return }
         guard SurfacePlacement.isUsable(size) else {
-            log.error("the capsule's content reported an unusable size \(size.width, privacy: .public) x \(size.height, privacy: .public); the panel keeps its frame")
+            log.error("the capsule's content has an unusable size \(size.width, privacy: .public) x \(size.height, privacy: .public) from \(source, privacy: .public); the panel keeps its frame")
             return
         }
-        log.info("capsule content size \(size.width, privacy: .public) x \(size.height, privacy: .public)")
+        log.notice("capsule content size \(size.width, privacy: .public) x \(size.height, privacy: .public) from \(source, privacy: .public)")
         capsuleSize = size
         placeCapsule(animated: true)
     }
 
-    private func consoleChanged(_ size: CGSize) {
+    private func consoleChanged(_ size: CGSize, from source: String) {
         guard size != consoleSize else { return }
         guard SurfacePlacement.isUsable(size) else {
-            log.error("the console's content reported an unusable size \(size.width, privacy: .public) x \(size.height, privacy: .public); the panel keeps its frame")
+            log.error("the console's content has an unusable size \(size.width, privacy: .public) x \(size.height, privacy: .public) from \(source, privacy: .public); the panel keeps its frame")
             return
         }
-        log.notice("console content size \(size.width, privacy: .public) x \(size.height, privacy: .public)")
+        log.notice("console content size \(size.width, privacy: .public) x \(size.height, privacy: .public) from \(source, privacy: .public)")
         consoleSize = size
         if consoleIsOpen { placeConsole() }
     }

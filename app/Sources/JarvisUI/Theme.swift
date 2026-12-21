@@ -270,15 +270,10 @@ struct CheckMark: Shape {
 
 // MARK: - Size reports
 
-private struct ReportedSizeKey: PreferenceKey {
-    static let defaultValue = CGSize.zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
-}
-
 extension View {
-    /// Calls `report` with the view's size each time it changes, so a panel can follow its content.
+    /// Calls `report` with the view's size when it first has one and each time it changes, so a panel
+    /// or a window can follow its content.
     public func reportingSize(_ report: @escaping @MainActor @Sendable (CGSize) -> Void) -> some View {
-        background(GeometryReader { geo in Color.clear.preference(key: ReportedSizeKey.self, value: geo.size) })
-            .onPreferenceChange(ReportedSizeKey.self) { size in MainActor.assumeIsolated { report(size) } }
+        onGeometryChange(for: CGSize.self) { $0.size } action: { size in MainActor.assumeIsolated { report(size) } }
     }
 }

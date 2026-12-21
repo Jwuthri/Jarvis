@@ -5,7 +5,8 @@
 
 OUT_DIR is launch-check.sh's folder. For both runs the capsule must have been shown with visible true and
 a frame that is not empty and lies on the screen, the log must say that the panels may appear in screen
-captures, and the panels' category must have no error or fault line. In the console run the console must
+captures, and the panels' category must have no error or fault line. When the brain was ready, the capsule
+must have taken a new size after that and its panel a frame at least as wide. In the console run the console must
 also have been on screen the same way, and stayed open until the app quit. The frames, the screen, the
 brain's state and the app's exit code go to the job summary (GITHUB_STEP_SUMMARY) when it is set.
 Exits 1 with one line per failed check.
@@ -26,6 +27,8 @@ RECT = rf"\(({NUMBER}), ({NUMBER}), ({NUMBER}) x ({NUMBER})\)"
 SCREEN = rf"screen (?:frame (?P<screen>{RECT}) visible (?P<visible>{RECT})|none)"
 CAPSULE_SHOWN = re.compile(rf"^capsule shown: visible (?P<shown>\w+), frame (?P<frame>{RECT}), {SCREEN}")
 CONSOLE_SHOWN = re.compile(rf"^console on screen: visible (?P<shown>\w+), key \w+, frame (?P<frame>{RECT}), {SCREEN}")
+CAPSULE_PLACED = re.compile(rf"^capsule placed at (?P<frame>{RECT}) ")
+CAPSULE_SIZE = re.compile(rf"^capsule content size (?P<w>{NUMBER}) x (?P<h>{NUMBER}) from (?P<source>.+)$")
 IN_CAPTURES = "the capsule and the console may appear in screen captures"
 QUIT_CLOSE = "console closed: the panels hide"
 
@@ -73,7 +76,7 @@ def picture(path: Path) -> str:
 
 def judge(name: str, out: Path, failures: list[str]) -> dict:
     row = {"run": name, "capsule": None, "console": None, "screen": None, "visible": None,
-           "brain": "no line", "exit": "unknown", "picture": picture(out / f"{name}.png")}
+           "brain": "no line", "followed": "brain not ready", "exit": "unknown", "picture": picture(out / f"{name}.png")}
     exit_file = out / f"{name}.exit"
     if exit_file.is_file():
         row["exit"] = exit_file.read_text().strip()
@@ -118,6 +121,24 @@ def judge(name: str, out: Path, failures: list[str]) -> dict:
         elif not inside(frame, screen):
             failures.append(f"run {name}: the capsule's frame ({show(frame)}) is not on the screen ({show(screen)})")
 
+    # Once the brain is ready the capsule says something longer than while it starts, so the capsule must
+    # have taken a new size after that, and its panel a frame at least as wide: a panel that keeps its
+    # first frame cuts the capsule off.
+    ready = next((i for i, e in enumerate(entries) if e.get("category") == "brain" and e["eventMessage"].startswith("brain ready on")), None)
+    if ready is not None:
+        later = [e["eventMessage"] for e in entries[ready:] if e.get("category") == "panels"]
+        sizes = [m for m in map(CAPSULE_SIZE.match, later) if m]
+        placed = [m for m in map(CAPSULE_PLACED.match, later) if m]
+        row["followed"] = ", ".join(sorted({m["source"] for m in sizes})) or "no"
+        if not sizes:
+            failures.append(f"run {name}: the capsule took no new size after the brain was ready, so its panel still has the frame of \"Starting…\" and cuts it off")
+        elif not placed:
+            failures.append(f"run {name}: the capsule took a new size after the brain was ready but its panel was not placed again")
+        else:
+            width, frame = float(sizes[-1]["w"]), rect(placed[-1]["frame"])
+            if frame is None or frame[2] < width:
+                failures.append(f"run {name}: the capsule's panel ({show(frame)}) is narrower than its content ({width:g} pt wide)")
+
     if name == "console":
         console = next((m for m in map(CONSOLE_SHOWN.match, messages) if m), None)
         if console is None:
@@ -153,14 +174,14 @@ def main() -> int:
         "",
         "Frames in points: x, y, width x height, origin at the bottom-left corner of the screen.",
         "",
-        "| Run | Capsule | Console | Screen | Visible part | Picture | Brain | App exit |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Run | Capsule | Console | Screen | Visible part | Picture | Brain | Capsule's new size came from | App exit |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
         console = show(row["console"]) if row["run"] == "console" else "not opened"
         summary.append(
             f"| {row['run']} | {show(row['capsule'])} | {console} | {show(row['screen'])} | {show(row['visible'])} "
-            f"| {row['picture']} | {row['brain']} | {row['exit']} |"
+            f"| {row['picture']} | {row['brain']} | {row['followed']} | {row['exit']} |"
         )
     summary += ["", "All checks passed." if not failures else "**Failed:**", *[f"- {failure}" for failure in failures]]
     text = "\n".join(summary) + "\n"
