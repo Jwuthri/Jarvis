@@ -1,6 +1,7 @@
 # Build and test the native macOS app (app/) on a macOS runner: the unit tests, the pictures of the
-# main views (artifact ui-snapshots), then the release build and the app bundle. Nothing here launches
-# the app or touches a microphone or a screen.
+# main views (artifact ui-snapshots), then the release build and the app bundle. The launch-check job
+# starts the built app with the test voice and checks that its windows come up (artifact launch-check).
+# Nothing here uses a microphone, a camera or a model.
 name: macOS app
 
 on:
@@ -92,4 +93,46 @@ jobs:
         with:
           name: Jarvis-app
           path: app/build/Jarvis.zip
+          retention-days: 14
+
+  launch-check:
+    # Starts the real Jarvis.app on the runner's Mac, which has a logged-in screen: once with the capsule
+    # alone, once with the console opened at launch. The app uses the test voice (no key, no model, nothing
+    # leaves the machine), so no permission is asked. A full-screen picture of each run and the app's log
+    # are uploaded; the job fails when the log does not show both panels on screen. It builds its own copy
+    # of the app, so it runs beside the tests and also when one of them fails.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and system
+        run: |
+          swift --version
+          xcrun --show-sdk-version
+          sw_vers
+          system_profiler SPDisplaysDataType | grep -E "Resolution|Display Type|UI Looks like" || echo "no display listed"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The brain's Python environment (exact versions from requirements.txt)
+        # The app starts the brain from the repository's .venv, as on a user's Mac.
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+      - name: Build the app bundle
+        run: app/scripts/build-app.sh
+      - name: Keep the app's info-level log lines
+        # macOS keeps info lines in memory only by default; the check reads them back with log show.
+        run: sudo log config --subsystem dev.jarvis.app --mode "level:info,persist:info"
+      - name: Start the app, take pictures, quit it
+        run: app/scripts/launch-check.sh app/build/launch-check
+      - name: Check the panels' log
+        if: always()
+        run: python3 -I app/scripts/check_launch_log.py app/build/launch-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-check
+          path: app/build/launch-check
+          if-no-files-found: error
           retention-days: 14

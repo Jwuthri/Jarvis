@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import JarvisCore
 
@@ -158,5 +159,31 @@ import Testing
         #expect(throws: SurfacePlacement.Refusal.self) {
             try SurfacePlacement.console(content: CGSize(width: 380, height: 400), capsule: low, on: display, gap: gap, margin: margin)
         }
+    }
+}
+
+@Suite struct SurfaceOptionsTests {
+    /// The options read from defaults of their own that hold only `values`; the defaults are removed after.
+    private func load(_ values: [String: Any]) -> SurfaceOptions {
+        let name = "dev.jarvis.app.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        for (key, value) in values { defaults.set(value, forKey: key) }
+        return SurfaceOptions.load(defaults)
+    }
+
+    @Test func bothAreOffUnlessSet() {
+        #expect(load([:]) == SurfaceOptions(consoleAtLaunch: false, panelsInCaptures: false))
+    }
+
+    @Test func storedSwitchesTurnThemOn() {
+        #expect(load(["JarvisConsoleAtLaunch": true, "JarvisPanelsInCaptures": true]) == SurfaceOptions(consoleAtLaunch: true, panelsInCaptures: true))
+    }
+
+    /// A launch argument such as "-JarvisConsoleAtLaunch YES" reaches the defaults as the text YES.
+    @Test func launchArgumentTextTurnsThemOn() {
+        #expect(load(["JarvisConsoleAtLaunch": "YES"]) == SurfaceOptions(consoleAtLaunch: true, panelsInCaptures: false))
+        #expect(load(["JarvisPanelsInCaptures": "true"]) == SurfaceOptions(consoleAtLaunch: false, panelsInCaptures: true))
+        #expect(load(["JarvisConsoleAtLaunch": "NO", "JarvisPanelsInCaptures": false]) == SurfaceOptions())
     }
 }

@@ -8,7 +8,8 @@ import SwiftUI
 /// under it.
 ///
 /// Both are non-activating panels on all Spaces, above app windows and left out of screen captures, so
-/// the screenshots a job takes do not show them. They never activate Jarvis: a background job ends when
+/// the screenshots a job takes do not show them; the option JarvisPanelsInCaptures lets them into
+/// captures, and the panels' log says so at launch. They never activate Jarvis: a background job ends when
 /// the app in front changes. The capsule never becomes key; the console becomes key only so that Esc
 /// closes it and a job's question can be typed, which a non-activating panel does without bringing
 /// Jarvis to the front. Each panel gets its frame before it is ordered in, from its content measured at
@@ -29,8 +30,8 @@ final class SurfacePanels {
     /// The capsule's content when it cannot be measured: the board's listening capsule, 300 x 44 pt.
     private static let provisionalCapsule = CGSize(width: 300, height: Metrics.capsuleHeight)
 
-    private let capsule = SurfacePanel.make(canBecomeKey: false)
-    private let console = SurfacePanel.make(canBecomeKey: true)
+    private let capsule: SurfacePanel
+    private let console: SurfacePanel
     private var capsuleSize = CGSize.zero
     private var consoleSize = CGSize.zero
     /// The panels' content, fixed at its own size, measured before a panel is ordered in.
@@ -45,9 +46,14 @@ final class SurfacePanels {
     private(set) var consoleIsOpen = false
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "panels")
 
-    init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState) {
+    init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, inCaptures: Bool) {
+        capsule = SurfacePanel.make(canBecomeKey: false, inCaptures: inCaptures)
+        console = SurfacePanel.make(canBecomeKey: true, inCaptures: inCaptures)
         capsuleContent = AnyView(CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize().jarvisRoot())
         consoleContent = AnyView(ConsoleView(model: model, levels: levels, commands: commands, ui: ui).fixedSize().jarvisRoot())
+        if inCaptures {
+            log.notice("the capsule and the console may appear in screen captures (\(SurfaceOptions.panelsInCapturesKey, privacy: .public) is on)")
+        }
         let capsuleRoot = CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui)
             .fixedSize()
             .reportingSize { [weak self] size in self?.capsuleChanged(size) }
@@ -330,14 +336,14 @@ final class SurfacePanels {
 }
 
 /// A borderless, transparent, non-activating panel above app windows on all Spaces, left out of screen
-/// captures. Clicks on its fully transparent parts go to the windows below.
+/// captures unless `inCaptures`. Clicks on its fully transparent parts go to the windows below.
 final class SurfacePanel: NSPanel {
     private var keyable = false
 
     override var canBecomeKey: Bool { keyable }
     override var canBecomeMain: Bool { false }
 
-    static func make(canBecomeKey: Bool) -> SurfacePanel {
+    static func make(canBecomeKey: Bool, inCaptures: Bool) -> SurfacePanel {
         let panel = SurfacePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.keyable = canBecomeKey
         panel.isOpaque = false
@@ -345,7 +351,8 @@ final class SurfacePanel: NSPanel {
         panel.hasShadow = false
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.sharingType = .none
+        // readOnly is a window's usual sharing type: other apps may capture it.
+        panel.sharingType = inCaptures ? .readOnly : .none
         panel.hidesOnDeactivate = false
         panel.canHide = false
         panel.isReleasedWhenClosed = false

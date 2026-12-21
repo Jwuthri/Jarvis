@@ -198,7 +198,10 @@ app/scripts/build-app.sh
 The script builds in release mode, writes `app/build/Jarvis.app`, records the repository's folder in
 it (so the app finds the brain and `.venv`), and signs it ad hoc. `swift test` also renders the main
 views to PNG files with fixed sample data; set `JARVIS_SNAPSHOT_DIR` to keep them. Every CI run
-uploads them as the `ui-snapshots` artifact.
+uploads them as the `ui-snapshots` artifact. CI also starts the built app on GitHub's Mac with the
+`fake` backend (`app/scripts/launch-check.sh`): once with the capsule alone, once with the console opened
+at launch. It uploads a full-screen picture of each and the app's log as the `launch-check` artifact, and
+fails when the log does not show the capsule and the console on screen.
 
 **Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
 **Jarvis > Settings** (⌘,), or **Settings** in the console, click **Manage keys**, and save each key you need: OpenAI for the voice,
@@ -225,6 +228,8 @@ reads these (`defaults delete dev.jarvis.app KEY` undoes one):
 | `JarvisBrainArguments` | none | More brain options, for example `defaults write dev.jarvis.app JarvisBrainArguments -array --write-root /path/to/project` |
 | `JarvisRepository` | the folder it was built in | Where the repository is, if you move the app |
 | `JarvisVoiceAGC` | `false` | Automatic gain control of Apple's voice processing. Off because it raises the echo left while nobody talks; `defaults write dev.jarvis.app JarvisVoiceAGC -bool true` turns it on. Logged at Start |
+| `JarvisConsoleAtLaunch` | `false` | Opens the console when the app starts. For one start: `app/build/Jarvis.app/Contents/MacOS/Jarvis -JarvisConsoleAtLaunch YES` |
+| `JarvisPanelsInCaptures` | `false` | Lets the capsule and the console appear in screen captures and screenshots; by default they ask to be left out. Logged at launch (Console.app, category `panels`) |
 
 The app uses the macOS default microphone and speakers; it has no device picker yet. Choose them in
 **System Settings > Sound** (Input and Output) before you click **Start**.
@@ -247,7 +252,8 @@ front, so a background job keeps running while you use the capsule. It shows one
 | A short line and one button | Stopped (**Resume**), at the cost cap (**Resume**, asked in the transcript window), not listening (**Start**), brain stopped (**Restart**), connection lost (**Reconnect**), a job asks you something (**Answer**: the question opens in the console) |
 
 Changes between them take about 0.3 s; with Reduce Motion they cross-fade. VoiceOver announces each
-state. The capsule and the console ask to be left out of screen captures, like Jarvis's pointer.
+state. The capsule and the console ask to be left out of screen captures, like Jarvis's pointer, unless
+`JarvisPanelsInCaptures` is on.
 
 **The console.** A click on the capsule opens it; a click elsewhere or Esc closes it (Esc twice is still STOP). A job's question is typed here too: the console takes typing without bringing Jarvis to the front.
 

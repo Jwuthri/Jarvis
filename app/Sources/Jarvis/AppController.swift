@@ -41,6 +41,8 @@ final class AppController: SessionEffects, AppCommands {
     private var lastEscape = 0.0
     private var micLightOff: DispatchWorkItem?
     private var restarting = false
+    /// The panels' options, read once when the app starts.
+    private let surfaceOptions = SurfaceOptions.load(.standard)
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "app")
 
     init() {
@@ -85,7 +87,7 @@ final class AppController: SessionEffects, AppCommands {
         camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
         hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
         model.attach(self)
-        panels = SurfacePanels(model: model, levels: levels, commands: self, ui: ui)
+        panels = SurfacePanels(model: model, levels: levels, commands: self, ui: ui, inCaptures: surfaceOptions.panelsInCaptures)
     }
 
     // MARK: - App life
@@ -96,6 +98,7 @@ final class AppController: SessionEffects, AppCommands {
         // Compile the orb's shader now rather than when the transcript window first opens.
         OrbView.prepare()
         panels.show()
+        if surfaceOptions.consoleAtLaunch { panels.openConsole(from: "launch (\(SurfaceOptions.consoleAtLaunchKey))") }
         hotKey.register()
         installKeyMonitor()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
