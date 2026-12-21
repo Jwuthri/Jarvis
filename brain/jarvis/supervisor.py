@@ -378,6 +378,14 @@ def _mac_elements() -> Any:
     return MacElements()
 
 
+def decision_entry(config: Config, decider: Any) -> dict[str, Any]:
+    """The decision model's line in the status and Settings: "unavailable" with the reason when the heuristic stands in."""
+    fallback = getattr(decider, "fallback", None)
+    if fallback:
+        return _entry("decision", "unavailable", config.decision_provider, config.decision_model, f"heuristic fallback: {fallback}")
+    return _entry("decision", "ready", config.decision_provider, config.decision_model)
+
+
 def live_control(config: Config) -> bool:
     """Whether drive and background control jobs are live (the voice acts itself) rather than the old loop."""
     return config.allow_control and config.control_mode in ("drive", "background") and not config.control_loop
@@ -496,6 +504,7 @@ class Supervisor:
         self._audit = audit
         self._meter = meter
         self._decider: Any = None  # the decision model of live control, built with the control runner
+        self._decision_entry: dict[str, Any] | None = None  # its line in settings.running
         self._clock = clock
         self.job_numbers: Iterator[int] = itertools.count(1)
         self.fatal = asyncio.Event()
@@ -561,8 +570,11 @@ class Supervisor:
         ]
         worker, worker_entry = await asyncio.to_thread(task_worker, config, self._audit, missing_read, status=status)
         running.append(worker_entry)
+        self._decision_entry = None
         control, control_entry = self._control(config, worker, status)
         running.append(control_entry)
+        if self._decision_entry is not None:
+            running.append(self._decision_entry)
         memory, summary_model, summary_entry = self._memory_parts(config, status)
         running.append(summary_entry)
         running.append(self._talk_entry(config, status))
@@ -685,6 +697,7 @@ class Supervisor:
             # The voice model is the live job's model. The control model runs the full control jobs the voice or the
             # routing hands long requests to; without it the voice does every request itself.
             self._decider = decider = make_decider(f"{config.decision_provider}:{config.decision_model}")
+            self._decision_entry = decision_entry(config, decider)
             problem, _ = local_role(server, model_id) if provider == "local" else (None, None)
             loop = None
             if problem is None:

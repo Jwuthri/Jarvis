@@ -531,36 +531,93 @@ class DeciderTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((answer.backend, answer.score), ("heuristic", 4.0))
 
     def test_specs(self) -> None:
-        self.assertIsInstance(decide.make_decider("openai:gpt-6-luna", env={}), decide.LocalDecider)
+        with self.assertLogs("jarvis.decide", "WARNING") as logs:
+            fallback = decide.make_decider("openai:gpt-6-luna", env={})
+        self.assertEqual((fallback.name, fallback.fallback), ("heuristic", "no OPENAI_API_KEY"))  # type: ignore[attr-defined]
+        self.assertIn("cannot run (no OPENAI_API_KEY): the offline heuristic answers instead", logs.output[0])
         self.assertEqual(decide.make_decider("openai:gpt-6-luna", env={"OPENAI_API_KEY": "k"}).name, "openai:gpt-6-luna")
         self.assertEqual(decide.make_decider("openrouter:typesafe/jev-1.14", env={"OPENROUTER_API_KEY": "k"}).name, "openrouter:typesafe/jev-1.14")
         with self.assertRaises(ValueError):
             decide.make_decider("openai:gpt-6.2-sol", env={"OPENAI_API_KEY": "k"})
 
-    async def test_selfjev_answers_through_its_decide_and_falls_back_when_it_cannot_run(self) -> None:
+
+class SelfJevTest(unittest.IsolatedAsyncioTestCase):
+    """The local decision model calls providers/selfjev_mlx.decide with its own types, and never falls back silently."""
+
+    async def asyncSetUp(self) -> None:
         from jarvis.providers import selfjev_mlx
 
-        asked: list[tuple[Any, dict[str, Any]]] = []
+        self.sj = selfjev_mlx
+        self.asked: list[tuple[Any, dict[str, Any]]] = []
 
-        async def run(state: Any, questions: dict[str, Any]) -> dict[str, Any]:
-            asked.append((state, questions))
-            return {"risk": selfjev_mlx.NoulAnswer(0.75), "target": selfjev_mlx.ChoiceAnswer("#2 b", {"#1 a": 0.2, "#2 b": 0.8}, 0.6)}
+    async def selfjev(self, state: Any, questions: dict[str, Any]) -> dict[str, Any]:
+        self.asked.append((state, questions))
+        sj = self.sj
+        replies = {
+            "risk": sj.ScoreAnswer(3.25, {str(i): 0.2 for i in range(5)}, {}, 0.4),
+            "target": sj.ChoiceAnswer("#2 b", {"#1 a": 0.2, "#2 b": 0.8}, 0.6),
+            "addressed_to_agent": sj.NoulAnswer(0.9),
+        }
+        return {name: replies[name] for name in questions}
 
-        local = decide.SelfJevDecider(load=lambda model: run)
-        risk, target = await local.decide([decide.risk(), decide.target(["#1 a", "#2 b"])], text="press Send", images=[b"JPEG"])
-        self.assertEqual((risk.score, target.choice), (3.0, "#2 b"))
-        state, questions = asked[0]
+    async def test_an_installed_selfjev_answers_and_the_heuristic_never_does(self) -> None:
+        decider = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: None, local_run=self.selfjev)
+        risk, target, addressed = await decider.decide(
+            [decide.risk(), decide.target(["#1 a", "#2 b"]), decide.addressed_to_agent()], text="press Send", images=[b"JPEG"],
+        )
+        # Every answer is SelfJev's: a silent fall back to the heuristic fails here.
+        self.assertEqual({a.backend for a in (risk, target, addressed)}, {"local:selfjev-4b-vision"})
+        self.assertEqual((risk.score, target.choice, target.probability, addressed.probability), (3.25, "#2 b", 0.8, 0.9))
+        self.assertIsNone(decider.fallback)  # type: ignore[attr-defined]
+        state, questions = self.asked[0]
         self.assertEqual(state, ["press Send", b"JPEG"])
-        self.assertIsInstance(questions["risk"], selfjev_mlx.Noul)
+        self.assertIsInstance(questions["risk"], self.sj.Score)
+        self.assertEqual(list(questions["risk"].criteria), list(decide.RISK_LEGEND))
+        self.assertIsInstance(questions["target"], self.sj.Choice)
         self.assertEqual(dict(questions["target"].criteria), {"#1 a": None, "#2 b": None})
+        self.assertIsInstance(questions["addressed_to_agent"], self.sj.Noul)
 
-        def missing(model: str) -> Any:
-            raise RuntimeError("decisions run only on this Mac with selfjev-4b-vision")
+    async def test_selfjev_not_installed_is_a_loud_fallback(self) -> None:
+        with self.assertLogs("jarvis.decide", "WARNING") as logs:
+            decider = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: "the mlx-vlm package is not installed")
+        self.assertEqual(decider.name, "heuristic")
+        self.assertEqual(decider.fallback, "SelfJev not installed: the mlx-vlm package is not installed")  # type: ignore[attr-defined]
+        self.assertIn("local:selfjev-4b-vision cannot run", logs.output[0])
 
-        guarded = decide.Guarded(decide.SelfJevDecider(load=missing))
-        (answer,) = await guarded.decide([decide.risk()], text="scroll down")
-        self.assertEqual((answer.backend, answer.score), ("heuristic", 0.0))
-        self.assertEqual(decide.make_decider("local:selfjev-4b-vision", env={}).name, "local:selfjev-4b-vision")
+    async def test_an_engine_that_fails_at_run_time_is_told_once(self) -> None:
+        async def broken(state: Any, questions: dict[str, Any]) -> dict[str, Any]:
+            raise RuntimeError("the Qwen3.5-4B weights are not downloaded")
+
+        decider = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: None, local_run=broken)
+        with self.assertLogs("jarvis.decide", "WARNING") as logs:
+            (first,) = await decider.decide([decide.risk()], text="delete the file")
+            await decider.decide([decide.risk()], text="delete the file")
+        self.assertEqual((first.backend, first.score), ("heuristic", 4.0))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("the Qwen3.5-4B weights are not downloaded", decider.fallback)  # type: ignore[attr-defined]
+
+    async def test_an_answer_of_the_wrong_type_is_malformed(self) -> None:
+        async def wrong(state: Any, questions: dict[str, Any]) -> dict[str, Any]:
+            return {"risk": self.sj.NoulAnswer(0.9)}
+
+        decider = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: None, local_run=wrong)
+        with self.assertRaises(decide.MalformedDecision):
+            await decider.decide([decide.risk()], text="send")
+
+    def test_the_status_line_says_when_the_heuristic_stands_in(self) -> None:
+        from types import SimpleNamespace
+
+        from jarvis.supervisor import decision_entry
+
+        config: Any = SimpleNamespace(decision_provider="local", decision_model="selfjev-4b-vision")
+        with self.assertLogs("jarvis.decide", "WARNING"):
+            fallback = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: "no weights")
+        self.assertEqual(decision_entry(config, fallback), {
+            "role": "decision", "state": "unavailable", "provider": "local", "model": "selfjev-4b-vision",
+            "reason": "heuristic fallback: SelfJev not installed: no weights",
+        })
+        ready = decide.make_decider("local:selfjev-4b-vision", env={}, local_problem=lambda: None, local_run=self.selfjev)
+        self.assertEqual(decision_entry(config, ready)["state"], "ready")
 
 
 class InstructionsTest(unittest.TestCase):

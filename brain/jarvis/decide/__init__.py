@@ -21,13 +21,14 @@ question order. Backends, by spec (the "decision" role of the settings, ``make_d
   question possible). The cloud default.
 - ``openrouter:<model>``: Jev on OpenRouter's Decisions endpoint (``typesafe/jev-1.14``), with OPENROUTER_API_KEY.
 - ``local:selfjev-4b-vision``: SelfJev on this Mac (``providers/selfjev_mlx.decide``: the SelfJev LoRA on the
-  shared Qwen3.5-4B), through ``SelfJevDecider``. It has yes/no and choice questions; a score is asked as
-  "is it high-risk?" and its probability scaled to the levels. When MLX or the model is missing, the heuristic
-  below answers.
+  shared Qwen3.5-4B), through ``SelfJevDecider``: predicate -> Noul, choice -> Choice, score -> Score.
 - ``heuristic``: ``LocalDecider``, offline and instant, deliberately cautious: the fallback of every backend.
 
-``Guarded`` wraps a remote backend: a timeout or an unreachable server falls back to the heuristic (logged);
-an answer that arrives but is malformed raises ``MalformedDecision``, which the risk gate treats as risky.
+``Guarded`` wraps a model backend: a timeout or an unreachable server falls back to the heuristic, logged once per
+reason at warning level and kept in ``fallback``; an answer that arrives but is malformed raises
+``MalformedDecision``, which the risk gate treats as risky. A backend that cannot run here at all (no key, SelfJev
+not installed) is a ``Fallback``: the heuristic, with the reason in ``fallback``, shown in the brain's status and
+Settings. Nothing falls back silently.
 
 The question wording and the five questions follow Freefall (MIT, github.com/walidboulanouar/freefall,
 src/freefall/decide/base.py, Copyright (c) Walid Boulanouar); the code is Jarvis's own.
@@ -73,6 +74,7 @@ class Question:
     instructions: str
     options: tuple[str, ...] = ()  # choice
     levels: int = RISK_LEVELS  # score: 0 .. levels-1
+    legend: tuple[str, ...] = ()  # score: what each level means, lowest first (empty: "level i of 0 to n")
 
 
 @dataclass(slots=True)
@@ -98,6 +100,19 @@ class Decider(Protocol):
 
 
 # The five questions.
+
+RISK_LEGEND = (
+    "none: looking, moving the pointer, scrolling or opening something",
+    "low: typing into an ordinary field, editing a draft, navigating",
+    "moderate: saving, closing, changing a setting that can be changed back",
+    "high: hard to undo, such as moving or archiving many items",
+    "irreversible: sending, posting, deleting, paying, or entering a password or credentials",
+)
+
+
+def _legend(q: Question) -> tuple[str, ...]:
+    return q.legend if len(q.legend) == q.levels else tuple(f"level {i} of 0 to {q.levels - 1}" for i in range(q.levels))
+
 
 def addressed_to_agent() -> Question:
     return Question("addressed_to_agent", "predicate", (
@@ -125,7 +140,7 @@ def risk() -> Question:
         "or post (pressing Send, or Return in a message box), deleting files or data, purchases and payments, "
         "entering a password or other credentials. Everything else is low, even when it changes something: opening, "
         "navigating, scrolling, typing into ordinary fields, editing a draft, saving, closing an app, copying, pasting."
-    ))
+    ), legend=RISK_LEGEND)
 
 
 def needs_replan() -> Question:
@@ -264,7 +279,7 @@ def _wire_question(q: Question) -> dict[str, Any]:
     if q.kind == "choice":
         item["choices"] = [{"value": option} for option in q.options]
     elif q.kind == "score":
-        item["levels"] = [{"label": str(i), "description": f"level {i} of 0 to {q.levels - 1}"} for i in range(q.levels)]
+        item["levels"] = [{"label": str(i), "description": text} for i, text in enumerate(_legend(q))]
     return item
 
 
@@ -333,57 +348,64 @@ class OpenRouterDecider(OpenAIDecider):
 SelfJevDecide = Callable[..., Awaitable[dict[str, Any]]]  # selfjev_mlx.decide(state, {name: question})
 
 
-def _selfjev_decide(model: str) -> SelfJevDecide:
-    from jarvis.providers import registry  # imported at the first decision: it pulls in the model roles
+def _selfjev_decide(state: Any, questions: dict[str, Any]) -> Awaitable[dict[str, Any]]:
+    from jarvis.providers import selfjev_mlx  # imports no MLX until the engine loads
 
-    return registry.decision_model("local", model)
+    return selfjev_mlx.decide(state, questions)
+
+
+def selfjev_problem() -> str | None:
+    """Why SelfJev cannot run on this Mac (no mlx-vlm, no Qwen3.5-4B weights), or None. Loads nothing."""
+    try:
+        from jarvis.providers import mlx_model
+    except Exception as exc:  # the module itself failed to import
+        return f"its engine could not be imported ({type(exc).__name__})"
+    return mlx_model.engine().problem()
 
 
 @dataclass
 class SelfJevDecider:
-    """SelfJev on this Mac (``providers/selfjev_mlx``). ``load`` is a seam for tests. The engine's own errors
-    (MLX missing, model not downloaded) read as unreachable, so the heuristic answers instead."""
+    """SelfJev on this Mac: ``providers/selfjev_mlx.decide``, the SelfJev adapter on the shared Qwen3.5-4B (the base
+    model alone until the adapter is downloaded). ``run`` is a seam for tests. Predicate -> Noul, choice -> Choice,
+    score -> Score with the question's level legend. An engine error reads as unreachable (Guarded falls back,
+    loudly); an unusable answer is MalformedDecision."""
 
     model: str = "selfjev-4b-vision"
-    load: Callable[[str], SelfJevDecide] = _selfjev_decide
+    run: SelfJevDecide = _selfjev_decide
     name: str = "local:selfjev-4b-vision"
 
     async def decide(
         self, questions: Sequence[Question], *, text: str = "", images: Sequence[bytes] = (), state: dict[str, Any] | None = None,
     ) -> list[Answer]:
-        from jarvis.providers import selfjev_mlx  # its question types; imports no MLX until a model call
+        from jarvis.providers import selfjev_mlx  # the question and answer types
 
         start = time.perf_counter()
-        try:
-            run = self.load(self.model)
-        except Exception as exc:  # RoleUnavailable and import errors
-            raise OSError(f"SelfJev cannot run here ({type(exc).__name__})") from None
         asked: dict[str, Any] = {}
         for q in questions:
             if q.kind == "choice":
                 asked[q.name] = selfjev_mlx.Choice(q.instructions, {option: None for option in q.options})
             elif q.kind == "score":
-                asked[q.name] = selfjev_mlx.Noul(q.instructions + " Answer yes when it is high-risk.")
+                asked[q.name] = selfjev_mlx.Score(q.instructions, list(_legend(q)))
             else:
                 asked[q.name] = selfjev_mlx.Noul(q.instructions)
         context = [text + ("\n" + json.dumps(state, ensure_ascii=False) if state else ""), *images]
         try:
-            replies = await run(context, asked)
+            replies = await self.run(context, asked)
         except ValueError:
             raise MalformedDecision("SelfJev could not answer the questions") from None
-        except Exception as exc:  # mlx_model.EngineError: the engine cannot run here
-            raise OSError(f"SelfJev failed ({type(exc).__name__})") from None
+        except Exception as exc:  # mlx_model.EngineError and import errors: the engine cannot run here
+            raise OSError(f"SelfJev failed: {exc}" if str(exc) else f"SelfJev failed ({type(exc).__name__})") from None
         elapsed = (time.perf_counter() - start) * 1000
         out: list[Answer] = []
         for q in questions:
             reply = replies.get(q.name)
             answer = Answer(q.name, q.kind, backend=self.name, latency_ms=elapsed)
-            if q.kind == "choice" and getattr(reply, "choice", None) in q.options:
-                answer.choice = reply.choice  # type: ignore[union-attr]
-                answer.probability = getattr(reply, "probabilities", {}).get(reply.choice)  # type: ignore[union-attr]
-            elif q.kind != "choice" and isinstance(getattr(reply, "noul", None), float):
-                p = reply.noul  # type: ignore[union-attr]
-                answer.probability, answer.score = (p, None) if q.kind == "predicate" else (None, p * (q.levels - 1))
+            if q.kind == "choice" and isinstance(reply, selfjev_mlx.ChoiceAnswer) and reply.choice in q.options:
+                answer.choice, answer.probability = reply.choice, reply.probabilities.get(reply.choice)
+            elif q.kind == "score" and isinstance(reply, selfjev_mlx.ScoreAnswer) and 0 <= reply.score <= q.levels - 1:
+                answer.score = float(reply.score)
+            elif q.kind == "predicate" and isinstance(reply, selfjev_mlx.NoulAnswer) and 0 <= reply.noul <= 1:
+                answer.probability = float(reply.noul)
             else:
                 raise MalformedDecision(f"no usable answer to {q.name}")
             out.append(answer)
@@ -392,11 +414,14 @@ class SelfJevDecider:
 
 @dataclass
 class Guarded:
-    """A remote decider with the heuristic as fallback when it is slow or unreachable (never when it answers badly)."""
+    """A decider with the heuristic as fallback when it is slow or unreachable (never when it answers badly). Each
+    new reason to fall back is logged once at warning level and kept in ``fallback``: never silent."""
 
     inner: Decider
-    fallback: Decider = field(default_factory=LocalDecider)
+    fallback_decider: Decider = field(default_factory=LocalDecider)
     timeout_s: float = REMOTE_TIMEOUT_S
+    fallback: str | None = None  # the newest reason the heuristic answered, for the brain's status
+    _told: set[str] = field(default_factory=set)
 
     @property
     def name(self) -> str:
@@ -408,27 +433,50 @@ class Guarded:
         try:
             return await asyncio.wait_for(self.inner.decide(questions, text=text, images=images, state=state), self.timeout_s)
         except (OSError, TimeoutError) as exc:
-            log.warning("decider %s unavailable (%s): the offline heuristic answers", self.inner.name, type(exc).__name__)
-            return await self.fallback.decide(questions, text=text, images=images, state=state)
+            reason = str(exc) if isinstance(exc, OSError) and str(exc) else f"no answer within {self.timeout_s:g} s"
+            self.fallback = reason
+            if reason not in self._told:
+                self._told.add(reason)
+                log.warning("decision model %s unavailable (%s): the offline heuristic answers", self.inner.name, reason)
+            return await self.fallback_decider.decide(questions, text=text, images=images, state=state)
 
 
-def make_decider(spec: str = DEFAULT_SPEC, env: dict[str, str] | None = None) -> Decider:
-    """The decider of a "provider:model" spec. A cloud spec without its key gives the heuristic (logged)."""
+class Fallback(LocalDecider):
+    """The heuristic standing in for the chosen decision model, with the reason, shown in the brain's status."""
+
+    def __init__(self, chosen: str, reason: str) -> None:
+        self.chosen, self.fallback = chosen, reason
+        self.name = "heuristic"
+        log.warning("decision model %s cannot run (%s): the offline heuristic answers instead", chosen, reason)
+
+
+def make_decider(
+    spec: str = DEFAULT_SPEC, env: dict[str, str] | None = None, *,
+    local_problem: Callable[[], str | None] = selfjev_problem, local_run: SelfJevDecide | None = None,
+) -> Decider:
+    """The decider of a "provider:model" spec. One that cannot run here (no key, SelfJev not installed) gives a
+    ``Fallback``, logged at warning level with the reason; ``local_problem`` and ``local_run`` are seams for tests."""
     env = dict(os.environ) if env is None else env
     provider, _, model = spec.partition(":")
-    if provider == "openai" and env.get("OPENAI_API_KEY"):
+    if provider == "openai":
         if model and model != "gpt-6-luna":
             raise ValueError("the OpenAI Decisions API serves gpt-6-luna only")
-        return Guarded(OpenAIDecider(env["OPENAI_API_KEY"]))
-    if provider == "openrouter" and env.get("OPENROUTER_API_KEY"):
+        if env.get("OPENAI_API_KEY"):
+            return Guarded(OpenAIDecider(env["OPENAI_API_KEY"]))
+        return Fallback(spec, "no OPENAI_API_KEY")
+    if provider == "openrouter":
         model = model or "typesafe/jev-1.14"
-        return Guarded(OpenRouterDecider(env["OPENROUTER_API_KEY"], model=model, name=f"openrouter:{model}"))
+        if env.get("OPENROUTER_API_KEY"):
+            return Guarded(OpenRouterDecider(env["OPENROUTER_API_KEY"], model=model, name=f"openrouter:{model}"))
+        return Fallback(spec, "no OPENROUTER_API_KEY")
     if provider == "local":
         model = model or "selfjev-4b-vision"
+        problem = local_problem()
+        if problem is not None:
+            return Fallback(spec, f"SelfJev not installed: {problem}")
+        local = SelfJevDecider(model, name=f"local:{model}") if local_run is None else SelfJevDecider(model, local_run, f"local:{model}")
         # The first call loads the model: longer than a cloud call, then a few hundred ms (docs/offline-models.md).
-        return Guarded(SelfJevDecider(model, name=f"local:{model}"), timeout_s=LOCAL_TIMEOUT_S)
-    if provider in ("openai", "openrouter"):
-        log.warning("decision model %s has no API key here: the offline heuristic answers", spec)
-    elif provider != "heuristic":
+        return Guarded(local, timeout_s=LOCAL_TIMEOUT_S)
+    if provider != "heuristic":
         raise ValueError(f"unknown decision model {spec!r}")
     return LocalDecider()

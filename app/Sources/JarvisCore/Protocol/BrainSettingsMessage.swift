@@ -316,7 +316,7 @@ public struct BrainStatus: Sendable, Equatable {
         case "control": "Apps"
         case "summary": "Memory"
         case "talk": "Talk"
-        case "decision": "Decisions"
+        case "decision": "Decision model"
         default: role
         }
     }
