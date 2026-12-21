@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jarvis.live.local_voice import engines, tts_say
+from jarvis.live.local_voice import engines, tts_mlx, tts_say
 from jarvis.live.local_voice.engines import (
     DEFAULT_STT_URL,
     SPEECH_ENGINES,
@@ -22,8 +22,9 @@ from jarvis.live.local_voice.engines import (
     speech_engines,
 )
 from jarvis.live.local_voice.stt_helper import NO_HELPER, HelperSpeech
-from jarvis.live.local_voice.stt_mlx import MlxWhisperSpeech, ParakeetSpeech
+from jarvis.live.local_voice.stt_mlx import MlxWhisperSpeech, ParakeetSpeech, Qwen3AsrSpeech
 from jarvis.live.local_voice.stt_server import ServerSpeech
+from jarvis.live.local_voice.tts_mlx import MlxAudioSpeech
 from jarvis.live.local_voice.tts_say import SaySpeech
 
 from tests.unit.test_local_proc import install_fixture
@@ -98,18 +99,55 @@ class ReadinessTest(unittest.TestCase):
             "the voice Zed is not installed on this Mac: add it in System Settings > Accessibility > Spoken Content",
         )
 
+    def test_new_model_ids(self) -> None:
+        setup = dataclasses.replace(SETUP, engine="qwen3-asr-0.6b")
+        with mock.patch.dict(sys.modules, {"mlx_audio": None}):
+            self.assertEqual(readiness(setup, say_voices=()), "the mlx-audio package is not installed: pip install mlx-audio==0.6.12")
+        with mock.patch.object(engines, "_installed", return_value=True):
+            self.assertIn("mlx-community/Qwen3-ASR-0.6B-8bit is not on this Mac", readiness(setup, say_voices=()) or "")
+            self.cached("mlx-community/Qwen3-ASR-0.6B-8bit")
+            self.assertIsNone(readiness(setup, say_voices=()))
+
+    def test_mlx_voices(self) -> None:
+        for voice, repo in (("qwen3-tts:ryan", tts_mlx.REPOS["qwen3-tts"]), ("kokoro:af_heart", tts_mlx.REPOS["kokoro"])):
+            setup = dataclasses.replace(SETUP, voice=voice)
+            with mock.patch.object(engines, "_installed", return_value=False):
+                self.assertEqual(readiness(setup, say_voices=("Albert",)), "the mlx-audio package is not installed: pip install mlx-audio==0.6.12")
+            with mock.patch.object(engines, "_installed", return_value=True):
+                self.assertIn(f"{repo} is not on this Mac", readiness(setup, say_voices=("Albert",)) or "")
+                self.cached(repo)
+                self.assertIsNone(readiness(setup, say_voices=("Albert",)))  # not a say voice: say's list does not apply
+
+    def test_model_lists(self) -> None:
+        self.assertEqual([m.id for m in engines.SPEECH_MODELS], list(SPEECH_ENGINES[:4]))
+        self.assertEqual([m.id for m in engines.TTS_MODELS], ["qwen3-tts", "kokoro", "say"])
+        self.assertEqual(engines.DEFAULT_VOICE, "qwen3-tts:Ryan")
+        qwen = engines.SPEECH_MODELS[0]
+        with mock.patch.object(engines, "_installed", return_value=True):
+            self.assertFalse(qwen.installed)
+            self.cached(qwen.repo)
+            self.assertTrue(qwen.installed)
+            self.assertTrue(engines.TTS_MODELS[2].installed)
+        with mock.patch.object(engines, "_installed", return_value=False):
+            self.assertFalse(qwen.installed)
+
     def test_the_speech_engine_comes_first(self) -> None:
         setup = dataclasses.replace(SETUP, engine="apple-speech", voice="Zed")
         self.assertEqual(readiness(setup, say_voices=("Albert",)), NO_HELPER)
 
     def test_engine_readiness(self) -> None:
         setup = dataclasses.replace(SETUP, engine="parakeet-mlx", stt_model="me/parakeet")
-        self.cached("mlx-community/whisper-turbo")
+        for repo in ("mlx-community/whisper-turbo", "mlx-community/Qwen3-ASR-0.6B-8bit", "mlx-community/whisper-small-mlx"):
+            self.cached(repo)
         with mock.patch.object(engines, "_installed", return_value=True):
             result = engine_readiness(setup)
         self.assertEqual(
             result,
             (
+                ("qwen3-asr-0.6b", None),
+                ("parakeet-tdt-0.6b-v3", "the model mlx-community/parakeet-tdt-0.6b-v3 is not on this Mac: download it once (see the README, Try it on your Mac)"),
+                ("whisper-small", None),
+                ("whisper-large-v3-turbo", "the model mlx-community/whisper-large-v3-turbo is not on this Mac: download it once (see the README, Try it on your Mac)"),
                 ("whisper-server", None),
                 ("mlx-whisper", None),
                 ("parakeet-mlx", "the model me/parakeet is not on this Mac: download it once (see the README, Try it on your Mac)"),
@@ -147,6 +185,23 @@ class CacheTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((helper.path, helper.language), ("/Apps/jarvis-speech", "en-US"))  # type: ignore[attr-defined]
         with self.assertRaises(ValueError):
             speech_engines(dataclasses.replace(SETUP, engine="nothing"))
+        for engine, kind, model in (
+            ("qwen3-asr-0.6b", Qwen3AsrSpeech, "mlx-community/Qwen3-ASR-0.6B-8bit"),
+            ("parakeet-tdt-0.6b-v3", ParakeetSpeech, "mlx-community/parakeet-tdt-0.6b-v3"),
+            ("whisper-small", MlxWhisperSpeech, "mlx-community/whisper-small-mlx"),
+            ("whisper-large-v3-turbo", MlxWhisperSpeech, "mlx-community/whisper-large-v3-turbo"),
+        ):
+            stt, _ = speech_engines(dataclasses.replace(SETUP, engine=engine))
+            self.assertIsInstance(stt, kind)
+            self.assertEqual((stt.engine, stt.model), (engine, model))  # type: ignore[attr-defined]
+
+    async def test_mlx_voices_make_an_mlx_engine(self) -> None:
+        _, qwen = speech_engines(dataclasses.replace(SETUP, voice="qwen3-tts:ryan"))
+        _, kokoro = speech_engines(dataclasses.replace(SETUP, voice="kokoro:af_heart", rate=350))
+        self.assertIsInstance(qwen, MlxAudioSpeech)
+        self.assertEqual((qwen.engine, qwen.speaker), ("qwen3-tts", "ryan"))  # type: ignore[attr-defined]
+        self.assertEqual((kokoro.engine, kokoro.speaker, kokoro.speed), ("kokoro", "af_heart", 2.0))  # type: ignore[attr-defined]
+        self.assertIsInstance(speech_engines(dataclasses.replace(SETUP, voice="kokoro"))[1], SaySpeech)
 
     async def test_say_program_is_read_when_the_engine_is_made(self) -> None:
         with mock.patch.object(tts_say, "SAY_PROGRAM", "/opt/say"):

@@ -1121,12 +1121,12 @@ class LocalOptionsTest(ConfigTestCase):
 
     def test_the_live_price_of_the_voice_on_this_mac_follows_its_talk_model(self) -> None:
         local = config_of(["serve", "--backend", "local"])
-        self.assertIs(local.live_prices["whisper-server"], sup.LOCAL_VOICE_PRICE)
+        self.assertIs(local.live_prices["qwen3-asr-0.6b"], sup.LOCAL_VOICE_PRICE)
         self.assertEqual(dict(sup.LOCAL_VOICE_PRICE.usd_per_million_tokens), {"cost_micro_usd": 1.0, "text_in": 0.0, "text_out": 0.0})
         priced = config_of(["serve", "--backend", "local", "--talk-provider", "openai", "--talk-model", "gpt-6-luna"])
-        self.assertIs(priced.live_prices["whisper-server"], sup.LOCAL_VOICE_PRICE)
+        self.assertIs(priced.live_prices["qwen3-asr-0.6b"], sup.LOCAL_VOICE_PRICE)
         unpriced = config_of(["serve", "--backend", "local", "--talk-provider", "openai", "--talk-model", "typed-model"])
-        self.assertNotIn("whisper-server", unpriced.live_prices)
+        self.assertNotIn("qwen3-asr-0.6b", unpriced.live_prices)
         self.assertEqual(config_of(["serve"]).live_prices, LIVE_PRICES)
 
     def test_spoken_text_adds_one_sentence(self) -> None:

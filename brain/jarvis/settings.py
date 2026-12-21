@@ -80,7 +80,8 @@ STALE_FILE = "settings.json was changed outside Jarvis. Restart Jarvis to load i
 _ADVICE_ENTRY = "Fix or remove that entry, or delete the file (Jarvis then starts with the defaults)."
 _ADVICE_FILE = "Fix it, or delete the file (Jarvis then starts with the defaults)."
 LOCAL_VOICE_WHAT = (
-    "a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64)"
+    "a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64), "
+    "or qwen3-tts:<speaker> or kokoro:<voice>"
 )
 OFFLINE_ROLE = "offline mode allows only models on this Mac: choose On this Mac"
 HELPER_IN_WRITE_ROOT = "the speech helper may not lie in a folder Jarvis can write: a write job could replace it"

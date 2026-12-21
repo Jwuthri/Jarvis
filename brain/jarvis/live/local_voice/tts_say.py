@@ -26,7 +26,7 @@ SAY_PROGRAM = "/usr/bin/say"
 SAY_TIMEOUT_S = 15.0  # one sentence; a guess with room for a slow first start
 ERROR_LINE_CHARS = 200  # of the first line say writes to stderr when it fails
 DEFAULT_VOICE = "default"  # the system voice: no -v option
-LOCAL_VOICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()'-]{0,63}")
+LOCAL_VOICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()'-]{0,63}|(?:qwen3-tts|kokoro):[A-Za-z0-9_]{1,40}")
 _VOICE_LINE = re.compile(r"^(?P<name>.+?)\s{2,}(?P<locale>[a-z]{2,3}[_-][A-Za-z0-9]+)\s+#")
 _unread_logged = False
 

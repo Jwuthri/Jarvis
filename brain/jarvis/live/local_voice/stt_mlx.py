@@ -1,11 +1,11 @@
-"""Speech to text with an MLX model inside the brain: ``mlx-whisper`` or ``parakeet-mlx``.
+"""Speech to text with an MLX model inside the brain: ``mlx-whisper``, ``parakeet-mlx`` or ``mlx-audio`` (Qwen3-ASR).
 
 The model must already be on this Mac: an absolute folder, or a Hugging Face repo id that is in the
 local Hugging Face cache. Jarvis passes the folder to the package, turns the hub's downloads off before
 the package is imported, and refuses to run when they stay on. Nothing is ever downloaded.
 
 The optional packages are imported only when an engine loads. Their calls sit behind one function per
-engine (``_mlx_whisper_call``, ``_parakeet_call``), which take PCM16 bytes.
+package (``_mlx_whisper_call``, ``_parakeet_call``, ``_qwen3_asr_call``), which take PCM16 bytes.
 """
 
 from __future__ import annotations
@@ -31,7 +31,12 @@ log = logging.getLogger(__name__)
 
 LOAD_TIMEOUT_S = 90.0
 WARM_UP_MS = 500
-PACKAGES = {"mlx-whisper": ("mlx_whisper", "mlx-whisper==0.4.3"), "parakeet-mlx": ("parakeet_mlx", "parakeet-mlx==0.8.2")}
+# package -> (module, pip pin); an engine names its package in ``package``
+PACKAGES = {
+    "mlx-whisper": ("mlx_whisper", "mlx-whisper==0.4.3"),
+    "parakeet-mlx": ("parakeet_mlx", "parakeet-mlx==0.8.2"),
+    "mlx-audio": ("mlx_audio", "mlx-audio==0.6.12"),
+}
 _REVISION = re.compile(r"[0-9a-f]{40,64}")
 
 
@@ -98,19 +103,25 @@ def missing_model(model: str) -> str:
     return f"the model {model} is not on this Mac: download it once (see the README, Try it on your Mac)"
 
 
-def _import_package(engine: str) -> Any:
-    module_name, pin = PACKAGES[engine]
+def _import_package(package: str) -> Any:
+    module_name, pin = PACKAGES[package]
     try:
         return importlib.import_module(module_name)
     except ModuleNotFoundError as exc:
         if exc.name == module_name:
-            raise SpeechError(f"the {engine} package is not installed: pip install {pin}") from None
-        raise SpeechError(f"the {engine} package could not be loaded: it needs {exc.name}") from None
+            raise SpeechError(f"the {package} package is not installed: pip install {pin}") from None
+        raise SpeechError(f"the {package} package could not be loaded: it needs {exc.name}") from None
     except ImportError as exc:
-        raise SpeechError(f"the {engine} package could not be loaded ({type(exc).__name__})") from None
+        raise SpeechError(f"the {package} package could not be loaded ({type(exc).__name__})") from None
 
 
-def _check_downloads_off(engine: str) -> None:
+def turn_downloads_off() -> None:
+    """Set the Hugging Face hub's offline switches; call before the package that imports the hub."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+
+
+def check_downloads_off(engine: str) -> None:
     """Refuse when the Hugging Face hub was imported before downloads were turned off."""
     if "huggingface_hub" not in sys.modules and importlib.util.find_spec("huggingface_hub") is None:
         return  # no hub package: nothing in the process can download a model
@@ -147,14 +158,28 @@ def _parakeet_call(state: Any, pcm: bytes, language: str) -> str:
     return state.generate(mel)[0].text  # the model finds the language itself
 
 
+def _qwen3_asr_open(module: Any, folder: str) -> Any:
+    from mlx_audio.stt import load
+
+    return load(folder)
+
+
+def _qwen3_asr_call(state: Any, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
+    result = state.generate(_audio(pcm), language=language or None, hotwords=list(vocabulary) or None)
+    return result.text
+
+
 class _MlxSpeech(abc.ABC):
     """An MLX speech model in the brain process: one load, then one transcription at a time in a thread."""
 
     engine = ""
+    package = ""  # a key of PACKAGES
     load_timeout_s = LOAD_TIMEOUT_S
 
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, engine: str = "") -> None:
         self.model = model
+        if engine:
+            self.engine = engine  # the setting's id, for logs and errors
         self._load = SharedLoad(self._load_in_thread)
         self._lock = threading.Lock()  # the model serves one thread at a time
         self._state: Any = None
@@ -164,8 +189,8 @@ class _MlxSpeech(abc.ABC):
         """Load the model in ``folder`` with the imported package; the result is what ``_call`` gets."""
 
     @abc.abstractmethod
-    def _call(self, state: Any, pcm: bytes, language: str) -> str:
-        """The text of ``pcm`` (PCM16 LE mono at IN_RATE)."""
+    def _call(self, state: Any, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
+        """The text of ``pcm`` (PCM16 LE mono at IN_RATE); ``vocabulary`` is a hint the engine may ignore."""
 
     async def load(self) -> None:
         await self._load()
@@ -178,10 +203,9 @@ class _MlxSpeech(abc.ABC):
         folder = model_folder(self.model)
         if folder is None:
             raise SpeechError(missing_model(self.model))
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
-        module = _import_package(self.engine)
-        _check_downloads_off(self.engine)
+        turn_downloads_off()
+        module = _import_package(self.package)
+        check_downloads_off(self.engine)
         silence = bytes(2 * IN_RATE * WARM_UP_MS // 1000)
         with self._lock:
             try:
@@ -192,10 +216,10 @@ class _MlxSpeech(abc.ABC):
             self._state = state
         log.info("speech-to-text: %s model %s loaded in %.1f s", self.engine, folder, time.monotonic() - started)
 
-    def _transcribe_sync(self, pcm: bytes, language: str) -> str:
+    def _transcribe_sync(self, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
         with self._lock:
             try:
-                text = self._call(self._state, pcm, language)
+                text = self._call(self._state, pcm, language, vocabulary)
             except Exception as exc:
                 raise SpeechError(f"{self.engine} could not transcribe the speech ({type(exc).__name__})") from None
         if not isinstance(text, str):
@@ -205,7 +229,7 @@ class _MlxSpeech(abc.ABC):
     async def transcribe(self, pcm: bytes, *, language: str, vocabulary: Sequence[str]) -> str:
         """The text of one utterance. Cancelling abandons the result; the thread finishes on its own."""
         await self.load()
-        return await asyncio.to_thread(self._transcribe_sync, pcm, primary_language(language))
+        return await asyncio.to_thread(self._transcribe_sync, pcm, primary_language(language), tuple(vocabulary))
 
     async def close(self) -> None:
         """Drop the model, so its memory is freed once a running transcription ends. A later call loads again."""
@@ -216,22 +240,35 @@ class _MlxSpeech(abc.ABC):
 class MlxWhisperSpeech(_MlxSpeech):
     """The ``mlx-whisper`` engine."""
 
-    engine = "mlx-whisper"
+    engine = package = "mlx-whisper"
 
     def _open(self, module: Any, folder: str) -> Any:
         return _mlx_whisper_open(module, folder)
 
-    def _call(self, state: Any, pcm: bytes, language: str) -> str:
+    def _call(self, state: Any, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
         return _mlx_whisper_call(state, pcm, language)
 
 
 class ParakeetSpeech(_MlxSpeech):
     """The ``parakeet-mlx`` engine."""
 
-    engine = "parakeet-mlx"
+    engine = package = "parakeet-mlx"
 
     def _open(self, module: Any, folder: str) -> Any:
         return _parakeet_open(module, folder)
 
-    def _call(self, state: Any, pcm: bytes, language: str) -> str:
+    def _call(self, state: Any, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
         return _parakeet_call(state, pcm, language)
+
+
+class Qwen3AsrSpeech(_MlxSpeech):
+    """Qwen3-ASR through ``mlx-audio``; the vocabulary goes to the model as hotwords."""
+
+    engine = "qwen3-asr-0.6b"
+    package = "mlx-audio"
+
+    def _open(self, module: Any, folder: str) -> Any:
+        return _qwen3_asr_open(module, folder)
+
+    def _call(self, state: Any, pcm: bytes, language: str, vocabulary: Sequence[str] = ()) -> str:
+        return _qwen3_asr_call(state, pcm, language, vocabulary)

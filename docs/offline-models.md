@@ -84,6 +84,8 @@ The gap: there is **no local neural voice** for replies (only `say`), the model 
 | **Whisper large-v3-turbo** (OpenAI) | ~1.6 GB (fp16), ~0.9 GB (q8) [W1] | 809M parameters, 4 decoder layers; slower than both above. Freefall says about 10 s a sentence on an older Mac | 99 languages | MIT | **Already wired**: engine `mlx-whisper`, extra `mlx` |
 | Apple Speech (system) | 0 | Good enough, on-device | Many | System | **Already wired**: `apple-speech` (Mac app helper) |
 
+**Measured on this Mac** (M5 Pro, 48 GB, 21 December 2026, mlx-audio 0.6.12, through Jarvis's engine): Qwen3-ASR 0.6B 8-bit transcribes a 3.6 s clip in 0.10–0.11 s once warm (RTF ~0.03), words exact; it loads in 1–5 s, and the first call after loading takes ~0.8 s. Another MLX job on the GPU made the same clip take ~1 s.
+
 **Default: Qwen3-ASR 0.6B** (the user's pick): the most languages of the small models and accuracy close to Parakeet's, through `mlx-audio`, which Jarvis does not have yet. Parakeet v3 is the fastest and is already wired; Whisper turbo covers any other language. The user's list named QwenASR + Whisper; both are here. The 1.7B Qwen3-ASR is more accurate but about 3× slower and 2–3 GB, so it is left out.
 
 ## 2. Text to speech
@@ -99,6 +101,15 @@ Rejected as not light enough for streaming replies:
 - **IndexTTS 2 / 2.5**: about 2–2.4 GB, RTF 0.5 on an M2 Max to 1.9 on an M5 Max (slower than real time) [I1]. Built for expressive voice cloning, not low latency.
 - **Breeze TTS 2** (the user's "BreezyTTS"): 3.5B parameters, 2.1 GB (Q4) to 6.6 GB [B1]. English and Chinese only.
 - **Piper**: fast on CPU, but the engine is now GPL-3.0 (`piper1-gpl`) and voices carry their own licences, some non-commercial [PI1]. Quality is below Kokoro.
+
+**Measured on this Mac** (same setup; a two-sentence reply, spoken one sentence at a time as the local voice does; first audio = the first sentence ready):
+
+| Voice | Download | Load | First audio (first sentence, ~4 s of speech) | RTF |
+|---|---|---|---|---|
+| Qwen3-TTS 0.6B CustomVoice 8-bit (`qwen3-tts:ryan`) | 1.97 GB (`mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit`; no ~1.5 GB build: the 0.68 GB speech tokenizer stays unquantized) | ~4 s | 1.0–3.1 s, median ~1.9 s | 0.29–0.38 |
+| Kokoro-82M bf16 (`kokoro:af_heart`) | 0.39 GB (`mlx-community/Kokoro-82M-bf16`) | ~5 s (the English text front end) | 0.12 s | 0.03 |
+
+Qwen3-TTS samples its speech, so one sentence came out 4–9 s long, and once it added a "Hmm". Both voices read back word for word through Qwen3-ASR.
 
 **Default: Qwen3-TTS 0.6B** (the user's pick): a more natural voice and voice cloning, at 3–4× Kokoro's size and a slower first sound. Kokoro-82M is the light choice, and `say` the one with no download.
 

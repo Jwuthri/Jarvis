@@ -23,6 +23,18 @@ aec = ["livekit==1.4.0"]
 # Speech to text on this Mac with MLX, for the local voice (imported only when that engine is used).
 mlx = ["mlx-whisper==0.4.3"]
 parakeet = ["parakeet-mlx==0.8.2"]
+# Qwen3-ASR (speech to text) and the Qwen3-TTS and Kokoro voices through mlx-audio. Kokoro's English text
+# front end is misaki with spaCy's small English model, pinned here so nothing downloads it at run time
+# (misaki[en] would also pull torch, which Kokoro does not need).
+mlx-audio = [
+  "mlx-audio==0.6.12",
+  "misaki==0.9.4",
+  "num2words==0.5.14",
+  "spacy==3.8.21",
+  "phonemizer-fork==3.3.2",
+  "espeakng-loader==0.2.4",
+  "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+]
 
 [project.scripts]
 jarvis = "jarvis.__main__:main"

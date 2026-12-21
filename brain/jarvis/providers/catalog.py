@@ -185,7 +185,7 @@ LOCAL_LLM = "qwen3.5-4b-selfjev"
 # The speech-to-text models we propose, default first. A voice model must be one the speech engines accept
 # (SPEECH_ENGINES), so the curated list shows each only once the engines know it.
 STT_MODELS = ("qwen3-asr-0.6b", "parakeet-tdt-0.6b-v3", "whisper-small", "whisper-large-v3-turbo")
-_LOCAL_SPEECH = (*(m for m in STT_MODELS if m in SPEECH_ENGINES), *SPEECH_ENGINES)
+_LOCAL_SPEECH = tuple(dict.fromkeys((*(m for m in STT_MODELS if m in SPEECH_ENGINES), *SPEECH_ENGINES)))
 LOCAL_HINT = "suggested, not tested"
 SERVER_HINT = "on your server"
 # Per role and provider, the curated ids in order; the first is the default. The voice "models" of this Mac

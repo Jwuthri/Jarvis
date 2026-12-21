@@ -17,6 +17,7 @@ from jarvis import __main__ as cli
 from jarvis import settings
 from jarvis.config import config_from, parse_start, resolve_start
 from jarvis.lifecycle.cost import LIVE_PRICES
+from jarvis.live.local_voice import engines
 from jarvis.providers import catalog
 from jarvis.worker import approval
 from jarvis.settings import FieldError, Resolved, SettingsFileError, StartOptions
@@ -630,9 +631,9 @@ class StartTest(Folders):
 
     def test_the_voice_on_this_mac_and_offline_mode_from_the_flags(self) -> None:
         resolved = self.resolve("--backend", "local")
-        self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "whisper-server", "voice": "default"})
+        self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "default"})
         config = config_from(self.start(), resolved)
-        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "whisper-server", "default", None))
+        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "qwen3-asr-0.6b", "default", None))
         local = ("--backend", "local", *(f for role in ("look", "worker", "control", "summary") for f in (f"--{role}-provider", "local")))
         offline = self.resolve(*local, "--offline", "--vad-silence-ms", "900")
         self.assertTrue(offline.values["limits"]["offline"])
@@ -952,10 +953,14 @@ class LocalValidateTest(Folders):
         values["roles"]["voice"] = {"provider": "local", "model": "whisper-server", "voice": "Samantha (Enhanced)"}
         self.assertEqual(self.errors(values), [])
         values["roles"]["voice"]["model"] = "whisper-large"
-        self.assertEqual(self.error_of(values, "roles.voice.model"), "must be one of whisper-server, mlx-whisper, parakeet-mlx, apple-speech")
+        self.assertEqual(self.error_of(values, "roles.voice.model"), f"must be one of {', '.join(engines.SPEECH_ENGINES)}")
+        for voice in ("qwen3-tts:ryan", "kokoro:af_heart"):
+            values["roles"]["voice"] = {"provider": "local", "model": "qwen3-asr-0.6b", "voice": voice}
+            self.assertEqual(self.errors(values), [])
         values["roles"]["voice"] = {"provider": "local", "model": "apple-speech", "voice": "-x"}
         self.assertEqual(self.error_of(values, "roles.voice.voice"), (
-            "is not a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64)"
+            "is not a voice name of this Mac (it starts with a letter or digit; then letters, digits, spaces and . _ ( ) ' -, at most 64), "
+            "or qwen3-tts:<speaker> or kokoro:<voice>"
         ))
         values["roles"]["voice"] = {"provider": "local", "model": "gpt-realtime-2.1", "voice": "default"}
         self.assertEqual(self.error_of(values, "roles.voice.model"), "gpt-realtime-2.1 is an OpenAI model; choose a model on this Mac")
@@ -1165,7 +1170,9 @@ class EgressTest(Folders):
         ]})
 
     def test_offline_with_ollama(self) -> None:
-        self.assertEqual(settings.egress(all_local(self.values()), fake=False, server=status("ollama")), {"offline": True, "nothing_leaves": True, "lines": [
+        values = all_local(self.values())
+        values["roles"]["voice"]["model"] = "whisper-server"  # the engine that is a server
+        self.assertEqual(settings.egress(values, fake=False, server=status("ollama")), {"offline": True, "nothing_leaves": True, "lines": [
             "Jarvis connects only to programs on this Mac: 127.0.0.1:11434 (Ollama), 127.0.0.1:8178 (speech to text).",
             "Jarvis cannot see whether those programs send anything on.",
             "Jarvis cannot tell whether the program at 127.0.0.1:8178 runs its model on this Mac.",
@@ -1174,6 +1181,7 @@ class EgressTest(Folders):
 
     def test_offline_with_another_server_and_the_speech_server(self) -> None:
         values = all_local(self.values())
+        values["roles"]["voice"]["model"] = "whisper-server"  # the engine that is a server
         values["local"]["server_url"] = "http://[::1]:8080/v1"
         for server in (status("other", "http://[::1]:8080/v1"), None):
             with self.subTest(server=server):

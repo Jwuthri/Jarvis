@@ -1046,7 +1046,7 @@
     },
     "settingsVoice": {
       "title": "settingsVoice (part of settingsValues)",
-      "description": "The live voice provider, its model id and the voice name. The fake backend is a start flag only and never appears here. With provider local (the voice on this Mac), model is the speech-to-text engine (whisper-server, mlx-whisper, parakeet-mlx or apple-speech) and voice is default (the system voice) or a voice of the say program.",
+      "description": "The live voice provider, its model id and the voice name. The fake backend is a start flag only and never appears here. With provider local (the voice on this Mac), model is the speech-to-text model (qwen3-asr-0.6b, parakeet-tdt-0.6b-v3, whisper-small or whisper-large-v3-turbo) or engine (whisper-server, mlx-whisper, parakeet-mlx or apple-speech), and voice is qwen3-tts:<speaker>, kokoro:<voice>, default (the system voice) or a voice of the say program.",
       "type": "object",
       "properties": {
         "provider": {
@@ -1093,7 +1093,7 @@
     },
     "settingsValues": {
       "title": "settingsValues (part of settings and settings.apply)",
-      "description": "Every value the settings screen can change; the same object is stored in settings.json under 'values'. The brain rejects unknown fields and lists longer than 32 entries itself (this validator has no additionalProperties or maxItems). Paths are absolute. A cap of 0 means no cap; standby_after_s 0 means never. roles.talk is the chat model that answers when the voice is on this Mac. limits.offline: every role on this Mac, and the brain refuses any connection to another computer. local: the programs on this Mac Jarvis uses: the model server (server_url, ending in its API base /v1), the speech-to-text server of whisper-server (stt_url), the model of mlx-whisper or parakeet-mlx ('' for the engine's default), the Apple speech helper ('' for none) and the rate of say in words per minute (0 for the system's rate, else 90 to 360).",
+      "description": "Every value the settings screen can change; the same object is stored in settings.json under 'values'. The brain rejects unknown fields and lists longer than 32 entries itself (this validator has no additionalProperties or maxItems). Paths are absolute. A cap of 0 means no cap; standby_after_s 0 means never. roles.talk is the chat model that answers when the voice is on this Mac. limits.offline: every role on this Mac, and the brain refuses any connection to another computer. local: the programs on this Mac Jarvis uses: the model server (server_url, ending in its API base /v1), the speech-to-text server of whisper-server (stt_url), the model of an MLX speech-to-text engine ('' for the engine's default), the Apple speech helper ('' for none) and the rate of say in words per minute (0 for the system's rate, else 90 to 360).",
       "type": "object",
       "properties": {
         "roles": {
@@ -2148,6 +2148,10 @@
                     "properties": {
                       "engine": {
                         "enum": [
+                          "qwen3-asr-0.6b",
+                          "parakeet-tdt-0.6b-v3",
+                          "whisper-small",
+                          "whisper-large-v3-turbo",
                           "whisper-server",
                           "mlx-whisper",
                           "parakeet-mlx",

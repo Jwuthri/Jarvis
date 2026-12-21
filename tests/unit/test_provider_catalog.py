@@ -234,7 +234,7 @@ class OnThisMacTest(unittest.TestCase):
 
         self.assertEqual(curated("talk", "local"), ["qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev"])
         self.assertEqual(curated("talk", "openai"), ["gpt-6-luna", "gpt-6.1-terra"])
-        self.assertEqual(curated("voice", "local"), ["whisper-server", "mlx-whisper", "parakeet-mlx", "apple-speech"])
+        self.assertEqual(curated("voice", "local"), list(catalog.SPEECH_ENGINES))  # the four models first, then the engines
         self.assertEqual(curated("vision", "local"), ["qwen3-vl:4b-instruct", "qwen3-vl:8b", "qwen3.5-4b-selfjev"])
         self.assertEqual(curated("worker", "local"), ["qwen3:8b", "qwen3:30b-a3b-instruct-2507", "qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev"])
         self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct"])

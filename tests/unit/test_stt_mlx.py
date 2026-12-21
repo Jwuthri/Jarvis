@@ -17,7 +17,7 @@ from unittest import mock
 
 from jarvis.live.local_voice import stt_mlx
 from jarvis.live.local_voice.base import SpeechError
-from jarvis.live.local_voice.stt_mlx import MlxWhisperSpeech, ParakeetSpeech, model_folder
+from jarvis.live.local_voice.stt_mlx import MlxWhisperSpeech, ParakeetSpeech, Qwen3AsrSpeech, model_folder
 
 REPO = "mlx-community/whisper-turbo"
 REVISION = "0123456789abcdef0123456789abcdef01234567"
@@ -236,6 +236,43 @@ class ParakeetTest(MlxTestCase):
             with self.assertRaises(SpeechError) as caught:
                 await ParakeetSpeech(REPO).load()
         self.assertEqual(caught.exception.reason, "the parakeet-mlx package is not installed: pip install parakeet-mlx==0.8.2")
+
+
+class Qwen3AsrTest(MlxTestCase):
+    async def test_load_and_transcribe_with_the_vocabulary(self) -> None:
+        calls: list[tuple[Any, int, str, tuple[str, ...]]] = []
+
+        def call(state: Any, pcm: bytes, language: str, vocabulary: Any = ()) -> str:
+            calls.append((state, len(pcm), language, tuple(vocabulary)))
+            return "hello jarvis"
+
+        with mock.patch.dict(sys.modules, {"mlx_audio": types.ModuleType("mlx_audio")}), mock.patch.object(
+            stt_mlx, "_qwen3_asr_open", lambda module, folder: f"model in {folder}"
+        ), mock.patch.object(stt_mlx, "_qwen3_asr_call", call):
+            engine = Qwen3AsrSpeech(REPO, "qwen3-asr-0.6b")
+            await engine.load()
+            text = await engine.transcribe(PCM, language="en-GB", vocabulary=["Jarvis"])
+        self.assertEqual(text, "hello jarvis")
+        model = f"model in {self.folder}"
+        self.assertEqual(calls, [(model, 16000, "en", ()), (model, len(PCM), "en", ("Jarvis",))])
+
+    def test_the_package_call(self) -> None:
+        seen: dict[str, Any] = {}
+
+        class Model:
+            def generate(self, audio: Any, **kwargs: Any) -> Any:
+                seen.update(kwargs, size=len(audio))
+                return types.SimpleNamespace(text=" hi")
+
+        self.assertEqual(stt_mlx._qwen3_asr_call(Model(), PCM, "fr", ["Jarvis"]), " hi")
+        self.assertEqual(seen, {"language": "fr", "hotwords": ["Jarvis"], "size": 1600})
+        stt_mlx._qwen3_asr_call(Model(), PCM, "", [])
+        self.assertEqual((seen["language"], seen["hotwords"]), (None, None))
+
+    async def test_missing_package(self) -> None:
+        with mock.patch.dict(sys.modules, {"mlx_audio": None}), self.assertRaises(SpeechError) as caught:
+            await Qwen3AsrSpeech(REPO, "qwen3-asr-0.6b").load()
+        self.assertEqual(caught.exception.reason, "the mlx-audio package is not installed: pip install mlx-audio==0.6.12")
 
 
 if __name__ == "__main__":
