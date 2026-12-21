@@ -3,7 +3,8 @@
 - Chat, adapter off: the talk, summary, zoom (vision), worker and control roles, through the same role
   classes as a model server on this Mac (``local_chat``); only the call underneath differs. Thinking is
   off in the chat template. Tool calls come back in Qwen3.5's XML format and are parsed here.
-- Decisions, adapter on: the user's SelfJev-4B Vision LoRA scores answer candidates (``selfjev_mlx``).
+- Decisions: the user's SelfJev-4B Vision LoRA scores answer candidates (``selfjev_mlx``). Without the
+  adapter downloaded, the base model scores them alone (less accurate), so decisions work before it is.
 
 The LoRA wraps the adapter's target linears of the language model with a layer whose switch is read on
 every call: off, it adds nothing (no extra matmul); on, it adds ``scale * B(A(x))``. Switching is free.
@@ -227,6 +228,7 @@ class Engine:
         self._switch = Switch()
         self._yes_no: tuple[int, int] | None = None
         self.loaded_s: float | None = None
+        self.has_adapter = False  # whether decisions run with the SelfJev LoRA (known once loaded)
 
     async def run(self, fn: Callable[..., Any], *args: Any) -> Any:
         return await asyncio.get_running_loop().run_in_executor(self._pool, fn, *args)
@@ -234,13 +236,13 @@ class Engine:
     # loading
 
     def problem(self) -> str | None:
-        """Why the engine cannot load here, or None (checks the package and the downloads, loads nothing)."""
+        """Why the engine cannot load here, or None (checks the package and the base weights, loads nothing;
+        the adapter is optional)."""
         import importlib.util
 
         if importlib.util.find_spec(PACKAGE) is None:
             return f"the mlx-vlm package is not installed: {PIP}"
-        missing = missing_weights()
-        return download_sentence(missing) if missing else None
+        return download_sentence([BASE[0]]) if snapshot(*BASE) is None else None
 
     def load_sync(self) -> None:
         if self._model is not None:
@@ -255,10 +257,11 @@ class Engine:
 
         base = snapshot(*BASE)
         adapter = snapshot(*ADAPTER)
-        assert base is not None and adapter is not None
+        assert base is not None
         try:
             model, processor = mlx_vlm.load(str(base))
-            attach_lora(model.language_model, adapter, self._switch)
+            if adapter is not None:
+                attach_lora(model.language_model, adapter, self._switch)
         except EngineError:
             raise
         except Exception as exc:
@@ -273,8 +276,9 @@ class Engine:
             raise EngineError("the tokenizer splits yes or no: the decision readout needs one token each")
         self._yes_no = (ids[0][0], ids[1][0])
         self._model, self._processor = model, processor
+        self.has_adapter = adapter is not None
         self.loaded_s = time.monotonic() - started
-        log.info("mlx model %s loaded in %.1f s (SelfJev adapter attached)", BASE[0], self.loaded_s)
+        log.info("mlx model %s loaded in %.1f s (SelfJev adapter %s)", BASE[0], self.loaded_s, "attached" if adapter else "not downloaded")
 
     async def load(self) -> None:
         await self.run(self.load_sync)
@@ -332,7 +336,7 @@ class Engine:
         else:
             root_ids = tokenizer.encode(root, add_special_tokens=False)
         yes, no = self._yes_no
-        self._switch.on = True
+        self._switch.on = self.has_adapter
         try:
             # only the last position's logits are ever read: skip the 248k-row projection of the others
             cache = self._model.language_model.make_cache()

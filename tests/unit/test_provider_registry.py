@@ -8,7 +8,7 @@ from unittest import mock
 
 from jarvis.control.guards import ControlLimits
 from jarvis.memory import ClaudeSummaryModel
-from jarvis.providers import catalog, local_chat, mlx_model, registry, selfjev_mlx
+from jarvis.providers import catalog, local_chat, mlx_model, registry
 from jarvis.providers.local_server import LocalServer
 from jarvis.providers.registry import RoleUnavailable
 from jarvis.tools.look import ClaudeVision
@@ -143,15 +143,14 @@ class RegistryTest(unittest.TestCase):
         model = mlx_model.CHAT_MODEL
         self.assertIsInstance(registry.vision_client("local", model, on_usage=on_usage), mlx_model.MlxVision)
         self.assertIsInstance(registry.worker_model("local", model), mlx_model.MlxWorkerModel)
-        self.assertIsInstance(registry.control_model("local", model), mlx_model.MlxWorkerModel)
+        server = LocalServer("http://127.0.0.1:11434/v1", "ollama")
+        control = registry.control_model("local", model, local=server)  # control keeps the model server, for now
+        self.assertIsInstance(control, local_chat.LocalWorkerModel)
+        self.assertNotIsInstance(control, mlx_model.MlxWorkerModel)
         self.assertIsInstance(registry.summary_model("local", model), mlx_model.MlxSummaryModel)
         talk = registry.talk_model("local", model)
         self.assertIsInstance(talk, mlx_model.MlxTalkModel)
         self.assertEqual((talk.provider, talk.model), ("local", model))
-        self.assertIs(registry.decision_model("local", mlx_model.DECISION_MODEL), selfjev_mlx.decide)
-        for provider, name in (("local", model), ("openai", mlx_model.DECISION_MODEL)):
-            with self.subTest(provider=provider, name=name), self.assertRaises(RoleUnavailable):
-                registry.decision_model(provider, name)
 
     def test_the_talk_model_runs_on_this_mac_or_openai_only(self) -> None:
         talk = registry.talk_model("openai", "gpt-6-luna")

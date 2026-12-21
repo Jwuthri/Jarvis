@@ -7,7 +7,7 @@ import unittest
 from typing import Any
 
 from jarvis.providers import selfjev_mlx as sj
-from jarvis.providers.selfjev_mlx import Choice, ChoiceAnswer, Multi, MultiAnswer, Native, Noul, NoulAnswer
+from jarvis.providers.selfjev_mlx import Choice, ChoiceAnswer, Multi, MultiAnswer, Native, Noul, NoulAnswer, Score, ScoreAnswer
 
 # challenger-state-first-v1 exactly as selfjev.engine.ollama.prompts writes it for this state and question
 PINNED = (
@@ -74,7 +74,12 @@ class TypesTest(unittest.TestCase):
             Native("r", "multiclass", "Which option applies?", (("start_job", "start job: a job on files"), ("answer", "answer"))),
         )
         self.assertEqual(sj.native("m", Multi("Which?", {"files": None})).type, "multilabel")
-        for bad in (Noul(), Choice("x", {"only": None}), Multi("x", {}), Noul(criteria={"maybe": "x"})):
+        self.assertEqual(
+            sj.native("k", Score(None, ["low", "high"])),
+            Native("k", "multiclass", "Which level applies?", (("0", "low"), ("1", "high"))),
+        )
+        bad_questions = (Noul(), Choice("x", {"only": None}), Multi("x", {}), Noul(criteria={"maybe": "x"}), Score("x", ["one"]), Score("x", ["a", "a"]))
+        for bad in bad_questions:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 sj.native("q", bad)
 
@@ -90,6 +95,12 @@ class TypesTest(unittest.TestCase):
         multi = sj.answer(Multi("?", {"x": None, "y": None}), Native("q", "multilabel", "?", (("x", "x"), ("y", "y"))), [2.0, -2.0])
         assert isinstance(multi, MultiAnswer)
         self.assertEqual(multi.multi, ["x"])
+        levels = Native("k", "multiclass", "Risk?", (("0", "none"), ("1", "some"), ("2", "high")))
+        score = sj.answer(Score("Risk?", ["none", "some", "high"]), levels, [0.0, 0.0, math.log(2)])
+        assert isinstance(score, ScoreAnswer)
+        self.assertAlmostEqual(score.score, 1 * 0.25 + 2 * 0.5)
+        self.assertEqual(score.legend, {"0": "none", "1": "some", "2": "high"})
+        self.assertAlmostEqual(score.confidence, 0.25)
         described = sj.answer(Noul(criteria={"true": "t"}), Native("q", "multiclass", "?", (("true", "t"), ("false", "f"))), [0.0, 0.0])
         self.assertEqual(described, NoulAnswer(0.5))
 

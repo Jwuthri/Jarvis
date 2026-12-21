@@ -4,8 +4,9 @@ Anthropic keeps its own classes (ClaudeVision, ClaudeWorkerModel, the control mo
 OpenAI, xAI and OpenRouter go through ``jarvis.providers.openai_chat``, Gemini through
 ``jarvis.providers.gemini_chat``; those modules are imported only when chosen. A model server on this Mac
 goes through ``jarvis.providers.local_chat``, which needs only the standard library, except the model id
-``mlx_model.CHAT_MODEL``: that one runs inside the brain with MLX (``jarvis.providers.mlx_model``, its
-package imported at the first call), as does the decision model ``mlx_model.DECISION_MODEL``. The talk model (the
+``mlx_model.CHAT_MODEL``: for the talk, summary, zoom and worker roles that one runs inside the brain with
+MLX (``jarvis.providers.mlx_model``, its package imported at the first call); control keeps the model
+server. The talk model (the
 chat model of the local voice) runs on this Mac or on OpenAI (``jarvis.providers.openai_talk``, imported
 only when chosen). A role that cannot run on
 its provider here (its package is missing, or this version does not support the pair) raises
@@ -92,7 +93,7 @@ def vision_client(provider: str, model: str, *, on_usage: OnUsage, local: LocalS
 
 def _chat_worker(role: str, provider: str, model: str, timeout_s: float, local: LocalServer | None) -> WorkerModel:
     _check(role, provider)
-    if provider == "local" and model == mlx_model.CHAT_MODEL:
+    if provider == "local" and model == mlx_model.CHAT_MODEL and role == "worker":  # not control, for now
         return mlx_model.MlxWorkerModel(model)
     if provider == "local":
         return local_chat.worker_model(_server(local), model, timeout_s=timeout_s)
@@ -142,10 +143,3 @@ def talk_model(provider: str, model: str, *, local: LocalServer | None = None) -
         return local_chat.talk_model(_server(local), model)
     return importlib.import_module(_OPENAI_TALK).talk_model(model)
 
-
-def decision_model(provider: str, model: str) -> Callable[..., Any]:
-    """``decide(state, questions)`` of the decision model (``selfjev_mlx.decide``): only the SelfJev adapter
-    on this Mac so far. Raises RoleUnavailable for anything else."""
-    if provider != "local" or model != mlx_model.DECISION_MODEL:
-        raise RoleUnavailable(f"decisions run only on this Mac with {mlx_model.DECISION_MODEL}")
-    return importlib.import_module("jarvis.providers.selfjev_mlx").decide

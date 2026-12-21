@@ -1,8 +1,10 @@
 """Decisions on this Mac: the user's SelfJev-4B Vision LoRA on the shared Qwen3.5-4B (``mlx_model``).
 
 ``decide(state, questions)`` answers named questions about ``state`` in the shape of SelfJev's client
-(Jev's API): ``Noul`` (yes/no, the answer is P(yes)), ``Choice`` (exactly one option) and ``Multi`` (any
-number of options). The SelfJev parts are ports, not imports (SelfJev pulls in torch):
+(Jev's API): ``Noul`` (yes/no, the answer is P(yes)), ``Choice`` (exactly one option), ``Score`` (a level
+on an ordered scale) and ``Multi`` (any number of options). It runs with the SelfJev adapter when it is
+downloaded and on the base model alone otherwise (``engine().has_adapter`` says which; the base is far less
+accurate). The SelfJev parts are ports, not imports (SelfJev pulls in torch):
 
 - the prompt ``challenger-state-first-v1`` of ``selfjev.engine.qwen35.Qwen35Scorer`` (copied from
   ``selfjev.engine.ollama``; tests/unit/test_selfjev_mlx.py pins the text): one prompt per candidate (a
@@ -12,10 +14,11 @@ number of options). The SelfJev parts are ports, not imports (SelfJev pulls in t
   trained with;
 - Jev's types onto the internal ones (``selfjev.server.compat``) and z into probabilities
   (``selfjev.core.answers.decide``): yes/no and each Multi option = sigmoid(z) (selected at 0.5), Choice
-  = softmax over its options. Uncalibrated (temperature 1), as SelfJev serves without a calibration file.
+  and Score = softmax over their options (a score is the expected level). Uncalibrated (temperature 1), as
+  SelfJev serves without a calibration file.
 
 A state is text, or a list of parts: text, or an image as a ``data:image/...;base64,`` URL or as PNG,
-JPEG, GIF or WebP bytes. Nothing in Jarvis calls ``decide`` yet.
+JPEG, GIF or WebP bytes. A standalone API: nothing in Jarvis calls ``decide`` yet.
 """
 
 from __future__ import annotations
@@ -37,7 +40,9 @@ HEAD = f"<|im_start|>system\n{INSTRUCTION}<|im_end|>\n<|im_start|>user\nDocument
 TAIL = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 IMAGE = "<|vision_start|><|image_pad|><|vision_end|>"
 OPTIONS_HEAD = {"multiclass": "Options (exactly one is correct):", "multilabel": "Options (any number can be correct, possibly none):"}
-DEFAULT_INSTRUCTIONS = {"noul": "Which description applies?", "choice": "Which option applies?", "multi": "Which options apply?"}
+DEFAULT_INSTRUCTIONS = {
+    "noul": "Which description applies?", "choice": "Which option applies?", "score": "Which level applies?", "multi": "Which options apply?",
+}
 _MAGIC = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpeg", b"GIF8": "gif", b"RIFF": "webp"}
 
 
@@ -62,6 +67,14 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Score:
+    """A position on an ordered scale of 2 to 10 described levels, lowest first."""
+
+    instructions: str | None
+    criteria: Sequence[str]
+
+
+@dataclass(frozen=True)
 class Multi:
     """Every option that applies, possibly none."""
 
@@ -82,13 +95,21 @@ class ChoiceAnswer:
 
 
 @dataclass(frozen=True)
+class ScoreAnswer:
+    score: float  # the expected level, 0 = the first level
+    probabilities: dict[str, float]  # "0", "1", ... -> P(that level)
+    legend: dict[str, str]  # "0", "1", ... -> the level's text
+    confidence: float
+
+
+@dataclass(frozen=True)
 class MultiAnswer:
     multi: list[str]  # the options with p >= 0.5, in the question's order
     probabilities: dict[str, float]
 
 
-Question = Noul | Choice | Multi
-Answer = NoulAnswer | ChoiceAnswer | MultiAnswer
+Question = Noul | Choice | Score | Multi
+Answer = NoulAnswer | ChoiceAnswer | ScoreAnswer | MultiAnswer
 
 
 @dataclass(frozen=True)
@@ -122,6 +143,11 @@ def native(qid: str, q: Question) -> Native:
         t, f = criteria.get("true"), criteria.get("false")
         sides = (("true", t or f"not: {f}"), ("false", f or f"not: {t}"))
         return Native(qid, "multiclass", q.instructions or DEFAULT_INSTRUCTIONS["noul"], sides)
+    if isinstance(q, Score):
+        levels = list(q.criteria)
+        if not 2 <= len(levels) <= 10 or len(set(levels)) != len(levels) or any(not str(v).strip() for v in levels):
+            raise ValueError(f"question {qid!r}: a score needs 2 to 10 distinct levels")
+        return Native(qid, "multiclass", q.instructions or DEFAULT_INSTRUCTIONS["score"], tuple((str(i), v) for i, v in enumerate(levels)))
     kind, low = ("multiclass", 2) if isinstance(q, Choice) else ("multilabel", 1)
     if len(q.criteria) < low or any(not str(k).strip() for k in q.criteria):
         raise ValueError(f"question {qid!r}: needs at least {low} named options")
@@ -193,6 +219,10 @@ def answer(q: Question, n: Native, scores: Sequence[float]) -> Answer:
         probs = dict(zip(ids, softmax(scores), strict=True))
         if isinstance(q, Noul):
             return NoulAnswer(probs["true"])
+        if isinstance(q, Score):
+            return ScoreAnswer(
+                sum(int(cid) * p for cid, p in probs.items()), probs, dict(n.candidates), confidence(list(probs.values())),
+            )
         best = max(ids, key=lambda cid: (probs[cid], cid))  # exact ties: by id, as SelfJev
         return ChoiceAnswer(best, probs, confidence(list(probs.values())))
     probs = {cid: sigmoid(s) for cid, s in zip(ids, scores, strict=True)}

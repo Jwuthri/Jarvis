@@ -163,11 +163,16 @@ class EngineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cache, mock.patch.dict(os.environ, {"HF_HUB_CACHE": cache}):
             self.assertEqual(mlx_model.missing_weights(), [mlx_model.BASE[0], mlx_model.ADAPTER[0]])
             with mock.patch.object(importlib.util, "find_spec", return_value=object()):
-                self.assertIn("hf download mlx-community/Qwen3.5-4B-MLX-4bit Jwuthrich/selfjev-4b-vision", mlx_model.Engine().problem() or "")
-            for (repo, revision), name in ((mlx_model.BASE, "config.json"), (mlx_model.ADAPTER, "adapter_config.json")):
-                folder = Path(cache) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
-                folder.mkdir(parents=True)
-                (folder / name).write_text("{}")
+                self.assertEqual(
+                    mlx_model.Engine().problem(),
+                    "the weights of mlx-community/Qwen3.5-4B-MLX-4bit are not on this Mac: download them once "
+                    "(hf download mlx-community/Qwen3.5-4B-MLX-4bit)",
+                )
+                for (repo, revision), name in ((mlx_model.BASE, "config.json"), (mlx_model.ADAPTER, "adapter_config.json")):
+                    folder = Path(cache) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+                    folder.mkdir(parents=True)
+                    (folder / name).write_text("{}")
+                    self.assertIsNone(mlx_model.Engine().problem())  # the base is enough: the adapter is optional
             self.assertEqual(mlx_model.missing_weights(), [])
             with mock.patch.object(importlib.util, "find_spec", return_value=None):
                 self.assertEqual(mlx_model.Engine().problem(), "the mlx-vlm package is not installed: pip install 'jarvis[selfjev]'")
