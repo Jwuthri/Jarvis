@@ -42,19 +42,24 @@ Published scores [SJ1]: 96.1 on eval2 (Jev 97.2), 84.1 on the development benchm
 
 **How it runs on the Mac.** In the brain process with MLX, not Ollama:
 
-- Load the Qwen3.5-4B base once, 4-bit, and attach the LoRA layers. Each call sets the adapter's scale: 0 for chat, 1 for a decision. One copy of the weights is in memory.
-- Chat goes through mlx-lm (≥ 0.32.2 for Qwen3.5's Gated DeltaNet [M1]) with the chat template's thinking turned off; images go through mlx-vlm.
-- Decisions need an MLX port of SelfJev's scorer (`selfjev.engine.qwen35.Qwen35Scorer`), which today runs on CUDA only. This is the main work of phase 2, and it lives best in the SelfJev repo as an `mlx` engine that Jarvis imports.
+- **Built** (`brain/jarvis/providers/mlx_model.py`, extra `selfjev`): the 4-bit base (`mlx-community/Qwen3.5-4B-MLX-4bit`) loads once through mlx-vlm 0.8.5, at the first use, and the LoRA wraps its 152 target layers behind one switch: off for chat (no extra work), on for a decision. One copy of the weights is in memory, and every MLX call runs on one thread of the brain, one at a time.
+- Chat (model id `qwen3.5-4b-selfjev` on the `local` provider) answers the talk, summary, zoom, worker and control roles with the chat template's thinking turned off; images and Qwen3.5's tool calls work.
+- Decisions (`brain/jarvis/providers/selfjev_mlx.py`, model id `selfjev-4b-vision`): `decide(state, {"name": Noul(...) | Choice(...) | Multi(...)})`, a port of SelfJev's prompt (`challenger-state-first-v1`), option lists and yes/no readout, in Jarvis (SelfJev's own engines need torch). The state runs once for all questions about it; each answer candidate then costs one short pass. Nothing in Jarvis asks for a decision yet.
 - Ollama cannot do this: a base with an adapter is a second model in Ollama, so it would load the 4B twice. llama.cpp's server can switch LoRAs per request, but converting a Qwen3.5 DeltaNet LoRA to GGUF is not confirmed, and SelfJev's scoring would have to be rebuilt on token probabilities: a fallback only.
 
-**Size and speed (estimates until measured on this Mac):**
+**Size and speed, measured on this Mac** (M5 Pro, 48 GB, 21 December 2026, mlx-vlm 0.8.5, mlx 0.33.0, warm):
 
-| | Value | Basis |
-|---|---|---|
-| Disk | ~2.5–3.3 GB base (4-bit) + 0.23 GB adapter | SelfJev's own 4-bit build is 3.3 GB [SJ2] |
-| Memory loaded | ~3–4 GB at an 8K context | 4-bit weights plus cache |
-| Chat speed | ~45–150 tok/s; a 15-token sentence in ~0.15–0.35 s | qwen3:4b measured here at 44–90 tok/s; Qwen3.5-4B ~92 tok/s on M4, ~148 on M5 Max [L2] |
-| One decision | ~0.2–0.4 s (guess: 3–5× the L40S time) | To measure after the port |
+| | Value |
+|---|---|
+| Disk | 3.03 GB base (4-bit, vision tower included) + 0.23 GB adapter |
+| Load | 2.3–2.9 s (files already in the disk cache) |
+| Memory | 3.03 GB once loaded (adapter included); 3.2 GB in use and 4.2 GB at peak after chat, an image and long decisions; brain process 3.8 GB at most |
+| Chat, adapter off | First token 47–49 ms on a short prompt (125–131 ms the first time); 73–77 tok/s; a 15-token sentence in ~0.25 s. Prompt reading ~1,000–1,600 tok/s, so a 2,000-token prompt adds ~1.5 s |
+| Zoom | "What is the total due?" on a 900 × 400 image: 1.5 s, correct |
+| Tool calls | talk started `run_task` for "summarise the PDF in my Downloads folder"; a worker turn called `list_dir`, then answered from its result |
+| One decision, adapter on | Yes/no on a one-sentence state: 60–100 ms; a 3-way choice: ~230 ms; yes/no + choice + 3-way multi on one state: ~410 ms; yes/no on an image: 0.5–0.8 s. A long state costs its reading time first (1,400 tokens ~1 s) |
+
+**Decisions agree with SelfJev.** Scored with this engine on seeded random samples of SelfJev's own eval data (the copies with options listed, `data/ova/`): eval2 196 of 200 right (98.0 %; binary 104/107, multiclass 50/51, multilabel 42/42), image questions (`eval_images_v1`) 48 of 50 (96.0 %). SelfJev publishes 96.1 and 90.4 on the full sets with bf16 on CUDA, so the 4-bit base with the bf16 adapter keeps its accuracy on these samples. With the adapter off, the same base scored 40/60 and 15/20 on smaller samples: the switch matters.
 
 Compared with the small set (`qwen3:1.7b` + `qwen3.5:0.8b` + Laya, ~3.7 GB of memory), it uses about the same memory with one model instead of three, gives better answers, and its decisions score far higher than Laya's (0.43 vs Jev's 0.87 on 77 options [J3]). It talks about half as fast.
 
@@ -181,7 +186,7 @@ The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at
 |---|---|---|---|
 | Speech to text | Qwen3-ASR 0.6B (`mlx-audio`), 8-bit | ~0.7–1.0 GB | ~1.3 GB [Q1] |
 | Text to speech | Qwen3-TTS 0.6B (`mlx-audio`) | ~1–1.5 GB | ~1.5–2 GB (not verified) |
-| Talk, summary, worker, vision, decisions | Qwen3.5-4B 4-bit + SelfJev-4B Vision LoRA (MLX, in the brain) | ~2.7–3.5 GB | ~3–4 GB |
+| Talk, summary, worker, vision, decisions | Qwen3.5-4B 4-bit + SelfJev-4B Vision LoRA (MLX, in the brain) | 3.26 GB | 3.0–4.2 GB (measured) |
 | **Total** | | **~4.4–6 GB** | **~6–7.5 GB** |
 
 Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set needs a 16 GB Mac. On an 8 GB Mac, pick Parakeet and Kokoro instead (both in the list), which saves about 1.5–2 GB of memory.
@@ -192,7 +197,7 @@ Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set
 |---|---|---|
 | End-of-speech detection | 300–500 ms | Jarvis's VAD silence window |
 | Speech to text, ~3 s utterance | 40–100 ms | Qwen3-ASR 0.6B RTF 0.012–0.015 on MLX [Q1] |
-| Decision, only when the turn branches | 0–400 ms | Estimate, after the MLX port |
+| Decision, only when the turn branches | 0–400 ms | Measured: 60–100 ms for a yes/no, ~230 ms for a 3-way choice on a short state |
 | LLM first sentence (~15 tokens) | 150–400 ms | qwen3:4b measured at 44–90 tok/s on this Mac; Jarvis's longer system prompt adds some |
 | Text to speech, first audio | 130–400 ms | Qwen3-TTS 0.6B on mlx-audio, community reports [T2][T3]; not measured here |
 | **Total** | **~0.7–1.8 s** | Loading the model adds a few seconds on the first turn only |
@@ -218,20 +223,20 @@ Alternative sets for the picker:
 | Parakeet | `pip install 'jarvis[parakeet]'` (exists) | `~/.cache/huggingface` |
 | Whisper turbo | `pip install 'jarvis[mlx]'` (exists) | `~/.cache/huggingface` |
 | Kokoro, Qwen3-ASR, Qwen3-TTS | new extra `tts = ["mlx-audio==<pin>"]` | `~/.cache/huggingface` |
-| Default LLM and decisions | new extra `selfjev = ["mlx-lm>=0.32.2", "mlx-vlm", "selfjev"]` (once SelfJev has an MLX engine); weights `Qwen/Qwen3.5-4B` (an MLX 4-bit build) and `Jwuthrich/selfjev-4b-vision` | `~/.cache/huggingface` |
+| Default LLM and decisions | `pip install 'jarvis[selfjev]'` (mlx-vlm 0.8.5, mlx-lm 0.32.2); weights `mlx-community/Qwen3.5-4B-MLX-4bit` and `Jwuthrich/selfjev-4b-vision` (the engine only reads them from the cache, never downloads) | `~/.cache/huggingface` |
 | Small LLMs | `ollama pull qwen3:1.7b` and `ollama pull qwen3.5:0.8b` | `~/.ollama/models` |
 
-**Servers.** The default LLM runs in the brain process (MLX), so it needs no server; it becomes a new local engine next to the Ollama path, with ids such as `selfjev:qwen3.5-4b`. Other LLMs: Ollama at `127.0.0.1:11434/v1` (already probed by `local_server.py`, which refuses `:cloud` models). Speech: in-process MLX, as `parakeet-mlx` already is, so there is no new port. `mlx_audio.server` (OpenAI `/v1/audio/speech` and `/v1/audio/transcriptions`) [S1] is the fallback if loading MLX in the brain process costs too much.
+**Servers.** The default LLM runs in the brain process (MLX), so it needs no server; it becomes a new local engine next to the Ollama path, with the ids `qwen3.5-4b-selfjev` (chat) and `selfjev-4b-vision` (decisions). Other LLMs: Ollama at `127.0.0.1:11434/v1` (already probed by `local_server.py`, which refuses `:cloud` models). Speech: in-process MLX, as `parakeet-mlx` already is, so there is no new port. `mlx_audio.server` (OpenAI `/v1/audio/speech` and `/v1/audio/transcriptions`) [S1] is the fallback if loading MLX in the brain process costs too much.
 
 **Settings list (phase 2).** Per role, one row per model as in Freefall: name, "Recommended" on the default, size, one line of trade-offs, and a state: **In use**, **Installed**, or **Download**. Download runs `ollama pull` or the Hugging Face download, after the user clicks; nothing downloads before that. The list shows the exact command for users who prefer the terminal.
 
 ## Open questions for phase 2
 
-1. Port SelfJev's `Qwen35Scorer` to MLX, and check its scores on this Mac against the CUDA engine (same eval2 subset).
+1. ~~Port SelfJev's `Qwen35Scorer` to MLX~~ Done; its accuracy on SelfJev's eval data matches the published scores (above).
 2. Kokoro and Qwen3-TTS first-audio latency on this Mac, through `mlx-audio`.
 3. Does loading MLX speech models in the brain process slow the event loop? If so, use `mlx_audio.server`.
-4. Can the 4-bit base with a bf16 LoRA keep SelfJev's scores? Compare with `Jwuthrich/selfjev-4b-vision-4bit`.
-5. Chat with the adapter off: thinking off, speed and screenshot reading of Qwen3.5-4B on MLX.
+4. ~~Can the 4-bit base with a bf16 LoRA keep SelfJev's scores?~~ Yes on the samples measured (above).
+5. ~~Chat with the adapter off~~ Measured (above); screenshot reading checked on one made-up invoice only.
 6. Ollama keeps a model loaded for 5 minutes by default; a voice assistant wants `keep_alive` longer for the talk model. Ollama also defaults to a 32K context, which doubles the memory of `qwen3:1.7b` (4.9 GB measured vs 2.0 GB at 8K), so Jarvis should send `num_ctx`.
 7. Tool choice on Jarvis's real prompts and tools, on more than four requests.
 
