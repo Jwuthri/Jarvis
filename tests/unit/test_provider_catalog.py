@@ -134,18 +134,14 @@ class ChoicesTest(unittest.TestCase):
 
     def test_the_on_this_mac_preset_puts_every_role_on_this_mac(self) -> None:
         preset = next(p for p in message()["presets"] if p["id"] == "on_this_mac")
-        self.assertEqual(preset["label"], "On this Mac (offline)")
+        self.assertEqual(preset["label"], "All on this Mac")
         self.assertEqual(preset["limits"], {"offline": True})
+        llm = {"provider": "local", "model": "qwen3.5-4b-selfjev"}
         self.assertEqual(preset["roles"], {
-            "voice": {"provider": "local", "model": "whisper-server", "voice": "default"},
-            "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
-            "vision": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
-            "worker": {"provider": "local", "model": "qwen3:8b"},
-            # One vision model serves zoom and control: the three models the README pulls, about 11 GB.
-            "control": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
-            "summary": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
+            # The first proposed speech model once the speech engines accept it; until then the first engine.
+            "voice": {"provider": "local", "model": catalog._LOCAL_SPEECH[0], "voice": "default"},
+            "talk": llm, "vision": llm, "worker": llm, "control": llm, "summary": llm,
         })
-        self.assertIn("about 11 GB", preset["note"])
         self.assertLessEqual(len(preset["note"]), 300)
 
     def test_a_voice_on_vertex_lists_only_the_live_models_of_that_platform(self) -> None:
@@ -231,13 +227,13 @@ class OnThisMacTest(unittest.TestCase):
         def curated(role: str, provider: str) -> list[str]:
             return [m.id for m in catalog.MODELS if (m.role, m.provider) == (role, provider)]
 
-        self.assertEqual(curated("talk", "local"), ["qwen3:4b-instruct-2507"])
+        self.assertEqual(curated("talk", "local"), ["qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev"])
         self.assertEqual(curated("talk", "openai"), ["gpt-6-luna", "gpt-6.1-terra"])
         self.assertEqual(curated("voice", "local"), ["whisper-server", "mlx-whisper", "parakeet-mlx", "apple-speech"])
-        self.assertEqual(curated("vision", "local"), ["qwen3-vl:4b-instruct", "qwen3-vl:8b"])
-        self.assertEqual(curated("worker", "local"), ["qwen3:8b", "qwen3:30b-a3b-instruct-2507", "qwen3:4b-instruct-2507"])
-        self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct"])
-        self.assertEqual(curated("summary", "local"), ["qwen3:4b-instruct-2507", "qwen3:8b"])
+        self.assertEqual(curated("vision", "local"), ["qwen3-vl:4b-instruct", "qwen3-vl:8b", "qwen3.5-4b-selfjev"])
+        self.assertEqual(curated("worker", "local"), ["qwen3:8b", "qwen3:30b-a3b-instruct-2507", "qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev"])
+        self.assertEqual(curated("control", "local"), ["qwen3-vl:8b", "qwen3-vl:4b-instruct", "qwen3.5-4b-selfjev"])
+        self.assertEqual(curated("summary", "local"), ["qwen3:4b-instruct-2507", "qwen3:8b", "qwen3.5-4b-selfjev"])
         self.assertEqual([catalog.default_model(role, "local") for role in catalog.TEXT_ROLES], [
             "qwen3-vl:4b-instruct", "qwen3:8b", "qwen3-vl:8b", "qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507",
         ])
@@ -266,13 +262,14 @@ class OnThisMacTest(unittest.TestCase):
             ("qwen3:8b", "qwen3:8b", True, "on your server"),
             ("qwen3:30b-a3b-instruct-2507", "qwen3:30b-a3b-instruct-2507", False, "suggested, not tested"),
             ("qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507", False, "suggested, not tested"),
+            ("qwen3.5-4b-selfjev", "qwen3.5-4b-selfjev", False, "suggested, not tested"),
             ("my-model", "my-model", False, "on your server"),
             (cut_id, "x" * 63 + "…", False, "on your server"),
         ])
         talk = [m["id"] for m in whole["models"] if (m["role"], m["provider"]) == ("talk", "local")]
-        self.assertEqual(talk, ["qwen3:4b-instruct-2507", "qwen3:8b", "my-model", cut_id])
+        self.assertEqual(talk, ["qwen3:4b-instruct-2507", "qwen3.5-4b-selfjev", "qwen3:8b", "my-model", cut_id])
         self.assertNotIn("gpt-oss:120b-cloud", [m["id"] for m in whole["models"]])
-        self.assertEqual(whole["local"], {
+        self.assertEqual({k: v for k, v in whole["local"].items() if k != "models"}, {
             "server": {
                 "url": "http://127.0.0.1:11434/v1", "reachable": True, "kind": "ollama", "version": "0.13.5",
                 "models": ["qwen3:8b", "my-model", cut_id], "refused": ["gpt-oss:120b-cloud"], "reason": None,
@@ -333,3 +330,93 @@ class ReadinessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
+    """The models of this Mac that Settings lists for download, and the download itself (with a fake fetch)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.tmp)}))
+
+    def snapshot(self, repo: str) -> None:
+        folder = self.tmp / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text("{}")
+
+    def test_the_lists_their_defaults_and_states(self) -> None:
+        rows = message()["local"]["models"]
+        defaults = [r["id"] for r in rows if r["default"]]
+        self.assertEqual(defaults, ["qwen3-asr-0.6b", "qwen3-tts:Ryan", "qwen3.5-4b-selfjev", "selfjev-4b-vision"])
+        by_id = {r["id"]: r for r in rows}
+        self.assertEqual(by_id["qwen3-asr-0.6b"]["state"], "missing")
+        self.assertEqual(by_id["qwen3-asr-0.6b"]["command"], "hf download mlx-community/Qwen3-ASR-0.6B-8bit")
+        self.assertEqual((by_id["apple-speech"]["state"], by_id["apple-speech"]["size_mb"]), ("builtin", 0))
+        self.assertNotIn("command", by_id["apple-speech"])
+        self.assertEqual(by_id["qwen3:8b"]["command"], "ollama pull qwen3:8b")
+        self.assertTrue(by_id["qwen3.5-4b-selfjev"]["selectable"])
+        self.assertFalse(by_id["selfjev-4b-vision"]["selectable"])
+        self.assertEqual(by_id["apple-speech"]["selectable"], True)
+        for row in rows:
+            self.assertLessEqual(len(row["note"]), 200)
+        # Installed: a snapshot in the cache (both repos for the LLM); an Ollama model on the server.
+        self.snapshot("mlx-community/Qwen3-ASR-0.6B-8bit")
+        self.snapshot(catalog.HF_QWEN35_4B)
+        on_server = ServerStatus(NO_SERVER.url, True, "ollama", "0.13.5", ("qwen3:8b",), (), None, 2.0)
+        by_id = {r["id"]: r for r in message(local=catalog.LocalCatalog(on_server, SPEECH, ()))["local"]["models"]}
+        self.assertEqual(by_id["qwen3-asr-0.6b"]["state"], "installed")
+        self.assertEqual(by_id["qwen3.5-4b-selfjev"]["state"], "missing")  # the adapter is not there yet
+        self.assertEqual(by_id["qwen3:8b"]["state"], "installed")
+        self.assertEqual(by_id["qwen3:4b-instruct-2507"]["state"], "missing")
+
+    async def test_a_download_reports_progress_and_ends_installed(self) -> None:
+        sent: list[dict] = []
+        fetched: list[str] = []
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        def fetch(repo: str) -> None:
+            fetched.append(repo)
+            self.snapshot(repo)
+
+        task = await catalog.start_download("qwen3.5-4b-selfjev", send, offline=False, fetch=fetch, every_s=0.01)
+        self.assertIsNotNone(task)
+        self.assertIsNone(await catalog.start_download("qwen3.5-4b-selfjev", send, offline=False, fetch=fetch))  # one at a time
+        await task
+        self.assertEqual(fetched, [catalog.HF_QWEN35_4B, catalog.HF_SELFJEV])
+        self.assertEqual(sent[0]["state"], "downloading")
+        self.assertEqual(sent[-1], {"type": "model.progress", "id": "qwen3.5-4b-selfjev", "state": "done",
+                                    "bytes": 3_291_000_000, "total_bytes": 3_291_000_000})
+        self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID["qwen3.5-4b-selfjev"], ()), "installed")
+        for m in sent:
+            schema.validate("brain", m)
+
+    async def test_offline_unknown_and_builtin_are_refused_and_nothing_is_fetched(self) -> None:
+        sent: list[dict] = []
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        def fetch(repo: str) -> None:
+            raise AssertionError("nothing may be fetched")
+
+        for model_id, offline in (("qwen3-asr-0.6b", True), ("nope", False), ("apple-speech", False)):
+            self.assertIsNone(await catalog.start_download(model_id, send, offline=offline, fetch=fetch))
+        self.assertEqual([m["state"] for m in sent], ["failed"] * 3)
+        self.assertEqual(sent[0]["message"], catalog.DOWNLOAD_OFFLINE)
+
+    async def test_a_failed_fetch_says_why(self) -> None:
+        sent: list[dict] = []
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        def fetch(repo: str) -> None:
+            raise RuntimeError("no network")
+
+        task = await catalog.start_download("kokoro:af_heart", send, offline=False, fetch=fetch, every_s=0.01)
+        await task
+        self.assertEqual(sent[-1]["state"], "failed")
+        self.assertEqual(sent[-1]["message"], "The download failed: no network")
+        self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID["kokoro:af_heart"], ()), "missing")

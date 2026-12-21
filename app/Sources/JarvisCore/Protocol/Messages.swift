@@ -300,6 +300,36 @@ public struct MemoryRef: Codable, Sendable, Equatable {
     }
 }
 
+/// A model of this Mac, by its catalogue id: the user's Download click.
+public struct ModelRef: Codable, Sendable, Equatable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+/// A download of a model of this Mac: "downloading", "done" or "failed" (with the brain's sentence).
+public struct ModelProgress: Codable, Sendable, Equatable {
+    public var id: String
+    public var state: String
+    public var bytes: Int?
+    public var totalBytes: Int?
+    public var message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, state, bytes, totalBytes = "total_bytes", message
+    }
+
+    public init(id: String, state: String, bytes: Int? = nil, totalBytes: Int? = nil, message: String? = nil) {
+        self.id = id
+        self.state = state
+        self.bytes = bytes
+        self.totalBytes = totalBytes
+        self.message = message
+    }
+}
+
 public struct Reason: Codable, Sendable, Equatable {
     public var reason: String?
 
@@ -384,15 +414,19 @@ public enum ClientMessage: Sendable, Equatable {
     case ping(Clock)
     case clientResult(ClientResult)
     case snapshotFailed(SnapshotFailed)
+    /// The user's Download click on a model of this Mac.
+    case modelDownload(ModelRef)
+    /// A whole settings.apply, kept as JSON: the app changes only the fields it shows.
+    case settingsApply(JSONValue)
 
     public static let allTypes: Set<String> = [
         "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
         "task.steer", "task.stop", "task.undo", "interrupt", "approval.revoke", "memory.list", "memory.delete", "halt",
-        "resume", "wake", "ping", "client.result", "snapshot.failed",
+        "resume", "wake", "ping", "client.result", "snapshot.failed", "model.download", "settings.apply",
     ]
 
-    /// Schema messages this client never sends: the settings screen's (not built yet).
-    public static let unsentTypes: Set<String> = ["settings.apply"]
+    /// Schema messages this client never sends.
+    public static let unsentTypes: Set<String> = []
 
     public var type: String {
         switch self {
@@ -417,6 +451,8 @@ public enum ClientMessage: Sendable, Equatable {
         case .ping: "ping"
         case .clientResult: "client.result"
         case .snapshotFailed: "snapshot.failed"
+        case .modelDownload: "model.download"
+        case .settingsApply: "settings.apply"
         }
     }
 }
@@ -672,18 +708,20 @@ public enum BrainMessage: Sendable, Equatable {
     case pong(Clock)
     case clientCall(ClientCall)
     case settings(BrainSettingsMessage)
+    /// The answer to settings.apply, kept as JSON.
+    case settingsResult(JSONValue)
+    case modelProgress(ModelProgress)
     case unknown(type: String)
 
     public static let allTypes: Set<String> = [
         "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
         "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals",
         "cursor", "job.frame", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
-        "settings",
+        "settings", "settings.result", "model.progress",
     ]
 
-    /// Schema messages this client leaves alone (they decode as `unknown`): the answer to a settings change,
-    /// which this client does not send.
-    public static let ignoredTypes: Set<String> = ["settings.result"]
+    /// Schema messages this client leaves alone (they decode as `unknown`).
+    public static let ignoredTypes: Set<String> = []
 }
 
 // MARK: - Coding
@@ -730,12 +768,16 @@ extension ClientMessage: Codable {
         case "ping": self = .ping(try Clock(from: decoder))
         case "client.result": self = .clientResult(try ClientResult(from: decoder))
         case "snapshot.failed": self = .snapshotFailed(try SnapshotFailed(from: decoder))
+        case "model.download": self = .modelDownload(try ModelRef(from: decoder))
+        case "settings.apply": self = .settingsApply(try JSONValue(from: decoder))
         default:
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "unknown client message type \(type)"))
         }
     }
 
     public func encode(to encoder: Encoder) throws {
+        // settings.apply is kept whole, its type included.
+        if case .settingsApply(let raw) = self { return try raw.encode(to: encoder) }
         let body: (any Encodable)? = switch self {
         case .hello(let m): m
         case .liveStart(let m): m
@@ -753,6 +795,8 @@ extension ClientMessage: Codable {
         case .ping(let m): m
         case .clientResult(let m): m
         case .snapshotFailed(let m): m
+        case .modelDownload(let m): m
+        case .settingsApply: nil
         }
         try encodeTagged(type, body, to: encoder)
     }
@@ -787,6 +831,8 @@ extension BrainMessage: Codable {
         case "pong": self = .pong(try Clock(from: decoder))
         case "client.call": self = .clientCall(try ClientCall(from: decoder))
         case "settings": self = .settings(BrainSettingsMessage(raw: try JSONValue(from: decoder)))
+        case "settings.result": self = .settingsResult(try JSONValue(from: decoder))
+        case "model.progress": self = .modelProgress(try ModelProgress(from: decoder))
         default: self = .unknown(type: type)
         }
     }
@@ -794,8 +840,11 @@ extension BrainMessage: Codable {
     public func encode(to encoder: Encoder) throws {
         // The settings message is kept whole, its type included.
         if case .settings(let m) = self { return try m.raw.encode(to: encoder) }
+        if case .settingsResult(let raw) = self { return try raw.encode(to: encoder) }
         let (type, body): (String, (any Encodable)?) = switch self {
         case .settings: ("settings", nil)
+        case .settingsResult: ("settings.result", nil)
+        case .modelProgress(let m): ("model.progress", m)
         case .welcome(let m): ("welcome", m)
         case .state(let m): ("state", m)
         case .transcript(let m): ("transcript", m)

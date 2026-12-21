@@ -107,6 +107,8 @@ public struct AgreementView: View {
     let manageKeys: () -> Void
     let agree: () -> Void
     let dryRunFirst: () -> Void
+    /// The models of this Mac to download and use; nil before the brain sends its list.
+    let localModels: LocalModelsSection?
     /// "What leaves your Mac" starts collapsed.
     @State private var showLeaves: Bool
 
@@ -114,7 +116,7 @@ public struct AgreementView: View {
         draft: AgreementDraft, senses: [Sense], keys: [KeyRow], reportedDayCap: Double?, locked: Bool,
         status: BrainStatus?, changed: Bool, speech: SpeechSetup?, speechAction: @escaping (SpeechSetup.Action) -> Void,
         openSense: @escaping (Sense) -> Void, manageKeys: @escaping () -> Void, agree: @escaping () -> Void, dryRunFirst: @escaping () -> Void,
-        showLeaves: Bool = false
+        showLeaves: Bool = false, localModels: LocalModelsSection? = nil
     ) {
         self.draft = draft
         self.senses = senses
@@ -129,6 +131,7 @@ public struct AgreementView: View {
         self.manageKeys = manageKeys
         self.agree = agree
         self.dryRunFirst = dryRunFirst
+        self.localModels = localModels
         _showLeaves = State(initialValue: showLeaves)
     }
 
@@ -165,6 +168,12 @@ public struct AgreementView: View {
             }
 
             .disabled(locked)
+
+            if let localModels {
+                SettingsSection("Models on this Mac") {
+                    localModels.padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
 
             SettingsSection("Using your apps") {
                 SettingsRow("Jarvis can use your apps", help: draft.control.help) {

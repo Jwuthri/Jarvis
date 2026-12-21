@@ -113,6 +113,20 @@ struct AgreementScreen: View {
                     controller.agreement.control = .dryRun
                     controller.agree()
                     done()
+                },
+                localModels: model.brainStatus.flatMap { status in
+                    status.models.isEmpty ? nil : LocalModelsSection(
+                        status: status, downloads: model.downloads, confirm: model.settingsConfirm, note: model.settingsNote,
+                        enabled: model.job?.isLive != true
+                    ) { action in
+                        switch action {
+                        case .download(let id): model.downloadModel(id)
+                        case .use(let local): model.useModel(local)
+                        case .usePreset(let id): model.usePreset(id)
+                        case .confirm: model.confirmSettings()
+                        case .cancel: model.cancelSettings()
+                        }
+                    }
                 }
             )
         } }

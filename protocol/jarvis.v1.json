@@ -56,7 +56,8 @@
         {"$ref": "#/$defs/ping"},
         {"$ref": "#/$defs/client.result"},
         {"$ref": "#/$defs/snapshot.failed"},
-        {"$ref": "#/$defs/settings.apply"}
+        {"$ref": "#/$defs/settings.apply"},
+        {"$ref": "#/$defs/model.download"}
       ],
       "examples": [{"type": "ping", "t_us": 1500000}]
     },
@@ -88,7 +89,8 @@
         {"$ref": "#/$defs/pong"},
         {"$ref": "#/$defs/client.call"},
         {"$ref": "#/$defs/settings"},
-        {"$ref": "#/$defs/settings.result"}
+        {"$ref": "#/$defs/settings.result"},
+        {"$ref": "#/$defs/model.progress"}
       ],
       "examples": [{"type": "pong", "t_us": 1500000}]
     },
@@ -436,6 +438,17 @@
       },
       "required": ["type", "job_id"],
       "examples": [{"type": "task.stop", "job_id": "job-3"}]
+    },
+    "model.download": {
+      "title": "model.download (client to brain)",
+      "description": "The user's Download click on a model of catalog.local.models. Nothing downloads before it. The brain answers with model.progress: downloading (about once a second), then done or failed. Refused (model.progress failed, with a sentence) in offline mode, for an id the catalogue does not list and for a model with nothing to download; a click while the same model downloads starts nothing. The download goes on after the session ends (a restart with new settings).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "model.download"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "required": ["type", "id"],
+      "examples": [{"type": "model.download", "id": "qwen3-asr-0.6b"}]
     },
     "memory.list": {
       "title": "memory.list (client to brain)",
@@ -2151,6 +2164,26 @@
                       "ready"
                     ]
                   }
+                },
+                "models": {
+                  "type": "array",
+                  "description": "The models of this Mac Settings lists for download, per kind (speech: voice.model; voice: voice.voice; llm: the model of a role on this Mac; decision: SelfJev, no setting yet), the first of each kind its default. size_mb is on disk (0: nothing to download). state: builtin (nothing to download), installed, missing or downloading (bytes so far). command downloads it in Terminal. selectable: whether the settings accept it now.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {"enum": ["speech", "voice", "llm", "decision"]},
+                      "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                      "label": {"type": "string", "minLength": 1, "maxLength": 64},
+                      "size_mb": {"type": "integer", "minimum": 0},
+                      "note": {"type": "string", "maxLength": 200},
+                      "default": {"type": "boolean"},
+                      "state": {"enum": ["builtin", "installed", "missing", "downloading"]},
+                      "selectable": {"type": "boolean"},
+                      "command": {"type": "string", "minLength": 1, "maxLength": 400},
+                      "bytes": {"type": "integer", "minimum": 0}
+                    },
+                    "required": ["kind", "id", "label", "size_mb", "note", "default", "state", "selectable"]
+                  }
                 }
               },
               "required": [
@@ -2484,6 +2517,24 @@
             ]
           }
         }
+      ]
+    },
+    "model.progress": {
+      "title": "model.progress (brain to client)",
+      "description": "A download of a model of this Mac: state downloading (bytes so far of total_bytes, an estimate), done, or failed with message, a sentence for the user.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "model.progress"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "state": {"enum": ["downloading", "done", "failed"]},
+        "bytes": {"type": "integer", "minimum": 0},
+        "total_bytes": {"type": "integer", "minimum": 0},
+        "message": {"type": "string", "minLength": 1, "maxLength": 300}
+      },
+      "required": ["type", "id", "state"],
+      "examples": [
+        {"type": "model.progress", "id": "qwen3-asr-0.6b", "state": "downloading", "bytes": 250000000, "total_bytes": 1010000000},
+        {"type": "model.progress", "id": "qwen3-asr-0.6b", "state": "failed", "message": "Offline mode is on, so Jarvis downloads nothing. Turn offline mode off to download this model."}
       ]
     },
     "settings.apply": {

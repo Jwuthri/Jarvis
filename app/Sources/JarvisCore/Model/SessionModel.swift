@@ -91,6 +91,15 @@ public final class SessionModel {
     /// The brain's report on the programs on this Mac, its roles and what leaves the Mac, from its last
     /// settings message.
     public private(set) var brainStatus: BrainStatus?
+    /// The brain's last settings message, whole: Settings builds its settings.apply from it.
+    public private(set) var settingsMessage: BrainSettingsMessage?
+    /// Downloads of models of this Mac, by model id, as the brain last reported them.
+    public private(set) var downloads: [String: ModelProgress] = [:]
+    /// A settings change the brain wants the user to accept first.
+    public private(set) var settingsConfirm: SettingsConfirm?
+    /// The brain's answer to the last settings change, in a sentence; nil when there is nothing to say.
+    public private(set) var settingsNote: String?
+    private var lastApplyValues: JSONValue?
     /// Jarvis's own cursor while a control job acts.
     public private(set) var cursor: JarvisCursor?
     /// Where Jarvis's pointer is in the current job and where it acted before, oldest first, for the scope.
@@ -277,6 +286,11 @@ public final class SessionModel {
             approvals = list.approvals
         case .settings(let message):
             brainStatus = message.status
+            settingsMessage = message
+        case .settingsResult(let result):
+            onSettingsResult(result)
+        case .modelProgress(let progress):
+            downloads[progress.id] = progress
         case .cursor(let event):
             onCursor(event)
         case .jobFrame(let frame):
@@ -844,6 +858,60 @@ public final class SessionModel {
         _ = effects?.send(.mediaState(state))
     }
 
+    // MARK: - Models of this Mac and settings changes
+
+    /// The user's Download click: the brain downloads the model and reports model.progress.
+    public func downloadModel(_ id: String) {
+        if send(.modelDownload(ModelRef(id: id)), failure: "the download did not start") {
+            downloads[id] = ModelProgress(id: id, state: "downloading", bytes: 0)
+        }
+    }
+
+    /// Use a model of this Mac where it belongs (the voice, its voice, or every text role).
+    public func useModel(_ model: LocalModel) {
+        if let message = settingsMessage?.applyUsing(model) { sendApply(message) }
+    }
+
+    /// Apply a preset of the catalogue, such as "on_this_mac".
+    public func usePreset(_ id: String) {
+        if let message = settingsMessage?.applyPreset(id) { sendApply(message) }
+    }
+
+    /// The user's yes to the brain's confirmation of a settings change.
+    public func confirmSettings() {
+        guard let confirm = settingsConfirm, let settings = settingsMessage else { return }
+        settingsConfirm = nil
+        sendApply(settings.apply(confirm.values, confirmId: confirm.confirmId))
+    }
+
+    public func cancelSettings() {
+        settingsConfirm = nil
+    }
+
+    private func sendApply(_ message: ClientMessage) {
+        if case .settingsApply(let raw) = message { lastApplyValues = raw["values"] }
+        settingsNote = nil
+        _ = send(message, failure: "the settings did not change")
+    }
+
+    private func onSettingsResult(_ result: JSONValue) {
+        switch result["status"]?.stringValue {
+        case "confirm":
+            if let values = lastApplyValues, let id = result["confirm_id"]?.stringValue {
+                settingsConfirm = SettingsConfirm(values: values, confirmId: id, lines: result["lines"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+            }
+        case "invalid":
+            let errors = result["errors"]?.arrayValue?.compactMap { $0["message"]?.stringValue } ?? []
+            settingsNote = "Not changed: " + (errors.isEmpty ? "the brain refused these settings." : errors.joined(separator: "; ")) + "."
+        case "unchanged":
+            settingsNote = "Already in use."
+        case "restarting":
+            settingsNote = "Jarvis restarts with the new settings."
+        default:
+            settingsNote = result["reason"]?.stringValue
+        }
+    }
+
     /// Send, or show that it could not go out.
     private func send(_ message: ClientMessage, failure: String) -> Bool {
         if effects?.send(message) == true { return true }
@@ -860,5 +928,18 @@ public final class SessionModel {
         guard gate != lastGate else { return }
         lastGate = gate
         effects?.gateChanged(gate)
+    }
+}
+
+/// A settings change the brain asks the user to accept, with its own sentences.
+public struct SettingsConfirm: Sendable, Equatable {
+    public let values: JSONValue
+    public let confirmId: String
+    public let lines: [String]
+
+    public init(values: JSONValue, confirmId: String, lines: [String]) {
+        self.values = values
+        self.confirmId = confirmId
+        self.lines = lines
     }
 }

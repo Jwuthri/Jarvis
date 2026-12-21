@@ -480,6 +480,27 @@ private final class Clock {
     }
 }
 
+extension SnapshotTests {
+    /// The four lists of models of this Mac, with one download under way, one failed and a confirmation.
+    @Test func localModels() throws {
+        let raw = try JSONDecoder().decode(JSONValue.self, from: Data(Self.localModelsJSON.utf8))
+        let status = BrainStatus(raw)
+        #expect(status.models.count == 15)
+        let downloads = [
+            "qwen3-tts:Ryan": ModelProgress(id: "qwen3-tts:Ryan", state: "downloading", bytes: 640_000_000, totalBytes: 1_973_000_000),
+            "kokoro:af_heart": ModelProgress(id: "kokoro:af_heart", state: "failed", message: "The download failed: no network"),
+        ]
+        let confirm = SettingsConfirm(values: .object([:]), confirmId: "c-1", lines: ["Offline mode turns on: Jarvis refuses connections to other computers."])
+        try render("local-models", width: 720) {
+            LocalModelsSection(status: status, downloads: downloads, confirm: confirm, note: nil, enabled: true) { _ in }.padding(24)
+        }
+    }
+
+    static let localModelsJSON = #"""
+{"catalog": {"local": {"models": [{"kind": "speech", "id": "qwen3-asr-0.6b", "label": "Qwen3-ASR 0.6B", "size_mb": 1010, "note": "Accurate, 30 languages and 22 Chinese dialects.", "default": true, "state": "installed", "selectable": false}, {"kind": "speech", "id": "parakeet-tdt-0.6b-v3", "label": "Parakeet v3", "size_mb": 2509, "note": "Accurate and quick, 25 European languages.", "default": false, "state": "missing", "selectable": false, "command": "hf download mlx-community/parakeet-tdt-0.6b-v3"}, {"kind": "speech", "id": "whisper-small", "label": "Whisper small", "size_mb": 481, "note": "Smallest, 99 languages; weak on single words.", "default": false, "state": "missing", "selectable": false, "command": "hf download mlx-community/whisper-small-mlx"}, {"kind": "speech", "id": "whisper-large-v3-turbo", "label": "Whisper large-v3 turbo", "size_mb": 1613, "note": "Accurate, 99 languages; slow without a recent Mac.", "default": false, "state": "missing", "selectable": false, "command": "hf download mlx-community/whisper-large-v3-turbo"}, {"kind": "speech", "id": "apple-speech", "label": "Apple speech", "size_mb": 0, "note": "No download here: macOS keeps its own model, in the languages it offers.", "default": false, "state": "builtin", "selectable": true}, {"kind": "speech", "id": "whisper-server", "label": "Your whisper server", "size_mb": 0, "note": "A whisper.cpp server you run on this Mac.", "default": false, "state": "builtin", "selectable": true}, {"kind": "voice", "id": "qwen3-tts:Ryan", "label": "Qwen3-TTS 0.6B", "size_mb": 1973, "note": "Natural, about 10 languages; can clone a voice.", "default": true, "state": "missing", "selectable": false, "command": "hf download mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"}, {"kind": "voice", "id": "kokoro:af_heart", "label": "Kokoro", "size_mb": 389, "note": "Small and quick, 8 languages and 54 voices.", "default": false, "state": "missing", "selectable": false, "command": "hf download mlx-community/Kokoro-82M-bf16"}, {"kind": "voice", "id": "default", "label": "macOS voice", "size_mb": 0, "note": "No download: the voices of say. Flatter than the others.", "default": false, "state": "builtin", "selectable": true}, {"kind": "llm", "id": "qwen3.5-4b-selfjev", "label": "Qwen3.5-4B with SelfJev", "size_mb": 3291, "note": "Answers, images and decisions from one model in the brain; 3 to 4 GB of memory.", "default": true, "state": "missing", "selectable": true, "command": "hf download mlx-community/Qwen3.5-4B-MLX-4bit && hf download Jwuthrich/selfjev-4b-vision"}, {"kind": "llm", "id": "qwen3:4b-instruct-2507", "label": "Qwen3 4B (Ollama)", "size_mb": 2500, "note": "Quick text answers; no images.", "default": false, "state": "installed", "selectable": true, "command": "ollama pull qwen3:4b-instruct-2507"}, {"kind": "llm", "id": "qwen3:8b", "label": "Qwen3 8B (Ollama)", "size_mb": 5200, "note": "Better text answers, slower; no images.", "default": false, "state": "missing", "selectable": true, "command": "ollama pull qwen3:8b"}, {"kind": "llm", "id": "qwen3-vl:4b-instruct", "label": "Qwen3-VL 4B (Ollama)", "size_mb": 3300, "note": "Reads images.", "default": false, "state": "missing", "selectable": true, "command": "ollama pull qwen3-vl:4b-instruct"}, {"kind": "llm", "id": "qwen3-vl:8b", "label": "Qwen3-VL 8B (Ollama)", "size_mb": 6100, "note": "Reads images better; needs more memory.", "default": false, "state": "missing", "selectable": true, "command": "ollama pull qwen3-vl:8b"}, {"kind": "decision", "id": "selfjev-4b-vision", "label": "SelfJev-4B Vision", "size_mb": 230, "note": "Decides whether to answer, start a job or zoom: an adapter on the same Qwen3.5-4B weights.", "default": true, "state": "missing", "selectable": false, "command": "hf download mlx-community/Qwen3.5-4B-MLX-4bit && hf download Jwuthrich/selfjev-4b-vision"}]}}, "values": {"roles": {"voice": {"provider": "local", "model": "apple-speech", "voice": "default"}, "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"}}}}
+"""#
+}
+
 @Suite struct OrbShaderTests {
     /// The shader is compiled from source at run time, so a mistake in it shows only here.
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))

@@ -11,6 +11,111 @@ public struct BrainSettingsMessage: Sendable, Equatable {
         self.raw = raw
         status = BrainStatus(raw)
     }
+
+    /// The text roles that run on a chat model (talk, zoom, jobs, control, memory).
+    public static let textRoles = ["talk", "vision", "worker", "control", "summary"]
+
+    /// The settings.apply that uses ``model`` where it belongs: a speech model as the voice on this Mac, a
+    /// voice as its voice, an answer model for every text role. nil for a model with no setting.
+    public func applyUsing(_ model: LocalModel) -> ClientMessage? {
+        var values = raw["values"] ?? .object([:])
+        switch model.kind {
+        case "speech":
+            // A voice of another provider is no voice of this Mac: the system voice then.
+            if values["roles"]?["voice"]?["provider"]?.stringValue != "local" {
+                values = values.setting(["roles", "voice", "voice"], .string("default"))
+            }
+            values = values.setting(["roles", "voice", "provider"], .string("local"))
+            values = values.setting(["roles", "voice", "model"], .string(model.id))
+        case "voice":
+            values = values.setting(["roles", "voice", "voice"], .string(model.id))
+        case "llm":
+            for role in Self.textRoles {
+                values = values.setting(["roles", role, "provider"], .string("local"))
+                values = values.setting(["roles", role, "model"], .string(model.id))
+            }
+        default:
+            return nil
+        }
+        return apply(values)
+    }
+
+    /// The settings.apply of a preset of the catalogue: its roles and its offline limit over the values in force.
+    public func applyPreset(_ id: String) -> ClientMessage? {
+        guard let preset = raw["catalog"]?["presets"]?.arrayValue?.first(where: { $0["id"]?.stringValue == id }),
+              case .object(let roles)? = preset["roles"] else { return nil }
+        var values = raw["values"] ?? .object([:])
+        for (role, fields) in roles {
+            guard case .object(let fields) = fields else { continue }
+            for (key, value) in fields { values = values.setting(["roles", role, key], value) }
+        }
+        if let offline = preset["limits"]?["offline"] { values = values.setting(["limits", "offline"], offline) }
+        return apply(values)
+    }
+
+    /// A settings.apply of ``values`` from this message's revision; confirmed with ``confirmId`` when given.
+    public func apply(_ values: JSONValue, confirmId: String? = nil) -> ClientMessage {
+        var object: [String: JSONValue] = [
+            "type": .string("settings.apply"), "values": values,
+            "base_revision": raw["revision"] ?? .number(0), "confirmed": .bool(confirmId != nil),
+        ]
+        if let confirmId { object["confirm_id"] = .string(confirmId) }
+        return .settingsApply(.object(object))
+    }
+}
+
+/// One model of this Mac in the download lists of Settings (catalog.local.models).
+public struct LocalModel: Sendable, Equatable, Identifiable {
+    /// "speech", "voice", "llm" or "decision".
+    public let kind: String
+    public let id: String
+    public let label: String
+    public let sizeMB: Int
+    public let note: String
+    public let recommended: Bool
+    /// "builtin", "installed", "missing" or "downloading".
+    public let state: String
+    public let selectable: Bool
+    public let command: String?
+    public let bytes: Int?
+
+    public init(kind: String, id: String, label: String, sizeMB: Int, note: String, recommended: Bool, state: String,
+                selectable: Bool, command: String?, bytes: Int? = nil) {
+        self.kind = kind
+        self.id = id
+        self.label = label
+        self.sizeMB = sizeMB
+        self.note = note
+        self.recommended = recommended
+        self.state = state
+        self.selectable = selectable
+        self.command = command
+        self.bytes = bytes
+    }
+
+    /// "1.0 GB", "481 MB", or nil when nothing downloads.
+    public var sizeText: String? { Self.size(bytes: sizeMB * 1_000_000) }
+
+    public static func size(bytes: Int) -> String? {
+        guard bytes > 0 else { return nil }
+        let mb = Double(bytes) / 1_000_000
+        return mb >= 1000 ? String(format: "%.1f GB", mb / 1000) : "\(Int(mb.rounded())) MB"
+    }
+
+    /// The list titles of Settings, in order.
+    public static let kinds: [(kind: String, title: String)] = [
+        ("speech", "Speech to text"), ("voice", "Text to speech"), ("llm", "Answers, zoom and jobs"), ("decision", "Decisions"),
+    ]
+}
+
+extension JSONValue {
+    /// A copy with ``value`` at ``path``, objects made where missing.
+    public func setting(_ path: [String], _ value: JSONValue) -> JSONValue {
+        guard let key = path.first else { return value }
+        var object: [String: JSONValue] = if case .object(let o) = self { o } else { [:] }
+        object[key] = (object[key] ?? .null).setting(Array(path.dropFirst()), value)
+        return .object(object)
+    }
 }
 
 /// What the brain reports about the programs on this Mac, the roles it runs and what leaves the Mac.
@@ -59,6 +164,17 @@ public struct BrainStatus: Sendable, Equatable {
 
     public let server: Server?
     public let speech: [SpeechEngine]
+    /// The models of this Mac Settings lists for download.
+    public let models: [LocalModel]
+    /// The values of one role in force.
+    public struct RoleValues: Sendable, Equatable {
+        public let provider: String?
+        public let model: String?
+        public let voice: String?
+    }
+
+    /// The role values in force, by role.
+    public let roles: [String: RoleValues]
     public let running: [Role]
     public let egress: Egress?
     /// values.limits.offline: whether the brain runs in offline mode.
@@ -70,6 +186,14 @@ public struct BrainStatus: Sendable, Equatable {
         let local = raw["catalog"]?["local"]
         server = local?["server"].flatMap(Self.server)
         speech = local?["speech"]?.arrayValue?.compactMap(Self.speechEngine) ?? []
+        models = local?["models"]?.arrayValue?.compactMap(Self.localModel) ?? []
+        var roles: [String: RoleValues] = [:]
+        if case .object(let values)? = raw["values"]?["roles"] {
+            for (role, fields) in values {
+                roles[role] = RoleValues(provider: fields["provider"]?.stringValue, model: fields["model"]?.stringValue, voice: fields["voice"]?.stringValue)
+            }
+        }
+        self.roles = roles
         running = raw["running"]?.arrayValue?.compactMap(Self.role) ?? []
         egress = raw["egress"].flatMap(Self.egress)
         offline = raw["values"]?["limits"]?["offline"]?.boolValue
@@ -89,6 +213,27 @@ public struct BrainStatus: Sendable, Equatable {
     private static func speechEngine(_ value: JSONValue) -> SpeechEngine? {
         guard let engine = value["engine"]?.stringValue, let ready = value["ready"]?.boolValue else { return nil }
         return SpeechEngine(engine: engine, ready: ready, reason: value["reason"]?.stringValue)
+    }
+
+    private static func localModel(_ value: JSONValue) -> LocalModel? {
+        guard let kind = value["kind"]?.stringValue, let id = value["id"]?.stringValue, let label = value["label"]?.stringValue,
+              let state = value["state"]?.stringValue else { return nil }
+        return LocalModel(
+            kind: kind, id: id, label: label, sizeMB: value["size_mb"]?.intValue ?? 0, note: value["note"]?.stringValue ?? "",
+            recommended: value["default"]?.boolValue ?? false, state: state, selectable: value["selectable"]?.boolValue ?? false,
+            command: value["command"]?.stringValue, bytes: value["bytes"]?.intValue
+        )
+    }
+
+    /// Whether the settings in force use ``model``: the voice on this Mac for speech and voices, any text role on this Mac for answers.
+    public func inUse(_ model: LocalModel) -> Bool {
+        let voice = roles["voice"]
+        switch model.kind {
+        case "speech": return voice?.provider == "local" && voice?.model == model.id
+        case "voice": return voice?.provider == "local" && voice?.voice == model.id
+        case "llm": return BrainSettingsMessage.textRoles.contains { roles[$0]?.provider == "local" && roles[$0]?.model == model.id }
+        default: return false
+        }
     }
 
     private static func role(_ value: JSONValue) -> Role? {
@@ -180,6 +325,11 @@ extension JSONValue {
 
     public var stringValue: String? {
         if case .string(let string) = self { return string }
+        return nil
+    }
+
+    public var intValue: Int? {
+        if case .number(let number) = self { return Int(exactly: number.rounded()) }
         return nil
     }
 

@@ -13,12 +13,12 @@ from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 CLIENT_TYPES = {
     "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
     "task.steer", "task.stop", "task.undo", "approval.revoke", "memory.list", "memory.delete", "interrupt", "halt", "resume", "wake", "ping",
-    "client.result", "snapshot.failed", "settings.apply",
+    "client.result", "snapshot.failed", "settings.apply", "model.download",
 }
 BRAIN_TYPES = {
     "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace", "snapshot.request",
     "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals", "cursor", "job.frame", "question", "question.closed",
-    "memory.added", "memory.items", "usage", "error", "pong", "client.call", "settings", "settings.result",
+    "memory.added", "memory.items", "usage", "error", "pong", "client.call", "settings", "settings.result", "model.progress",
 }
 
 HELLO = {"type": "hello", "v": 1, "token": "t", "client": {"kind": "web", "version": "0.1.0", "tools": []}, "mic_rates": [24000]}

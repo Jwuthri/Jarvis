@@ -207,3 +207,151 @@ struct LocalStatusSection: View {
         status.serverLine != nil || status.refusedLine != nil || !status.unavailableRoles.isEmpty
     }
 }
+
+/// What Settings does with the models of this Mac.
+public enum LocalModelAction: Sendable, Equatable {
+    case download(String)
+    case use(LocalModel)
+    case usePreset(String)
+    case confirm, cancel
+}
+
+/// The models of this Mac in four lists, as Freefall's voice screen: name, Recommended, size, one line of
+/// trade-offs and a state (In use, Use, Download with its progress), with the Terminal command of a model not here.
+public struct LocalModelsSection: View {
+    let status: BrainStatus
+    let downloads: [String: ModelProgress]
+    let confirm: SettingsConfirm?
+    let note: String?
+    let enabled: Bool
+    let action: (LocalModelAction) -> Void
+
+    public init(status: BrainStatus, downloads: [String: ModelProgress], confirm: SettingsConfirm?, note: String?, enabled: Bool,
+                action: @escaping (LocalModelAction) -> Void) {
+        self.status = status
+        self.downloads = downloads
+        self.confirm = confirm
+        self.note = note
+        self.enabled = enabled
+        self.action = action
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Button("Use All on this Mac") { action(.usePreset("on_this_mac")) }
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
+                Text("Every role on these models, and offline mode on.").font(Typeface.small).foregroundStyle(Palette.secondary)
+            }
+            if let confirm {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(confirm.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(Typeface.body).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Change") { action(.confirm) }.buttonStyle(JarvisButtonStyle(.primary, height: 30, compact: true))
+                        Button("Cancel") { action(.cancel) }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
+                    }
+                }
+            }
+            if let note {
+                Text(note).font(Typeface.small).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(LocalModel.kinds, id: \.kind) { kind in
+                let rows = status.models.filter { $0.kind == kind.kind }
+                if !rows.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(kind.title).font(Typeface.bodyStrong)
+                        VStack(spacing: 0) {
+                            ForEach(rows) { model in
+                                LocalModelRow(model: model, inUse: status.inUse(model), progress: downloads[model.id], enabled: enabled, action: action)
+                                if model.id != rows.last?.id { Divider().overlay(Palette.hairline) }
+                            }
+                        }
+                        .card(radius: Radius.button + 4)
+                    }
+                }
+            }
+            Text("Nothing downloads until you press Download. Models go to ~/.cache/huggingface, or to Ollama.")
+                .font(Typeface.small).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct LocalModelRow: View {
+    let model: LocalModel
+    let inUse: Bool
+    let progress: ModelProgress?
+    let enabled: Bool
+    let action: (LocalModelAction) -> Void
+
+    /// The model's state with what this app saw since the brain's last settings message.
+    private var state: String {
+        switch progress?.state {
+        case "downloading": "downloading"
+        case "done": "installed"
+        default: model.state
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: model.kind == "llm" || model.kind == "decision" ? "cpu" : "waveform")
+                .foregroundStyle(Palette.secondary).frame(width: 18).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.label).font(Typeface.bodyStrong).foregroundStyle(Palette.text)
+                    Text(([model.recommended ? "Recommended" : nil, model.kind == "decision" ? model.sizeText.map { "\($0) more" } : model.sizeText]
+                        .compactMap { $0 }).joined(separator: " · "))
+                        .font(Typeface.small).foregroundStyle(Palette.secondary)
+                }
+                Text(model.note).font(Typeface.small).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                if state == "downloading" {
+                    let total = progress?.totalBytes ?? model.sizeMB * 1_000_000
+                    let done = progress?.bytes ?? model.bytes ?? 0
+                    Capsule().fill(Palette.meterEmpty).frame(width: 260, height: 5)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Palette.accent).frame(width: 260 * Double(min(done, total)) / Double(max(total, 1)), height: 5)
+                        }
+                        .accessibilityLabel("Downloaded \(LocalModel.size(bytes: done) ?? "0 MB")")
+                    Text("\(LocalModel.size(bytes: done) ?? "0 MB") of \(LocalModel.size(bytes: total) ?? "?")")
+                        .font(Typeface.small).foregroundStyle(Palette.secondary)
+                }
+                if progress?.state == "failed", let message = progress?.message {
+                    Text(message).font(Typeface.small).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                }
+                if state == "missing" || state == "downloading", let command = model.command {
+                    Text(command).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.secondary)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .help("Or download it in Terminal with this command.")
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if inUse {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.done)
+                Text("In use").font(Typeface.smallStrong).foregroundStyle(Palette.done)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .overlay(Capsule().stroke(Palette.done.opacity(0.6)))
+        } else if state == "downloading" {
+            Text("Downloading…").font(Typeface.small).foregroundStyle(Palette.secondary)
+        } else if state == "missing" {
+            Button("Download") { action(.download(model.id)) }
+                .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
+                .help(model.sizeText.map { "Downloads \($0) to this Mac." } ?? "Downloads it to this Mac.")
+        } else if model.selectable {
+            Button("Use") { action(.use(model)) }
+                .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
+        } else {
+            Text(state == "builtin" ? "On this Mac" : "Installed").font(Typeface.small).foregroundStyle(Palette.secondary)
+        }
+    }
+}

@@ -14,12 +14,14 @@ names of https://platform.claude.com/docs/en/about-claude/pricing.md .
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import logging
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -174,6 +176,16 @@ _QWEN_SMALL = "qwen3:4b-instruct-2507"
 _QWEN = "qwen3:8b"
 _QWEN_VL_SMALL = "qwen3-vl:4b-instruct"
 _QWEN_VL = "qwen3-vl:8b"
+# The default model of every role on this Mac: Qwen3.5-4B in the brain through MLX, with the SelfJev adapter
+# for decisions (docs/offline-models.md, "The models we propose"). Settings marks it Recommended and the
+# "All on this Mac" preset uses it.
+# ponytail: it is listed last for each role, so default_model stays an Ollama model until the in-process engine
+# is registered in providers/registry.py; move it first then.
+LOCAL_LLM = "qwen3.5-4b-selfjev"
+# The speech-to-text models we propose, default first. A voice model must be one the speech engines accept
+# (SPEECH_ENGINES), so the curated list shows each only once the engines know it.
+STT_MODELS = ("qwen3-asr-0.6b", "parakeet-tdt-0.6b-v3", "whisper-small", "whisper-large-v3-turbo")
+_LOCAL_SPEECH = (*(m for m in STT_MODELS if m in SPEECH_ENGINES), *SPEECH_ENGINES)
 LOCAL_HINT = "suggested, not tested"
 SERVER_HINT = "on your server"
 # Per role and provider, the curated ids in order; the first is the default. The voice "models" of this Mac
@@ -183,7 +195,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "openai": ("gpt-realtime-2.1", "gpt-realtime-2.1-mini"),
         "gemini": ("gemini-live-1", "gemini-4-live", "gemini-3.8-live"),
         "xai": ("grok-voice-3.0",),
-        "local": SPEECH_ENGINES,
+        "local": _LOCAL_SPEECH,
     },
     "vision": {
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"),
@@ -191,7 +203,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-4-hydrogen", "gemini-helium", "gemini-4-neon"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
-        "local": (_QWEN_VL_SMALL, _QWEN_VL),
+        "local": (_QWEN_VL_SMALL, _QWEN_VL, LOCAL_LLM),
     },
     "worker": {
         "anthropic": ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"),
@@ -199,14 +211,14 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.2-sol", "google/gemini-4-neon"),
-        "local": (_QWEN, "qwen3:30b-a3b-instruct-2507", _QWEN_SMALL),
+        "local": (_QWEN, "qwen3:30b-a3b-instruct-2507", _QWEN_SMALL, LOCAL_LLM),
     },
     "control": {
         "anthropic": ("claude-sonnet-5-5", "claude-opus-5-5"),
         "openai": ("gpt-6.1-terra", "gpt-6.2-sol"),
         "gemini": ("gemini-4-hydrogen", "gemini-4-neon"),
         "openrouter": ("anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
-        "local": (_QWEN_VL, _QWEN_VL_SMALL),
+        "local": (_QWEN_VL, _QWEN_VL_SMALL, LOCAL_LLM),
     },
     "summary": {
         "anthropic": ("claude-haiku-5-5", "claude-sonnet-5-5"),
@@ -214,11 +226,11 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "gemini": ("gemini-helium", "gemini-4-hydrogen"),
         "xai": ("grok-4.7",),
         "openrouter": ("anthropic/claude-haiku-5.5", "openai/gpt-6-luna", "google/gemini-helium"),
-        "local": (_QWEN_SMALL, _QWEN),
+        "local": (_QWEN_SMALL, _QWEN, LOCAL_LLM),
     },
     "talk": {
         "openai": ("gpt-6-luna", "gpt-6.1-terra"),
-        "local": (_QWEN_SMALL,),
+        "local": (_QWEN_SMALL, LOCAL_LLM),
     },
 }
 
@@ -310,18 +322,225 @@ PRESETS: tuple[Preset, ...] = (
         }),
     ),
     Preset(
-        "on_this_mac", "On this Mac (offline)",
-        "Every model runs on this Mac through Ollama or LM Studio, speech through a whisper server or the Mac app's Apple "
-        "speech, and Jarvis refuses other connections. The models take about 11 GB of disk; 16 GB of memory or more is "
-        "likely needed (not measured). Not tested yet.",
+        "on_this_mac", "All on this Mac",
+        "Every model runs on this Mac and Jarvis refuses other connections. Answers, images and jobs: Qwen3.5-4B in the "
+        "brain (about 3.3 GB of disk, 3 to 4 GB of memory); speech: the first speech model the voice can run. Download the "
+        "models below first. Not tested yet.",
         MappingProxyType({
-            "voice": _role("local", SPEECH_ENGINES[0], "default"), "talk": _role("local", _QWEN_SMALL),
-            "vision": _role("local", _QWEN_VL_SMALL), "worker": _role("local", _QWEN),
-            "control": _role("local", _QWEN_VL_SMALL), "summary": _role("local", _QWEN_SMALL),
+            "voice": _role("local", _LOCAL_SPEECH[0], "default"), "talk": _role("local", LOCAL_LLM),
+            "vision": _role("local", LOCAL_LLM), "worker": _role("local", LOCAL_LLM),
+            "control": _role("local", LOCAL_LLM), "summary": _role("local", LOCAL_LLM),
         }),
         offline=True,
     ),
 )
+
+
+# The models of this Mac that Settings lists for download, per list, default first (docs/offline-models.md,
+# "The models we propose"; sizes are the files of each Hugging Face repo, read on 2026-12-21).
+OfflineKind = Literal["speech", "voice", "llm", "decision"]
+HF_QWEN35_4B = "mlx-community/Qwen3.5-4B-MLX-4bit"
+HF_SELFJEV = "Jwuthrich/selfjev-4b-vision"
+
+
+@dataclass(frozen=True, slots=True)
+class OfflineModel:
+    kind: OfflineKind
+    id: str  # speech: voice.model; voice: voice.voice; llm: a role's model; decision: none yet
+    label: str
+    mb: int  # on disk; 0: nothing to download
+    note: str  # one line of trade-offs
+    repos: tuple[str, ...] = ()  # the Hugging Face repos it downloads
+    ollama: bool = False  # downloaded with ollama pull
+
+
+OFFLINE_MODELS: tuple[OfflineModel, ...] = (
+    OfflineModel("speech", "qwen3-asr-0.6b", "Qwen3-ASR 0.6B", 1010,
+                 "Accurate, 30 languages and 22 Chinese dialects.", ("mlx-community/Qwen3-ASR-0.6B-8bit",)),
+    OfflineModel("speech", "parakeet-tdt-0.6b-v3", "Parakeet v3", 2509,
+                 "Accurate and quick, 25 European languages.", ("mlx-community/parakeet-tdt-0.6b-v3",)),
+    OfflineModel("speech", "whisper-small", "Whisper small", 481,
+                 "Smallest, 99 languages; weak on single words.", ("mlx-community/whisper-small-mlx",)),
+    OfflineModel("speech", "whisper-large-v3-turbo", "Whisper large-v3 turbo", 1613,
+                 "Accurate, 99 languages; slow without a recent Mac.", ("mlx-community/whisper-large-v3-turbo",)),
+    OfflineModel("speech", "apple-speech", "Apple speech", 0, "No download here: macOS keeps its own model, in the languages it offers."),
+    OfflineModel("speech", "whisper-server", "Your whisper server", 0, "A whisper.cpp server you run on this Mac."),
+    OfflineModel("voice", "qwen3-tts:Ryan", "Qwen3-TTS 0.6B", 1973,
+                 "Natural, about 10 languages; can clone a voice.", ("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",)),
+    OfflineModel("voice", "kokoro:af_heart", "Kokoro", 389, "Small and quick, 8 languages and 54 voices.", ("mlx-community/Kokoro-82M-bf16",)),
+    OfflineModel("voice", "default", "macOS voice", 0, "No download: the voices of say. Flatter than the others."),
+    OfflineModel("llm", LOCAL_LLM, "Qwen3.5-4B with SelfJev", 3291,
+                 "Answers, images and decisions from one model in the brain; 3 to 4 GB of memory.", (HF_QWEN35_4B, HF_SELFJEV)),
+    OfflineModel("llm", _QWEN_SMALL, "Qwen3 4B (Ollama)", 2500, "Quick text answers; no images.", ollama=True),
+    OfflineModel("llm", _QWEN, "Qwen3 8B (Ollama)", 5200, "Better text answers, slower; no images.", ollama=True),
+    OfflineModel("llm", _QWEN_VL_SMALL, "Qwen3-VL 4B (Ollama)", 3300, "Reads images.", ollama=True),
+    OfflineModel("llm", _QWEN_VL, "Qwen3-VL 8B (Ollama)", 6100, "Reads images better; needs more memory.", ollama=True),
+    OfflineModel("decision", "selfjev-4b-vision", "SelfJev-4B Vision", 230,
+                 "Decides whether to answer, start a job or zoom: an adapter on the same Qwen3.5-4B weights.", (HF_QWEN35_4B, HF_SELFJEV)),
+)
+OFFLINE_BY_ID: Mapping[str, OfflineModel] = MappingProxyType({m.id: m for m in OFFLINE_MODELS})
+DOWNLOAD_OFFLINE = "Offline mode is on, so Jarvis downloads nothing. Turn offline mode off to download this model."
+
+
+def hf_cache() -> Path:
+    """The Hugging Face hub cache, as huggingface_hub finds it: HF_HUB_CACHE, else HF_HOME/hub, else ~/.cache/huggingface/hub."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser()
+    return Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface").expanduser() / "hub"
+
+
+def _repo_dir(repo: str) -> Path:
+    return hf_cache() / ("models--" + repo.replace("/", "--"))
+
+
+def repo_downloaded(repo: str) -> bool:
+    """Whether a snapshot of ``repo`` is in the cache (a folder with files under snapshots/)."""
+    snapshots = _repo_dir(repo) / "snapshots"
+    try:
+        return any(any(snapshot.iterdir()) for snapshot in snapshots.iterdir() if snapshot.is_dir())
+    except OSError:
+        return False
+
+
+def _repo_bytes(repo: str) -> int:
+    """Bytes in the cache for ``repo``, finished files and parts (.incomplete) alike."""
+    try:
+        return sum(f.stat().st_size for f in (_repo_dir(repo) / "blobs").iterdir() if f.is_file())
+    except OSError:
+        return 0
+
+
+def download_command(entry: OfflineModel) -> str | None:
+    """The command that downloads ``entry`` in Terminal, or None when there is nothing to download."""
+    if entry.ollama:
+        return f"ollama pull {entry.id}"
+    return " && ".join(f"hf download {repo}" for repo in entry.repos) or None
+
+
+def offline_state(entry: OfflineModel, server_models: Sequence[str]) -> str:
+    """builtin (nothing to download), downloading, installed or missing."""
+    if entry.id in _downloads:
+        return "downloading"
+    if entry.ollama:
+        return "installed" if entry.id in server_models else "missing"
+    if not entry.repos:
+        return "builtin"
+    return "installed" if all(repo_downloaded(repo) for repo in entry.repos) else "missing"
+
+
+def _selectable(entry: OfflineModel) -> bool:
+    """Whether settings accept this model now (a speech model once its engine knows it; decisions have no setting yet)."""
+    if entry.kind == "speech":
+        return entry.id in SPEECH_ENGINES
+    if entry.kind == "voice":
+        return entry.id in VOICES["local"]
+    return entry.kind == "llm"
+
+
+def _offline_models(server_models: Sequence[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in OFFLINE_MODELS:
+        row: dict[str, Any] = {
+            "kind": entry.kind, "id": entry.id, "label": entry.label, "size_mb": entry.mb, "note": entry.note,
+            "default": entry.kind not in seen, "state": offline_state(entry, server_models), "selectable": _selectable(entry),
+        }
+        seen.add(entry.kind)
+        command = download_command(entry)
+        if command is not None:
+            row["command"] = command
+        if entry.id in _downloads:
+            row["bytes"] = _downloads[entry.id]
+        out.append(row)
+    return out
+
+
+# The downloads under way in this brain process: model id -> bytes so far. One per model at a time.
+_downloads: dict[str, int] = {}
+_download_tasks: set[asyncio.Task[None]] = set()
+Send = Callable[[dict[str, Any]], Awaitable[Any]]
+
+
+def _hf_fetch(repo: str) -> None:
+    try:
+        from huggingface_hub import snapshot_download
+    except ImportError as exc:
+        raise RuntimeError("the huggingface_hub package is not installed: pip install huggingface_hub") from exc
+    snapshot_download(repo_id=repo)
+
+
+async def _ollama_pull(model: str) -> None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ollama", "pull", model, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("Ollama is not installed: get it from ollama.com") from exc
+    _, err = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(err.decode(errors="replace").strip().splitlines()[-1] if err.strip() else f"ollama pull ended with {proc.returncode}")
+
+
+async def start_download(
+    model_id: str, send: Send, *, offline: bool, fetch: Callable[[str], None] = _hf_fetch,
+    pull: Callable[[str], Awaitable[None]] = _ollama_pull, every_s: float = 1.0,
+) -> asyncio.Task[None] | None:
+    """Start downloading ``model_id`` after the user's click and report it with model.progress messages.
+    Refused, with one failed message, in offline mode, for an unknown id and for a model with nothing to
+    download. A second click while it downloads starts nothing. None when nothing started."""
+    entry = OFFLINE_BY_ID.get(model_id)
+    refusal = (
+        "Jarvis does not offer this model." if entry is None
+        else DOWNLOAD_OFFLINE if offline
+        else "There is nothing to download for this one." if not entry.ollama and not entry.repos
+        else None
+    )
+    if refusal is not None:
+        await send({"type": "model.progress", "id": model_id, "state": "failed", "message": refusal})
+        return None
+    assert entry is not None
+    if model_id in _downloads:
+        return None
+    _downloads[model_id] = 0
+    total = entry.mb * 1_000_000
+
+    async def report(state: str, **extra: Any) -> None:
+        try:
+            await send({"type": "model.progress", "id": model_id, "state": state, "bytes": _downloads.get(model_id, 0),
+                        "total_bytes": total, **extra})
+        except Exception:  # the session that asked may be gone; the next settings message shows the state
+            log.debug("model.progress not sent", exc_info=True)
+
+    async def run() -> None:
+        try:
+            if entry.ollama:
+                await report("downloading")
+                await pull(model_id)
+            else:
+                for repo in entry.repos:
+                    if repo_downloaded(repo):
+                        continue
+                    done = asyncio.get_running_loop().run_in_executor(None, fetch, repo)
+                    while True:
+                        await report("downloading")
+                        try:
+                            await asyncio.wait_for(asyncio.shield(done), every_s)
+                            break
+                        except TimeoutError:
+                            _downloads[model_id] = sum(_repo_bytes(r) for r in entry.repos)
+            _downloads[model_id] = total
+            log.info("downloaded %s", model_id)
+            await report("done")
+        except Exception as exc:
+            log.warning("download of %s failed: %s", model_id, exc)
+            await report("failed", message=f"The download failed: {exc}")
+        finally:
+            _downloads.pop(model_id, None)
+
+    task = asyncio.get_running_loop().create_task(run(), name=f"download-{model_id}")
+    _download_tasks.add(task)
+    task.add_done_callback(_download_tasks.discard)
+    return task
 
 
 def providers_for(role: str) -> tuple[Provider, ...]:
@@ -539,5 +758,5 @@ def catalog_message(
             for preset in PRESETS
         ],
         "control_apps": [{"id": bundle_id, "name": name} for bundle_id, name in DENIED_APPS.items()],
-        "local": _local_object(local, usable, refused),
+        "local": {**_local_object(local, usable, refused), "models": _offline_models(usable)},
     }

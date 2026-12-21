@@ -114,6 +114,8 @@ from jarvis.memory import (
     added_message,
     summarize_run,
 )
+from jarvis import net_guard
+from jarvis.providers import catalog as provider_catalog
 from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
 from jarvis.control.driver import Screenshot
@@ -1108,6 +1110,10 @@ class Session:
             await self._sources_stopped(stopped)
         await self._tell_blind_screen()
         await self._update_pace()
+
+    async def _on_model_download(self, message: dict[str, Any]) -> None:
+        """The user's Download click on a model of this Mac; refused in offline mode. Runs on after this session ends."""
+        await provider_catalog.start_download(message["id"], self._send, offline=net_guard.offline())
 
     async def _on_memory_list(self, message: dict[str, Any]) -> None:
         if self._memory is None:

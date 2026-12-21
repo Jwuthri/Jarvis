@@ -55,15 +55,6 @@ private func sameJSON(_ a: Data, _ b: Data) throws -> Bool {
         #expect(BrainMessage.allTypes.isDisjoint(with: BrainMessage.ignoredTypes))
     }
 
-    /// The settings screen's messages are left alone for now: they decode as unknown, never fail.
-    @Test(arguments: BrainMessage.ignoredTypes.sorted())
-    func ignoredBrainMessagesDecodeAsUnknown(type: String) throws {
-        for example in try examples(of: type) {
-            let message = try JSONDecoder().decode(BrainMessage.self, from: try JSONSerialization.data(withJSONObject: example))
-            #expect(message == .unknown(type: type))
-        }
-    }
-
     @Test func interruptAndRevokeCarryOnlyWhatIsSet() throws {
         #expect(try MessageCoding.encode(.interrupt) == #"{"type":"interrupt"}"#)
         #expect(try MessageCoding.encode(.approvalRevoke(ApprovalRevoke(access: nil))) == #"{"type":"approval.revoke"}"#)
