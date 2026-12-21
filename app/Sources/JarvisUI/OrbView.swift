@@ -20,6 +20,9 @@ public struct OrbView: View {
         self.live = live
     }
 
+    /// Make the Metal pipeline now (it compiles the shader), so the first live orb does not wait for it.
+    public static func prepare() { _ = OrbGPU.shared }
+
     public var body: some View {
         Group {
             if live, animates, OrbGPU.shared != nil {

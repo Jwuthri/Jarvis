@@ -204,6 +204,8 @@ private final class Harness {
         #expect(h.m.job?.id == "job-4" && h.m.jobHistory.map(\.id) == ["job-3"], "the ended job moves to the history")
         #expect(h.m.feedJobs.map(\.id) == ["job-3", "job-4"])
         #expect(h.m.jobAnchors["job-4"] == "s-1:user:4", "a job sits beside the line it started after")
+        h.receive(#"{"type":"task","job_id":"job-3","phase":"started","text":"find the port","cost_usd":0}"#)
+        #expect(h.m.feedJobs.map(\.id) == ["job-4", "job-3"], "a job that comes back is shown once")
     }
 
     @Test func writeJobUndo() {

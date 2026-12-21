@@ -92,33 +92,39 @@ public enum OrbShader {
         float z = sqrt(max(0.0, 1.0 - dot(q2, q2)));
         float3 normal = normalize(float3(q2, z));
 
-        // The cloud: noise on the sphere's surface, warped by more noise, drifting with time.
+        // The cloud: a large soft mass of slow noise, brightest towards the top, with finer wisps
+        // warped through it, all drifting over the surface with time.
         float t = u.time * u.speed;
-        float3 q = normal * 1.6 + float3(t * 0.35, -t * 0.20, t * 0.15);
+        float3 drift = float3(t * 0.35, -t * 0.20, t * 0.15);
+        float mass = layered(normal * 0.9 + drift * 0.6);
+        mass = smoothstep(0.42, 0.72, mass) * smoothstep(0.95, -0.35, p.y);
+        float3 q = normal * 1.6 + drift;
         float warp = layered(q + float3(0.0, 0.0, t * 0.3));
-        float cloud = layered(q * 1.4 + warp * 1.8);
-        cloud += 0.22 * u.ripple * u.level * sin(r * 14.0 - u.time * 7.0) * (1.0 - r);
-        cloud = smoothstep(0.42, 0.86, cloud);
+        float wisps = layered(q * 1.4 + warp * 1.8);
+        wisps += 0.22 * u.ripple * u.level * sin(r * 14.0 - u.time * 7.0) * (1.0 - r);
+        wisps = smoothstep(0.52, 0.88, wisps);
 
         float3 top = float3(0.424, 0.596, 1.000);
         float3 deep = float3(0.157, 0.322, 0.961);
         float3 shadow = float3(0.055, 0.090, 0.416);
         float3 abyss = float3(0.016, 0.027, 0.165);
         float3 highlight = float3(0.494, 0.788, 1.000);
+        float3 mist = float3(0.847, 0.933, 1.000);
         float y = (p.y + 1.0) * 0.5;
-        float3 base = mix(mix(top, deep, saturate(y / 0.52)), mix(deep, shadow, saturate((y - 0.52) / 0.48)), step(0.52, y));
-        float3 color = mix(base, mix(highlight, float3(0.92, 0.97, 1.0), cloud), cloud * 0.8);
+        float3 base = mix(mix(top, deep, saturate(y / 0.5)), mix(deep, shadow, saturate((y - 0.5) / 0.5)), step(0.5, y));
+        float3 cloudColor = mix(highlight, mist, wisps);
+        float3 color = mix(base, cloudColor, saturate(mass * 0.7 + wisps * 0.35));
 
-        // Light from the top left, and its shine.
+        // Light from the top left, its shine, and a darker limb.
         float3 light = normalize(float3(-0.55, -0.65, 0.55));
         float diffuse = saturate(dot(normal, light));
-        color *= 0.55 + 0.6 * diffuse;
-        float shine = pow(saturate(dot(reflect(-light, normal), float3(0.0, 0.0, 1.0))), 24.0);
-        color += shine * 0.35 * float3(0.85, 0.93, 1.0);
+        color *= (0.38 + 0.78 * diffuse) * mix(0.72, 1.0, z);
+        float shine = pow(saturate(dot(reflect(-light, normal), float3(0.0, 0.0, 1.0))), 20.0);
+        color += shine * 0.4 * mist;
 
         // The dark lower rim.
-        float rim = smoothstep(0.55, 1.0, r) * smoothstep(-0.2, 0.9, p.y);
-        color = mix(color, abyss, rim * 0.85);
+        float rim = smoothstep(0.4, 1.0, r) * smoothstep(-0.1, 0.8, p.y);
+        color = mix(color, abyss, rim * 0.9);
 
         // The upper rim glows with the microphone level while listening, and pulses while asking.
         float fresnel = pow(1.0 - z, 3.0) * (1.0 - rim);

@@ -10,6 +10,7 @@ public protocol AppCommands: AnyObject {
     func showTranscript()
     func showSettings()
     func toggleConsole()
+    func openConsole()
     func closeConsole()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { get }
@@ -91,6 +92,7 @@ func perform(_ action: CapsuleAction, model: SessionModel, commands: AppCommands
         commands.showTranscript()
     case .restartBrain: commands.restartBrain()
     case .reconnect: commands.reconnect()
-    case .openTranscript: commands.showTranscript()
+    // The console takes typing without bringing Jarvis to the front.
+    case .answer: commands.openConsole()
     }
 }

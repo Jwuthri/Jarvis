@@ -213,7 +213,9 @@ final class MediaHub: BrainLink.Voice, @unchecked Sendable {
                 voice.level = 0
             } else {
                 voice.player!.render(into: out, count: count)
-                voice.level = PCM.rms(UnsafeBufferPointer(start: out, count: count))
+                var sum: Float = 0
+                for i in 0..<count { sum += out[i] * out[i] }
+                voice.level = count > 0 ? (sum / Float(count)).squareRoot() : 0
             }
         }
     }

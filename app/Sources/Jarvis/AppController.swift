@@ -13,8 +13,10 @@ final class AppController: SessionEffects, AppCommands {
     let ui = UIState()
     /// The camera session, for the preview.
     var cameraSession: AVCaptureSession? { camera.session }
-    /// Opens the transcript window; set by the menu-bar item, which SwiftUI keeps alive for the app's life.
+    /// Open the transcript and settings windows; set by the menu-bar item, which SwiftUI keeps alive for
+    /// the app's life.
     var openTranscriptWindow: (() -> Void)?
+    var openSettingsWindow: (() -> Void)?
 
     private let links = Locked<BrainLink?>(nil)
     private var hub: MediaHub!
@@ -84,6 +86,8 @@ final class AppController: SessionEffects, AppCommands {
     func launch() {
         Self.migrateSettings(UserDefaults.standard)
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        // Compile the orb's shader now rather than when the transcript window first opens.
+        OrbView.prepare()
         panels.show()
         hotKey.register()
         installKeyMonitor()
@@ -247,19 +251,22 @@ final class AppController: SessionEffects, AppCommands {
 
     // MARK: - AppCommands
 
+    /// Open the transcript window. While a control job runs it opens without bringing Jarvis to the front,
+    /// since a background job ends when the app in front changes.
     func showTranscript() {
         panels.closeConsole()
         openTranscriptWindow?()
-        NSApp.activate()
+        if !model.controlRunning { NSApp.activate() }
     }
 
     func showSettings() {
         panels.closeConsole()
-        NSApp.activate()
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        openSettingsWindow?()
+        if !model.controlRunning { NSApp.activate() }
     }
 
     func toggleConsole() { panels.toggleConsole() }
+    func openConsole() { panels.openConsole() }
     func closeConsole() { panels.closeConsole() }
 
     // MARK: - Keys and lights
@@ -281,15 +288,16 @@ final class AppController: SessionEffects, AppCommands {
         guard !isRepeat else { return false }
         switch keyCode {
         case 53:  // Escape: once closes the console, twice within a second is STOP.
-            if panels.consoleIsOpen { panels.closeConsole() }
+            let closed = panels.consoleIsOpen
+            if closed { panels.closeConsoleByEscape() }
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastEscape <= 1 {
+            if now - lastEscape <= SurfacePanels.escapeWindow {
                 lastEscape = 0
                 model.halt(reason: "escape twice")
-            } else {
-                lastEscape = now
+                return true
             }
-            return false
+            lastEscape = now
+            return closed
         case 49 where !(NSApp.keyWindow?.firstResponder is NSText):  // Space
             if model.canInterrupt {
                 model.interrupt()

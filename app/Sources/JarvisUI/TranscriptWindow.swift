@@ -340,10 +340,11 @@ private struct Cards: View {
     }
 }
 
-private struct QuestionCardView: View {
+struct QuestionCardView: View {
     let card: QuestionCard
     let model: SessionModel
     let ui: UIState
+    var width: CGFloat = Metrics.permissionWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -358,7 +359,7 @@ private struct QuestionCardView: View {
             }
         }
         .padding(Metrics.cardPadding)
-        .frame(width: Metrics.permissionWidth, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .floatingSurface(radius: Radius.permission, shadow: false)
     }
 

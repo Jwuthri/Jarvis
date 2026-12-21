@@ -108,7 +108,7 @@ extension View {
     func floatingSurface(radius: CGFloat, shadow: Bool = true) -> some View {
         background(Palette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
-            .shadow(color: .black.opacity(shadow ? 0.45 : 0), radius: 20, y: 12)
+            .shadow(color: .black.opacity(shadow ? 0.5 : 0), radius: 12, y: 6)
     }
 
     /// A card on the window's background: no ring, no shadow.
@@ -236,5 +236,20 @@ struct CheckMark: Shape {
         path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.4, y: rect.minY + rect.height * 0.82))
         path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.1, y: rect.minY + rect.height * 0.2))
         return path
+    }
+}
+
+// MARK: - Size reports
+
+private struct ReportedSizeKey: PreferenceKey {
+    static let defaultValue = CGSize.zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
+}
+
+extension View {
+    /// Calls `report` with the view's size each time it changes, so a panel can follow its content.
+    public func reportingSize(_ report: @escaping @MainActor @Sendable (CGSize) -> Void) -> some View {
+        background(GeometryReader { geo in Color.clear.preference(key: ReportedSizeKey.self, value: geo.size) })
+            .onPreferenceChange(ReportedSizeKey.self) { size in MainActor.assumeIsolated { report(size) } }
     }
 }
