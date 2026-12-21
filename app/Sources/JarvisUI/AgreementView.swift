@@ -172,14 +172,16 @@ public struct AgreementView: View {
                 switch draft.control {
                 case .off:
                     EmptyView()
-                case .background:
-                    SettingsRow("Ask before using an app", help: "Jarvis shows a card and waits for your OK.") {
+                case .background, .drive:
+                    SettingsRow("Ask before using an app", help: draft.control == .drive
+                        ? "Once per session: one Allow covers every job until Jarvis restarts or you press STOP."
+                        : "Jarvis shows a card and waits for your OK.") {
                         Picker("Ask before using an app", selection: $draft.ask) {
-                            ForEach(AskChoice.allCases) { Text(Self.askTitle($0)).tag($0) }
+                            ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
-                case .dryRun, .drive:
+                case .dryRun:
                     SettingsRow("Ask before using an app", help: "In this mode Jarvis always asks first.") {
                         Text("Before every job").font(Typeface.body).foregroundStyle(Palette.secondary)
                     }
@@ -286,9 +288,9 @@ public struct AgreementView: View {
         }
     }
 
-    static func askTitle(_ ask: AskChoice) -> String {
+    static func askTitle(_ ask: AskChoice, control: ControlChoice = .background) -> String {
         switch ask {
-        case .session: "Once per app"
+        case .session: control == .drive ? "Once per session" : "Once per app"
         case .each: "Every job"
         }
     }

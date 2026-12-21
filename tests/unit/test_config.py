@@ -577,9 +577,9 @@ class IntegrationFlagsTest(ConfigTestCase):
         self.assertEqual((config.control_mode, config.control_approval), ("background", "session"))
         config = config_of(["serve", "--backend", "fake", "--allow-control", "--control-approval", "never"])
         self.assertEqual((config.control_mode, config.control_approval), ("dry-run", "never"))
-        for approval in ("session", "never"):
+        for approval in ("never",):
             # The refusal names --control-mode, the flag that chose drive mode, not the first access flag.
-            self.assertIn("error: --control-mode: control jobs in drive mode ask every time", self.usage_error(
+            self.assertIn("error: --control-mode: control jobs in drive mode ask at least once per session", self.usage_error(
                 ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", approval]
             ))
         self.assertIn("error: --control-mode: control jobs start without asking only as a dry run", self.usage_error(
@@ -600,8 +600,9 @@ class IntegrationFlagsTest(ConfigTestCase):
             Config(**{**fields, "control_approval": "session"})
         with self.assertRaisesRegex(ValueError, "write_approval never applies only with a write root"):
             Config(**{**fields, "write_approval": "never"})
-        with self.assertRaisesRegex(ValueError, "control jobs in drive mode ask every time"):
-            Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "session"})
+        with self.assertRaisesRegex(ValueError, "control jobs in drive mode ask at least once per session"):
+            Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "never"})
+        Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "session"})
 
     def test_both_approval_flags_reach_the_config_through_the_start_and_the_settings(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

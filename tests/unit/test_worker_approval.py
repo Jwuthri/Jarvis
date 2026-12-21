@@ -65,9 +65,9 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(renewed.active(), [])
 
     def test_control_in_drive_mode_always_asks_and_never_is_for_dry_runs_only(self) -> None:
-        for approval in ("session", "never"):
-            with self.assertRaisesRegex(ValueError, DRIVE_ALWAYS_ASKS):
-                ApprovalPolicy(control=approval, control_mode="drive")
+        with self.assertRaisesRegex(ValueError, DRIVE_ALWAYS_ASKS):
+            ApprovalPolicy(control="never", control_mode="drive")
+        ApprovalPolicy(control="session", control_mode="drive")
         with self.assertRaisesRegex(ValueError, NEVER_ONLY_DRY_RUN):
             ApprovalPolicy(control="never", control_mode="background")
         ApprovalPolicy(control="session", control_mode="background")

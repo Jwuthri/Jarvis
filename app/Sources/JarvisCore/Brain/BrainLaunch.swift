@@ -241,7 +241,7 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         case .off: "I only talk and look. I never touch your apps."
         case .dryRun: "I look at your screen and say what I would do. Nothing is clicked or typed."
         case .background: "I work in one app with my own pointer. Your mouse and keyboard stay yours."
-        case .drive: "I move your pointer while you watch. I ask before every job."
+        case .drive: "I move your pointer while you watch."
         }
     }
 
@@ -251,17 +251,17 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         case .off: "Jarvis talks, looks and reads files. It does not touch your apps."
         case .dryRun: "Jarvis shows where it would click and type. Nothing happens."
         case .background: "Works in one app with its own pointer. Your mouse and keyboard stay yours."
-        case .drive: "Uses your real pointer where you can watch it. Asks before every job."
+        case .drive: "Uses your real pointer where you can watch it."
         }
     }
 
-    /// The start flags. `ask` applies to background jobs; a dry run and the real mouse ask every time.
+    /// The start flags. `ask` applies to background and real-mouse jobs; a dry run asks every time.
     public func arguments(ask: AskChoice) -> [String] {
         switch self {
         case .off: ["--no-control"]
         case .dryRun: ["--allow-control", "--control-mode", "dry-run"]
         case .background: ["--allow-control", "--control-mode", "background", "--control-approval", ask.rawValue]
-        case .drive: ["--allow-control", "--control-mode", "drive"]
+        case .drive: ["--allow-control", "--control-mode", "drive", "--control-approval", ask.rawValue]
         }
     }
 }

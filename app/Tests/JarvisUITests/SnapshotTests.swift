@@ -474,7 +474,8 @@ private final class Clock {
         #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
         #expect(AgreementView.leaves(.local).hasPrefix("your voice stays on this Mac."))
         #expect(Set(VoiceBackend.allCases.map(AgreementView.backendTitle)).count == VoiceBackend.allCases.count)
-        #expect(Set(AskChoice.allCases.map(AgreementView.askTitle)).count == AskChoice.allCases.count)
+        #expect(Set(AskChoice.allCases.map { AgreementView.askTitle($0) }).count == AskChoice.allCases.count)
+        #expect(AgreementView.askTitle(.session, control: .drive) == "Once per session")
     }
 }
 

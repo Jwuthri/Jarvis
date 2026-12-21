@@ -12,9 +12,9 @@ the user never asked for. Each setting trades some of that protection for fewer 
   back (``revoke``) or presses STOP (``end_session_grants``).
 - "never": no job of this access level asks.
 
-Control jobs are held tighter (``control_refusal``). In drive mode every job asks: a job there uses the
-real mouse and keyboard of the whole Mac without a sandbox or an undo, and one permission would cover
-every later goal in every app. "never" is only for dry runs, which post nothing: a background job can
+Control jobs are held tighter (``control_refusal``). In drive mode a job uses the real mouse and keyboard
+of the whole Mac without a sandbox or an undo, so it asks at least once per session ("session" lets one
+click cover the session, at the user's choice; "never" is refused there). "never" is only for dry runs, which post nothing: a background job can
 still send, buy or delete inside its app, so it asks at least once per app and session.
 
 A revoke holds until the brain stops: the policy of a later session of the same brain run is built
@@ -50,13 +50,13 @@ DEFAULT_APPROVAL: Approval = "each"
 Approved = Literal["click", "session", "setting"]
 APPROVED: tuple[Approved, ...] = ("click", "session", "setting")
 ConsentAccess = Literal["write", "control"]
-DRIVE_ALWAYS_ASKS = "control jobs in drive mode ask every time: only the setting each is allowed there"
+DRIVE_ALWAYS_ASKS = "control jobs in drive mode ask at least once per session: the setting never is refused there"
 NEVER_ONLY_DRY_RUN = "control jobs start without asking only as a dry run: the setting never is refused in this mode"
 
 
 def control_refusal(approval: Approval, mode: ControlMode) -> str | None:
     """Why ``approval`` is refused for control jobs in ``mode``, or None."""
-    if mode == "drive" and approval != "each":
+    if mode == "drive" and approval == "never":
         return DRIVE_ALWAYS_ASKS
     if approval == "never" and mode != "dry-run":
         return NEVER_ONLY_DRY_RUN

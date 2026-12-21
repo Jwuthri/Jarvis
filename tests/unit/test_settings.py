@@ -322,7 +322,7 @@ class ValidateTest(Folders):
     def test_the_control_approval_start_flag_refuses_the_modes_it_does_not_fit(self) -> None:
         cases = [
             ("session", "dry-run", None), ("session", "background", None), ("never", "dry-run", None),
-            ("session", "drive", approval.DRIVE_ALWAYS_ASKS), ("never", "drive", approval.DRIVE_ALWAYS_ASKS),
+            ("session", "drive", None), ("never", "drive", approval.DRIVE_ALWAYS_ASKS),
             ("never", "background", approval.NEVER_ONLY_DRY_RUN),
         ]
         for setting, mode, refusal in cases:
@@ -733,17 +733,17 @@ class StartTest(Folders):
         self.assertIn("--no-control and --allow-control cannot be used together", self.usage_error("--no-control", "--allow-control"))
 
     def test_an_access_error_names_the_flag_that_set_the_field(self) -> None:
-        error = self.usage_error("--read-root", str(self.docs), "--allow-control", "--control-mode", "drive", "--control-approval", "session")
-        self.assertIn(f"error: --control-mode: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval session", error)
+        error = self.usage_error("--read-root", str(self.docs), "--allow-control", "--control-mode", "drive", "--control-approval", "never")
+        self.assertIn(f"error: --control-mode: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval never", error)
         # A field that no given flag sets is named after the first given flag of its group, as its lock is.
         error = self.usage_error("--read-root", str(self.docs), "--write-approval", "never")
         self.assertIn("error: --read-root: needs a folder Jarvis may change: Jarvis was started with --write-approval never", error)
         # A folder flag leaves control jobs to the defaults, or to the file, which must fit the start flags.
         error = self.usage_error("--read-root", str(self.docs), "--control-approval", "session")
         self.assertIn("error: access.control: control jobs must be allowed: Jarvis was started with --control-approval session", error)
-        error = self.usage_error("--read-root", str(self.docs), "--control-approval", "session", file=self.file())
+        error = self.usage_error("--read-root", str(self.docs), "--control-approval", "never", file=self.file())
         self.assertIn("access.control_mode of", error)
-        self.assertIn(f"does not fit the start flags: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval session", error)
+        self.assertIn(f"does not fit the start flags: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval never", error)
         # And a control flag leaves the folders to the file.
         no_write = settings.default_values(Path.home())
         error = self.usage_error("--allow-control", "--write-approval", "never", file=no_write)
@@ -786,13 +786,12 @@ class StartTest(Folders):
     def test_a_saved_file_that_does_not_fit_an_approval_flag_stops_the_start(self) -> None:
         file = settings.default_values(Path.home())
         file["access"].update(control=True, control_mode="drive")
-        error = self.usage_error("--control-approval", "session", file=file)
+        error = self.usage_error("--control-approval", "never", file=file)
         self.assertIn("access.control_mode of", error)
         self.assertIn(
-            f"does not fit the start flags: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval session", error,
+            f"does not fit the start flags: {approval.DRIVE_ALWAYS_ASKS}; Jarvis was started with --control-approval never", error,
         )
-        file["access"]["control_mode"] = "background"
-        self.assertEqual(self.resolve("--control-approval", "session", file=file).values["access"]["control_mode"], "background")
+        self.assertEqual(self.resolve("--control-approval", "session", file=file).values["access"]["control_mode"], "drive")
 
     def test_the_fake_backend_locks_every_voice_field_and_shows_the_saved_voice(self) -> None:
         resolved = self.resolve("--backend", "fake", file=self.file())

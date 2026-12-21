@@ -691,12 +691,6 @@ class ApprovalsTest(SupervisorCase):
         link = await self.serve()
         old = self.server.session
         flag = "Jarvis was started with --control-approval session"
-        drive = copy.deepcopy(self.values)
-        drive["access"]["control_mode"] = "drive"
-        result = await self.apply(link, drive)
-        self.assertEqual(result, {"type": "settings.result", "status": "invalid", "errors": [
-            {"field": "access.control_mode", "message": f"{approval.DRIVE_ALWAYS_ASKS}; {flag}"},
-        ]})
         off = copy.deepcopy(self.values)
         off["access"].update(control=False, control_mode="dry-run")
         result = await self.apply(link, off)

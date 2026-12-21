@@ -933,6 +933,10 @@ _CONTROL_APPROVED: Mapping[tuple[Approval, ControlMode], str] = {
         "After you click Allow for this session in an app, later control jobs in that app start without asking you "
         "(it was started with --control-approval session)."
     ),
+    ("session", "drive"): (
+        "After you click Allow for this session once, later control jobs use the mouse and keyboard without asking you "
+        "(it was started with --control-approval session)."
+    ),
     ("never", "dry-run"): "Dry-run control jobs start without asking you (it was started with --control-approval never).",
 }
 # A control mode of more reach (CONTROL_MODES is in order of reach), from the mode before.
