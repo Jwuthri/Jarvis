@@ -3780,6 +3780,11 @@ class SettingsApplyTest(SessionTestCase):
         await self.text(link, apply_message())  # a second Apply is told why
         self.assertEqual(self.results(link)[-1], {"type": "settings.result", "status": "busy", "reason": SETTINGS_RESTARTING})
         self.assertEqual((len(port.applied), len(port.checks)), (1, 1))
+        # A Take back still counts: the session built next asks for every job of that access level.
+        await self.text(link, {"type": "approval.revoke", "access": "everything"})
+        self.assertEqual(self.session._approvals.revoked, frozenset())
+        await self.text(link, {"type": "approval.revoke", "access": "control"})
+        self.assertEqual(self.session._approvals.revoked, frozenset({"control"}))
 
     async def test_two_applies_back_to_back_restart_once(self) -> None:
         port = self.settings_session()
@@ -3871,12 +3876,18 @@ class ProviderTextsTest(SessionTestCase):
                 self.make_session(options={"control_company": company})
                 self.assertTrue(self.session.control_question(dry_run=False).endswith(f"Screenshots go to {company} while the job runs."))
                 self.assertIn("This is a dry run", self.session.control_question(dry_run=True))
+                background = self.session.control_question(dry_run=False, app="Notes")
+                self.assertTrue(background.startswith("Allow Jarvis to work in Notes in the background with its own cursor?"))
+                self.assertTrue(background.endswith(f"Screenshots of that window go to {company} while the job runs."))
                 await self.session.close()
         self.make_session(options={"control_company": "OpenRouter"})
         for dry_run in (False, True):
             question = self.session.control_question(dry_run=dry_run)
             self.assertIn("Screenshots go to OpenRouter while the job runs. ", question)
             self.assertTrue(question.endswith(OPENROUTER_PASS_ON))
+        background = self.session.control_question(dry_run=False, app="Notes")
+        self.assertIn("Screenshots of that window go to OpenRouter while the job runs. ", background)
+        self.assertTrue(background.endswith(OPENROUTER_PASS_ON))
 
     async def test_no_voice_tool_changes_settings(self) -> None:
         self.make_session(worker=FakeWorker(WRITE_SCOPE), options={"memory": MemoryStore(Path(tempfile.mkdtemp()))})

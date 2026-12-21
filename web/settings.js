@@ -12,7 +12,21 @@ const MISSING_TEXT = ' (missing: access off until the folder is back)';
 const KEYS_TITLE = 'Keys needed for this setup';
 const APPLY_BLOCKED_TEXT = Object.freeze({ sending: 'Applying…', restarting: 'Restarting Jarvis…' });
 const LIVE_NOTE = 'Applying restarts Jarvis. The current conversation ends.';
+// The control modes in order of reach, as access.control_mode lists them: the radio's label, and what the roles
+// line adds after the control model (drive, the full reach, adds nothing). Off, control falls back to the first.
+export const CONTROL_MODES = Object.freeze([
+  { value: 'dry-run', label: 'Dry run: only show what it would do', roleNote: ' (dry run)' },
+  { value: 'background', label: "Background: work in one app with Jarvis's own cursor", roleNote: ' (background)' },
+  { value: 'drive', label: 'Drive: really click and type', roleNote: '' },
+]);
 export const LOST_DURING_RESTART_TEXT = 'Lost the connection while Jarvis restarted. Reload the page.';
+
+/** The CONTROL_MODES entry of an access.control_mode value. */
+function controlMode(value) {
+  const mode = CONTROL_MODES.find((entry) => entry.value === value);
+  if (mode === undefined) throw new Error(`unknown control mode ${value}`);
+  return mode;
+}
 
 /** The element id of a field path: 'access.write_roots[2]' -> 'set-access-write_roots-2'. */
 export function fieldId(path) {
@@ -75,8 +89,8 @@ function runningText(settings, run) {
   // A voice started with the fake backend has the provider "fake", which no catalogue entry names.
   const short = catalog.providers.find((p) => p.id === run.provider)?.short ?? run.provider;
   const model = run.model === undefined ? '' : ` ${modelOf(catalog, run.role, run.provider, run.model)?.label ?? run.model}`;
-  const dryRun = run.role === 'control' && settings.values.access.control_mode === 'dry-run' ? ' (dry run)' : '';
-  return `${short}${model}${dryRun}`;
+  const mode = run.role === 'control' ? controlMode(settings.values.access.control_mode).roleNote : '';
+  return `${short}${model}${mode}`;
 }
 
 /** The line under the controls that says what runs now, then what needs fixing. */
@@ -176,7 +190,7 @@ export function normalizeDraft(values) {
   const next = structuredClone(values);
   const { access } = next;
   if (!access.control) {
-    access.control_mode = 'dry-run';
+    access.control_mode = CONTROL_MODES[0].value;
     access.control_allow_apps = [];
   }
   if (access.write_roots.length === 0) access.worker_network = false;
@@ -506,12 +520,15 @@ export class SettingsPanel {
     this.presetNote = null;
   }
 
-  /** invalid: mark each field the brain named; fields the page does not show are listed as text. */
+  /**
+   * invalid: mark each field the brain named, with every message the brain sent for it; fields the page does
+   * not show are listed as text.
+   */
   showErrors(errors) {
     this.errors.clear();
     const unlisted = [];
     for (const { field, message } of errors) {
-      if (this.fields.has(field)) this.errors.set(field, message);
+      if (this.fields.has(field)) this.errors.set(field, this.errors.has(field) ? `${this.errors.get(field)}; ${message}` : message);
       else unlisted.push(field === '' ? message : `${field}: ${message}`);
     }
     const count = errors.length;
@@ -734,7 +751,7 @@ export class SettingsPanel {
         disabledWhen: noWriteRoot,
         extra: noWriteRoot() ? [element('p', { className: 'settings-note', textContent: 'Needs a folder Jarvis may change.' })] : [],
       }),
-      this.checkbox('access.control', 'Allow control jobs (Jarvis asks before each job)'),
+      this.checkbox('access.control', 'Allow control jobs'),
       this.modeRadios(controlOff),
     ];
     if (this.draft.access.control) fields.push(this.appList());
@@ -811,13 +828,13 @@ export class SettingsPanel {
     return this.field(path, label, input, { inMore, disabledWhen, extra, labelAfter: true, className: 'settings-field settings-check' });
   }
 
-  /** The two control modes; the checked radio carries the field's lock notes and error. */
+  /** One radio per control mode; the checked radio carries the field's lock notes and error. */
   modeRadios(controlOff) {
     const path = 'access.control_mode';
     const current = this.draft.access.control_mode;
     const rows = [];
     let notes = [];
-    for (const [value, label] of [['dry-run', 'Dry run: only show what it would do'], ['drive', 'Drive: really click and type']]) {
+    for (const { value, label } of CONTROL_MODES) {
       const radio = element('input', { type: 'radio', name: fieldId(path), id: `${fieldId(path)}-${value}`, value, checked: value === current });
       radio.addEventListener('change', () => {
         if (!radio.checked) return;

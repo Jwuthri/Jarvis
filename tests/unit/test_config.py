@@ -2,6 +2,7 @@
 and their checks; the start-up helpers of the supervisor; the voice instructions."""
 
 import contextlib
+import dataclasses
 import io
 import itertools
 import os
@@ -16,7 +17,7 @@ from unittest import mock
 from jarvis import __main__ as cli
 from jarvis import supervisor as sup
 from jarvis.config import DEFAULT_PORT, Config, config_from, parse_start, resolve_start, voice_instructions
-from jarvis.control import macos
+from jarvis.control import macos, macos_background
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.preflight import ControlStatus
 from jarvis.lifecycle.cost import LIVE_PRICES
@@ -31,6 +32,8 @@ from jarvis.live.xai_realtime import XaiRealtimeBackend
 from jarvis.worker import agent
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.sandbox import WriteAccess
+
+from tests.unit.test_control_background_loop import FakeBackground
 
 
 def config_of(argv: list[str]) -> Config:
@@ -452,8 +455,9 @@ class VoiceInstructionsWriteTest(unittest.TestCase):
         with_write = voice_instructions(look_closely=True, tasks=True, write=True)
         self.assertTrue(with_write.startswith(voice_instructions(look_closely=True, tasks=True)))
         self.assertIn(
-            'Jobs that change files or run commands need access "write" and the user\'s click on Allow on the screen: '
-            'say so when you start one, and never claim a change happened unless a "[task" line or task_status says so.',
+            'Jobs that change files or run commands need access "write" and the user\'s approval, a click on Allow on the '
+            "screen unless run_task's result says the job started: say so when you start one, and never claim a change "
+            'happened unless a "[task" line or task_status says so.',
             with_write,
         )
         self.assertNotIn('access "write"', voice_instructions(look_closely=True, tasks=True))
@@ -531,8 +535,56 @@ class IntegrationFlagsTest(ConfigTestCase):
         )
         self.assertEqual((config.cap_hour_usd, config.cap_day_usd, config.standby_after_s, config.wake_on_voice), (0.0, 25.5, 0.0, False))
 
+    def test_the_approval_settings(self) -> None:
+        config = config_of(["serve", "--backend", "fake"])
+        self.assertEqual((config.write_approval, config.control_approval), ("each", "each"))
+        config = config_of(["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "session"])
+        self.assertEqual((config.control_mode, config.control_approval), ("background", "session"))
+        config = config_of(["serve", "--backend", "fake", "--allow-control", "--control-approval", "never"])
+        self.assertEqual((config.control_mode, config.control_approval), ("dry-run", "never"))
+        for approval in ("session", "never"):
+            self.assertIn("control jobs in drive mode ask every time", self.usage_error(
+                ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", approval]
+            ))
+        self.assertIn("the setting never is refused in this mode", self.usage_error(
+            ["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "never"]
+        ))
+        self.assertIn("access.control: control jobs must be allowed: Jarvis was started with --control-approval session", self.usage_error(
+            ["serve", "--backend", "fake", "--control-approval", "session"]
+        ))
+        self.assertIn("access.write_roots: needs a folder Jarvis may change: Jarvis was started with --write-approval never", self.usage_error(
+            ["serve", "--backend", "fake", "--write-approval", "never"]
+        ))
+        self.assertIn("invalid choice: 'always'", self.usage_error(["serve", "--backend", "fake", "--write-approval", "always"]))
+
+    def test_the_config_checks_the_approvals(self) -> None:
+        base = config_of(["serve", "--backend", "fake"])
+        fields = {name: getattr(base, name) for name in Config.__dataclass_fields__}
+        with self.assertRaisesRegex(ValueError, "control_approval session applies only with allow_control"):
+            Config(**{**fields, "control_approval": "session"})
+        with self.assertRaisesRegex(ValueError, "write_approval never applies only with a write root"):
+            Config(**{**fields, "write_approval": "never"})
+        with self.assertRaisesRegex(ValueError, "control jobs in drive mode ask every time"):
+            Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "session"})
+
+    def test_both_approval_flags_reach_the_config_through_the_start_and_the_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            site = os.path.realpath(folder)
+            argv = [
+                "serve", "--backend", "fake", "--write-root", site, "--allow-control", "--control-mode", "background",
+                "--write-approval", "never", "--control-approval", "session",
+            ]
+            parser, args, start = parse_start(argv)
+            self.assertEqual((start.write_approval, start.control_approval), ("never", "session"))
+            resolved = resolve_start(parser, args, start, None, 0)
+            config = config_from(start, resolved)
+            self.assertEqual((config.write_approval, config.control_approval), ("never", "session"))
+            # A write folder that no longer exists turns write access off, and its approval with it.
+            gone = config_from(start, dataclasses.replace(resolved, missing=("access.write_roots[0]",)))
+            self.assertEqual((gone.write_roots, gone.write_approval), ((), "each"))
+
     def test_the_control_mode(self) -> None:
-        for mode in ("dry-run", "drive"):
+        for mode in ("dry-run", "drive", "background"):
             with self.subTest(mode=mode):
                 config = config_of(["serve", "--backend", "fake", "--allow-control", "--control-mode", mode])
                 self.assertEqual(config.control_mode, mode)
@@ -599,7 +651,7 @@ class IntegrationInstructionsTest(unittest.TestCase):
         self.assertIn("never say that such a job clicked, typed or changed anything", dry_run)
         self.assertIn('"Jarvis, stop"', dry_run)
         self.assertTrue(dry_run.startswith(voice_instructions(look_closely=True, tasks=True)))
-        with self.assertRaisesRegex(ValueError, "a dry run applies only to control jobs"):
+        with self.assertRaisesRegex(ValueError, "a dry run and background mode apply only to control jobs"):
             voice_instructions(look_closely=True, tasks=True, control_dry_run=True)
 
 
@@ -630,7 +682,7 @@ class IntegrationStartupTest(unittest.TestCase):
             )
 
     def test_control_follows_the_preflight_of_its_mode(self) -> None:
-        for mode in ("dry-run", "drive"):
+        for mode in ("dry-run", "background", "drive"):
             with self.subTest(mode=mode):
                 allowed = config_of(
                     ["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control", "--control-mode", mode]
@@ -661,6 +713,16 @@ class IntegrationStartupTest(unittest.TestCase):
         self.assertFalse(worker.dry_run)
         self.assertIs(type(worker._driver), macos.MacDriver)
         quartz.assert_called_once_with()
+
+    def test_a_background_worker_gets_the_background_driver(self) -> None:
+        config = config_of(
+            ["serve", "--backend", "fake", "--state-dir", str(self.state), "--allow-control", "--control-mode", "background"]
+        )
+        # A stand-in for the real driver, so no framework is loaded here.
+        with mock.patch.object(macos_background, "MacBackgroundDriver", FakeBackground):
+            worker = sup.control_worker(config, AuditLog(self.state / "audit"), agent.ClaudeWorkerModel())
+        self.assertEqual((worker.mode, worker.dry_run), ("background", False))
+        self.assertIsInstance(worker._driver, FakeBackground)
 
 
 # The instructions of a voice model that sees the screen, exactly as they were before voices that take no
@@ -703,19 +765,26 @@ OLD_WITH_TASKS = (
 )
 # One more sentence when run_task offers access "write".
 OLD_WITH_WRITE = (
-    ' Jobs that change files or run commands need access "write" and the user\'s click on Allow on the '
-    "screen: say so when you start one, and never claim a change happened unless a \"[task\" line or "
-    "task_status says so."
+    ' Jobs that change files or run commands need access "write" and the user\'s approval, a click on Allow on the '
+    "screen unless run_task's result says the job started: say so when you start one, and never claim a change "
+    "happened unless a \"[task\" line or task_status says so."
 )
 # One more sentence when run_task offers access "control".
 OLD_WITH_CONTROL = (
     ' Jobs that must use apps on the screen with the mouse and keyboard need access "control" and the user\'s '
-    'click on Allow: say so when you start one, tell the user they can stop it by moving the mouse or saying '
+    'approval: say so when you start one, tell the user they can stop it by moving the mouse or saying '
     '"Jarvis, stop", and never claim it did something unless a "[task" line or task_status says so.'
+)
+# The same sentence when control jobs work in one app in the background.
+OLD_WITH_CONTROL_BACKGROUND = (
+    ' Jobs that must use an app on the screen need access "control" and the user\'s approval. They work in one app '
+    'in the background, the one named in "app" or the app in front, with Jarvis\'s own cursor, while the user keeps '
+    'their mouse and keyboard. Say so when you start one, tell the user they can stop it by saying "Jarvis, stop" '
+    'or with STOP, and never claim it did something unless a "[task" line or task_status says so.'
 )
 # The same sentence when control jobs run as a dry run.
 OLD_WITH_CONTROL_DRY_RUN = (
-    ' Jobs that must use apps on the screen need access "control" and the user\'s click on Allow. Control jobs are '
+    ' Jobs that must use apps on the screen need access "control" and the user\'s approval. Control jobs are '
     "a dry run here: they only show what Jarvis would do with the mouse and keyboard, and never click or type "
     'anything. Say so when you start one, tell the user they can stop it by moving the mouse or saying "Jarvis, '
     'stop", and never say that such a job clicked, typed or changed anything: tell the user what it would do.'
@@ -731,14 +800,17 @@ OLD_WITH_CAMERA = (
 )
 
 
-def old_voice_instructions(*, look_closely: bool, tasks: bool, write: bool, control: bool, control_dry_run: bool, memory: bool, camera: bool) -> str:
+def old_voice_instructions(
+    *, look_closely: bool, tasks: bool, write: bool, control: bool, control_dry_run: bool, control_background: bool, memory: bool, camera: bool,
+) -> str:
+    control_text = OLD_WITH_CONTROL_DRY_RUN if control_dry_run else OLD_WITH_CONTROL_BACKGROUND if control_background else OLD_WITH_CONTROL
     return (
         OLD_PERSONA
         + (OLD_WITH_LOOK_CLOSELY if look_closely else OLD_WITHOUT_TOOLS)
         + (OLD_WITH_CAMERA if camera else "")
         + (OLD_WITH_TASKS if tasks else "")
         + (OLD_WITH_WRITE if write else "")
-        + ((OLD_WITH_CONTROL_DRY_RUN if control_dry_run else OLD_WITH_CONTROL) if control else "")
+        + (control_text if control else "")
         + (OLD_WITH_MEMORY if memory else "")
     )
 
@@ -746,17 +818,20 @@ def old_voice_instructions(*, look_closely: bool, tasks: bool, write: bool, cont
 class SeesScreenInstructionsTest(unittest.TestCase):
     def test_a_voice_that_sees_the_screen_gets_the_same_text_for_every_combination(self) -> None:
         combinations = 0
-        for flags in itertools.product((False, True), repeat=7):
-            options = dict(zip(("look_closely", "tasks", "write", "control", "control_dry_run", "memory", "camera"), flags))
+        names = ("look_closely", "tasks", "write", "control", "control_dry_run", "control_background", "memory", "camera")
+        for flags in itertools.product((False, True), repeat=len(names)):
+            options = dict(zip(names, flags))
             if (options["write"] or options["control"]) and not options["tasks"]:
                 continue
-            if options["control_dry_run"] and not options["control"]:
+            if (options["control_dry_run"] or options["control_background"]) and not options["control"]:
+                continue
+            if options["control_dry_run"] and options["control_background"]:
                 continue
             combinations += 1
             with self.subTest(**options):
                 self.assertEqual(voice_instructions(**options), old_voice_instructions(**options))
                 self.assertEqual(voice_instructions(**options, sees_screen=True), old_voice_instructions(**options))
-        self.assertEqual(combinations, 56)
+        self.assertEqual(combinations, 72)
 
     def test_a_voice_that_takes_no_images_is_told_it_cannot_see_the_screen(self) -> None:
         with_look = voice_instructions(look_closely=True, tasks=True, sees_screen=False)
