@@ -297,7 +297,8 @@ public struct MeterRole: Equatable, Sendable {
         ]
         let known: Set = ["voice", "talk", "worker", "control", "vision", "summary", "unknown"]
         let others = split.keys.filter { !known.contains($0) }.sorted().map { ($0, $0.prefix(1).uppercased() + $0.dropFirst()) }
-        for (key, title) in [("summary", "Memory"), ("unknown", "Unknown")] + others where amount(key) > 0 {
+        // "unknown" is what today spent before the split by role was kept: no role can be shown for it.
+        for (key, title) in [("summary", "Memory"), ("unknown", "Earlier today")] + others where amount(key) > 0 {
             rows.append((key, title, amount(key)))
         }
         let segments = Meter.share(lit, among: rows.map(\.usd))

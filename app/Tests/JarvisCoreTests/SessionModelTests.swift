@@ -795,7 +795,7 @@ private final class Harness {
 
         let extra = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 1, capHourUsd: 0, capDayUsd: 0, estimated: false,
                                        usdTodayByRole: ["voice": 0.5, "summary": 0.2, "unknown": 0.2, "radio": 0.1]))
-        #expect(extra.roles?.map(\.title) == ["Voice", "Jobs", "Apps", "Looking", "Memory", "Unknown", "Radio"], "rows not on the board come after, only above zero")
+        #expect(extra.roles?.map(\.title) == ["Voice", "Jobs", "Apps", "Looking", "Memory", "Earlier today", "Radio"], "rows not on the board come after, only above zero")
         #expect(extra.roles?.allSatisfy { $0.segments == 0 } == true, "no day cap: nothing lit")
         #expect(MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 0, capHourUsd: 0, capDayUsd: 5, estimated: false, usdTodayByRole: [:])).roles?.map(\.text) == ["$0.00", "$0.00", "$0.00", "$0.00"])
         let older = MeterReading(Usage(usdSession: 0, usdHour: 0, usdToday: 3.2, capHourUsd: 0, capDayUsd: 5, estimated: false))
