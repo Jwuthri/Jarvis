@@ -126,7 +126,7 @@ class EveryRoleOnThisMacTest(LocalCase):
         self.assertTrue(speech["apple-speech"] and speech["whisper-server"])
         self.assertEqual(
             [v["id"] for v in message["catalog"]["voices"] if v["provider"] == "local"],
-            ["default", "Albert", "Bad News", "Eddy (English (UK))"],
+            ["default", "qwen3-tts:Ryan", "kokoro:af_heart", "Albert", "Bad News", "Eddy (English (UK))"],
         )
         self.assertEqual(message["egress"], {"offline": False, "nothing_leaves": True, "lines": [
             f"Jarvis connects only to programs on this Mac: {self.where()} (Ollama); and it runs the speech helper {self.helper}.",

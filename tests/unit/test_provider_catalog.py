@@ -138,8 +138,8 @@ class ChoicesTest(unittest.TestCase):
         self.assertEqual(preset["limits"], {"offline": True})
         llm = {"provider": "local", "model": "qwen3.5-4b-selfjev"}
         self.assertEqual(preset["roles"], {
-            # The first proposed speech model once the speech engines accept it; until then the first engine.
-            "voice": {"provider": "local", "model": catalog._LOCAL_SPEECH[0], "voice": "default"},
+            # The proposed speech and voice models; say stays the brain's default voice (no download).
+            "voice": {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "qwen3-tts:Ryan"},
             "talk": llm, "vision": llm, "worker": llm, "summary": llm,
             # Control keeps its vision model of today.
             "control": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
@@ -282,7 +282,7 @@ class OnThisMacTest(unittest.TestCase):
             "speech": [{"engine": "whisper-server", "ready": True}, {"engine": "mlx-whisper", "ready": False, "reason": "not installed"}],
         })
         voices = [(v["id"], v["default"]) for v in whole["voices"] if v["provider"] == "local"]
-        self.assertEqual(voices, [("default", True), ("Samantha", False)])
+        self.assertEqual(voices, [("default", True), ("qwen3-tts:Ryan", False), ("kokoro:af_heart", False), ("Samantha", False)])
         settings_example = next(e for e in schema.examples("brain") if e["type"] == "settings")
         schema.validate("brain", {**settings_example, "catalog": whole})
 

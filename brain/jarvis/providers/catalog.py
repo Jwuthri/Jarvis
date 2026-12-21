@@ -29,7 +29,8 @@ from jarvis import claude_prices
 from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.cost import LIVE_PRICES, LivePrice
 from jarvis.live import gemini_codec
-from jarvis.live.local_voice.engines import SPEECH_ENGINES
+from jarvis.live.local_voice import tts_mlx
+from jarvis.live.local_voice.engines import DEFAULT_VOICE, SPEECH_ENGINES, SPEECH_MODELS, TTS_MODELS
 from jarvis.providers.local_server import ServerStatus
 
 log = logging.getLogger(__name__)
@@ -182,10 +183,8 @@ _QWEN_VL = "qwen3-vl:8b"
 # ponytail: it is listed last for each role, so default_model stays an Ollama model until the in-process engine
 # is registered in providers/registry.py; move it first then.
 LOCAL_LLM = "qwen3.5-4b-selfjev"
-# The speech-to-text models we propose, default first. A voice model must be one the speech engines accept
-# (SPEECH_ENGINES), so the curated list shows each only once the engines know it.
-STT_MODELS = ("qwen3-asr-0.6b", "parakeet-tdt-0.6b-v3", "whisper-small", "whisper-large-v3-turbo")
-_LOCAL_SPEECH = tuple(dict.fromkeys((*(m for m in STT_MODELS if m in SPEECH_ENGINES), *SPEECH_ENGINES)))
+# The speech-to-text models we propose come first in SPEECH_ENGINES (engines.SPEECH_MODELS), default first.
+_LOCAL_SPEECH = SPEECH_ENGINES
 LOCAL_HINT = "suggested, not tested"
 SERVER_HINT = "on your server"
 # Per role and provider, the curated ids in order; the first is the default. The voice "models" of this Mac
@@ -257,8 +256,10 @@ VOICES: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "openai": ("marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"),
     "gemini": (gemini_codec.DEFAULT_VOICE, "Kore"),
     "xai": ("eve", "ara", "rex"),
-    # The system voice of this Mac (no -v option for say); catalog_message adds the voices say lists.
-    "local": ("default",),
+    # The system voice of this Mac (no -v option for say), then the voices of mlx-audio; catalog_message adds the
+    # voices say lists. ponytail: say stays the default (it needs no download); Settings recommends Qwen3-TTS and the
+    # "All on this Mac" preset uses it.
+    "local": ("default", DEFAULT_VOICE, *(v for v in tts_mlx.DEFAULT_VOICES.values() if v != DEFAULT_VOICE)),
 })
 
 
@@ -328,7 +329,7 @@ PRESETS: tuple[Preset, ...] = (
         "brain (about 3.3 GB of disk, 3 to 4 GB of memory). Every job asks first: small models start jobs you did not ask "
         "for. Download the models first. Not tested yet.",
         MappingProxyType({
-            "voice": _role("local", _LOCAL_SPEECH[0], "default"), "talk": _role("local", LOCAL_LLM),
+            "voice": _role("local", _LOCAL_SPEECH[0], DEFAULT_VOICE), "talk": _role("local", LOCAL_LLM),
             "vision": _role("local", LOCAL_LLM), "worker": _role("local", LOCAL_LLM),
             "control": _role("local", _QWEN_VL_SMALL), "summary": _role("local", LOCAL_LLM),
         }),
@@ -356,21 +357,23 @@ class OfflineModel:
     ollama: bool = False  # downloaded with ollama pull
 
 
+# One line of trade-offs per speech model of engines.SPEECH_MODELS and TTS_MODELS (their ids, labels, repos and
+# sizes come from there).
+_NOTES = {
+    "qwen3-asr-0.6b": "Accurate, 30 languages and 22 Chinese dialects.",
+    "parakeet-tdt-0.6b-v3": "Accurate and quick, 25 European languages.",
+    "whisper-small": "Smallest, 99 languages; weak on single words.",
+    "whisper-large-v3-turbo": "Accurate, 99 languages; slow without a recent Mac.",
+    tts_mlx.QWEN3_TTS: "Natural, about 10 languages; can clone a voice.",
+    tts_mlx.KOKORO: "Small and quick, 8 languages and 54 voices.",
+    "say": "No download: the voices of say. Flatter than the others.",
+}
 OFFLINE_MODELS: tuple[OfflineModel, ...] = (
-    OfflineModel("speech", "qwen3-asr-0.6b", "Qwen3-ASR 0.6B", 1010,
-                 "Accurate, 30 languages and 22 Chinese dialects.", ("mlx-community/Qwen3-ASR-0.6B-8bit",)),
-    OfflineModel("speech", "parakeet-tdt-0.6b-v3", "Parakeet v3", 2509,
-                 "Accurate and quick, 25 European languages.", ("mlx-community/parakeet-tdt-0.6b-v3",)),
-    OfflineModel("speech", "whisper-small", "Whisper small", 481,
-                 "Smallest, 99 languages; weak on single words.", ("mlx-community/whisper-small-mlx",)),
-    OfflineModel("speech", "whisper-large-v3-turbo", "Whisper large-v3 turbo", 1613,
-                 "Accurate, 99 languages; slow without a recent Mac.", ("mlx-community/whisper-large-v3-turbo",)),
+    *(OfflineModel("speech", m.id, m.label, m.size_mb, _NOTES[m.id], (m.repo,) if m.repo else ()) for m in SPEECH_MODELS),
     OfflineModel("speech", "apple-speech", "Apple speech", 0, "No download here: macOS keeps its own model, in the languages it offers."),
     OfflineModel("speech", "whisper-server", "Your whisper server", 0, "A whisper.cpp server you run on this Mac."),
-    OfflineModel("voice", "qwen3-tts:Ryan", "Qwen3-TTS 0.6B", 1973,
-                 "Natural, about 10 languages; can clone a voice.", ("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",)),
-    OfflineModel("voice", "kokoro:af_heart", "Kokoro", 389, "Small and quick, 8 languages and 54 voices.", ("mlx-community/Kokoro-82M-bf16",)),
-    OfflineModel("voice", "default", "macOS voice", 0, "No download: the voices of say. Flatter than the others."),
+    *(OfflineModel("voice", tts_mlx.DEFAULT_VOICES.get(m.id, "default"), m.label, m.size_mb, _NOTES[m.id], (m.repo,) if m.repo else ())
+      for m in TTS_MODELS),
     OfflineModel("llm", LOCAL_LLM, "Qwen3.5-4B with SelfJev", 3291,
                  "Answers, images and decisions from one model in the brain; 3 to 4 GB of memory.", (HF_QWEN35_4B, HF_SELFJEV)),
     OfflineModel("llm", _QWEN_SMALL, "Qwen3 4B (Ollama)", 2500, "Quick text answers; no images.", ollama=True),
