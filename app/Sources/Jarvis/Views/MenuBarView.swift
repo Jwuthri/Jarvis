@@ -33,7 +33,8 @@ struct MenuBarLabel: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Image(systemName: symbol)
+        Image(nsImage: Self.orb(strength: strength))
+            .accessibilityLabel("Jarvis: \(model.stateLabel)")
             .onAppear {
                 // SwiftUI keeps the menu-bar label alive for the app's life, so the panels open the
                 // main and settings windows through it.
@@ -52,14 +53,35 @@ struct MenuBarLabel: View {
             }
     }
 
-    private var symbol: String {
+    /// How bright the orb is: full while Jarvis is live, softer at rest, faint when stopped or offline.
+    private var strength: CGFloat {
         switch model.stateLabel {
-        case "halted": "stop.circle"
-        case "listening", "hearing": "waveform.circle.fill"
-        case "speaking", "thinking": "waveform.circle"
-        case "offline": "exclamationmark.circle"
-        default: "circle.dashed"
+        case "listening", "hearing", "speaking", "thinking": 1
+        case "halted", "offline": 0.4
+        default: 0.75
         }
+    }
+
+    /// The app icon's orb, drawn small for the menu bar: the same body gradient as `Support/AppIcon.svg`
+    /// and its highlight. In colour, so not a template image.
+    static func orb(strength: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let ball = rect.insetBy(dx: 1.5, dy: 1.5)
+            let colors: [NSColor] = [0x6C98FF, 0x2852F5, 0x0E176A, 0x04072A].map { (hex: Int) -> NSColor in
+                let red = CGFloat((hex >> 16) & 0xFF) / 255
+                let green = CGFloat((hex >> 8) & 0xFF) / 255
+                let blue = CGFloat(hex & 0xFF) / 255
+                return NSColor(srgbRed: red, green: green, blue: blue, alpha: strength)
+            }
+            NSGradient(colors: colors, atLocations: [0, 0.38, 0.78, 1], colorSpace: .sRGB)?
+                .draw(in: NSBezierPath(ovalIn: ball), relativeCenterPosition: NSPoint(x: -0.28, y: 0.4))
+            let shine = NSRect(x: ball.minX + ball.width * 0.22, y: ball.minY + ball.height * 0.58, width: ball.width * 0.32, height: ball.height * 0.2)
+            NSColor.white.withAlphaComponent(0.75 * strength).setFill()
+            NSBezierPath(ovalIn: shine).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
     }
 }
 
