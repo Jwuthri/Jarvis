@@ -191,16 +191,19 @@ The **worker** role (file jobs) is outside this brief. Sub-2B models are poor at
 
 Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set needs a 16 GB Mac. On an 8 GB Mac, pick Parakeet and Kokoro instead (both in the list), which saves about 1.5–2 GB of memory.
 
-**Expected voice round trip** (end of speech to first sound):
+**Voice round trip, measured on this Mac** (M5 Pro, 48 GB, 21 December 2026; main at `db76f69`). Real engines, warm, three runs each: a 3–4 s question spoken by the TTS, transcribed, answered by `qwen3.5-4b-selfjev` (adapter off, a `start_job` tool offered, 19-token answer), then the first sentence of the answer synthesized. The end-of-speech wait is Jarvis's VAD setting, not measured.
 
-| Step | Time | Basis |
+| Step | Qwen3-TTS 0.6B (default) | Kokoro-82M |
 |---|---|---|
-| End-of-speech detection | 300–500 ms | Jarvis's VAD silence window |
-| Speech to text, ~3 s utterance | 40–100 ms | Qwen3-ASR 0.6B RTF 0.012–0.015 on MLX [Q1] |
-| Decision, only when the turn branches | 0–400 ms | Measured: 60–100 ms for a yes/no, ~230 ms for a 3-way choice on a short state |
-| LLM first sentence (~15 tokens) | 150–400 ms | qwen3:4b measured at 44–90 tok/s on this Mac; Jarvis's longer system prompt adds some |
-| Text to speech, first audio | 130–400 ms | Qwen3-TTS 0.6B on mlx-audio, community reports [T2][T3]; not measured here |
-| **Total** | **~0.7–1.8 s** | Loading the model adds a few seconds on the first turn only |
+| End-of-speech wait (`end_silence_ms`) | 700 ms | 700 ms |
+| Speech to text, Qwen3-ASR 0.6B | 95–180 ms | 85–95 ms |
+| Answer, Qwen3.5-4B (whole answer, not streamed) | 400–540 ms | 305–385 ms |
+| First sentence of speech (~5–6 s of audio) | **1,390–2,020 ms** | 145–285 ms |
+| **End of speech to first sound** | **~2.6–3.4 s** | **~1.2–1.4 s** |
+| Memory (MLX active, all three loaded) | 6.1 GB (peak 9.7 GB) | 4.4 GB (peak 6.0 GB) |
+| First load | ASR 1.0–1.2 s, TTS 2.0–2.2 s, LLM 1.4–1.6 s | same |
+
+Qwen3-TTS is the slow step: Jarvis asks for a whole sentence before playing it, and Qwen3-TTS makes speech at about 0.3× real time, so a long first sentence waits 1.4–2 s. Playing its chunks as they come (mlx-audio streams them) would bring first sound near Kokoro's; that needs the local voice to accept chunks within a sentence. Decisions were not in this path (not wired yet).
 
 Alternative sets for the picker:
 
