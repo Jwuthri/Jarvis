@@ -1,0 +1,234 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import JarvisCore
+import Metal
+import SwiftUI
+import Testing
+import UniformTypeIdentifiers
+@testable import JarvisUI
+
+// Renders the main views to PNG files with fixed sample data and the still orb, so the design can be
+// checked without launching the app. The files go to $JARVIS_SNAPSHOT_DIR (CI uploads that folder as
+// the ui-snapshots artifact), else to a temporary folder.
+
+/// The platform side of a session, doing nothing: the sample session never touches a device.
+@MainActor
+private final class QuietEffects: SessionEffects {
+    func send(_ message: ClientMessage) -> Bool { true }
+    func silenceVoice() {}
+    func gateChanged(_ gate: LiveGate) {}
+    func paceChanged(_ pace: CapturePace) {}
+    func dropFrames(_ kind: FrameKind) {}
+    func dropSnapshot(id: UInt16) -> Bool { false }
+    func dropSnapshots() -> [UInt16] { [] }
+    func enqueueSnapshot(id: UInt16, image: Data) {}
+    func forceScreenFrame() {}
+    func takeSnapshot(id: UInt16, ticket: SnapshotTicket) {}
+    func startAudio() async throws {}
+    func stopAudio() async {}
+    func openShare() async throws -> ShareInfo? { ShareInfo(label: "Notes", width: 1512, height: 982) }
+    func closeShare() {}
+    func openCamera() async throws -> String { "Camera" }
+    func closeCamera() {}
+    func cursorChanged(_ cursor: JarvisCursor?) {}
+}
+
+@MainActor
+private final class QuietCommands: AppCommands {
+    func restartBrain() {}
+    func reconnect() {}
+    func showTranscript() {}
+    func showSettings() {}
+    func toggleConsole() {}
+    func closeConsole() {}
+    var cameraSession: AVCaptureSession? { nil }
+}
+
+/// A session in the middle of things: a finished read job, a background job in Notes with its pointer,
+/// costs and an approval.
+@MainActor
+private struct Sample {
+    static let start = 1_800_000_000.0
+    let effects = QuietEffects()
+    let commands = QuietCommands()
+    let ui = UIState()
+    let levels = LiveLevels()
+    let model: SessionModel
+    /// The moment every picture shows: 42 s into the Notes job.
+    let now = start + 60
+
+    init(controlRunning: Bool = true) async {
+        let clock = Clock()
+        model = SessionModel(effects: effects, now: { clock.value })
+        func receive(_ json: String) { model.receive(try! MessageCoding.decode(json)) }
+        let welcome = """
+        {"type":"welcome","v":1,"session_id":"s-1","resumed":false,"provider":"openai","model":"gpt-realtime","voice":"marin",
+         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1},
+         "sync":{"confirms":[],"questions":[],"jobs":[],"halted":false,"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
+        """
+        guard case .welcome(let w) = try! MessageCoding.decode(welcome) else { fatalError("bad welcome") }
+        model.linkChanged(.open, welcome: w)
+        receive(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#)
+        await model.start()
+        await model.startSharing()
+        receive(#"{"type":"transcript","role":"user","text":"What is on my calendar on Friday?","final":true,"turn":1}"#)
+        receive(#"{"type":"task","job_id":"job-1","phase":"started","text":"Looked in Calendar","cost_usd":0,"access":"read"}"#)
+        clock.value = Sample.start + 18
+        receive(#"{"type":"task","job_id":"job-1","phase":"done","text":"Two events on Friday.","cost_usd":0.02}"#)
+        receive(#"{"type":"transcript","role":"model","text":"Friday has two things: a design review at ten and lunch with Sam at half past twelve.","final":true,"turn":2}"#)
+        receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":true,"turn":3}"#)
+        receive(#"{"type":"transcript","role":"model","text":"I will add it in Notes.","final":true,"turn":4}"#)
+        receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false}"#)
+        receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
+        if controlRunning {
+            receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"Add milk to Shopping","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)
+            for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
+                receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
+            }
+            receive(#"""
+            {"type":"cursor","job_id":"job-9","phase":"begin","mode":"background","x":812.0,"y":380.0,"label":"type 4 characters","window":{"id":4711,"app":"Notes","bundle_id":"com.apple.Notes","x":300.0,"y":80.0,"w":900.0,"h":640.0}}
+            """#)
+            receive(#"{"type":"state","live":"listening","worker":"running","halted":false}"#)
+        }
+    }
+
+    /// A permission card as the brain asks for a background job.
+    static func askingCard() -> ConfirmCard {
+        let model = SessionModel(effects: QuietEffects(), now: { start })
+        let welcome = """
+        {"type":"welcome","v":1,"session_id":"s-2","resumed":false,"provider":"fake","model":"parrot","voice":"none",
+         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1},
+         "sync":{"confirms":[],"questions":[],"jobs":[],"halted":false,"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
+        """
+        guard case .welcome(let w) = try! MessageCoding.decode(welcome) else { fatalError("bad welcome") }
+        model.linkChanged(.open, welcome: w)
+        model.receive(try! MessageCoding.decode(#"{"type":"task","job_id":"job-9","phase":"waiting","text":"add milk","cost_usd":0,"access":"control","app":"Notes"}"#))
+        model.receive(try! MessageCoding.decode(#"""
+        {"type":"confirm.request","confirm_id":"c-1","job_id":"job-9","action":"worker.control","detail":"add milk","question":"I see only the Notes window. Your mouse and keyboard stay yours.","tier":"click","expires_ms":60000,"options":["once","session"]}
+        """#))
+        return model.confirms[0]
+    }
+}
+
+@MainActor
+private final class Clock {
+    var value = Sample.start
+}
+
+@MainActor
+@Suite(.serialized) struct SnapshotTests {
+    private static var folder: URL {
+        if let path = ProcessInfo.processInfo.environment["JARVIS_SNAPSHOT_DIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory.appending(path: "jarvis-ui-snapshots", directoryHint: .isDirectory)
+    }
+
+    /// Renders `view` at 2x on the app's background and writes `name`.png.
+    private func render(_ name: String, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) throws {
+        let content = view()
+            .padding(24)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .background(Palette.background)
+            .environment(\.jarvisAnimates, false)
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+        let image = try #require(renderer.cgImage, "\(name) did not render")
+        #expect(image.width >= Int(width) * 2)
+        try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        let url = Self.folder.appending(path: "\(name).png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination), "\(name).png was not written")
+    }
+
+    private func capsule(_ state: CapsuleState, now: Double = Sample.start + 42) -> CapsuleView {
+        var history = LevelHistory()
+        for index in 0..<history.count { history.push(0.25 + 0.6 * abs(sin(Double(index) * 0.9))) }
+        return CapsuleView(
+            state: state, level: 0.5, history: history, now: now, connected: true,
+            stopJob: {}, answer: { _, _, _ in }, perform: { _ in }, open: {}
+        )
+    }
+
+    @Test func capsuleStates() throws {
+        let states: [(String, CapsuleState)] = [
+            ("capsule-standby", .standby("Standby. Say something.")),
+            ("capsule-listening", .listening),
+            ("capsule-speaking", .speaking(caption: Caption.live("Friday has two things: a design review at ten and lunch with Sam at half past twelve."))),
+            ("capsule-working", .working(jobId: "job-9", app: "Notes", step: "Type 4 characters", startedAt: Sample.start, elapsedS: 0, stopping: false)),
+            ("capsule-paused", .paused("Stopped. Nothing runs.", action: .resume)),
+        ]
+        for (name, state) in states {
+            try render(name, width: 520) { capsule(state) }
+        }
+    }
+
+    @Test func permissionCard() throws {
+        let card = Sample.askingCard()
+        try render("capsule-asking", width: 520) { capsule(.asking(card), now: Sample.start + 2) }
+    }
+
+    @Test func console() async throws {
+        let sample = await Sample()
+        try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands) }
+    }
+
+    @Test func meterAndScope() async throws {
+        let sample = await Sample()
+        let reading = MeterReading(try #require(sample.model.usage))
+        try render("meter", width: 420) { MeterView(reading: reading).padding(18).card() }
+        let scope = try #require(ScopeReading.reading(job: sample.model.job, cursor: sample.model.cursor))
+        try render("scope", width: 420) { ScopeView(reading: scope).padding(18).card() }
+    }
+
+    @Test func orbMoods() throws {
+        try render("orb", width: 760) {
+            HStack(spacing: 28) {
+                ForEach(OrbMood.allCases, id: \.self) { mood in
+                    VStack(spacing: 10) {
+                        OrbView(mood: mood, size: 110)
+                        Text(mood.rawValue).sectionLabel()
+                    }
+                }
+            }
+            .padding(24)
+        }
+        try render("orb-hero", width: 320) { OrbView(mood: .listening, size: Metrics.heroOrb).padding(26) }
+    }
+
+    @Test func transcriptWindow() async throws {
+        let sample = await Sample()
+        try render("transcript", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+    }
+}
+
+@Suite struct OrbShaderTests {
+    /// The shader is compiled from source at run time, so a mistake in it shows only here.
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "this machine has no Metal device"))
+    func shaderCompiles() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let pipeline = try OrbGPU.pipeline(device: device)
+        #expect(pipeline.device === device)
+    }
+
+    @Test func uniformsMatchTheShaderLayout() {
+        // OrbUniforms: six floats, then a float2 aligned to 8 bytes.
+        #expect(MemoryLayout<OrbShader.Uniforms>.stride == 32)
+        #expect(MemoryLayout<OrbShader.Uniforms>.offset(of: \.size) == 24)
+    }
+
+    @Test func moodsDifferAndChangesFlow() {
+        let styles = OrbMood.allCases.map(OrbShader.style)
+        #expect(Set(styles.map { "\($0.speed) \($0.glow) \($0.ripple) \($0.pulse)" }).count == OrbMood.allCases.count)
+        let standby = OrbShader.style(.standby), working = OrbShader.style(.working)
+        let step = OrbShader.approach(standby, working, rate: 0.5)
+        #expect(step.speed == (standby.speed + working.speed) / 2)
+        #expect(OrbShader.style(.speaking).ripple > 0 && OrbShader.style(.standby).ripple == 0)
+    }
+}

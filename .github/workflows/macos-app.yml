@@ -1,5 +1,6 @@
-# Build and test the native macOS app (app/) on a macOS runner: the unit tests of JarvisCore, then the
-# release build and the app bundle. Nothing here launches the app or touches a microphone or a screen.
+# Build and test the native macOS app (app/) on a macOS runner: the unit tests, the pictures of the
+# main views (artifact ui-snapshots), then the release build and the app bundle. Nothing here launches
+# the app or touches a microphone or a screen.
 name: macOS app
 
 on:
@@ -22,8 +23,18 @@ jobs:
         run: |
           swift --version
           xcrun --show-sdk-version
-      - name: Unit tests
+      - name: Unit tests and UI snapshots
+        # The snapshot tests render the main views to PNG files with fixed sample data.
+        env:
+          JARVIS_SNAPSHOT_DIR: ${{ github.workspace }}/app/build/ui-snapshots
         run: swift test --package-path app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-snapshots
+          path: app/build/ui-snapshots
+          if-no-files-found: error
+          retention-days: 14
       - name: Build the app bundle
         # build-app.sh checks that the repository holds the brain; it does not need the Python environment.
         run: app/scripts/build-app.sh

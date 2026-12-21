@@ -166,25 +166,40 @@ public struct BrainSettings: Sendable, Equatable {
 public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
     /// No mouse-and-keyboard jobs, whatever the brain's settings file says.
     case off
+    /// Control jobs see the screen and say what they would do; nothing is clicked or typed.
+    case dryRun = "dry-run"
     /// One app at a time with Jarvis's own cursor; the user's mouse and keyboard stay free. The first job
-    /// in each app asks, with "Allow for this session" on the card.
+    /// in each app asks, with "For this session" on the card.
     case background
     /// The real mouse and keyboard, while the user watches. Every job asks.
     case drive
 
     public var id: String { rawValue }
 
+    /// The slot's name.
     public var title: String {
         switch self {
         case .off: "Off"
-        case .background: "In the background (own cursor, your mouse stays free)"
-        case .drive: "With my mouse and keyboard"
+        case .dryRun: "Dry run"
+        case .background: "Background"
+        case .drive: "My mouse"
+        }
+    }
+
+    /// The one line under the slots, in Jarvis's voice.
+    public var help: String {
+        switch self {
+        case .off: "I only talk and look. I never touch your apps."
+        case .dryRun: "I look at your screen and say what I would do. Nothing is clicked or typed."
+        case .background: "I work in one app with my own pointer. Your mouse and keyboard stay yours."
+        case .drive: "I move your pointer while you watch. I ask before every job."
         }
     }
 
     public var arguments: [String] {
         switch self {
         case .off: ["--no-control"]
+        case .dryRun: ["--allow-control", "--control-mode", "dry-run"]
         case .background: ["--allow-control", "--control-mode", "background", "--control-approval", "session"]
         case .drive: ["--allow-control", "--control-mode", "drive"]
         }
@@ -202,11 +217,21 @@ public enum EchoChoice: String, Sendable, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
+    /// The segment's name.
     public var title: String {
         switch self {
-        case .speakers: "Speakers (Jarvis ignores its own echo)"
-        case .speakersNoTalkingOver: "Speakers, no talking over Jarvis"
+        case .speakers: "Speakers"
+        case .speakersNoTalkingOver: "No talk-over"
         case .headset: "Headset"
+        }
+    }
+
+    /// The line under the segments, in Jarvis's voice.
+    public var help: String {
+        switch self {
+        case .speakers: "You can talk over me; I ignore my own echo."
+        case .speakersNoTalkingOver: "I do not listen while I talk. Press space to cut me off."
+        case .headset: "Every sound from the microphone reaches me."
         }
     }
 

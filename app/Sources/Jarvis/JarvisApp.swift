@@ -1,5 +1,6 @@
 import AppKit
 import JarvisCore
+import JarvisUI
 import SwiftUI
 
 @main
@@ -8,19 +9,20 @@ struct JarvisApp: App {
 
     var body: some Scene {
         Window("Jarvis", id: "main") {
-            MainView(controller: delegate.controller, model: delegate.controller.model, ui: delegate.ui)
-                .frame(minWidth: 560, minHeight: 520)
+            TranscriptWindow(model: delegate.controller.model, levels: delegate.controller.levels, commands: delegate.controller, ui: delegate.controller.ui)
+                .frame(minWidth: 760, minHeight: 560)
+                .jarvisRoot()
         }
-        .defaultSize(width: 720, height: 760)
+        .defaultSize(width: 1000, height: 760)
 
         MenuBarExtra {
             MenuBarView(controller: delegate.controller, model: delegate.controller.model)
         } label: {
-            MenuBarLabel(model: delegate.controller.model)
+            MenuBarLabel(controller: delegate.controller, model: delegate.controller.model)
         }
 
         Settings {
-            SettingsView(keys: delegate.keys, controller: delegate.controller)
+            SettingsView(keys: delegate.keys, controller: delegate.controller).jarvisRoot()
         }
     }
 }
@@ -28,7 +30,6 @@ struct JarvisApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = AppController()
-    let ui = UIState()
     let keys = KeysModel()
     private var quitting = false
 

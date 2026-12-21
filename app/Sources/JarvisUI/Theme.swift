@@ -1,0 +1,235 @@
+import SwiftUI
+
+// The design tokens: every colour, radius, size and type style of the app. Dark only; the app forces
+// the dark appearance for all its windows.
+
+public enum Palette {
+    public static let background = Color(hex: 0x0A0A0B)
+    public static let surface = Color(hex: 0x19191B)
+    public static let inset = Color(hex: 0x111113)
+    public static let raised = Color(hex: 0x2E2E33)
+    public static let chip = Color(hex: 0x232326)
+    public static let hairline = Color.white.opacity(0.07)
+    public static let text = Color(hex: 0xFAFAFA)
+    public static let secondary = Color(hex: 0xA1A1A6)
+    public static let accent = Color(hex: 0x8FB4FF)
+    public static let orbDeep = Color(hex: 0x2852F5)
+    public static let orbHighlight = Color(hex: 0x7EC9FF)
+    public static let orbShadow = Color(hex: 0x0E176A)
+    public static let orbAbyss = Color(hex: 0x04072A)
+    public static let stop = Color(hex: 0xD93036)
+    public static let done = Color(hex: 0x3DD68C)
+    public static let meterEmpty = Color(hex: 0x2E2E33)
+    /// The off mark of a reach slot.
+    public static let slotMark = Color(hex: 0x3A3A40)
+    /// The scope's face.
+    public static let scopeFace = Color(hex: 0x0E0F14)
+}
+
+public enum Radius {
+    public static let card: CGFloat = 22
+    public static let insetCard: CGFloat = 16
+    public static let permission: CGFloat = 24
+    public static let tray: CGFloat = 20
+    public static let slot: CGFloat = 14
+    public static let button: CGFloat = 12
+    public static let keycap: CGFloat = 7
+}
+
+public enum Metrics {
+    public static let heroOrb: CGFloat = 220
+    public static let miniOrb: CGFloat = 22
+    public static let cardOrb: CGFloat = 28
+    public static let capsuleHeight: CGFloat = 44
+    public static let permissionWidth: CGFloat = 420
+    public static let cardPadding: CGFloat = 18
+    public static let buttonHeight: CGFloat = 36
+    public static let slotHeight: CGFloat = 54
+    public static let stateSlotHeight: CGFloat = 44
+    public static let consoleWidth: CGFloat = 360
+}
+
+public enum Typeface {
+    public static let body = Font.system(size: 13)
+    public static let bodyStrong = Font.system(size: 13, weight: .semibold)
+    public static let label = Font.system(size: 11, weight: .semibold)
+    public static let cardTitle = Font.system(size: 16, weight: .bold)
+    public static let caption = Font.system(size: 20, weight: .semibold)
+    public static let capsule = Font.system(size: 14, weight: .medium)
+    public static let small = Font.system(size: 12)
+    public static let smallStrong = Font.system(size: 12, weight: .semibold)
+    public static let keycap = Font.system(size: 11, weight: .semibold)
+    /// Jarvis's words in the transcript.
+    public static let spoken = Font.system(size: 22, weight: .semibold)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+// MARK: - Motion
+
+private struct AnimatesKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False with Reduce Motion on, and in still renders: the orb and the scope stand still and state
+    /// changes cross-fade.
+    public var jarvisAnimates: Bool {
+        get { self[AnimatesKey.self] }
+        set { self[AnimatesKey.self] = newValue }
+    }
+}
+
+/// Sets `jarvisAnimates` from the system's Reduce Motion setting.
+private struct MotionFromSystem: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.environment(\.jarvisAnimates, !reduceMotion)
+    }
+}
+
+extension View {
+    /// The app's look for a window or panel root: dark, and motion as the system says.
+    public func jarvisRoot() -> some View {
+        modifier(MotionFromSystem()).environment(\.colorScheme, .dark).preferredColorScheme(.dark)
+    }
+
+    /// The upper-case section label: 11 semibold, tracked, secondary.
+    public func sectionLabel() -> some View {
+        font(Typeface.label).tracking(0.88).textCase(.uppercase).foregroundStyle(Palette.secondary)
+    }
+
+    /// A floating dark surface: the 7 % hairline ring and a shadow underneath.
+    func floatingSurface(radius: CGFloat, shadow: Bool = true) -> some View {
+        background(Palette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(shadow ? 0.45 : 0), radius: 20, y: 12)
+    }
+
+    /// A card on the window's background: no ring, no shadow.
+    public func card(radius: CGFloat = Radius.card, fill: Color = Palette.surface) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+// MARK: - Small parts
+
+/// A key as the user presses it: "space", "esc".
+public struct Keycap: View {
+    let text: String
+
+    public init(_ text: String) { self.text = text }
+
+    public var body: some View {
+        Text(text).font(Typeface.keycap).foregroundStyle(Palette.text)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Palette.chip, in: RoundedRectangle(cornerRadius: Radius.keycap, style: .continuous))
+    }
+}
+
+/// An app's name as a tag.
+struct AppTag: View {
+    let name: String
+
+    var body: some View {
+        Text(name).font(Typeface.keycap).foregroundStyle(Palette.text).lineLimit(1)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Palette.chip, in: RoundedRectangle(cornerRadius: Radius.keycap, style: .continuous))
+    }
+}
+
+/// The buttons of the app. Every one is a real button with its title as its label.
+public struct JarvisButtonStyle: ButtonStyle {
+    public enum Kind: Sendable { case primary, secondary, quiet, stop }
+
+    let kind: Kind
+    var height: CGFloat = Metrics.buttonHeight
+
+    public init(_ kind: Kind, height: CGFloat = Metrics.buttonHeight) {
+        self.kind = kind
+        self.height = height
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        StyledButton(kind: kind, height: height, configuration: configuration)
+    }
+
+    private struct StyledButton: View {
+        let kind: Kind
+        let height: CGFloat
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(kind == .stop ? Font.system(size: 13, weight: .bold) : Typeface.bodyStrong)
+                .tracking(kind == .stop ? 0.5 : 0)
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, kind == .quiet ? 12 : 16)
+                .frame(height: height)
+                .background(background, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+        }
+
+        private var foreground: Color {
+            switch kind {
+            case .primary: Palette.background
+            case .secondary, .stop: Palette.text
+            case .quiet: Palette.secondary
+            }
+        }
+
+        private var background: Color {
+            switch kind {
+            case .primary: Palette.text
+            case .secondary: Palette.chip
+            case .quiet: .clear
+            case .stop: Palette.stop
+            }
+        }
+    }
+}
+
+/// A round button with a symbol drawn in shapes (no icon font), labelled for VoiceOver.
+struct RoundIconButton<Glyph: View>: View {
+    let label: String
+    let size: CGFloat
+    var fill: Color = Palette.chip
+    let action: () -> Void
+    @ViewBuilder let glyph: () -> Glyph
+
+    var body: some View {
+        Button(action: action) {
+            glyph().frame(width: size, height: size).background(fill, in: Circle()).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+/// The square of a stop button.
+struct StopGlyph: View {
+    var side: CGFloat = 10
+    var body: some View {
+        RoundedRectangle(cornerRadius: side / 4, style: .continuous).fill(Palette.text).frame(width: side, height: side)
+    }
+}
+
+/// A check mark for finished jobs.
+struct CheckMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.12, y: rect.minY + rect.height * 0.55))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.4, y: rect.minY + rect.height * 0.82))
+        path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.1, y: rect.minY + rect.height * 0.2))
+        return path
+    }
+}

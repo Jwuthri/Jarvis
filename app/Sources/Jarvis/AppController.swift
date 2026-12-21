@@ -1,14 +1,20 @@
 import AppKit
 import JarvisCore
+import JarvisUI
 import os
+import SwiftUI
 
-/// Wires the platform parts (brain process, socket, audio, window, camera, shortcut) to the session
-/// model. The model holds the logic; this class only carries out what it asks.
+/// Wires the platform parts (brain process, socket, audio, panels, windows, camera, shortcut) to the
+/// session model. The model holds the logic; this class only carries out what it asks.
 @MainActor
-final class AppController: SessionEffects {
+final class AppController: SessionEffects, AppCommands {
     let model = SessionModel(effects: nil)
+    let levels = LiveLevels()
+    let ui = UIState()
     /// The camera session, for the preview.
-    var cameraSession: AVCaptureSessionBox { AVCaptureSessionBox(session: camera.session) }
+    var cameraSession: AVCaptureSession? { camera.session }
+    /// Opens the transcript window; set by the menu-bar item, which SwiftUI keeps alive for the app's life.
+    var openTranscriptWindow: (() -> Void)?
 
     private let links = Locked<BrainLink?>(nil)
     private var hub: MediaHub!
@@ -18,6 +24,8 @@ final class AppController: SessionEffects {
     private var camera: CameraCapture!
     private var hotKey: StopHotKey!
     private let overlay = CursorOverlay()
+    private var panels: SurfacePanels!
+    private var levelTimer: Timer?
     private var address: BrainAddress?
     private var ticker: Timer?
     private var keyMonitor: Any?
@@ -68,12 +76,15 @@ final class AppController: SessionEffects {
         camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
         hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
         model.attach(self)
+        panels = SurfacePanels(model: model, levels: levels, commands: self, ui: ui)
     }
 
     // MARK: - App life
 
     func launch() {
         Self.migrateSettings(UserDefaults.standard)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        panels.show()
         hotKey.register()
         installKeyMonitor()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -85,7 +96,9 @@ final class AppController: SessionEffects {
     /// Quit: end the live run, close the socket and the devices, stop the brain.
     func shutdown() async {
         ticker?.invalidate()
+        levelTimer?.invalidate()
         overlay.hide()
+        panels.hide()
         hotKey.unregister()
         if model.liveRequested { await model.stop() }
         closeLink()
@@ -203,17 +216,55 @@ final class AppController: SessionEffects {
         }
     }
 
-    func startAudio() async throws { try await audio.start() }
-    func stopAudio() async { audio.stop() }
+    func startAudio() async throws {
+        try await audio.start()
+        startLevels()
+    }
+
+    func stopAudio() async {
+        audio.stop()
+        levelTimer?.invalidate()
+        levelTimer = nil
+        levels.reset()
+    }
+
+    /// Sample the audio levels for the capsule's waveform and the orb while audio runs.
+    private func startLevels() {
+        levelTimer?.invalidate()
+        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let (mic, voice) = self.hub.levels()
+                self.levels.update(micRMS: mic, voiceRMS: voice)
+            }
+        }
+    }
     func openShare() async throws -> ShareInfo? { try await share.open() }
     func closeShare() { share.close() }
     func openCamera() async throws -> String { try await camera.open() }
     func closeCamera() { camera.close() }
     func cursorChanged(_ cursor: JarvisCursor?) { overlay.show(cursor) }
 
+    // MARK: - AppCommands
+
+    func showTranscript() {
+        panels.closeConsole()
+        openTranscriptWindow?()
+        NSApp.activate()
+    }
+
+    func showSettings() {
+        panels.closeConsole()
+        NSApp.activate()
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+    }
+
+    func toggleConsole() { panels.toggleConsole() }
+    func closeConsole() { panels.closeConsole() }
+
     // MARK: - Keys and lights
 
-    /// Esc twice within a second is STOP. Space, unless a text field has the focus, cuts the reply Jarvis is
+    /// Esc closes the console; twice within a second it is STOP. Space, unless a text field has the focus, cuts the reply Jarvis is
     /// speaking and wakes Jarvis from standby, as in the web page. A local monitor sees only keys typed
     /// into Jarvis's own windows.
     private func installKeyMonitor() {
@@ -229,7 +280,8 @@ final class AppController: SessionEffects {
     private func handleKey(_ keyCode: UInt16, isRepeat: Bool) -> Bool {
         guard !isRepeat else { return false }
         switch keyCode {
-        case 53:  // Escape
+        case 53:  // Escape: once closes the console, twice within a second is STOP.
+            if panels.consoleIsOpen { panels.closeConsole() }
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastEscape <= 1 {
                 lastEscape = 0
@@ -265,9 +317,4 @@ import AVFoundation
 /// A weak reference to the controller that the media callbacks carry; read only on the main thread.
 private final class Owner: @unchecked Sendable {
     weak var controller: AppController?
-}
-
-/// The camera session handed to the preview view.
-struct AVCaptureSessionBox {
-    let session: AVCaptureSession?
 }

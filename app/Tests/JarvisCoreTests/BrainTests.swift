@@ -54,6 +54,7 @@ import Testing
             return Array(BrainLaunch.arguments(settings).dropFirst(7).dropLast(2))
         }
         #expect(arguments("off") == ["--no-control"])
+        #expect(arguments("dry-run") == ["--allow-control", "--control-mode", "dry-run"])
         #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session"])
         #expect(arguments("drive") == ["--allow-control", "--control-mode", "drive"])
         #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
