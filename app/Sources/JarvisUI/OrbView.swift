@@ -26,13 +26,19 @@ public struct OrbView: View {
     public var body: some View {
         Group {
             if live, animates, OrbGPU.shared != nil {
+                // The shader draws the disc at 84 % of the view and its glow around it.
                 LiveOrb(mood: mood, level: level)
+            } else if live {
+                // The same disc and glow, still.
+                StillOrb(mood: mood, small: false)
+                    .padding(size * 0.08)
+                    .shadow(color: Palette.orbDeep.opacity(glow), radius: size * 0.16)
             } else {
                 StillOrb(mood: mood, small: size < 60)
+                    .shadow(color: Palette.orbDeep.opacity(size < 60 ? 0 : glow), radius: size * 0.32)
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: Palette.orbDeep.opacity(size < 60 ? 0 : glow), radius: size * 0.32)
         .accessibilityHidden(true)
     }
 

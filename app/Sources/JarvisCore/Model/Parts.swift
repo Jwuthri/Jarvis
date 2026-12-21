@@ -90,6 +90,7 @@ public struct JobView: Equatable, Sendable {
 
     public var accessText: String {
         if isControl && dryRun { return "dry run: shows what it would do" }
+        if isControl, let app { return "works in \(app) with its own pointer" }
         switch access {
         case "read": return "read-only"
         case "write": return "can change files"

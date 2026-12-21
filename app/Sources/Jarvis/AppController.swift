@@ -20,6 +20,7 @@ final class AppController: SessionEffects, AppCommands {
     var openTranscriptWindow: (() -> Void)?
     var openSettingsWindow: (() -> Void)?
     var openAgreementWindow: (() -> Void)?
+    var openDiagnosticsWindow: (() -> Void)?
 
     private let links = Locked<BrainLink?>(nil)
     private var hub: MediaHub!
@@ -279,6 +280,12 @@ final class AppController: SessionEffects, AppCommands {
         guard !UserDefaults.standard.bool(forKey: BrainSettings.agreedKey) else { return }
         openAgreementWindow?()
         NSApp.activate()
+    }
+
+    func showDiagnostics() {
+        panels.closeConsole()
+        openDiagnosticsWindow?()
+        if !model.controlRunning { NSApp.activate() }
     }
 
     func toggleConsole() { panels.toggleConsole() }

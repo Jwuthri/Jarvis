@@ -41,6 +41,7 @@ private final class QuietCommands: AppCommands {
     func reconnect() {}
     func showTranscript() {}
     func showSettings() {}
+    func showDiagnostics() {}
     func toggleConsole() {}
     func openConsole() {}
     func closeConsole() {}
@@ -82,8 +83,8 @@ private struct Sample {
         receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":true,"turn":3}"#)
         receive(#"{"type":"transcript","role":"model","text":"I will add it in Notes.","final":true,"turn":4}"#)
         receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false}"#)
-        receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
         if controlRunning {
+            receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
             receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"Add milk to Shopping","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)
             for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
                 receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
@@ -213,6 +214,16 @@ private final class Clock {
         try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
     }
 
+    @Test func calmConsoleAndTranscript() async throws {
+        let sample = await Sample(controlRunning: false)
+        try render("console-calm", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+        try renderInWindow("transcript-calm", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+        try render("diagnostics", width: 560) { DiagnosticsView(model: sample.model).padding(-24) }
+    }
+
     @Test func meterAndScope() async throws {
         let sample = await Sample()
         let reading = MeterReading(try #require(sample.model.usage))
@@ -319,18 +330,20 @@ private final class Clock {
     }
 
     @Test func uniformsMatchTheShaderLayout() {
-        // OrbUniforms: six floats, then a float2 aligned to 8 bytes.
-        #expect(MemoryLayout<OrbShader.Uniforms>.stride == 32)
-        #expect(MemoryLayout<OrbShader.Uniforms>.offset(of: \.size) == 24)
+        // OrbUniforms: eight floats, then a float2 aligned to 8 bytes.
+        #expect(MemoryLayout<OrbShader.Uniforms>.stride == 40)
+        #expect(MemoryLayout<OrbShader.Uniforms>.offset(of: \.size) == 32)
     }
 
     @Test func moodsDifferAndChangesFlow() {
         let styles = OrbMood.allCases.map(OrbShader.style)
-        #expect(Set(styles.map { "\($0.speed) \($0.glow) \($0.ripple) \($0.pulse)" }).count == OrbMood.allCases.count)
+        #expect(Set(styles.map { "\($0.speed) \($0.exposure) \($0.glow) \($0.wave) \($0.ripple) \($0.core)" }).count == OrbMood.allCases.count)
         let standby = OrbShader.style(.standby), working = OrbShader.style(.working)
         let step = OrbShader.approach(standby, working, rate: 0.5)
         #expect(step.speed == (standby.speed + working.speed) / 2)
         #expect(OrbShader.style(.speaking).ripple > 0 && OrbShader.style(.standby).ripple == 0)
+        #expect(OrbShader.style(.working).wave > 0 && OrbShader.style(.asking).core > OrbShader.style(.listening).core)
+        #expect(OrbShader.style(.standby).exposure < OrbShader.style(.listening).exposure, "standby is darker")
     }
 }
 

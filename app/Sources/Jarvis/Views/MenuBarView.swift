@@ -21,6 +21,7 @@ struct MenuBarView: View {
         Divider()
         Button("Console") { controller.toggleConsole() }
         Button("Transcript") { controller.showTranscript() }
+        Button("Diagnostics") { controller.showDiagnostics() }
         Button("Quit Jarvis") { NSApp.terminate(nil) }
     }
 }
@@ -41,6 +42,7 @@ struct MenuBarLabel: View {
                 controller.openTranscriptWindow = { open(id: "main") }
                 controller.openSettingsWindow = { settings() }
                 controller.openAgreementWindow = { open(id: "agreement") }
+                controller.openDiagnosticsWindow = { open(id: "diagnostics") }
                 controller.showAgreementIfNew()
             }
             // A new job opens the window so its steps can be watched. Not for a job that uses the mouse

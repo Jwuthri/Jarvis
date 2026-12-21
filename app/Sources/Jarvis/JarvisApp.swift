@@ -21,6 +21,11 @@ struct JarvisApp: App {
             MenuBarLabel(controller: delegate.controller, model: delegate.controller.model)
         }
 
+        Window("Diagnostics", id: "diagnostics") {
+            DiagnosticsView(model: delegate.controller.model).jarvisRoot()
+        }
+        .windowResizability(.contentSize)
+
         Window("Welcome to Jarvis", id: "agreement") {
             AgreementWindow(controller: delegate.controller, keys: delegate.keys)
         }

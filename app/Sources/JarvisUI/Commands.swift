@@ -9,6 +9,7 @@ public protocol AppCommands: AnyObject {
     func reconnect()
     func showTranscript()
     func showSettings()
+    func showDiagnostics()
     func toggleConsole()
     func openConsole()
     func closeConsole()

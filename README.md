@@ -274,13 +274,17 @@ and write folders stay as set there. Do not put a control option in `JarvisBrain
 
 **The transcript window** (menu bar > **Transcript**, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
 words large, and what it did as notes in the margin beside the sentence that started it: the live job
-with each step, its scope and **Stop this job**; ended jobs with a check, their result and time, and
-**Undo changes** for the last write job. Jarvis's orb sits at the bottom with its state, next to
-**Start**, **Share window**, **Camera**, **Memory**, **Interrupt** (`space`) and **STOP**. Approvals in
-force are listed at the top with one **Take back** button per kind (apps, files). The orb is a living
-cloud that drifts in standby, glows with your voice while listening, moves faster while working and
-ripples with Jarvis's voice while speaking; it stands still with Reduce Motion, without Metal, and
-while its window is hidden or covered.
+with each step and **Stop this job**; ended jobs with a check, their result and time, and **Undo
+changes** for the last write job. Approvals in force are a margin note with one **Take back** button
+per kind (apps, files); while a control job runs, one slim line says so. At the bottom: the round
+microphone button (start or end the session), the round share-window button, **More** (camera,
+memory, diagnostics), Jarvis's orb with its state, **Interrupt** (`space`) and **STOP**. The orb is a
+living cloud: calm and darker in standby, brighter with a glow that follows your voice while
+listening, a wave through it while working, a rippling rim while speaking, a larger bright core while
+asking. It stands still with Reduce Motion, without Metal, and while its window is hidden or covered.
+
+**Diagnostics** (menu bar or **More**) shows the link and media numbers: the voice provider and model,
+round trip, playback buffer and underruns, audio rates, and frames sent.
 
 **The agreement** opens at the first launch and is also **Settings** (⌘,): one letter in Jarvis's voice
 where every choice is a word you can click. Next to it are the three senses (Hear: Microphone, See:
