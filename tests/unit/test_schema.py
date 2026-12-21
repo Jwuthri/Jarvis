@@ -6,6 +6,8 @@ from pathlib import Path
 
 from jarvis import schema
 from jarvis.control.dry_run import CONTROL_MODES
+from jarvis.lifecycle.cost import UNKNOWN_ROLE
+from jarvis.providers import catalog
 from jarvis.schema import Schema, SchemaDefinitionError, SchemaError
 
 CLIENT_TYPES = {
@@ -178,6 +180,16 @@ class BrokenMessageTest(unittest.TestCase):
         schema.validate("brain", {**WELCOME, "sync": {**SYNC, "jobs": [job]}})
         self.assert_invalid("brain", {**started, "dry_run": "yes"}, "$.dry_run")
         self.assert_invalid("brain", {**WELCOME, "sync": {**SYNC, "jobs": [{**job, "dry_run": 1}]}}, "$.sync.jobs[0].dry_run")
+
+    def test_usage_splits_today_by_the_roles_of_the_settings(self) -> None:
+        definition = json.loads(schema.SCHEMA_PATH.read_text())["$defs"]["usage"]["properties"]["usd_today_by_role"]
+        self.assertEqual(set(definition["properties"]), {*catalog.ROLES, UNKNOWN_ROLE})
+        usage = {"type": "usage", "usd_session": 0.5, "usd_hour": 0.4, "usd_today": 0.5, "cap_hour_usd": 3, "cap_day_usd": 10, "estimated": True}
+        schema.validate("brain", usage)  # a brain without the split
+        schema.validate("brain", {**usage, "usd_today_by_role": {"talk": 0.4, "summary": 0.1}})
+        schema.validate("brain", {**usage, "usd_today_by_role": {}})
+        self.assert_invalid("brain", {**usage, "usd_today_by_role": {"worker": -0.1}}, "$.usd_today_by_role.worker")
+        self.assert_invalid("brain", {**usage, "usd_today_by_role": [0.5]}, "$.usd_today_by_role")
 
     def test_unknown_fields_are_allowed(self) -> None:
         schema.validate("client", {"type": "ping", "t_us": 1, "future_field": {"x": 1}})

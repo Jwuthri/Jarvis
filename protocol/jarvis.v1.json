@@ -887,19 +887,34 @@
     },
     "usage": {
       "title": "usage (brain to client)",
-      "description": "Cost meter, sent after a priced event at most once per 2 s. usd_session: this brain process; usd_hour: the live provider over the rolling last hour; usd_today: live and Claude since local midnight (kept across restarts). cap_hour_usd and cap_day_usd are the allowances in force (a cap plus the allowances Resume granted); 0 means no cap. estimated is true when the figures come from the brain's estimate rather than provider usage reports.",
+      "description": "Cost meter, sent after a priced event at most once per 2 s. usd_session: this brain process; usd_hour: the live provider over the rolling last hour; usd_today: live and Claude since local midnight (kept across restarts). usd_today_by_role: usd_today split by the role that spent it, keyed by the role names of the settings (voice; talk, the local voice's talk model; vision; worker; control; summary); a role that spent nothing today is left out, and the values sum to usd_today within rounding; the key unknown holds what a day file from before the split had already counted, since which role spent it is not known. This split is reporting only: the caps look at usd_hour and usd_today. cap_hour_usd and cap_day_usd are the allowances in force (a cap plus the allowances Resume granted); 0 means no cap. estimated is true when the figures come from the brain's estimate rather than provider usage reports.",
       "type": "object",
       "properties": {
         "type": {"const": "usage"},
         "usd_session": {"type": "number", "minimum": 0},
         "usd_hour": {"type": "number", "minimum": 0},
         "usd_today": {"type": "number", "minimum": 0},
+        "usd_today_by_role": {
+          "type": "object",
+          "properties": {
+            "voice": {"type": "number", "minimum": 0},
+            "talk": {"type": "number", "minimum": 0},
+            "vision": {"type": "number", "minimum": 0},
+            "worker": {"type": "number", "minimum": 0},
+            "control": {"type": "number", "minimum": 0},
+            "summary": {"type": "number", "minimum": 0},
+            "unknown": {"type": "number", "minimum": 0}
+          }
+        },
         "cap_hour_usd": {"type": "number", "minimum": 0},
         "cap_day_usd": {"type": "number", "minimum": 0},
         "estimated": {"type": "boolean"}
       },
       "required": ["type", "usd_session", "usd_hour", "usd_today", "cap_hour_usd", "cap_day_usd", "estimated"],
-      "examples": [{"type": "usage", "usd_session": 0.42, "usd_hour": 0.42, "usd_today": 1.37, "cap_hour_usd": 3, "cap_day_usd": 10, "estimated": true}]
+      "examples": [
+        {"type": "usage", "usd_session": 0.42, "usd_hour": 0.42, "usd_today": 1.37, "cap_hour_usd": 3, "cap_day_usd": 10, "estimated": true},
+        {"type": "usage", "usd_session": 0.42, "usd_hour": 0.42, "usd_today": 1.37, "usd_today_by_role": {"voice": 0.92, "worker": 0.4, "vision": 0.05}, "cap_hour_usd": 3, "cap_day_usd": 10, "estimated": true}
+      ]
     },
     "error": {
       "title": "error (brain to client)",

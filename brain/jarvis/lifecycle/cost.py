@@ -27,9 +27,15 @@ number of at least 0), or both, and nothing else.
 
 Meter. ``CostMeter`` sums dollars for this session (the voice and the other models), the rolling last
 hour (live provider only, which is what the hour cap limits) and today (the voice and the other models,
-kept apart; the day file keeps the key ``claude_usd`` for the other models). Today's
-totals are written to ``<state-dir>/usage/YYYY-MM-DD.json`` (folder 0700, file 0600) after every
-priced event, so a restart keeps them; the day is the local date and changes at local midnight.
+kept apart; the day file keeps the key ``claude_usd`` for the other models). Today is also split by
+the role that spent it: every priced event names its role (the role names of the settings: voice, talk,
+vision, worker, control, summary), and the "usage" message reports the split as ``usd_today_by_role``.
+This split is reporting only: no cap looks at it. Today's totals and the split are written to
+``<state-dir>/usage/YYYY-MM-DD.json`` (folder 0700, file 0600) after every priced event, so a restart
+keeps them; the day is the local date and changes at local midnight. A day file written before the
+split was kept has no ``by_role``: its whole total then counts under ``UNKNOWN_ROLE``, since which role
+spent it is not known, and what is spent later that day is split as usual. A ``by_role`` that does not
+add up to the day's total is a damaged file, like any other bad value in it.
 The rolling hour is kept in memory only. Every figure is an estimate from token counts or connected
 time, never a bill. Settings applied from the settings screen change the live model and the caps with
 ``reconfigure``; the totals, the rolling hour, the grants, the warnings and a cap reached stay.
@@ -54,9 +60,13 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import claude_prices
+
+if TYPE_CHECKING:
+    # Only for the type: the catalog imports this module.
+    from jarvis.providers.catalog import Role
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +82,11 @@ USAGE_FOLDER = "usage"
 # Dollar sums are floats: 0.8 * 3.0 is 2.4000000000000004, so a spend of exactly $2.40 must still warn.
 USD_TOLERANCE = 1e-9
 MILLION = 1_000_000
+# The key of today's split that holds the spending of a day file without a split.
+UNKNOWN_ROLE = "unknown"
+# The split and the day's total are sums of the same dollars in a different order, so their float sums
+# can differ in the last digits; a larger gap than this (the "usage" message's rounding) means a damaged file.
+SPLIT_TOLERANCE_USD = 1e-6
 
 
 class CostError(Exception):
@@ -315,12 +330,27 @@ class Caps:
 
 @dataclass(frozen=True, slots=True)
 class DayTotals:
+    """One day's dollars: the live provider's, the other models', and their sum split by role."""
+
     live_usd: float = 0.0
     claude_usd: float = 0.0
+    by_role: Mapping[str, float] = field(default_factory=dict)  # role name (or UNKNOWN_ROLE) to dollars
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "by_role", MappingProxyType(dict(self.by_role)))
 
     @property
     def total_usd(self) -> float:
         return self.live_usd + self.claude_usd
+
+    def plus(self, usd: float, *, live: bool, role: Role) -> DayTotals:
+        """These totals with ``usd`` spent by ``role`` added; a role that spent nothing is left out of the split."""
+        by_role = dict(self.by_role)
+        if usd > 0:
+            by_role[role] = by_role.get(role, 0.0) + usd
+        if live:
+            return DayTotals(self.live_usd + usd, self.claude_usd, by_role)
+        return DayTotals(self.live_usd, self.claude_usd + usd, by_role)
 
 
 class UsageFiles:
@@ -353,13 +383,26 @@ class UsageFiles:
         live, claude = data.get("live_usd"), data.get("claude_usd")
         if not (_is_number(live) and _is_number(claude) and live >= 0 and claude >= 0):
             raise CostError(f"the usage file {path} holds no valid live_usd and claude_usd")
-        return DayTotals(float(live), float(claude))
+        by_role = data.get("by_role")
+        if by_role is None:
+            # A file from before the split: its total was spent by roles that are not known.
+            by_role = {UNKNOWN_ROLE: live + claude} if live + claude > 0 else {}
+        elif not (
+            isinstance(by_role, dict)
+            and all(isinstance(role, str) and role and _is_number(usd) and usd >= 0 for role, usd in by_role.items())
+        ):
+            raise CostError(f"the usage file {path} holds no valid by_role")
+        elif abs(sum(by_role.values()) - (live + claude)) > SPLIT_TOLERANCE_USD:
+            raise CostError(f"the usage file {path} holds a by_role that does not add up to live_usd and claude_usd")
+        return DayTotals(float(live), float(claude), {role: float(usd) for role, usd in by_role.items()})
 
     def save(self, day: date, totals: DayTotals) -> None:
         """Replace the day's file at once (written to a private temporary file, then renamed)."""
         path = self.path(day)
         temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        record = {"date": day.isoformat(), "live_usd": totals.live_usd, "claude_usd": totals.claude_usd}
+        record = {
+            "date": day.isoformat(), "live_usd": totals.live_usd, "claude_usd": totals.claude_usd, "by_role": dict(totals.by_role),
+        }
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         try:
             with os.fdopen(fd, "wb") as handle:
@@ -387,6 +430,7 @@ class Reading:
             "usd_session": round(self.session_usd, 6),
             "usd_hour": round(self.hour_usd, 6),
             "usd_today": round(self.today.total_usd, 6),
+            "usd_today_by_role": {role: round(usd, 6) for role, usd in self.today.by_role.items()},
             "cap_hour_usd": self.cap_hour_usd,
             "cap_day_usd": self.cap_day_usd,
             "estimated": True,
@@ -431,8 +475,9 @@ class CostMeter:
     def capped(self) -> frozenset[Window]:
         return self.caps.capped
 
-    def add_live_tokens(self, tokens: Mapping[str, int]) -> list[CapEvent]:
-        """Count one ``Usage`` event of the live backend. A model priced only by time ignores tokens."""
+    def add_live_tokens(self, tokens: Mapping[str, int], *, role: Role) -> list[CapEvent]:
+        """Count one ``Usage`` event of the live backend, spent by ``role`` (the voice, or the local voice's
+        talk model). A model priced only by time ignores tokens."""
         if self.live_price is None or not self.live_price.usd_per_million_tokens:
             return []
         usd, unknown = self.live_price.token_cost(tokens)
@@ -444,15 +489,15 @@ class CostMeter:
             # Only a price file whose cached discount exceeds the input rate can make this happen.
             log.error("live model %s: a usage report priced at $%.6f; the prices of this model are inconsistent", self.live_model, usd)
             return []
-        return self._charge(usd, live=True)
+        return self._charge(usd, live=True, role=role)
 
-    def add_live_seconds(self, seconds: float) -> list[CapEvent]:
-        """Count connected time of a live model billed per minute; a token-billed model ignores it."""
+    def add_live_seconds(self, seconds: float, *, role: Role) -> list[CapEvent]:
+        """Count connected time of a live model billed per minute, spent by ``role``; a token-billed model ignores it."""
         if not _is_number(seconds) or seconds < 0:
             raise ValueError(f"connected seconds must be a number of at least 0, got {seconds!r}")
         if self.live_price is None or self.live_price.usd_per_minute is None:
             return []
-        return self._charge(seconds / 60 * self.live_price.usd_per_minute, live=True)
+        return self._charge(seconds / 60 * self.live_price.usd_per_minute, live=True, role=role)
 
     def reconfigure(
         self, live_model: str, live_price: LivePrice | None, *, cap_hour_usd: float, cap_day_usd: float
@@ -464,11 +509,12 @@ class CostMeter:
         self.live_price = live_price
         self._pending = True
 
-    def add_claude_usd(self, usd: float) -> list[CapEvent]:
-        """Count the cost of the calls of the other models (worker and control jobs, look_closely, summaries)."""
+    def add_claude_usd(self, usd: float, *, role: Role) -> list[CapEvent]:
+        """Count the cost of the calls of the other models (worker and control jobs, look_closely, summaries),
+        spent by ``role``."""
         if not _is_number(usd) or usd < 0:
             raise ValueError(f"a cost must be a number of at least 0, got {usd!r}")
-        return self._charge(usd, live=False)
+        return self._charge(usd, live=False, role=role)
 
     def resume(self) -> tuple[Window, ...]:
         """The user's Resume click on a cap: see ``Caps.resume``. Logged."""
@@ -510,14 +556,12 @@ class CostMeter:
 
     # Internals.
 
-    def _charge(self, usd: float, *, live: bool) -> list[CapEvent]:
+    def _charge(self, usd: float, *, live: bool, role: Role) -> list[CapEvent]:
         self._roll_day()
         now = self._clock()
+        self._totals = self._totals.plus(usd, live=live, role=role)
         if live:
-            self._totals = DayTotals(self._totals.live_usd + usd, self._totals.claude_usd)
             self._hour.append((now, usd))
-        else:
-            self._totals = DayTotals(self._totals.live_usd, self._totals.claude_usd + usd)
         self._session_usd += usd
         self._files.save(self._day, self._totals)
         self._pending = True

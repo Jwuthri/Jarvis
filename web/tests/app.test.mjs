@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 import {
   App, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
   COST_WARN_RATIO, DRY_RUN_BANNER_TEXT, HALT_AFTER_RESTART_REASON, SESSION_OPTION, SnapshotReason, TASK_NOTES_MAX,
-  TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundAccessText, backgroundBannerText, formatCreated,
-  usageView,
+  TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundAccessText, backgroundBannerText, costMeterTitle,
+  formatCreated, usageView,
 } from '../app.js';
 import { Camera, CameraRefused } from '../camera.js';
 import { ScreenShare, SnapshotFailed } from '../capture.js';
@@ -1587,6 +1587,22 @@ test('the meter shows session, hour and today against the caps, and its level fr
   assert.deepEqual(usageView(usage({ usd_hour: 50, usd_today: 50, cap_hour_usd: 0, cap_day_usd: 0 })), {
     text: 'est. session $0.42 · hour $50.00 (no cap) · today $50.00 (no cap)', level: 'ok',
   });
+});
+
+test('the tooltip splits today by the role that spent it, when the brain sends the split', () => {
+  const title = 'Estimated cost at list prices, against the caps';
+  assert.equal(costMeterTitle(usage()), title);
+  assert.equal(costMeterTitle(usage({ usd_today_by_role: {} })), title);
+  assert.equal(
+    costMeterTitle(usage({ usd_today_by_role: { worker: 0.4, voice: 0.92, vision: 0.05 } })),
+    `${title}\ntoday by role: voice $0.92 · worker $0.40 · vision $0.05`,
+  );
+  assert.equal(costMeterTitle(usage({ usd_today_by_role: { unknown: 1.37 } })), `${title}\ntoday by role: unknown $1.37`);
+  const app = makeApp({ live: true });
+  app.onJson(checkMessage(PROTOCOL.$defs.usage.examples[1]));
+  app.render();
+  assert.equal(app.ui.costMeter.textContent, 'est. session $0.42 · hour $0.42 of $3.00 · today $1.37 of $10.00');
+  assert.equal(app.ui.costMeter.title, `${title}\ntoday by role: voice $0.92 · worker $0.40 · vision $0.05`);
 });
 
 test('the cost meter is hidden until the first usage message, and a new brain session hides it again', () => {

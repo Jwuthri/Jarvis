@@ -9,13 +9,14 @@ from datetime import date
 from pathlib import Path
 
 from jarvis import schema
-from jarvis.config import DEFAULT_OPENAI_MODEL
+from jarvis.config import DEFAULT_OPENAI_MODEL, LOCAL_VOICE_PRICE
 from jarvis.live import gemini_codec, openai_codec, xai_codec
 from jarvis.lifecycle.cost import (
     DEFAULT_CAP_DAY_USD,
     DEFAULT_CAP_HOUR_USD,
     HOUR_S,
     LIVE_PRICES,
+    UNKNOWN_ROLE,
     USAGE_MIN_INTERVAL_S,
     Caps,
     CapEvent,
@@ -235,9 +236,9 @@ class CostMeterTest(unittest.TestCase):
 
     def test_reconfigure_keeps_the_totals_the_hour_the_grants_and_a_cap_reached(self) -> None:
         meter = self.meter(cap_hour_usd=1.0, cap_day_usd=10.0)
-        events = meter.add_live_tokens({"audio_out": 20_000})  # $1.28: the hour cap
+        events = meter.add_live_tokens({"audio_out": 20_000}, role="voice")  # $1.28: the hour cap
         self.assertEqual([(e.kind, e.window) for e in events], [("capped", "hour")])
-        meter.add_claude_usd(0.25)
+        meter.add_claude_usd(0.25, role="worker")
         meter.reconfigure("gemini-live-1", LIVE_PRICES["gemini-live-1"], cap_hour_usd=5.0, cap_day_usd=20.0)
         self.assertEqual(meter.capped, frozenset({"hour"}))  # a cap reached stays until Resume
         self.assertEqual((meter.live_model, meter.live_price), ("gemini-live-1", LIVE_PRICES["gemini-live-1"]))
@@ -252,16 +253,16 @@ class CostMeterTest(unittest.TestCase):
         meter = self.meter()
         meter.reconfigure("my-voice", None, cap_hour_usd=3.0, cap_day_usd=10.0)
         self.assertEqual((meter.caps.cap_hour_usd, meter.caps.cap_day_usd), (0.0, 10.0))
-        self.assertEqual(meter.add_live_tokens({"audio_out": 100_000}), [])
+        self.assertEqual(meter.add_live_tokens({"audio_out": 100_000}, role="voice"), [])
         with self.assertRaisesRegex(ValueError, "cap_day_usd must be a number of at least 0"):
             meter.reconfigure("gpt-realtime-2.1", LIVE_PRICES["gpt-realtime-2.1"], cap_hour_usd=3.0, cap_day_usd=-1.0)
 
     def test_session_hour_and_today(self) -> None:
         meter = self.meter()
-        meter.add_live_tokens({"audio_out": 10_000})  # $0.64
+        meter.add_live_tokens({"audio_out": 10_000}, role="voice")  # $0.64
         self.clock.now += 1800
-        meter.add_claude_usd(0.25)
-        meter.add_live_tokens({"audio_out": 5_000})  # $0.32
+        meter.add_claude_usd(0.25, role="worker")
+        meter.add_live_tokens({"audio_out": 5_000}, role="voice")  # $0.32
         reading = meter.reading()
         self.assertAlmostEqual(reading.session_usd, 1.21)
         self.assertAlmostEqual(reading.hour_usd, 0.96)  # the live provider only
@@ -272,13 +273,13 @@ class CostMeterTest(unittest.TestCase):
 
     def test_todays_totals_survive_a_restart_in_a_private_file(self) -> None:
         meter = self.meter()
-        meter.add_live_tokens({"audio_out": 10_000})
-        meter.add_claude_usd(0.5)
+        meter.add_live_tokens({"audio_out": 10_000}, role="voice")
+        meter.add_claude_usd(0.5, role="worker")
         path = self.state / "usage" / "2026-12-19.json"
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(path.parent).st_mode), 0o700)
         record = json.loads(path.read_text())
-        self.assertEqual(set(record), {"date", "live_usd", "claude_usd"})
+        self.assertEqual(set(record), {"date", "live_usd", "claude_usd", "by_role"})
         self.assertEqual(record["date"], "2026-12-19")
         self.assertEqual([name for name in os.listdir(path.parent)], ["2026-12-19.json"])  # no temporary file left
         again = self.meter()
@@ -286,24 +287,78 @@ class CostMeterTest(unittest.TestCase):
         self.assertAlmostEqual(reading.today.total_usd, 1.14)
         self.assertEqual((reading.session_usd, reading.hour_usd), (0.0, 0.0))  # this process spent nothing yet
 
+    def test_today_is_split_by_the_role_that_spent_it(self) -> None:
+        meter = self.meter(model="grok-voice-3.0")
+        meter.add_live_seconds(90, role="voice")  # $0.12
+        meter.add_claude_usd(0.25, role="worker")
+        meter.add_claude_usd(0.05, role="control")
+        meter.add_claude_usd(0.01, role="vision")
+        meter.add_claude_usd(0.02, role="summary")
+        meter.add_claude_usd(0.25, role="worker")
+        message = meter.take_usage()
+        self.assertEqual(message["usd_today_by_role"], {"voice": 0.12, "worker": 0.5, "control": 0.05, "vision": 0.01, "summary": 0.02})
+        self.assertAlmostEqual(sum(message["usd_today_by_role"].values()), message["usd_today"], places=6)
+        schema.validate("brain", message)
+
+    def test_the_local_voice_spends_under_its_talk_model(self) -> None:
+        meter = self.meter(model="local", price=LOCAL_VOICE_PRICE)
+        meter.add_live_tokens({"cost_micro_usd": 30_000, "text_in": 900}, role="talk")
+        self.assertEqual(meter.take_usage()["usd_today_by_role"], {"talk": 0.03})
+
+    def test_unpriced_and_free_events_add_nothing_to_the_split(self) -> None:
+        meter = self.meter(model="my-voice", price=None)
+        meter.add_live_tokens({"audio_out": 10**6}, role="voice")
+        meter.add_live_seconds(600, role="voice")
+        self.assertEqual(meter.reading().message()["usd_today_by_role"], {})
+        free = self.meter(model="local", price=LOCAL_VOICE_PRICE)
+        free.add_live_tokens({"cost_micro_usd": 0, "text_in": 900}, role="talk")  # a talk model on this Mac
+        free.add_claude_usd(0.0, role="summary")
+        self.assertEqual(free.take_usage()["usd_today_by_role"], {})
+
+    def test_the_split_survives_a_restart_and_the_day_change(self) -> None:
+        meter = self.meter()
+        meter.add_live_tokens({"audio_out": 10_000}, role="voice")  # $0.64
+        meter.add_claude_usd(0.5, role="worker")
+        record = json.loads((self.state / "usage" / "2026-12-19.json").read_text())
+        self.assertEqual(record["by_role"], {"voice": 0.64, "worker": 0.5})
+        again = self.meter()
+        again.add_claude_usd(0.1, role="worker")
+        self.assertEqual(again.reading().message()["usd_today_by_role"], {"voice": 0.64, "worker": 0.6})
+        self.clock.day = date(2026, 12, 20)
+        self.assertEqual(again.reading().message()["usd_today_by_role"], {})
+
+    def test_a_usage_file_without_a_split_counts_its_total_under_an_unknown_role(self) -> None:
+        folder = self.state / "usage"
+        folder.mkdir(parents=True)
+        (folder / "2026-12-19.json").write_text(json.dumps({"date": "2026-12-19", "live_usd": 0.75, "claude_usd": 0.25}))
+        meter = self.meter()
+        self.assertEqual(meter.reading().message()["usd_today_by_role"], {UNKNOWN_ROLE: 1.0})
+        meter.add_claude_usd(0.5, role="worker")
+        message = meter.take_usage()
+        self.assertEqual(message["usd_today_by_role"], {UNKNOWN_ROLE: 1.0, "worker": 0.5})
+        self.assertEqual(message["usd_today"], 1.5)
+        schema.validate("brain", message)
+        (folder / "2026-12-19.json").write_text(json.dumps({"date": "2026-12-19", "live_usd": 0, "claude_usd": 0}))
+        self.assertEqual(self.meter().reading().message()["usd_today_by_role"], {})
+
     def test_the_day_changes_at_local_midnight(self) -> None:
         meter = self.meter(cap_day_usd=1.0)
         with self.assertLogs("jarvis.lifecycle.cost", "WARNING"):
-            events = meter.add_claude_usd(0.9)
+            events = meter.add_claude_usd(0.9, role="worker")
         self.assertEqual([event.kind for event in events], ["warn"])
         self.clock.day = date(2026, 12, 20)
         reading = meter.reading()
         self.assertEqual(reading.today.total_usd, 0.0)
         self.assertAlmostEqual(reading.session_usd, 0.9)
         with self.assertLogs("jarvis.lifecycle.cost", "WARNING"):
-            self.assertEqual([event.kind for event in meter.add_claude_usd(0.8)], ["warn"])
+            self.assertEqual([event.kind for event in meter.add_claude_usd(0.8, role="worker")], ["warn"])
         self.assertTrue((self.state / "usage" / "2026-12-19.json").is_file())
         self.assertAlmostEqual(json.loads((self.state / "usage" / "2026-12-20.json").read_text())["claude_usd"], 0.8)
 
     def test_caps_are_reached_and_lifted_by_resume(self) -> None:
         meter = self.meter()
         with self.assertLogs("jarvis.lifecycle.cost", "WARNING"):
-            events = meter.add_live_tokens({"audio_out": 50_000})  # $3.20
+            events = meter.add_live_tokens({"audio_out": 50_000}, role="voice")  # $3.20
         self.assertEqual(events, [CapEvent("capped", "hour", 3.2, 3.0)])
         self.assertEqual(meter.capped, frozenset({"hour"}))
         with self.assertLogs("jarvis.lifecycle.cost", "INFO") as logs:
@@ -316,13 +371,13 @@ class CostMeterTest(unittest.TestCase):
     def test_the_day_cap_counts_claude_too(self) -> None:
         meter = self.meter(cap_day_usd=1.0)
         with self.assertLogs("jarvis.lifecycle.cost", "WARNING"):
-            events = meter.add_claude_usd(1.0)
+            events = meter.add_claude_usd(1.0, role="worker")
         self.assertEqual(events, [CapEvent("capped", "day", 1.0, 1.0)])
 
     def test_an_unpriced_live_model_counts_nothing_and_has_no_hour_cap(self) -> None:
         meter = CostMeter(self.state, "unknown-live", None, clock=self.clock, today=lambda: self.clock.day)
-        self.assertEqual(meter.add_live_tokens({"audio_out": 10**9}), [])
-        self.assertEqual(meter.add_live_seconds(10**6), [])
+        self.assertEqual(meter.add_live_tokens({"audio_out": 10**9}, role="voice"), [])
+        self.assertEqual(meter.add_live_seconds(10**6, role="voice"), [])
         self.assertEqual(meter.reading().session_usd, 0.0)
         self.assertEqual(meter.reading().cap_hour_usd, 0.0)
         self.assertIsNone(meter.usage_due_in())  # nothing priced: no usage message
@@ -330,21 +385,21 @@ class CostMeterTest(unittest.TestCase):
 
     def test_a_model_billed_per_minute(self) -> None:
         meter = self.meter("grok-voice-3.0")
-        self.assertEqual(meter.add_live_tokens({"text_in": 10**6}), [])  # tokens are not what it bills
+        self.assertEqual(meter.add_live_tokens({"text_in": 10**6}, role="voice"), [])  # tokens are not what it bills
         self.assertIsNone(meter.usage_due_in())
-        meter.add_live_seconds(90)
+        meter.add_live_seconds(90, role="voice")
         self.assertAlmostEqual(meter.reading().hour_usd, 0.12)
         with self.assertRaises(ValueError):
-            meter.add_live_seconds(-1)
+            meter.add_live_seconds(-1, role="voice")
         token_meter = self.meter()
-        self.assertEqual(token_meter.add_live_seconds(600), [])
+        self.assertEqual(token_meter.add_live_seconds(600, role="voice"), [])
         self.assertEqual(token_meter.reading().session_usd, 0.0)
 
     def test_unknown_usage_keys_are_logged_once(self) -> None:
         meter = self.meter("gemini-live-1")
         with self.assertLogs("jarvis.lifecycle.cost", "WARNING") as logs:
-            meter.add_live_tokens({"document_in": 10, "text_in": 1000})
-            meter.add_live_tokens({"document_in": 10})
+            meter.add_live_tokens({"document_in": 10, "text_in": 1000}, role="voice")
+            meter.add_live_tokens({"document_in": 10}, role="voice")
         self.assertEqual(len(logs.output), 1)
         self.assertIn("reported document_in tokens, which have no price", logs.output[0])
         self.assertAlmostEqual(meter.reading().session_usd, 1000 * 0.75 / MILLION)
@@ -352,30 +407,30 @@ class CostMeterTest(unittest.TestCase):
     def test_inconsistent_prices_are_an_error_not_a_negative_cost(self) -> None:
         meter = self.meter("m", LivePrice({"text_in": 1.0, "text_cached": -5.0}))
         with self.assertLogs("jarvis.lifecycle.cost", "ERROR"):
-            self.assertEqual(meter.add_live_tokens({"text_in": 10, "text_cached": 10}), [])
+            self.assertEqual(meter.add_live_tokens({"text_in": 10, "text_cached": 10}, role="voice"), [])
         self.assertEqual(meter.reading().session_usd, 0.0)
 
     def test_a_claude_cost_must_be_a_number_of_at_least_zero(self) -> None:
         meter = self.meter()
         for bad in (-0.1, float("inf"), float("nan")):
             with self.subTest(bad), self.assertRaises(ValueError):
-                meter.add_claude_usd(bad)
+                meter.add_claude_usd(bad, role="worker")
 
     def test_usage_messages_follow_priced_events_at_most_every_2_s(self) -> None:
         meter = self.meter()
         self.assertIsNone(meter.usage_due_in())
         self.assertIsNone(meter.take_usage())
-        meter.add_claude_usd(0.42)
+        meter.add_claude_usd(0.42, role="worker")
         self.assertEqual(meter.usage_due_in(), 0.0)
         message = meter.take_usage()
         self.assertEqual(message, {
-            "type": "usage", "usd_session": 0.42, "usd_hour": 0.0, "usd_today": 0.42,
+            "type": "usage", "usd_session": 0.42, "usd_hour": 0.0, "usd_today": 0.42, "usd_today_by_role": {"worker": 0.42},
             "cap_hour_usd": 3.0, "cap_day_usd": 10.0, "estimated": True,
         })
         schema.validate("brain", message)
         self.assertIsNone(meter.usage_due_in())
         self.clock.now += 0.5
-        meter.add_claude_usd(0.01)
+        meter.add_claude_usd(0.01, role="worker")
         self.assertAlmostEqual(meter.usage_due_in(), USAGE_MIN_INTERVAL_S - 0.5)
         self.assertIsNone(meter.take_usage())
         self.clock.now += USAGE_MIN_INTERVAL_S - 0.5
@@ -385,7 +440,11 @@ class CostMeterTest(unittest.TestCase):
         folder = self.state / "usage"
         folder.mkdir(parents=True)
         for text, reason in (("{", "could not be read"), (json.dumps({"date": "2026-12-18", "live_usd": 0, "claude_usd": 0}), "does not hold"),
-                             (json.dumps({"date": "2026-12-19", "live_usd": -1, "claude_usd": 0}), "no valid")):
+                             (json.dumps({"date": "2026-12-19", "live_usd": -1, "claude_usd": 0}), "no valid live_usd"),
+                             (json.dumps({"date": "2026-12-19", "live_usd": 0, "claude_usd": 0, "by_role": {"voice": -1}}), "no valid by_role"),
+                             (json.dumps({"date": "2026-12-19", "live_usd": 0, "claude_usd": 0, "by_role": [1]}), "no valid by_role"),
+                             (json.dumps({"date": "2026-12-19", "live_usd": 0.5, "claude_usd": 0.25, "by_role": {"voice": 0.5}}), "does not add up"),
+                             (json.dumps({"date": "2026-12-19", "live_usd": 0, "claude_usd": 0, "by_role": {"worker": 0.1}}), "does not add up")):
             (folder / "2026-12-19.json").write_text(text)
             with self.subTest(text), self.assertRaisesRegex(CostError, reason):
                 self.meter()

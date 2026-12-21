@@ -22,6 +22,7 @@ from jarvis.session import (
     now_us,
 )
 from jarvis.wire import FLAG_FIRST, FLAG_LAST, Kind, encode_frame
+from jarvis.worker.jobs import TaskEvent
 
 from tests.unit import test_session as base
 from tests.unit.test_memory import FakeSummaryModel
@@ -436,6 +437,7 @@ class StandbyTest(LifecycleCase):
         self.assertEqual(self.memory.summaries()[0].lines, ("The user asked the time.", "Jarvis said it was noon."))
         usage = await link.wait_for(is_type("usage"))
         self.assertAlmostEqual(usage["usd_today"], (500 * 0.10 + 60 * 0.50) / 1_000_000)  # claude-haiku-5-5
+        self.assertEqual(list(usage["usd_today_by_role"]), ["summary"])
         self.assertIn("Summaries of earlier conversations", self.memory.instructions_block())
 
     async def test_mic_audio_in_standby_reaches_nobody_without_voice_wake(self) -> None:
@@ -713,6 +715,7 @@ class CapTest(LifecycleCase):
         self.assertTrue(first.closed)
         usage = await link.wait_for(is_type("usage"))
         self.assertEqual((usage["usd_hour"], usage["cap_hour_usd"], usage["usd_today"]), (10.0, 10.0, 10.0))
+        self.assertEqual(usage["usd_today_by_role"], {"voice": 10.0})
         await self.text(link, {"type": "text", "text": "hello"})
         await self.text(link, {"type": "live.start"})
         await self.text(link, {"type": "wake"})
@@ -777,7 +780,7 @@ class CapTest(LifecycleCase):
         link = await self.attach()
         await self.start_live(link)
         await link.wait_state("standby")
-        self.session.charge_claude("claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))  # $0.005
+        self.session.charge_claude("vision", "claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))  # $0.005
         await link.wait_state("capped")
         await self.mic(link, silence(200) + voiced(500))
         self.assertEqual(len(self.backends), 2)
@@ -794,7 +797,7 @@ class CapTest(LifecycleCase):
         link = await self.attach()
         await self.start_live(link)
         await link.wait_state("standby")
-        self.session.charge_claude("claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))  # $0.005: 83 % of the day cap
+        self.session.charge_claude("vision", "claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))  # $0.005: 83 % of the day cap
         await asyncio.sleep(0.05)
         await self.text(link, {"type": "wake"})
         await until(lambda: self.backends[1].texts)
@@ -820,7 +823,7 @@ class CapTest(LifecycleCase):
     async def test_resume_after_a_cap_outside_a_live_run_does_not_connect(self) -> None:
         self.make_session(options={"meter": self.meter(day=0.001)})
         link = await self.attach()
-        self.session.charge_claude("claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))
+        self.session.charge_claude("vision", "claude-haiku-5-5", ClaudeUsage(output_tokens=10_000))
         await link.wait_state("capped")
         await self.text(link, {"type": "resume"})
         self.assertEqual((link.states()[-1], len(self.backends)), ("off", 1))
@@ -839,6 +842,19 @@ class CapTest(LifecycleCase):
         self.assertEqual(link.states()[-1], "capped")
         usage = await until(lambda: [m for m in link.messages("usage") if m["usd_today"] >= 3.0])
         self.assertEqual(usage[0]["usd_today"], 3.0)  # the job's cost was charged as it grew
+        self.assertEqual(usage[0]["usd_today_by_role"], {"worker": 3.0})
+
+    async def test_the_local_voice_spends_under_its_talk_model_and_a_control_job_under_control(self) -> None:
+        self.make_session(script=[READY], provider="local", options={"meter": self.meter()})
+        link = await self.attach()
+        await self.start_live(link)
+        self.emit(tokens(2))
+        await until(lambda: link.messages("usage"))
+        self.assertEqual(link.messages("usage")[-1]["usd_today_by_role"], {"talk": 2.0})
+        for job_id, access in (("job-1", "control"), ("job-2", "read")):
+            await self.session._on_task_event(TaskEvent(job_id, "done", "done", 0.5, access))
+        await until(lambda: link.messages("usage")[-1]["usd_today"] == 3.0)
+        self.assertEqual(link.messages("usage")[-1]["usd_today_by_role"], {"talk": 2.0, "control": 0.5, "worker": 0.5})
 
     async def test_a_model_billed_by_the_minute_is_charged_for_connected_time(self) -> None:
         clock = Clock()
