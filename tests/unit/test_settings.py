@@ -72,6 +72,7 @@ class DefaultsTest(Folders):
                 "control": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
                 "summary": {"provider": "anthropic", "model": "claude-haiku-5-5"},
                 "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
+                "decision": {"provider": "openai", "model": "gpt-6-luna"},
             },
             "language": "en-US",
             "access": {

@@ -95,7 +95,7 @@ class ModelsTest(unittest.TestCase):
 class ChoicesTest(unittest.TestCase):
     def test_every_role_and_provider_pair(self) -> None:
         choices = {(c["role"], c["provider"]): c for c in message()["choices"]}
-        self.assertEqual(len(choices), 4 + 5 * 6)
+        self.assertEqual(len(choices), 4 + 5 * 6 + 3)  # the decision model: OpenAI, OpenRouter or this Mac
         self.assertNotIn(("voice", "openrouter"), choices)
         self.assertNotIn(("voice", "anthropic"), choices)
         unavailable = {pair: c["reason"] for pair, c in choices.items() if not c["available"]}
@@ -143,6 +143,7 @@ class ChoicesTest(unittest.TestCase):
             "talk": llm, "vision": llm, "worker": llm, "summary": llm,
             # Control keeps its vision model of today.
             "control": {"provider": "local", "model": "qwen3-vl:4b-instruct"},
+            "decision": {"provider": "local", "model": "selfjev-4b-vision"},
         })
         # Small local models start jobs you did not ask for: every job asks first. Only this preset says so.
         self.assertEqual(preset["approval"], "each")
@@ -168,7 +169,7 @@ class ChoicesTest(unittest.TestCase):
 
     def test_roles_providers_voices_apps_and_the_pass_on_sentence(self) -> None:
         catalog_message = message()
-        self.assertEqual([r["short"] for r in catalog_message["roles"]], ["Voice", "Zoom", "Jobs", "Control", "Memory", "Talk"])
+        self.assertEqual([r["short"] for r in catalog_message["roles"]], ["Voice", "Zoom", "Jobs", "Control", "Memory", "Talk", "Decisions"])
         self.assertEqual([p["id"] for p in catalog_message["providers"]], list(catalog.PROVIDERS))
         self.assertEqual(
             [p.company for p in catalog.PROVIDER_INFO.values()], ["Anthropic", "OpenAI", "Google", "xAI", "OpenRouter", "a model on this Mac"],
@@ -190,7 +191,9 @@ class OnThisMacTest(unittest.TestCase):
     def test_the_lists_and_the_new_role(self) -> None:
         self.assertEqual(catalog.PROVIDERS, ("anthropic", "openai", "gemini", "xai", "openrouter", "local"))
         self.assertEqual(catalog.VOICE_PROVIDERS, ("openai", "gemini", "xai", "local"))
-        self.assertEqual(catalog.ROLES, ("voice", "vision", "worker", "control", "summary", "talk"))
+        self.assertEqual(catalog.ROLES, ("voice", "vision", "worker", "control", "summary", "talk", "decision"))
+        self.assertEqual(catalog.providers_for("decision"), ("openai", "openrouter", "local"))
+        self.assertEqual(catalog.default_model("decision", "openai"), "gpt-6-luna")
         self.assertEqual(catalog.CHAT_ROLES, ("vision", "worker", "control", "summary"))
         self.assertEqual(catalog.providers_for("talk"), catalog.PROVIDERS)
         info = catalog.PROVIDER_INFO["local"]
@@ -225,6 +228,11 @@ class OnThisMacTest(unittest.TestCase):
                 "Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click "
                 "still apply."
             ),
+            ("decision", "local"): (
+                "SelfJev (Qwen3.5-4B with the SelfJev adapter) on this Mac. Until it is installed, a simple offline check "
+                "answers, which asks you before more actions."
+            ),
+            ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint. Not tested yet.",
         })
         self.assertTrue(choices[("talk", "openai")]["available"])
 

@@ -221,6 +221,24 @@ _ACT_ANY_TIME = (
     'access "control" right away. Nothing has to finish first, except a job that is still running, since one job '
     "runs at a time. Never say you cannot act or must wait for a job before acting."
 )
+# Live control (control/live.py): the voice model acts in apps itself with the action tools, never through a job.
+# The user found jobs that click through apps with another model slow and pointless (2026-12-21).
+_ACTS_ITSELF = (
+    " You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app: never start "
+    "a job for that. After each action you get an image of the screen and, in the result, the app's elements as #N "
+    "lines: name an element by its number, or describe it with target. Do one step at a time and look at the result "
+    "before the next. The first action may wait for the user's click on Allow. Before an action that sends, deletes, "
+    "pays or enters a password, Jarvis stops it and you must ask the user; call it again with confirmed true only "
+    'after they say yes. Never claim an action worked unless its result says ok. The user can stop you by saying '
+    '"Jarvis, stop" or with STOP. To read what is inside an app, open it and look at the screen; for files and '
+    "folders use run_task."
+)
+_ACTS_ITSELF_BACKGROUND = (
+    " You work in one app at a time in the background, with Jarvis's own cursor, while the user keeps their mouse and "
+    "keyboard: choose it with open_app, by its name."
+)
+
+
 # One sentence when the answer is read aloud by a speech program (the local voice).
 _SPOKEN_TEXT = (
     " Your words are read aloud by a speech program: write plain spoken sentences only, with no markdown, lists, "
@@ -236,6 +254,7 @@ def voice_instructions(
     *, look_closely: bool, tasks: bool = False, write: bool = False, control: bool = False, control_dry_run: bool = False,
     memory: bool = False, camera: bool = False, sees_screen: bool = True, control_background: bool = False,
     control_choice: ControlChoice = "settings", spoken_text: bool = False, screenshot: bool = False,
+    control_live: bool = False,
 ) -> str:
     """The voice model's instructions; they mention a tool, or an access mode or feature, only when the model is
     offered it. ``control_dry_run``: control jobs only show what they would do; ``control_background``: they
@@ -244,7 +263,8 @@ def voice_instructions(
     ``control_choice``, when no job can look inside an app: "settings" when the user can change that on the
     settings screen, "locked" when start flags fix it, "unavailable" when control jobs are allowed but cannot
     run here. ``spoken_text``: a speech program reads the answers aloud (the local voice). ``screenshot``:
-    take_screenshot is offered."""
+    take_screenshot is offered. ``control_live``: the voice model acts in apps itself with the action tools
+    (live control), so nothing tells it to start control jobs."""
     if (write or control) and not tasks:
         raise ValueError("write and control access need the task tools")
     if control_choice == "unavailable" and control:
@@ -253,8 +273,18 @@ def voice_instructions(
         raise ValueError("a dry run and background mode apply only to control jobs")
     if control_dry_run and control_background:
         raise ValueError("control jobs run either as a dry run or in the background")
+    if control_live and (not control or control_dry_run):
+        raise ValueError("live control needs control in drive or background mode")
     screen = _SEES_SCREEN + _NO_GUESSING + _READ_DIRECTLY if sees_screen else _BLIND + _NO_GUESSING
     look = _WITH_LOOK_CLOSELY if sees_screen else _BLIND_LOOK_CLOSELY + _WITH_LOOK_CLOSELY
+    if control_live:
+        return (
+            _PERSONA + screen + (look if look_closely else _WITHOUT_TOOLS) + (_WITH_CAMERA if camera else "")
+            + _WITH_TASKS + (_WITH_WRITE if write else "") + _ACTS_ITSELF
+            + (_ACTS_ITSELF_BACKGROUND if control_background else "")
+            + (_SHARED_WINDOW if sees_screen or look_closely else "")
+            + (_WITH_MEMORY if memory else "") + (_WITH_SCREENSHOT if screenshot else "") + (_SPOKEN_TEXT if spoken_text else "")
+        )
     return (
         _PERSONA
         + screen
@@ -355,6 +385,12 @@ class Config:
     wake_on_voice: bool = True
     # How the mic is kept from passing on Jarvis's own voice while it speaks (lifecycle/echo_guard.py).
     echo_guard: str = DEFAULT_ECHO_GUARD
+    # The decision model of live control (jarvis.decide): quick judgments while the voice acts in apps.
+    decision_provider: str = "openai"
+    decision_model: str = "gpt-6-luna"
+    # --control-loop: drive and background control jobs run on the old screenshot loop of the control model
+    # (control/loop.py with roles.control) instead of live control, where the voice model acts itself.
+    control_loop: bool = False
     # The local voice ("local" backend): the talk model that answers, and the silence that ends a turn (None:
     # LOCAL_END_SILENCE_MS). The model is the speech-to-text engine and the voice a say voice or "default".
     talk_provider: str = "local"
@@ -656,6 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     serve.add_argument(
+        "--control-loop", action="store_true",
+        help=(
+            "drive and background control jobs run on the old loop, a control model taking screenshots and clicking "
+            "(roles.control), instead of live control, where the voice model acts in apps itself with a decision model"
+        ),
+    )
+    serve.add_argument(
         "--no-control", action="store_const", const=True,
         help=(
             "no control jobs, whatever settings.json says, and the choice is locked on the settings screen (not with "
@@ -784,6 +827,7 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         write_approval=args.write_approval,
         control_approval=args.control_approval,
         echo_guard=args.echo_guard,
+        control_loop=bool(getattr(args, "control_loop", False)),
         **{dest: getattr(args, dest) for _, dest in settings.VOICE_TUNING_FLAGS},
     )
     return parser, args, start
@@ -924,6 +968,9 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         standby_after_s=limits["standby_after_s"],
         wake_on_voice=limits["wake_on_voice"],
         echo_guard=start.echo_guard,
+        decision_provider=roles["decision"]["provider"],
+        decision_model=roles["decision"]["model"],
+        control_loop=start.control_loop,
         talk_provider=talk["provider"],
         talk_model=talk["model"],
         vad_silence_ms=vad_silence_ms,

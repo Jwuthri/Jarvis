@@ -192,6 +192,8 @@ class StartOptions:
     control_approval: Approval = DEFAULT_APPROVAL
     # --echo-guard: how the mic is kept from passing on Jarvis's own voice while it speaks (lifecycle/echo_guard.py).
     echo_guard: str = DEFAULT_ECHO_GUARD
+    # --control-loop: control jobs on the old screenshot loop instead of live control (config.Config.control_loop).
+    control_loop: bool = False
     # The voice tuning flags, as given (None: not given).
     turn_detection: str | None = None
     vad_silence_ms: int | None = None
@@ -333,6 +335,7 @@ def default_values(home: Path) -> dict[str, Any]:
     for role in catalog.CHAT_ROLES:
         roles[role] = {"provider": "anthropic", "model": catalog.default_model(role, "anthropic")}
     roles["talk"] = _default_talk()
+    roles["decision"] = _default_decision(offline=False)
     return {
         "roles": roles,
         "language": DEFAULT_LANGUAGE,
@@ -350,6 +353,22 @@ def default_values(home: Path) -> dict[str, Any]:
 
 def _default_talk() -> dict[str, str]:
     return {"provider": LOCAL, "model": catalog.default_model("talk", LOCAL)}
+
+
+def _default_decision(*, offline: bool) -> dict[str, str]:
+    """The decision model: gpt-6-luna on OpenAI, or SelfJev on this Mac in offline mode."""
+    provider = LOCAL if offline else "openai"
+    return {"provider": provider, "model": catalog.default_model("decision", provider)}
+
+
+def add_decision(values: Any) -> Any:
+    """Values saved before the decision role existed get it at its default (SelfJev when offline)."""
+    if not (isinstance(values, dict) and isinstance(values.get("roles"), dict)) or "decision" in values["roles"]:
+        return values
+    added = copy.deepcopy(values)
+    limits = added.get("limits")
+    added["roles"]["decision"] = _default_decision(offline=isinstance(limits, dict) and limits.get("offline") is True)
+    return added
 
 
 def _default_local() -> dict[str, Any]:
@@ -472,6 +491,8 @@ def apply_flags(args: Any, start: StartOptions, file_values: dict[str, Any] | No
         if _given(args, dest) and not field.endswith(".provider"):
             set_field(values, field, getattr(args, dest))
             sources[field] = flag
+    if values["limits"].get("offline") is True and sources.get("limits.offline") == "--offline":
+        set_provider("decision", LOCAL, "--offline")  # no flag of its own: offline means SelfJev on this Mac
     defaults = default_values(start.home)["access"]
     if _given_flags(args, FOLDER_FLAGS):
         values["access"].update(
@@ -1288,7 +1309,7 @@ def load_file(state_dir: Path) -> tuple[dict[str, Any] | None, int, str | None]:
         raise _file_error(path, f"version: must be 1 or {SETTINGS_VERSION}")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         raise _file_error(path, "revision: must be a whole number of at least 0")
-    values = migrate_v1(document["values"]) if version == 1 else document["values"]
+    values = add_decision(migrate_v1(document["values"]) if version == 1 else document["values"])
     return values, revision, hashlib.sha256(data).hexdigest()
 
 

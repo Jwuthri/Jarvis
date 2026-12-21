@@ -118,6 +118,9 @@ from jarvis import net_guard
 from jarvis.providers import catalog as provider_catalog
 from jarvis.providers.catalog import OPENROUTER_PASS_ON, Role
 from jarvis.tools.catalog import voice_tools
+from jarvis.control.elements import ElementReader
+from jarvis.control.live import LiveControl, LiveModel
+from jarvis.decide import Decider, LocalDecider
 from jarvis.control.driver import Screenshot
 from jarvis.control.guards import DENIED_APPS
 from jarvis.tools.look import JobView, VisionClient, cap_answer
@@ -152,6 +155,7 @@ from jarvis.worker.jobs import (
     STARTED_TEXT_MAX_CHARS,
     ControlRunner,
     JobManager,
+    NOT_ALLOWED,
     JobSnapshot,
     TaskEvent,
 )
@@ -293,7 +297,7 @@ SETTINGS_ENDS_UNDO = (
 # The field paths of settingsValues (protocol/jarvis.v1.json), as a schema error of a settings.apply names them
 # after "$.values.". Only these become field errors: no other text of the message is echoed as a field.
 _SETTINGS_FIELD = re.compile(
-    r"roles\.(?:voice\.(?:provider|model|voice)|(?:vision|worker|control|summary|talk)\.(?:provider|model))"
+    r"roles\.(?:voice\.(?:provider|model|voice)|(?:vision|worker|control|summary|talk|decision)\.(?:provider|model))"
     r"|language"
     r"|access\.(?:(?:read_roots|write_roots|control_allow_apps)(?:\[\d+\])?|worker_network|control|control_mode)"
     r"|limits\.(?:cap_hour_usd|cap_day_usd|standby_after_s|wake_on_voice|memory|offline)"
@@ -577,6 +581,8 @@ class Session:
         approvals: ApprovalPolicy | None = None,
         grabber: Grabber | None = None,
         denied_apps: frozenset[str] = frozenset(DENIED_APPS),
+        decider: Decider | None = None,
+        elements: ElementReader | None = None,
     ) -> None:
         """``worker`` runs the jobs of run_task; without it the task tools are not offered. ``control``
         runs control jobs (it needs ``worker``). ``grabber`` takes the screenshots of take_screenshot, which is
@@ -595,6 +601,9 @@ class Session:
         ids never repeat across sessions). ``capped`` and ``halted`` carry a cap reached and a STOP over from
         the session before. ``voice_unavailable``: why the voice cannot run here (live.start is refused).
         ``approvals``: the approval settings and the permissions for this session (None: every job asks).
+        ``decider`` answers the quick judgments of live control (None: the offline heuristic) and ``elements``
+        reads the ``#N`` elements of the app it acts in (None: none). Live control runs when ``control``'s model
+        is a ``LiveModel``: the voice model then acts in apps itself (control/live.py).
         """
         if standby_after_s < 0:
             raise ValueError(f"standby_after_s must be >= 0, got {standby_after_s}")
@@ -688,6 +697,16 @@ class Session:
         # Finished user utterances and typed texts, for the brain process: task_status reads it to tell
         # a status the user asked for from one the voice model polls by itself.
         self._user_inputs = 0
+        self._last_user_text = ""  # the newest finished utterance or typed text, for live control's confirmations
+        # Live control: the voice model acts in apps itself; control jobs are its steps, not run_task's.
+        self._act: LiveControl | None = None
+        if control is not None and self._jobs is not None and isinstance(getattr(control, "model", None), LiveModel):
+            self._act = LiveControl(
+                self._jobs, control.model, LocalDecider() if decider is None else decider,  # type: ignore[attr-defined]
+                mode=control.mode, denied=denied_apps, elements=elements, show=self._show_live_frame,
+                user_inputs=lambda: self._user_inputs, last_user_text=lambda: self._last_user_text,
+                audit=control.audit_action,  # type: ignore[attr-defined]
+            )
         # Job notices the voice model is told once no tool call runs (recorded as heard turns); the held
         # cost warnings go with them.
         self._job_notices: list[tuple[str, bool]] = []
@@ -696,6 +715,7 @@ class Session:
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
                 capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered, job_views=self._job_views,
                 screenshot=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot),
+                act=self._act,
             ),
             view=self._tool_view,
             send_result=self._deliver_tool_result,
@@ -851,12 +871,20 @@ class Session:
         if kind in NOT_IMPLEMENTED:
             await self._send_error("not_implemented", f"{kind} is not implemented in this brain yet")
             return
-        if kind in CONTROL_BLOCKED and self._jobs is not None and self._jobs.control_running:
+        if kind in CONTROL_BLOCKED and self._control_acting:
             log.warning("%s ignored: a control job is running and could have sent it", kind)
             await self._send_error("control_running", f"{kind} ignored: {self._control_busy()}")
             return
         handler = getattr(self, "_on_" + kind.replace(".", "_"))
         await handler(message)
+
+    @property
+    def _control_acting(self) -> bool:
+        """Whether a control job may be using the mouse and keyboard now: a live job only during an action (and a
+        moment after), so the user can type to Jarvis and share their screen between the voice's steps."""
+        if self._jobs is None or not self._jobs.control_running:
+            return False
+        return self._act is None or not self._act.between_actions
 
     def _control_busy(self) -> str:
         """Why a message is refused while a control job runs, true to the job's mode."""
@@ -1082,7 +1110,7 @@ class Session:
             on = message[feed.source] == "on"
             if on == feed.on:
                 continue
-            if on and self._jobs is not None and self._jobs.control_running:
+            if on and self._control_acting:
                 # The job could have clicked the page's Share or Camera button; the user allowed the
                 # screen, the mouse and the keyboard, not this source. Its frames are dropped as off.
                 log.warning("%s turned on while a control job runs: kept off", feed.source)
@@ -1234,6 +1262,7 @@ class Session:
             return
         self._last_user_input = self._clock()
         self._user_inputs += 1
+        self._last_user_text = message["text"]
         # Typed input is a new user turn: it replaces what the client is still playing, even when the
         # provider already finished generating that response and so sends no Interrupted for it.
         interruption = self._begin_interruption("typed text", wait_for_client=True)
@@ -2372,6 +2401,7 @@ class Session:
             log.info("model transcript dropped while halted (a response without audio)")
             return
         if event.role == "user" and event.final:
+            self._last_user_text = event.text
             suspect, self._own_voice_suspect = self._own_voice_suspect, None
             self._user_turn_waiting = False
             if suspect is not None and not is_stop_phrase(event.text):
@@ -2635,7 +2665,15 @@ class Session:
         A control job's newest screenshot goes to the model first, whether or not the end is announced, so
         it can say what the job left on the screen; look_closely reads it later while no window is shared.
         """
-        shot = self._control.take_view(snapshot.job_id) if self._control is not None and snapshot.access == "control" else None
+        live = self._act is not None and snapshot.access == "control"
+        if live:
+            assert self._act is not None
+            self._act.job_finished(snapshot)
+            if snapshot.state == "done" or snapshot.reason == NOT_ALLOWED:
+                # The voice saw every step and already got the refusal of a job not allowed; a live job is
+                # "done" when no action came for a while, which is nothing to tell.
+                return
+        shot = None if live or self._control is None or snapshot.access != "control" else self._control.take_view(snapshot.job_id)
         if shot is not None:
             self._job_view = (snapshot.job_id, shot, self._clock())
             await self._show_image(JOB_VIEW_LABEL.format(job=snapshot.job_id), shot, f"the screenshot of {snapshot.job_id}")
@@ -2653,6 +2691,10 @@ class Session:
             return None
         job_id, shot, ended = self._job_view
         return JobView(job_id, shot.data, shot.media_type, self._clock() - ended)
+
+    async def _show_live_frame(self, shot: Screenshot, label: str) -> bool:
+        """Live control's frame stream: a frame that changed goes to the voice model after its label line."""
+        return await self._show_image(label, shot, "a live control frame")
 
     async def _show_screenshot(self, shot: Screenshot, what: str) -> bool:
         """take_screenshot's hand-off: the shrunk copy goes to the voice model after its label line."""

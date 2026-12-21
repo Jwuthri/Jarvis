@@ -35,13 +35,15 @@ from jarvis.providers.local_server import ServerStatus
 
 log = logging.getLogger(__name__)
 
-Role = Literal["voice", "vision", "worker", "control", "summary", "talk"]
+Role = Literal["voice", "vision", "worker", "control", "summary", "talk", "decision"]
 Provider = Literal["anthropic", "openai", "gemini", "xai", "openrouter", "local"]
 
-ROLES: tuple[Role, ...] = ("voice", "vision", "worker", "control", "summary", "talk")
+ROLES: tuple[Role, ...] = ("voice", "vision", "worker", "control", "summary", "talk", "decision")
 CHAT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary")
 PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "gemini", "xai", "openrouter", "local")
 VOICE_PROVIDERS: tuple[Provider, ...] = ("openai", "gemini", "xai", "local")
+# The decision model answers typed questions (jarvis.decide): the OpenAI and OpenRouter Decisions APIs, or SelfJev here.
+DECISION_PROVIDERS: tuple[Provider, ...] = ("openai", "openrouter", "local")
 # The roles that answer through a chat model: the work roles and the talk model.
 TEXT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary", "talk")
 
@@ -69,6 +71,7 @@ ROLE_INFO: Mapping[Role, RoleInfo] = MappingProxyType({
     "control": RoleInfo("control", "Control (mouse and keyboard)", "Control"),
     "summary": RoleInfo("summary", "Memory summaries", "Memory"),
     "talk": RoleInfo("talk", "Talk (answers when the voice is on this Mac)", "Talk"),
+    "decision": RoleInfo("decision", "Decision model (quick checks while Jarvis acts in apps)", "Decisions"),
 })
 
 
@@ -140,6 +143,11 @@ CHOICE_NOTES: Mapping[tuple[Role, Provider], str] = MappingProxyType({
     ("worker", "local"): (
         "Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click still apply."
     ),
+    ("decision", "local"): (
+        "SelfJev (Qwen3.5-4B with the SelfJev adapter) on this Mac. Until it is installed, a simple offline check answers, "
+        "which asks you before more actions."
+    ),
+    ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint. Not tested yet.",
 })
 
 
@@ -183,6 +191,7 @@ _QWEN_VL = "qwen3-vl:8b"
 # ponytail: it is listed last for each role, so default_model stays an Ollama model until the in-process engine
 # is registered in providers/registry.py; move it first then.
 LOCAL_LLM = "qwen3.5-4b-selfjev"
+LOCAL_DECISION = "selfjev-4b-vision"  # the SelfJev adapter on that model (mlx_model.DECISION_MODEL), for jarvis.decide
 # The speech-to-text models we propose come first in SPEECH_ENGINES (engines.SPEECH_MODELS), default first.
 _LOCAL_SPEECH = SPEECH_ENGINES
 LOCAL_HINT = "suggested, not tested"
@@ -231,6 +240,12 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "openai": ("gpt-6-luna", "gpt-6.1-terra"),
         "local": (_QWEN_SMALL, LOCAL_LLM),
     },
+    # The OpenAI Decisions API serves gpt-6-luna only (API reference, 2026-12-21).
+    "decision": {
+        "openai": ("gpt-6-luna",),
+        "openrouter": ("typesafe/jev-1.14",),
+        "local": (LOCAL_DECISION,),
+    },
 }
 
 
@@ -278,6 +293,7 @@ def _role(provider: str, model: str, voice: str | None = None) -> Mapping[str, s
 
 
 _OPENAI_VOICE = _role("openai", "gpt-realtime-2.1", "marin")
+_DECISION = _role("openai", "gpt-6-luna")
 PRESETS: tuple[Preset, ...] = (
     Preset(
         "recommended", "Recommended",
@@ -286,14 +302,14 @@ PRESETS: tuple[Preset, ...] = (
         MappingProxyType({
             "voice": _OPENAI_VOICE, "vision": _role("anthropic", "claude-haiku-5-5"),
             "worker": _role("anthropic", "claude-sonnet-5-5"), "control": _role("anthropic", "claude-sonnet-5-5"),
-            "summary": _role("anthropic", "claude-haiku-5-5"),
+            "summary": _role("anthropic", "claude-haiku-5-5"), "decision": _DECISION,
         }),
     ),
     Preset(
         "all_openai", "All OpenAI", "Everything on OpenAI: one key. Not tested yet.",
         MappingProxyType({
             "voice": _OPENAI_VOICE, "vision": _role("openai", "gpt-6.1-terra"), "worker": _role("openai", "gpt-6.2-sol"),
-            "control": _role("openai", "gpt-6.1-terra"), "summary": _role("openai", "gpt-6-luna"),
+            "control": _role("openai", "gpt-6.1-terra"), "summary": _role("openai", "gpt-6-luna"), "decision": _DECISION,
         }),
     ),
     Preset(
@@ -332,6 +348,7 @@ PRESETS: tuple[Preset, ...] = (
             "voice": _role("local", _LOCAL_SPEECH[0], DEFAULT_VOICE), "talk": _role("local", LOCAL_LLM),
             "vision": _role("local", LOCAL_LLM), "worker": _role("local", LOCAL_LLM),
             "control": _role("local", _QWEN_VL_SMALL), "summary": _role("local", LOCAL_LLM),
+            "decision": _role("local", LOCAL_DECISION),
         }),
         offline=True, approval="each",
     ),
@@ -550,7 +567,7 @@ def providers_for(role: str) -> tuple[Provider, ...]:
     """The providers a role can be set to (the voice: OpenAI, Google, xAI and this Mac only)."""
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}")
-    return VOICE_PROVIDERS if role == "voice" else PROVIDERS
+    return VOICE_PROVIDERS if role == "voice" else DECISION_PROVIDERS if role == "decision" else PROVIDERS
 
 
 def default_model(role: str, provider: str) -> str:

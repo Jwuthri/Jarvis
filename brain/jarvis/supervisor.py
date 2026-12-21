@@ -40,7 +40,9 @@ from jarvis.claude_prices import Usage
 from jarvis.config import LOCAL_END_SILENCE_MS, LOCAL_VOICE_PRICE, Config, ControlChoice, config_from, voice_instructions
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import ControlLimits, deny_list
+from jarvis.control.live import LIVE_LIMITS, LiveModel
 from jarvis.control.loop import ControlWorker
+from jarvis.decide import make_decider
 from jarvis.control.preflight import ControlStatus, preflight
 from jarvis.tools.screenshot import Grabber
 from jarvis.lifecycle.cost import CostMeter, unpriced_warning
@@ -362,8 +364,22 @@ def control_worker(config: Config, audit: AuditLog, model: WorkerModel) -> Contr
     from jarvis.control.macos_watch import MacWatchDriver
 
     driver = {"dry-run": lambda: DryRunDriver(MacScreen()), "drive": MacWatchDriver, "background": MacBackgroundDriver}[config.control_mode]()
-    limits = ControlLimits(call_timeout_s=LOCAL_CONTROL_TIMEOUT_S) if config.control_provider == "local" else ControlLimits()
+    if isinstance(model, LiveModel):
+        limits = LIVE_LIMITS
+    else:
+        limits = ControlLimits(call_timeout_s=LOCAL_CONTROL_TIMEOUT_S) if config.control_provider == "local" else ControlLimits()
     return ControlWorker(model, driver, audit, denied=deny_list(config.control_allow_apps), limits=limits)
+
+
+def _mac_elements() -> Any:
+    from jarvis.control.elements import MacElements  # loads the macOS frameworks when built
+
+    return MacElements()
+
+
+def live_control(config: Config) -> bool:
+    """Whether drive and background control jobs are live (the voice acts itself) rather than the old loop."""
+    return config.allow_control and config.control_mode in ("drive", "background") and not config.control_loop
 
 
 def screen_grabber(control: ControlWorker | None, *, sees: bool) -> Grabber | None:
@@ -552,6 +568,7 @@ class Supervisor:
         self._reconfigure_meter(config, vision=vision is not None, worker=worker is not None,
                                 control=control is not None, summary=summary_model is not None)
         grabber = screen_grabber(control, sees=sees)
+        live = control is not None and isinstance(control.model, LiveModel)
         session = Session(
             backend_factory=new_backend,
             provider=config.backend,
@@ -566,6 +583,7 @@ class Supervisor:
                 memory=memory is not None, camera=sees, sees_screen=sees,
                 control_choice=_control_choice(config, control, resolved.locks),
                 spoken_text=config.backend == "local", screenshot=grabber is not None,
+                control_live=control is not None and isinstance(control.model, LiveModel),
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -586,6 +604,8 @@ class Supervisor:
             approvals=self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None),
             grabber=grabber,
             denied_apps=deny_list(config.control_allow_apps),
+            decider=make_decider(f"{config.decision_provider}:{config.decision_model}") if live else None,
+            elements=_mac_elements() if live else None,
         )
         built.append(session)
         self._running = running
@@ -655,6 +675,11 @@ class Supervisor:
         if not status.on:
             return None, _entry("control", "unavailable", provider, model_id, status.reason)
         assert worker is not None  # control_status refuses control without the worker
+        if live_control(config):
+            # The voice model is the control job's model: no control model, no control key.
+            log.info("live control: the voice acts in apps itself; decisions by %s %s", config.decision_provider, config.decision_model)
+            note = f"live: the voice acts itself, with {config.decision_provider} {config.decision_model} for quick decisions"
+            return control_worker(config, self._audit, LiveModel()), _entry("control", "ready", config.decision_provider, config.decision_model, note)
         problem, note = local_role(server, model_id) if provider == "local" else (None, None)
         if problem is not None:
             log.warning("control jobs are unavailable: %s", problem)

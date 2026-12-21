@@ -77,6 +77,11 @@ class MacWatchDriver(MacDriver):
         self._front_pid: int | None = None
         self._global_key = False
 
+    @property
+    def front_pid(self) -> int | None:
+        """The process of the app in front, as the last ``frontmost_app`` read it."""
+        return self._front_pid
+
     def frontmost_app(self) -> str | None:
         """The bundle id of the app in front; its process is kept for the next step's events."""
         self._front_pid = None

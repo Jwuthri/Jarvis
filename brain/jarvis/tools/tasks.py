@@ -296,10 +296,11 @@ def _user_asked_recently(view: SessionView) -> str | None:
     return None
 
 
-def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callable[[], bool]) -> list[Tool]:
+def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callable[[], bool], *, control: bool = True) -> list[Tool]:
     """The three tools, all working on ``jobs``. run_task takes an access mode only when ``jobs`` can
     run write jobs (a write root is configured and the sandbox self-test passed) or control jobs (the
-    control preflight passed). ``capped`` tells whether a spending cap holds; run_task is refused then.
+    control preflight passed), unless ``control`` is False (live control: the voice acts in apps itself).
+    ``capped`` tells whether a spending cap holds; run_task is refused then.
 
     ``user_inputs`` counts the user's finished utterances and typed texts. A task_status call for an
     active job with no user input since the last run_task or task_status was not asked for by the
@@ -308,8 +309,9 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
     """
     answered = -1  # the user-input count that the last run_task or task_status call answered
     scope = jobs.write_scope
-    modes = access_modes(scope, jobs.control_offered)
-    background = jobs.control_mode == "background"
+    modes = access_modes(scope, control and jobs.control_offered)
+    offered = "control" in modes
+    background = offered and jobs.control_mode == "background"
 
     async def run_task(args: dict[str, Any]) -> ToolOutcome:
         goal = args.get("goal")
@@ -396,8 +398,8 @@ def task_tools(jobs: JobManager, user_inputs: Callable[[], int], capped: Callabl
     return [
         Tool(
             name=RUN_TASK,
-            description=run_task_description(scope, jobs.control_offered, jobs.control_dry_run, background),
-            parameters=run_task_parameters(modes, jobs.control_dry_run, background),
+            description=run_task_description(scope, offered, offered and jobs.control_dry_run, background),
+            parameters=run_task_parameters(modes, offered and jobs.control_dry_run, background),
             handler=run_task,
             scheduling=TASK_RESULT_SCHEDULING,
             start_text="Starting a job",

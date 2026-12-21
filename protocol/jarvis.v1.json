@@ -944,6 +944,7 @@
             "vision": {"type": "number", "minimum": 0},
             "worker": {"type": "number", "minimum": 0},
             "control": {"type": "number", "minimum": 0},
+            "decision": {"type": "number", "minimum": 0},
             "summary": {"type": "number", "minimum": 0},
             "unknown": {"type": "number", "minimum": 0}
           }
@@ -1116,6 +1117,9 @@
             },
             "talk": {
               "$ref": "#/$defs/settingsRole"
+            },
+            "decision": {
+              "$ref": "#/$defs/settingsRole"
             }
           },
           "required": [
@@ -1124,7 +1128,8 @@
             "worker",
             "control",
             "summary",
-            "talk"
+            "talk",
+            "decision"
           ]
         },
         "language": {
@@ -1291,6 +1296,10 @@
             "talk": {
               "provider": "local",
               "model": "qwen3:4b-instruct-2507"
+            },
+            "decision": {
+              "provider": "openai",
+              "model": "gpt-6-luna"
             }
           },
           "language": "en-US",
@@ -1346,6 +1355,10 @@
             "talk": {
               "provider": "local",
               "model": "qwen3:4b-instruct-2507"
+            },
+            "decision": {
+              "provider": "openai",
+              "model": "gpt-6-luna"
             }
           },
           "language": "en-US",
@@ -1434,7 +1447,8 @@
             "worker",
             "control",
             "summary",
-            "talk"
+            "talk",
+            "decision"
           ]
         },
         "provider": {
@@ -1544,7 +1558,8 @@
             "worker",
             "control",
             "summary",
-            "talk"
+            "talk",
+            "decision"
           ]
         },
         "provider": {
@@ -1692,6 +1707,9 @@
             },
             "talk": {
               "$ref": "#/$defs/settingsRole"
+            },
+            "decision": {
+              "$ref": "#/$defs/settingsRole"
             }
           },
           "required": [
@@ -1832,7 +1850,8 @@
             "worker",
             "control",
             "summary",
-            "talk"
+            "talk",
+            "decision"
           ]
         },
         "state": {
@@ -1955,7 +1974,8 @@
                       "worker",
                       "control",
                       "summary",
-                      "talk"
+                      "talk",
+                      "decision"
                     ]
                   },
                   "label": {
@@ -2314,6 +2334,10 @@
               "talk": {
                 "provider": "local",
                 "model": "qwen3:4b-instruct-2507"
+              },
+              "decision": {
+                "provider": "openai",
+                "model": "gpt-6-luna"
               }
             },
             "language": "en-US",
@@ -2606,6 +2630,10 @@
               "talk": {
                 "provider": "local",
                 "model": "qwen3:4b-instruct-2507"
+              },
+              "decision": {
+                "provider": "openai",
+                "model": "gpt-6-luna"
               }
             },
             "language": "en-US",

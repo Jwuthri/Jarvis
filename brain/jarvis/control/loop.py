@@ -344,6 +344,13 @@ class ControlWorker:
     def mode(self) -> ControlMode:
         return self._mode
 
+    def audit_action(self, job_id: str, kind: str, verdict: ControlVerdict, frontmost: str | None, error: str | None = None) -> None:
+        """An audit line for an action a live control job did outside the loop (open_app). A failed write is logged."""
+        try:
+            self._audit.control_action(job_id, kind=kind, verdict=verdict, frontmost=frontmost, error=error)
+        except OSError:
+            log.exception("job %s: the audit log could not be written", job_id)
+
     def take_view(self, job_id: str) -> Screenshot | None:
         """The newest screenshot of job ``job_id``, once (it is forgotten here), or None when the job took
         none, or its newest one showed the whole display while an app on the deny list was in front."""
@@ -571,6 +578,11 @@ class ControlWorker:
         # one of the whole display is kept only while the app in front is known and not on the deny list.
         keep = self._background is not None or app_refusal(frontmost, self._denied) is None
         self._last_view = (job_id, shot) if keep else None
+        # ponytail: only the live model (control/live.py) watches the job's screenshots; a hook, not a protocol.
+        seen = getattr(self.model, "seen", None)
+        if seen is not None:
+            pid = state.target.pid if state.target is not None else getattr(self._driver, "front_pid", None)
+            await seen(job_id, shot, state.frame, keep, pid, frontmost)
         data = base64.b64encode(shot.data).decode("ascii")
         if keep:
             await self._frame(job_id, state, shot.media_type, data, origin, screen)
