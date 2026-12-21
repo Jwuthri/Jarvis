@@ -60,6 +60,21 @@ import Testing
         #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
     }
 
+    @Test func letterChoicesBecomeStartFlags() {
+        func arguments(_ defaults: [String: Any]) -> [String] {
+            Array(BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7))
+        }
+        #expect(arguments([:]) == ["--no-control", "--echo-guard", "auto"], "memory and the cap stay with the brain's settings")
+        #expect(arguments(["JarvisControl": "background", "JarvisControlApproval": "each"]).prefix(5) == ["--allow-control", "--control-mode", "background", "--control-approval", "each"])
+        #expect(arguments(["JarvisControl": "drive", "JarvisControlApproval": "session"]).prefix(3) == ["--allow-control", "--control-mode", "drive"], "the real mouse always asks")
+        #expect(arguments(["JarvisMemory": false]).suffix(1) == ["--no-memory"])
+        #expect(arguments(["JarvisDayCap": 5.0]).suffix(2) == ["--cap-day-usd", "5"])
+        #expect(arguments(["JarvisDayCap": 0.0]).suffix(2) == ["--cap-day-usd", "0"], "0 is no cap")
+        #expect(arguments(["JarvisDayCap": -1.0]) == ["--no-control", "--echo-guard", "auto"], "a bad cap is left to the brain")
+        #expect(DayCap.words(5) == "$5 a day" && DayCap.words(2.5) == "$2.50 a day" && DayCap.words(0) == nil)
+        #expect(VoiceBackend.allCases.map(\.rawValue) == ["openai", "gemini", "xai", "fake"])
+    }
+
     @Test func echoChoiceArguments() {
         func arguments(_ echo: String?) -> [String] {
             let defaults: [String: Any] = echo.map { ["JarvisEchoGuard": $0] } ?? [:]

@@ -1,3 +1,4 @@
+import AVFoundation
 import JarvisCore
 import JarvisUI
 import SwiftUI
@@ -20,6 +21,7 @@ struct MenuBarView: View {
         Divider()
         Button("Console") { controller.toggleConsole() }
         Button("Transcript") { controller.showTranscript() }
+        Button("Diagnostics") { controller.showDiagnostics() }
         Button("Quit Jarvis") { NSApp.terminate(nil) }
     }
 }
@@ -39,6 +41,9 @@ struct MenuBarLabel: View {
                 let settings = openSettings
                 controller.openTranscriptWindow = { open(id: "main") }
                 controller.openSettingsWindow = { settings() }
+                controller.openAgreementWindow = { open(id: "agreement") }
+                controller.openDiagnosticsWindow = { open(id: "diagnostics") }
+                controller.showAgreementIfNew()
             }
             // A new job opens the window so its steps can be watched. Not for a job that uses the mouse
             // and keyboard: the window would cover the app it works in.
@@ -58,43 +63,65 @@ struct MenuBarLabel: View {
     }
 }
 
-/// The settings window: the provider keys, and what the brain is started with. How far Jarvis may reach
-/// and where its voice plays are in the console under the capsule.
-struct SettingsView: View {
-    let keys: KeysModel
+/// The agreement letter with live permission and key states, as the first-launch window and as Settings.
+struct AgreementScreen: View {
     let controller: AppController
+    let keys: KeysModel
+    let done: () -> Void
 
     var body: some View {
-        let settings = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
-        VStack(alignment: .leading, spacing: 20) {
-            KeysView(keys: keys, controller: controller)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("My brain").sectionLabel()
-                VStack(alignment: .leading, spacing: 8) {
-                    row("Voice provider", settings.backend)
-                    row("Repository", settings.repository ?? "found next to the app")
-                    row("Extra brain options", settings.extraArguments.isEmpty ? "none" : settings.extraArguments.joined(separator: " "))
-                    row("Apps", settings.control.title)
-                    row("My voice plays on", settings.echo.title)
+        let model = controller.model
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            AgreementView(
+                draft: controller.agreement, senses: Senses.current(), keys: keys.rows,
+                reportedDayCap: model.usage?.capDayUsd, locked: model.job?.isLive == true,
+                openSense: { NSWorkspace.shared.open($0.settingsURL) },
+                manageKeys: { controller.ui.showKeys = true },
+                agree: {
+                    controller.agree()
+                    done()
+                },
+                dryRunFirst: {
+                    controller.agreement.control = .dryRun
+                    controller.agree()
+                    done()
                 }
-                .padding(14)
-                .card(radius: Radius.insetCard)
-                Text("Click the capsule under the menu bar to change how I use your apps and where my voice plays. "
-                    + "Providers and models will be chosen here; for now: defaults write \(BrainSettings.defaultsDomain) \(BrainSettings.backendKey) fake, then restart Jarvis.")
-                    .font(Typeface.small).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            )
         }
-        .padding(24)
-        .frame(width: 760)
-        .background(Palette.background)
-        .foregroundStyle(Palette.text)
-        .onAppear { keys.refresh() }
+        .frame(minWidth: 960, minHeight: 700)
+        .sheet(isPresented: Binding(get: { controller.ui.showKeys }, set: { controller.ui.showKeys = $0 })) {
+            VStack(alignment: .trailing, spacing: 16) {
+                KeysView(keys: keys, controller: controller)
+                Button("Done") { controller.ui.showKeys = false }.buttonStyle(JarvisButtonStyle(.primary))
+            }
+            .padding(24)
+            .frame(width: 760)
+            .background(Palette.background)
+            .jarvisRoot()
+        }
+        .onAppear {
+            keys.refresh()
+            controller.agreement.reload(BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:]))
+        }
+    }
+}
+
+/// The macOS permissions of Jarvis's three senses. Reading them never asks the user.
+enum Senses {
+    static func current() -> [Sense] {
+        let hear: Sense.State = switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .off
+        }
+        return [
+            Sense(title: "Hear", permission: "Microphone", state: hear, settingsURL: page("Privacy_Microphone")),
+            Sense(title: "See", permission: "Screen Recording", state: CGPreflightScreenCaptureAccess() ? .allowed : .off, settingsURL: page("Privacy_ScreenCapture")),
+            Sense(title: "Act", permission: "Accessibility", state: AXIsProcessTrusted() ? .allowed : .off, settingsURL: page("Privacy_Accessibility")),
+        ]
     }
 
-    private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(Typeface.body).foregroundStyle(Palette.secondary).frame(width: 160, alignment: .leading)
-            Text(value).font(Typeface.body).textSelection(.enabled)
-        }
+    private static func page(_ anchor: String) -> URL {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
     }
 }

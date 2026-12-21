@@ -199,7 +199,7 @@ views to PNG files with fixed sample data; set `JARVIS_SNAPSHOT_DIR` to keep the
 uploads them as the `ui-snapshots` artifact.
 
 **Keys.** An app opened from the Finder does not see the keys you exported in your shell. Open
-**Jarvis > Settings** (⌘,), or **Settings** in the console, and save each key you need in the **Keys** section: OpenAI for the voice,
+**Jarvis > Settings** (⌘,), or **Settings** in the console, click **Manage keys**, and save each key you need: OpenAI for the voice,
 Anthropic for zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
 environment variable when the app starts it, and never shown again. A key already set in the environment
 Jarvis was started with also works ("from the environment"). After a change, click **Restart my brain**.
@@ -213,7 +213,9 @@ Start it from the Finder or with `open app/build/Jarvis.app`. To try it without 
 defaults write dev.jarvis.app JarvisBackend fake
 ```
 
-Until the settings screen exists, the app reads these values (`defaults delete dev.jarvis.app KEY` undoes one):
+The letter and the console write their choices as defaults values (`JarvisBackend`, `JarvisControl`,
+`JarvisControlApproval`, `JarvisEchoGuard`, `JarvisMemory`, `JarvisDayCap`, `JarvisAgreed`). The app also
+reads these (`defaults delete dev.jarvis.app KEY` undoes one):
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -272,15 +274,38 @@ and write folders stay as set there. Do not put a control option in `JarvisBrain
 
 **The transcript window** (menu bar > **Transcript**, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
 words large, and what it did as notes in the margin beside the sentence that started it: the live job
-with each step, its scope and **Stop this job**; ended jobs with a check, their result and time, and
-**Undo changes** for the last write job. Jarvis's orb sits at the bottom with its state, next to
-**Start**, **Share window**, **Camera**, **Memory**, **Interrupt** (`space`) and **STOP**. Approvals in
-force are listed at the top with one **Take back** button per kind (apps, files). The orb is a living
-cloud that drifts in standby, glows with your voice while listening, moves faster while working and
-ripples with Jarvis's voice while speaking; it stands still with Reduce Motion, without Metal, and
-while its window is hidden or covered.
+with each step and **Stop this job**; ended jobs with a check, their result and time, and **Undo
+changes** for the last write job. Approvals in force are a margin note with one **Take back** button
+per kind (apps, files); while a control job runs, one slim line says so. At the bottom: the round
+microphone button (start or end the session), the round share-window button, **More** (camera,
+memory, diagnostics), Jarvis's orb with its state, **Interrupt** (`space`) and **STOP**. The orb is a
+living cloud: calm and darker in standby, brighter with a glow that follows your voice while
+listening, a wave through it while working, a rippling rim while speaking, a larger bright core while
+asking. It stands still with Reduce Motion, without Metal, and while its window is hidden or covered.
 
-**Settings (⌘,)** holds the provider keys and shows what the brain is started with.
+**Diagnostics** (menu bar or **More**) shows the link and media numbers: the voice provider and model,
+round trip, playback buffer and underruns, audio rates, and frames sent.
+
+**The agreement** opens at the first launch and is also **Settings** (⌘,): one letter in Jarvis's voice
+where every choice is a word you can click. Next to it are the three senses (Hear: Microphone, See:
+Screen Recording, Act: Accessibility) with their permission state and a button to the right page of
+System Settings, and the provider keys with their Keychain state (**Manage keys**). **Sounds good**
+keeps the choices and restarts the brain when they changed; **Try a dry run first** does the same with
+control jobs as a dry run. Reading the permission states never asks for them.
+
+| Word in the letter | Choices | What the brain is started with |
+|---|---|---|
+| I talk with you through ... | OpenAI, Gemini, xAI, a test voice | `--backend openai`, `gemini`, `xai` or `fake` |
+| ... and answer on ... | your speakers, without listening while I talk, your headset | `--echo-guard auto`, `half-duplex`, `off` |
+| I may ... | never use your apps, look at your screen and say what I would do, use your apps in the background, use your mouse and keyboard | as in the console |
+| ... and I ask ... (background only) | once per app, each session; before every job | `--control-approval session` or `each` |
+| I remember ... | what you tell me, nothing | nothing, or `--no-memory` |
+| I stop spending at ... | the limit in my settings, $2, $5, $10, $20 a day, no limit | nothing, or `--cap-day-usd 2` ... `0` |
+
+Not choices yet, so written as plain text: the providers for looking, jobs and apps (they come from the
+brain's settings file), the microphone (the macOS default; there is no picker yet), and what Jarvis
+sees (only the window you share). "What you tell me" holds unless the brain's settings file turns
+memory off.
 
 **Jarvis's cursor.** While a control job acts, a small blue pointer shows where; in background mode it
 carries the brain's label ("click at 512, 300") and a dashed outline marks the target window. It takes
@@ -291,7 +316,7 @@ job ends. With your mouse and keyboard it has no label, since that job takes ful
 
 | # | Do | Expect | If not |
 |---|---|---|---|
-| 1 | Open the app with the `fake` backend | The capsule under the menu bar says "Not listening." with **Start** | The capsule or the transcript window says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
+| 1 | Open the app with the `fake` backend | The letter opens; click **Sounds good**. The capsule under the menu bar says "Not listening." with **Start** | The capsule or the transcript window says why the brain did not start; `~/Library/Logs/Jarvis/brain.log` and Console.app (subsystem `dev.jarvis.app`) have the details |
 | 2 | Click **Start** in the capsule | macOS asks for the microphone once; the capsule shows **Listening** with a waveform that follows your voice | Allow Jarvis in System Settings > Privacy & Security > Microphone |
 | 3 | Speak, with the speakers on | A tone answers and the capsule shows its caption | If the tone comes back as your own speech, echo cancellation is not working: report it |
 | 4 | Talk over the tone, then press Space while it plays | Each stops it at once | |
@@ -299,7 +324,7 @@ job ends. With your mouse and keyboard it has no label, since that job takes ful
 | 6 | Click the capsule, then **Share a window** | The system picker offers single windows only; the console says which window Jarvis sees | |
 | 7 | Open **Transcript**, click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
 | 8 | Quit Jarvis (⌘Q, or **Quit Jarvis** in the menu bar) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
-| 9 | Save the OpenAI and Anthropic keys (Settings > Keys), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the transcript window or Console.app says which key is missing |
+| 9 | Save the OpenAI and Anthropic keys (Settings > **Manage keys**), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the transcript window or Console.app says which key is missing |
 
 **Permissions and the ad-hoc signature.** Without a developer identity the app is signed ad hoc.
 macOS records privacy permissions against that signature, which changes with every build, so it may ask
@@ -333,6 +358,7 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 | Console closes | A click in another app, a click in a Jarvis window, or Esc closes it |
 | The orb | In the transcript window it drifts in standby, glows with your voice while listening and ripples while Jarvis speaks; it stands still with Reduce Motion (System Settings > Accessibility > Display) |
 | Brain log file | After Start, `~/Library/Logs/Jarvis/brain.log` grows with the brain's lines; after a restart of the brain, the earlier run is in `brain.previous.log` |
+| The agreement | First launch: the letter opens; each blue word opens its choices; **Sounds good** restarts the brain only when a choice changed; Settings (⌘,) shows the same letter; the senses' states follow System Settings within 2 s |
 | Kept out of screenshots | Take a screenshot (⇧⌘3) while the capsule and Jarvis's pointer show: neither should be in it. Not measured on recent macOS versions, where screen capture may ignore this request |
 
 ## Using Jarvis

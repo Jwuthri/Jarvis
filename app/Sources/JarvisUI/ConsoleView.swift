@@ -91,6 +91,7 @@ private struct SeeRow: View {
             case .on:
                 Button("Change") { Task { model.stopSharing(); await model.startSharing() } }
                     .buttonStyle(JarvisButtonStyle(.secondary, height: 28, compact: true)).focusable(false).disabled(!model.canStartSource)
+                    .help(model.canStartSource ? "Share another window" : "Not while a job uses your apps or no session runs")
                 Button("Stop") { model.stopSharing() }.buttonStyle(JarvisButtonStyle(.quiet, height: 28, compact: true)).focusable(false)
             case .starting:
                 Text("Choosing…").font(Typeface.small).foregroundStyle(Palette.secondary)

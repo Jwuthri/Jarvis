@@ -41,6 +41,7 @@ private final class QuietCommands: AppCommands {
     func reconnect() {}
     func showTranscript() {}
     func showSettings() {}
+    func showDiagnostics() {}
     func toggleConsole() {}
     func openConsole() {}
     func closeConsole() {}
@@ -82,8 +83,8 @@ private struct Sample {
         receive(#"{"type":"transcript","role":"user","text":"Add milk to my shopping list.","final":true,"turn":3}"#)
         receive(#"{"type":"transcript","role":"model","text":"I will add it in Notes.","final":true,"turn":4}"#)
         receive(#"{"type":"usage","usd_session":0.42,"usd_hour":0.9,"usd_today":3.2,"cap_hour_usd":2,"cap_day_usd":5,"estimated":false}"#)
-        receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
         if controlRunning {
+            receive(#"{"type":"approvals","approvals":[{"access":"control","until":"brain_stop","text":"work in Notes","app":"Notes"}]}"#)
             receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"Add milk to Shopping","cost_usd":0,"access":"control","app":"Notes","approval":"session"}"#)
             for note in ["Find the app Notes", "Open the list Shopping", "Click at 512, 300", "Type 4 characters"] {
                 receive(#"{"type":"task","job_id":"job-9","phase":"note","text":"\#(note)","cost_usd":0.01}"#)
@@ -160,6 +161,8 @@ private final class Clock {
         let host = NSHostingView(rootView: framed(view(), width: width, height: height))
         let frame = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // Swift owns the window; closing it must not release it a second time.
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         host.frame = frame
@@ -213,6 +216,24 @@ private final class Clock {
         try render("console", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
     }
 
+    @Test func calmConsoleAndTranscript() async throws {
+        let sample = await Sample(controlRunning: false)
+        try render("console-calm", width: 420) { ConsoleView(model: sample.model, commands: sample.commands, ui: sample.ui) }
+        try renderInWindow("transcript-calm", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+        try render("diagnostics", width: 560) { DiagnosticsView(model: sample.model).padding(-24) }
+        // Jarvis speaking: the Interrupt pill is live.
+        sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"model","text":"It is on your list now, next to eggs and","final":false,"turn":6}"#))
+        sample.model.receive(try MessageCoding.decode(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#))
+        #expect(sample.model.canInterrupt)
+        try renderInWindow("transcript-speaking", width: 1100, height: 820) {
+            TranscriptLayoutView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now)
+                .padding(-24)
+        }
+    }
+
     @Test func meterAndScope() async throws {
         let sample = await Sample()
         let reading = MeterReading(try #require(sample.model.usage))
@@ -234,6 +255,25 @@ private final class Clock {
             .padding(24)
         }
         try render("orb-hero", width: 320) { OrbView(mood: .listening, size: Metrics.heroOrb).padding(26) }
+    }
+
+    @Test func agreement() throws {
+        let draft = AgreementDraft()
+        draft.reload(BrainSettings(repository: nil, backend: "openai", extraArguments: [], control: .background, echo: .speakers, ask: .session, memory: true, dayCap: 5))
+        let page = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+        let senses = [
+            Sense(title: "Hear", permission: "Microphone", state: .allowed, settingsURL: page),
+            Sense(title: "See", permission: "Screen Recording", state: .off, settingsURL: page),
+            Sense(title: "Act", permission: "Accessibility", state: .off, settingsURL: page),
+        ]
+        let keys = [KeyRow(label: "OpenAI", status: "In your Keychain", ready: true), KeyRow(label: "Anthropic", status: "Not added yet", ready: false)]
+        try render("agreement", width: 1040, height: 780) {
+            AgreementView(
+                draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
+                openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
+            )
+            .padding(-24)
+        }
     }
 
     @Test func transcriptWindow() async throws {
@@ -300,17 +340,54 @@ private final class Clock {
     }
 
     @Test func uniformsMatchTheShaderLayout() {
-        // OrbUniforms: six floats, then a float2 aligned to 8 bytes.
-        #expect(MemoryLayout<OrbShader.Uniforms>.stride == 32)
-        #expect(MemoryLayout<OrbShader.Uniforms>.offset(of: \.size) == 24)
+        // OrbUniforms: eight floats, then a float2 aligned to 8 bytes.
+        #expect(MemoryLayout<OrbShader.Uniforms>.stride == 40)
+        #expect(MemoryLayout<OrbShader.Uniforms>.offset(of: \.size) == 32)
     }
 
     @Test func moodsDifferAndChangesFlow() {
         let styles = OrbMood.allCases.map(OrbShader.style)
-        #expect(Set(styles.map { "\($0.speed) \($0.glow) \($0.ripple) \($0.pulse)" }).count == OrbMood.allCases.count)
+        #expect(Set(styles.map { "\($0.speed) \($0.exposure) \($0.glow) \($0.wave) \($0.ripple) \($0.core)" }).count == OrbMood.allCases.count)
         let standby = OrbShader.style(.standby), working = OrbShader.style(.working)
         let step = OrbShader.approach(standby, working, rate: 0.5)
         #expect(step.speed == (standby.speed + working.speed) / 2)
         #expect(OrbShader.style(.speaking).ripple > 0 && OrbShader.style(.standby).ripple == 0)
+        #expect(OrbShader.style(.working).wave > 0 && OrbShader.style(.asking).core > OrbShader.style(.listening).core)
+        #expect(OrbShader.style(.standby).exposure < OrbShader.style(.listening).exposure, "standby is darker")
+    }
+}
+
+@MainActor
+@Suite struct AgreementTests {
+    private func defaults() -> UserDefaults {
+        let name = "dev.jarvis.app.agreement-tests"
+        UserDefaults().removePersistentDomain(forName: name)
+        return UserDefaults(suiteName: name)!
+    }
+
+    @Test func agreeingWritesTheChoicesAndSaysWhenTheBrainMustRestart() {
+        let current = BrainSettings(repository: nil, backend: "openai", extraArguments: [])
+        let draft = AgreementDraft()
+        draft.reload(current)
+        let store = defaults()
+        #expect(!draft.save(to: store, current: current), "nothing changed, no restart")
+        #expect(store.bool(forKey: BrainSettings.agreedKey))
+        draft.control = .dryRun
+        draft.dayCap = 5
+        draft.memory = false
+        #expect(draft.save(to: store, current: current))
+        let saved = BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])
+        #expect(saved.control == .dryRun && saved.dayCap == 5 && !saved.memory && saved.backend == "openai")
+        draft.dayCap = nil
+        _ = draft.save(to: store, current: saved)
+        #expect(store.object(forKey: BrainSettings.dayCapKey) == nil, "the cap goes back to the brain's settings")
+    }
+
+    @Test func theLetterSaysWhereThingsGo() {
+        #expect(AgreementView.leaves(.openai).hasPrefix("your voice and the shared window go to OpenAI."))
+        #expect(AgreementView.leaves(.fake).hasPrefix("the test voice runs on this Mac"))
+        #expect(AgreementView.controlWords(.off) == "never use your apps")
+        #expect(Set(ControlChoice.allCases.map(AgreementView.controlWords)).count == ControlChoice.allCases.count)
+        #expect(Set(EchoChoice.allCases.map(AgreementView.echoWords)).count == EchoChoice.allCases.count)
     }
 }

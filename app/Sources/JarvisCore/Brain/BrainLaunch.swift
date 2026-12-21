@@ -53,8 +53,10 @@ public enum BrainLaunch {
     /// The brain's arguments. Port 0 lets the brain pick a free port; it prints the one it bound.
     public static func arguments(_ settings: BrainSettings) -> [String] {
         ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
-            + settings.control.arguments
+            + settings.control.arguments(ask: settings.ask)
             + settings.echo.arguments
+            + (settings.memory ? [] : ["--no-memory"])
+            + (settings.dayCap.map { ["--cap-day-usd", DayCap.flag($0)] } ?? [])
             + settings.extraArguments
     }
 
@@ -125,6 +127,11 @@ public struct BrainSettings: Sendable, Equatable {
     public static let extraArgumentsKey = "JarvisBrainArguments"
     public static let controlKey = "JarvisControl"
     public static let echoKey = "JarvisEchoGuard"
+    public static let askKey = "JarvisControlApproval"
+    public static let memoryKey = "JarvisMemory"
+    public static let dayCapKey = "JarvisDayCap"
+    /// Set once the user agreed to the letter of the first launch.
+    public static let agreedKey = "JarvisAgreed"
     /// The switch "Let Jarvis use the mouse and keyboard" of earlier versions (true meant drive).
     public static let legacyDriveControlKey = "JarvisDriveControl"
 
@@ -133,13 +140,25 @@ public struct BrainSettings: Sendable, Equatable {
     public var extraArguments: [String]
     public var control: ControlChoice
     public var echo: EchoChoice
+    /// How often a background control job asks.
+    public var ask: AskChoice
+    /// False passes --no-memory; true leaves memory to the brain's settings file (on by default).
+    public var memory: Bool
+    /// The daily spending cap in USD (0: no cap), or nil to leave it to the brain's settings file.
+    public var dayCap: Double?
 
-    public init(repository: String?, backend: String, extraArguments: [String], control: ControlChoice = .off, echo: EchoChoice = .speakers) {
+    public init(
+        repository: String?, backend: String, extraArguments: [String], control: ControlChoice = .off, echo: EchoChoice = .speakers,
+        ask: AskChoice = .session, memory: Bool = true, dayCap: Double? = nil
+    ) {
         self.repository = repository
         self.backend = backend
         self.extraArguments = extraArguments
         self.control = control
         self.echo = echo
+        self.ask = ask
+        self.memory = memory
+        self.dayCap = dayCap
     }
 
     /// Read the settings: the user's defaults first, then the repository folder the build script wrote
@@ -151,7 +170,13 @@ public struct BrainSettings: Sendable, Equatable {
         let extra = defaults[extraArgumentsKey] as? [String] ?? []
         let control = (defaults[controlKey] as? String).flatMap(ControlChoice.init(rawValue:)) ?? .off
         let echo = (defaults[echoKey] as? String).flatMap(EchoChoice.init(rawValue:)) ?? .speakers
-        return BrainSettings(repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo)
+        let ask = (defaults[askKey] as? String).flatMap(AskChoice.init(rawValue:)) ?? .session
+        let memory = defaults[memoryKey] as? Bool ?? true
+        let dayCap = (defaults[dayCapKey] as? Double).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
+        return BrainSettings(
+            repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo,
+            ask: ask, memory: memory, dayCap: dayCap
+        )
     }
 
     /// The control choice to write when the defaults still hold only the old switch, else nil. The app
@@ -196,13 +221,63 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         }
     }
 
-    public var arguments: [String] {
+    /// The start flags. `ask` applies to background jobs; a dry run and the real mouse ask every time.
+    public func arguments(ask: AskChoice) -> [String] {
         switch self {
         case .off: ["--no-control"]
         case .dryRun: ["--allow-control", "--control-mode", "dry-run"]
-        case .background: ["--allow-control", "--control-mode", "background", "--control-approval", "session"]
+        case .background: ["--allow-control", "--control-mode", "background", "--control-approval", ask.rawValue]
         case .drive: ["--allow-control", "--control-mode", "drive"]
         }
+    }
+}
+
+/// How often a background control job asks for a click.
+public enum AskChoice: String, Sendable, CaseIterable, Identifiable {
+    case session
+    case each
+
+    public var id: String { rawValue }
+
+    /// The words in the letter: "and I ask ...".
+    public var title: String {
+        switch self {
+        case .session: "once per app, each session"
+        case .each: "before every job"
+        }
+    }
+}
+
+/// The voice providers the brain can start with (`--backend`).
+public enum VoiceBackend: String, Sendable, CaseIterable, Identifiable {
+    case openai, gemini, xai, fake
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .openai: "OpenAI"
+        case .gemini: "Gemini"
+        case .xai: "xAI"
+        case .fake: "a test voice"
+        }
+    }
+}
+
+/// The daily spending cap choices of the letter.
+public enum DayCap {
+    /// The caps offered, in USD; 0 is no cap.
+    public static let choices: [Double] = [2, 5, 10, 20, 0]
+
+    /// The value of --cap-day-usd.
+    public static func flag(_ usd: Double) -> String {
+        usd == usd.rounded() ? String(Int(usd)) : String(format: "%.2f", usd)
+    }
+
+    /// The words in the letter: "I stop spending at ...", or nil when there is no cap.
+    public static func words(_ usd: Double) -> String? {
+        guard usd > 0 else { return nil }
+        return usd == usd.rounded() ? "$\(Int(usd)) a day" : String(format: "$%.2f a day", usd)
     }
 }
 

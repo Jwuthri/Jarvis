@@ -49,6 +49,14 @@ final class KeysModel {
 
     func restarted() { needsRestart = false }
 
+    /// The keys as the agreement shows them.
+    var rows: [KeyRow] {
+        ProviderKey.all.map { key in
+            let status = statuses[key.id] ?? .missing
+            return KeyRow(label: key.label, status: status == .missing ? "Not added yet" : status.text, ready: status != .missing)
+        }
+    }
+
     func draft(_ id: String) -> Binding<String> {
         Binding(get: { self.drafts[id, default: ""] }, set: { self.drafts[id] = $0 })
     }
