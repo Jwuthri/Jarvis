@@ -1064,7 +1064,7 @@ private final class Harness {
       "choices":[{"role":"decision","provider":"openrouter","available":true,"credential_found":false},
         {"role":"control","provider":"xai","available":false,"credential_found":true},{"role":"talk","provider":"xai","available":false,"credential_found":true}],
       "models":[{"role":"voice","provider":"gemini","id":"live","label":"live"},{"role":"decision","provider":"openrouter","id":"jev","label":"jev"},
-        {"role":"talk","provider":"openai","id":"luna","label":"luna"},{"role":"worker","provider":"xai","id":"grok","label":"grok"},
+        {"role":"talk","provider":"openai","id":"luna","label":"luna"},{"role":"worker","provider":"xai","id":"grok","label":"grok"},{"role":"control","provider":"openai","id":"terra","label":"terra"},
         {"role":"control","provider":"xai","id":"grok","label":"grok"}],
       "voices":[{"provider":"gemini","id":"Zephyr"},{"provider":"openai","id":"marin"}],
       "local":{"models":[{"kind":"speech","id":"asr","label":"ASR","state":"missing"},{"kind":"speech","id":"apple-speech","label":"Apple","state":"builtin"},
@@ -1099,6 +1099,14 @@ private final class Harness {
         // The agent takes its helpers along where the provider can do them; the decision model stays.
         h.m.choose(.cloud(.agent, try model(.agent, "xai")))
         #expect(try roles() == ["voice": "openai:gpt-realtime-2.1", "talk": "local:small", "worker": "xai:grok", "control": "openai:terra", "decision": "openai:luna"])
+        // One agent model for jobs, apps and small text; memory notes are a choice of their own.
+        let kimi = CloudModel(provider: "openai", model: "any", label: "any", hint: nil)
+        h.m.choose(.cloud(.agent, kimi))
+        #expect(try roles()["worker"] == "openai:any")
+        #expect(try roles()["control"] == "openai:any", "a model outside the brain's list counts too")
+        h.m.choose(.cloud(.memory, kimi))
+        #expect(try roles()["summary"] == "openai:any")
+        #expect(try roles()["worker"] == "openai:sol")
         // A voice of this Mac takes speech to text off the live model too, and the agent's provider answers.
         h.m.useModel(try #require(status.models.first { $0.id == "tts" }))
         #expect(try roles() == ["voice": "local:apple-speech", "talk": "openai:luna", "worker": "openai:sol", "control": "openai:terra", "decision": "openai:luna"])
@@ -1106,6 +1114,22 @@ private final class Harness {
         h.receive(Self.mix.replacingOccurrences(of: #""decision":{"provider":"openai","model":"luna"}"#, with: #""decision":{"provider":"openrouter","model":"jev"}"#))
         #expect(h.m.brainStatus?.now(.decision)?.missingKey == "openrouter")
         #expect(h.m.brainStatus?.keyNotice == "No OpenRouter key. Needed for: decisions.")
+    }
+
+    @Test func openRouterListsWhatEachPartCanUse() throws {
+        func model(_ id: String, _ input: String, _ output: String, tools: Bool = false, _ prompt: String = "0.000002", _ answer: String = "0.00001") -> String {
+            #"{"id":"\#(id)","name":"Name \#(id)","architecture":{"input_modalities":[\#(input)],"output_modalities":["\#(output)"]},"supported_parameters":[\#(tools ? #""tools""# : "")],"pricing":{"prompt":"\#(prompt)","completion":"\#(answer)"}}"#
+        }
+        let list = try OpenRouterModel.read(Data(("{\"data\":[" + [
+            model("a/sees", #""text","image""#, "text", tools: true), model("a/blind", #""text""#, "text", tools: true),
+            model("a/jev", #""text","image""#, "decisions", "0.000000021", "0"), model("a/free:free", #""text""#, "text", "0", "0"),
+            model("a/sees:batch", #""text","image""#, "text", tools: true), model("~a/latest", #""text","image""#, "text", tools: true),
+        ].joined(separator: ",") + "]}").utf8))
+        func ids(_ part: ModelPart) -> [String] { list.filter { $0.fits(part) }.map(\.id) }
+        #expect(ids(.agent) == ["a/sees"] && ids(.decision) == ["a/jev"] && ids(.memory) == ["a/sees", "a/blind", "a/free:free"])
+        #expect(ids(.voice).isEmpty)
+        #expect(list.map(\.price) == ["$2 in, $10 out per 1M tokens", "$2 in, $10 out per 1M tokens", "$0.021 per 1M tokens", "free"])
+        #expect(list[0].matches("SEES name") && !list[0].matches("sees jev"))
     }
 
     @Test func usingSelfJevSetsTheDecisionRole() throws {

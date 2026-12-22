@@ -107,12 +107,12 @@ struct AgreementScreen: View {
                 localModels: model.brainStatus.flatMap { status in
                     ModelsSection(
                         status: status, downloads: model.downloads, confirm: model.settingsConfirm, note: model.settingsNote,
-                        enabled: model.job?.isLive != true
+                        enabled: model.job?.isLive != true, openRouter: controller.openRouter
                     ) { action in
                         switch action {
                         case .download(let id): model.downloadModel(id)
                         case .cancelDownload(let id): model.cancelDownload(id)
-                        case .use(let local): model.useModel(local)
+                        case .use(let local, let part): model.useModel(local, for: part)
                         case .choose(let choice): controller.choose(choice)
                         case .voiceName(let name): model.useVoice(name)
                         case .addKey(let provider): controller.ui.keyEntry = KeyEntry(provider: provider)

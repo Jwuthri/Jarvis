@@ -12,12 +12,9 @@ public struct BrainSettingsMessage: Sendable, Equatable {
         status = BrainStatus(raw)
     }
 
-    /// The text roles that run on a chat model (talk, zoom, jobs, control, memory).
-    public static let textRoles = ["talk", "vision", "worker", "control", "summary"]
-
     /// The settings.apply that uses ``model`` where it belongs: a speech model as the voice on this Mac, a
-    /// voice as its voice, an answer model for every text role. nil for a model with no setting.
-    public func applyUsing(_ model: LocalModel) -> ClientMessage? {
+    /// voice as its voice, an answer model for the agent, or only for ``part`` memory. nil for a model with no setting.
+    public func applyUsing(_ model: LocalModel, for part: ModelPart? = nil) -> ClientMessage? {
         var values = raw["values"] ?? .object([:])
         switch model.kind {
         case "speech":
@@ -28,8 +25,12 @@ public struct BrainSettingsMessage: Sendable, Equatable {
             values = values.setting(["roles", "decision", "provider"], .string("local"))
             values = values.setting(["roles", "decision", "model"], .string(model.id))
         case "llm":
-            // Control keeps its own model: it needs a vision model that calls tools.
-            for role in Self.textRoles where role != "control" {
+            // Apps need a model that sees and calls tools: with any other, control stays where it is, and the row says so.
+            let controls = raw["catalog"]?["models"]?.arrayValue?.contains {
+                $0["role"]?.stringValue == "control" && $0["provider"]?.stringValue == "local" && $0["id"]?.stringValue == model.id
+            } ?? false
+            let roles = part == .memory ? ["summary"] : ["worker", "vision", "talk"] + (controls ? ["control"] : [])
+            for role in roles {
                 values = values.setting(["roles", role, "provider"], .string("local"))
                 values = values.setting(["roles", role, "model"], .string(model.id))
             }
@@ -331,14 +332,16 @@ public struct BrainStatus: Sendable, Equatable {
         )
     }
 
-    /// Whether the settings in force use ``model``: the voice on this Mac for speech and voices, the agent for answers.
-    public func inUse(_ model: LocalModel) -> Bool {
+    /// Whether the settings in force use ``model``: the voice on this Mac for speech and voices, the agent (or memory) for answers.
+    public func inUse(_ model: LocalModel, for part: ModelPart? = nil) -> Bool {
         let voice = roles["voice"]
         switch model.kind {
         case "speech": return voice?.provider == "local" && voice?.model == model.id
         case "voice": return voice?.provider == "local" && voice?.voice == model.id
         case "decision": return roles["decision"]?.provider == "local" && roles["decision"]?.model == model.id
-        case "llm": return roles["worker"]?.provider == "local" && roles["worker"]?.model == model.id
+        case "llm":
+            let role = roles[part == .memory ? "summary" : "worker"]
+            return role?.provider == "local" && role?.model == model.id
         default: return false
         }
     }

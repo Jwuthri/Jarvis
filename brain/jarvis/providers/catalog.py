@@ -215,7 +215,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
         "openai": ("gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"),
         "gemini": ("gemini-4-hydrogen", "gemini-helium", "gemini-4-neon"),
         "xai": ("grok-4.7",),
-        "openrouter": ("anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
+        "openrouter": ("anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra", "google/gemini-4-hydrogen"),
         "local": (_QWEN_VL_SMALL, _QWEN_VL, LOCAL_LLM),
     },
     "worker": {
@@ -300,13 +300,14 @@ def _role(provider: str, model: str, voice: str | None = None) -> Mapping[str, s
 
 _OPENAI_VOICE = _role("openai", "gpt-realtime-2.1", "marin")
 _DECISION = _role("openai", "gpt-6-luna")
+# The agent is one model: a preset gives jobs, control and zoom the same one where the provider can do all three.
 PRESETS: tuple[Preset, ...] = (
     Preset(
         "recommended", "Recommended",
         "Claude has no live voice in Jarvis, so the voice is OpenAI; Claude does the rest. This mix needs two keys. "
-        "Tested on real models: voice, zoom and read jobs. Pick All OpenAI for one key (not tested yet).",
+        "Tested on real models: voice and read jobs. Pick All OpenAI for one key (not tested yet).",
         MappingProxyType({
-            "voice": _OPENAI_VOICE, "vision": _role("anthropic", "claude-haiku-5-5"),
+            "voice": _OPENAI_VOICE, "vision": _role("anthropic", "claude-sonnet-5-5"),
             "worker": _role("anthropic", "claude-sonnet-5-5"), "control": _role("anthropic", "claude-sonnet-5-5"),
             "summary": _role("anthropic", "claude-haiku-5-5"), "decision": _DECISION,
         }),
@@ -314,15 +315,15 @@ PRESETS: tuple[Preset, ...] = (
     Preset(
         "all_openai", "All OpenAI", "Everything on OpenAI: one key. Not tested yet.",
         MappingProxyType({
-            "voice": _OPENAI_VOICE, "vision": _role("openai", "gpt-6.1-terra"), "worker": _role("openai", "gpt-6.2-sol"),
-            "control": _role("openai", "gpt-6.1-terra"), "summary": _role("openai", "gpt-6-luna"), "decision": _DECISION,
+            "voice": _OPENAI_VOICE, "vision": _role("openai", "gpt-6.2-sol"), "worker": _role("openai", "gpt-6.2-sol"),
+            "control": _role("openai", "gpt-6.2-sol"), "summary": _role("openai", "gpt-6-luna"), "decision": _DECISION,
         }),
     ),
     Preset(
         "all_google", "All Google", "Everything on Google Gemini: one key. Not tested yet.",
         MappingProxyType({
-            "voice": _role("gemini", "gemini-live-1", "Zephyr"), "vision": _role("gemini", "gemini-4-hydrogen"),
-            "worker": _role("gemini", "gemini-4-neon"), "control": _role("gemini", "gemini-4-hydrogen"),
+            "voice": _role("gemini", "gemini-live-1", "Zephyr"), "vision": _role("gemini", "gemini-4-neon"),
+            "worker": _role("gemini", "gemini-4-neon"), "control": _role("gemini", "gemini-4-neon"),
             "summary": _role("gemini", "gemini-helium"), "decision": _role("gemini", "gemini-decision-2"),
         }),
     ),
@@ -340,7 +341,7 @@ PRESETS: tuple[Preset, ...] = (
         "The voice stays on OpenAI (OpenRouter has no live voice in Jarvis); one OpenRouter key for everything but the "
         "voice. OpenRouter passes your data on to the company that runs each model. Not tested yet.",
         MappingProxyType({
-            "voice": _OPENAI_VOICE, "vision": _role("openrouter", "anthropic/claude-haiku-5.5"),
+            "voice": _OPENAI_VOICE, "vision": _role("openrouter", "anthropic/claude-sonnet-5.5"),
             "worker": _role("openrouter", "anthropic/claude-sonnet-5.5"),
             "control": _role("openrouter", "anthropic/claude-sonnet-5.5"),
             "summary": _role("openrouter", "anthropic/claude-haiku-5.5"), "decision": _role("openrouter", "typesafe/jev-1.14"),

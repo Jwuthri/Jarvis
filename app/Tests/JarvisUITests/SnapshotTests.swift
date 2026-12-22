@@ -520,6 +520,31 @@ extension SnapshotTests {
         }
     }
 
+    /// The agent on one OpenRouter model that no list of ours has, and the search field.
+    @Test func openRouterModels() throws {
+        let sonnet = JSONValue.object(["provider": .string("openrouter"), "model": .string("moonshotai/kimi-k3")])
+        var raw = try Self.onlineSettings()
+        for role in ["worker", "control", "vision"] { raw = raw.setting(["values", "roles", role], sonnet) }
+        let list = OpenRouterList(models: try OpenRouterModel.read(Data(Self.openRouterJSON.utf8)))
+        try renderInWindow("openrouter-models", width: 720, height: 1300) {
+            ModelsSection(status: BrainStatus(raw), downloads: [:], confirm: nil, note: nil, enabled: true, openRouter: list, open: [.agent]) { _ in }
+        }
+    }
+
+    /// Ten models of https://openrouter.ai/api/v1/models on 2026-12-22, only what the app reads.
+    static let openRouterJSON = #"""
+{"data":[{"id": "openai/gpt-6.2-cyber", "name": "OpenAI: GPT-6.2 Cyber", "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}, "supported_parameters": [], "pricing": {"prompt": "0.00004", "completion": "0.0002"}},
+{"id": "anthropic/claude-opus-5.6", "name": "Anthropic: Claude Opus 5.6", "architecture": {"input_modalities": ["text", "image", "file"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000004", "completion": "0.00002"}},
+{"id": "anthropic/claude-sonnet-5.6", "name": "Anthropic: Claude Sonnet 5.6", "architecture": {"input_modalities": ["text", "image", "file"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+{"id": "~google/gemini-carbon-latest", "name": "Google: Gemini Carbon Latest", "architecture": {"input_modalities": ["audio", "file", "image", "text", "video"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000004", "completion": "0.00002"}},
+{"id": "openai/gpt-6.2-sol", "name": "OpenAI: GPT-6.2 Sol", "architecture": {"input_modalities": ["file", "image", "text"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+{"id": "openai/gpt-6.2-sol:batch", "name": "OpenAI: GPT-6.2 Sol (batch)", "architecture": {"input_modalities": ["file", "image", "text"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000001", "completion": "0.000005"}},
+{"id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5", "architecture": {"input_modalities": ["text", "image", "file"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000002", "completion": "0.00001"}},
+{"id": "moonshotai/kimi-k3", "name": "MoonshotAI: Kimi K3", "architecture": {"input_modalities": ["text", "image", "video"], "output_modalities": ["text"]}, "supported_parameters": ["tools"], "pricing": {"prompt": "0.000000192", "completion": "0.0000159"}},
+{"id": "typesafe/jev-1.16", "name": "TypeSafe: Jev 1.16", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["decisions"]}, "supported_parameters": [], "pricing": {"prompt": "0.000000021", "completion": "0"}},
+{"id": "google/gemini-decision-2", "name": "Google: Gemini Decision 2", "architecture": {"input_modalities": ["text", "image", "audio", "video", "file"], "output_modalities": ["decisions"]}, "supported_parameters": [], "pricing": {"prompt": "0.0000001", "completion": "0"}}]}
+"""#
+
     /// The same models with every role on OpenAI, as after "All OpenAI".
     static func onlineSettings() throws -> JSONValue {
         let roles = #"{"voice":{"provider":"openai","model":"gpt-realtime-2.1","voice":"marin"},"vision":{"provider":"openai","model":"gpt-6.1-terra"},"worker":{"provider":"openai","model":"gpt-6.2-sol"},"control":{"provider":"openai","model":"gpt-6.1-terra"},"summary":{"provider":"openai","model":"gpt-6-luna"},"decision":{"provider":"openai","model":"gpt-6-luna"}}"#

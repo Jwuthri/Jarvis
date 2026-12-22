@@ -262,6 +262,7 @@ extension LocalModel {
 
 struct LocalModelRow: View {
     let model: LocalModel
+    let part: ModelPart
     let inUse: Bool
     let progress: ModelProgress?
     let enabled: Bool
@@ -322,7 +323,7 @@ struct LocalModelRow: View {
                 .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
                 .help(model.sizeText.map { "Downloads \($0) to this Mac." } ?? "Downloads it to this Mac.")
         } else if model.selectable {
-            Button("Use") { action(.use(model)) }
+            Button("Use") { action(.use(model, part)) }
                 .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true)).disabled(!enabled)
         } else {
             Text(state == "builtin" ? "On this Mac" : "Installed").font(Typeface.small).foregroundStyle(Palette.secondary)

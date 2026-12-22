@@ -873,8 +873,8 @@ public final class SessionModel {
     }
 
     /// Use a model of this Mac where it belongs (the voice, its voice, or every text role).
-    public func useModel(_ model: LocalModel) {
-        if let message = settingsMessage?.applyUsing(model) { sendApply(message) }
+    public func useModel(_ model: LocalModel, for part: ModelPart? = nil) {
+        if let message = settingsMessage?.applyUsing(model, for: part) { sendApply(message) }
     }
 
     /// The first provider whose key ``choice`` needs and the brain does not have.

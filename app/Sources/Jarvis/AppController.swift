@@ -42,6 +42,7 @@ final class AppController: SessionEffects, AppCommands {
     private var lastEscape = 0.0
     private var micLightOff: DispatchWorkItem?
     let updater = Updater()
+    let openRouter = OpenRouterList()
     private var restarting = false
     /// A model choice that waited for its key: applied when the restarted brain sends its settings.
     private var pendingChoice: ModelChoice?

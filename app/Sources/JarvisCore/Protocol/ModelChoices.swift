@@ -1,9 +1,9 @@
 import Foundation
 
-/// The four choices of Settings > Models. Each is its own: only the two speech parts go together, because one
+/// The choices of Settings > Models. Each is its own: only the two speech parts go together, because one
 /// live voice model hears and speaks, and the voice on this Mac needs both.
 public enum ModelPart: String, CaseIterable, Identifiable, Sendable {
-    case speech, voice, agent, decision
+    case speech, voice, agent, decision, memory
 
     public var id: String { rawValue }
 
@@ -13,6 +13,17 @@ public enum ModelPart: String, CaseIterable, Identifiable, Sendable {
         case .voice: "Text to speech"
         case .agent: "Agent"
         case .decision: "Decisions"
+        case .memory: "Memory notes"
+        }
+    }
+
+    /// What it does, in a sentence.
+    public var note: String? {
+        switch self {
+        case .speech, .voice: nil
+        case .agent: "The voice talks and does quick things in your apps itself. The agent takes the long jobs: files, many steps in an app, small text on your screen."
+        case .decision: "Quick checks while Jarvis acts in your apps: what to click, and whether to ask you first."
+        case .memory: "Writes a few lines after each conversation, so Jarvis remembers it."
         }
     }
 
@@ -22,11 +33,12 @@ public enum ModelPart: String, CaseIterable, Identifiable, Sendable {
         case .speech, .voice: "voice"
         case .agent: "worker"
         case .decision: "decision"
+        case .memory: "summary"
         }
     }
 
     /// The kind of the models of this Mac that fit it (LocalModel.kind).
-    public var localKind: String { self == .agent ? "llm" : rawValue }
+    public var localKind: String { self == .agent || self == .memory ? "llm" : rawValue }
 }
 
 /// A model of an online provider, from the brain's catalogue.
@@ -37,6 +49,13 @@ public struct CloudModel: Sendable, Equatable, Identifiable {
     public let hint: String?
 
     public var id: String { "\(provider):\(model)" }
+
+    public init(provider: String, model: String, label: String, hint: String?) {
+        self.provider = provider
+        self.model = model
+        self.label = label
+        self.hint = hint
+    }
 }
 
 /// A choice in Settings that may need a provider's key first.
@@ -58,8 +77,8 @@ public struct PartInUse: Sendable, Equatable {
 }
 
 extension BrainSettingsMessage {
-    /// The roles that go to the agent's provider with it: jobs keep the model picked, these take that provider's default.
-    static let agentRoles = ["control", "vision", "summary", "talk"]
+    /// The agent is one model for jobs, apps and small text on the screen.
+    static let agentRoles = ["worker", "control", "vision"]
 
     /// The settings.apply of a choice, or nil when the brain's catalogue does not have it.
     public func apply(_ choice: ModelChoice) -> ClientMessage? {
@@ -80,16 +99,19 @@ extension BrainSettingsMessage {
                 values = values.setting(["roles", role, "voice"], .string(voice))
             }
         case .agent:
-            for other in Self.agentRoles where status.roles[other]?.provider != model.provider {
-                values = following(model.provider, role: other, in: values)
+            // A role the provider cannot do (control on xAI) stays where it is, and the row says so.
+            for other in Self.agentRoles where status.cloud[other]?.contains(where: { $0.provider == model.provider }) == true {
+                values = values.setting(["roles", other, "provider"], .string(model.provider)).setting(["roles", other, "model"], .string(model.model))
             }
-        case .decision:
+            // The answers of a voice on this Mac go with it, on that provider's quick model.
+            if status.roles["talk"]?.provider != model.provider { values = following(model.provider, role: "talk", in: values) }
+        case .decision, .memory:
             break
         }
         return apply(values)
     }
 
-    /// ``role`` on the provider's default model; unchanged when the provider cannot do it (control on xAI).
+    /// ``role`` on the provider's default model; unchanged when the provider cannot do it.
     private func following(_ provider: String, role: String, in values: JSONValue) -> JSONValue {
         guard status.cloud[role] != nil, let model = status.cloud[role]?.first(where: { $0.provider == provider }) else { return values }
         return values.setting(["roles", role, "provider"], .string(provider)).setting(["roles", role, "model"], .string(model.model))
@@ -146,14 +168,24 @@ extension BrainStatus {
         return PartInUse(model: name, place: entry.place, onThisMac: entry.onThisMac, problem: entry.problem, missingKey: entry.missingKey)
     }
 
-    /// The other parts of the agent: they follow it to a new provider, and are only shown.
-    public var agentDetails: [InUse] { inUseNow.filter { BrainSettingsMessage.agentRoles.contains($0.role) } }
+    /// The parts of the agent that run on another model than it, to be shown: what its provider cannot do, and the
+    /// answers of a voice on this Mac.
+    public var agentExceptions: [InUse] {
+        inUseNow.filter { part in
+            guard ["talk", "control", "vision"].contains(part.role) else { return false }
+            return roles[part.role]?.provider != roles["worker"]?.provider || roles[part.role]?.model != roles["worker"]?.model
+        }
+    }
 
-    /// The online models of ``part``, by provider in the brain's order.
+    /// The online models of ``part``, by provider in the brain's order. The one in use is always there.
     public func cloudModels(_ part: ModelPart) -> [(provider: String, models: [CloudModel])] {
         var groups: [(provider: String, models: [CloudModel])] = []
         for model in cloud[part.role] ?? [] {
             if groups.last?.provider == model.provider { groups[groups.count - 1].models.append(model) } else { groups.append((model.provider, [model])) }
+        }
+        if let now = roles[part.role], let model = now.model, let index = groups.firstIndex(where: { $0.provider == now.provider }),
+           !groups[index].models.contains(where: { $0.model == model }) {
+            groups[index].models.insert(CloudModel(provider: groups[index].provider, model: model, label: model, hint: nil), at: 0)
         }
         return groups
     }
@@ -163,6 +195,8 @@ extension BrainStatus {
         var needed: [(provider: String, titles: [String])] = []
         for part in inUseNow {
             guard let provider = part.missingKey else { continue }
+            // One model does them all: "Agent" says it.
+            if part.role != "worker", BrainSettingsMessage.agentRoles.contains(part.role), roles["worker"]?.provider == provider { continue }
             if let index = needed.firstIndex(where: { $0.provider == provider }) { needed[index].titles.append(part.title) } else { needed.append((provider, [part.title])) }
         }
         return needed

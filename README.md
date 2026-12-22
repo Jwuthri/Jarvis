@@ -315,15 +315,20 @@ daily limit, memory, shortcuts), **Voice**, **Models**, **Using your apps** and 
 keeps the choices of every page and restarts the brain when they changed; **Try a dry run first** does the
 same with control jobs as a dry run. Reading the permission states never asks for them.
 
-**Models** has four rows: **Speech to text**, **Text to speech**, **Agent** and **Decisions**. Each says what it
-runs on now and opens to its models, **Local** (this Mac) or **Cloud**. Every row is a choice of its own, for
-example gpt-realtime for speech and Jev for decisions. Only the two speech rows go together: a live voice model
-hears and speaks, and the voice of this Mac needs both. Moving the agent to another provider takes its helpers
-(apps, looking, memory, answers) to that provider's default models where it has them. **Use** applies at once and
-is kept for the next start (the app passes `--voice-from-app`, so its start flags lock nothing here). A model whose
-provider has no key asks for the key first; it goes to the Keychain, Jarvis restarts and then uses the model. When
-something in use has no key, its row and the main window say so. **Run Jarvis on** changes every row at once. A
-download shows its progress and a **Cancel** button (what is here already stays, so a later download goes on from it).
+**Models** has five rows: **Speech to text**, **Text to speech**, **Agent**, **Decisions** and **Memory notes**. Each
+says what it runs on now and opens to its models, **Local** (this Mac) or **Cloud**. Every row is a choice of its
+own, for example gpt-realtime for speech and Jev for decisions. Only the two speech rows go together: a live voice
+model hears and speaks, and the voice of this Mac needs both. The **Agent** is one model for all the long work: jobs
+on files, many steps in apps, and small text on the screen. When its provider cannot do one of these (xAI cannot use
+apps), that one stays on the model it had and the row says so. **Use** applies at once and is kept for the next start
+(the app passes `--voice-from-app`, so its start flags lock nothing here). A model whose provider has no key asks for
+the key first; it goes to the Keychain, Jarvis restarts and then uses the model. When something in use has no key, its
+row and the main window say so. **Run Jarvis on** changes every row at once. A download shows its progress and a
+**Cancel** button (what is here already stays, so a later download goes on from it).
+
+Under **OpenRouter** a search field covers every model OpenRouter lists that can do the row's work: for the agent, those
+that call tools and read images; for decisions, its decision models. The app reads that public list
+(`https://openrouter.ai/api/v1/models`) when the row opens, without your key, and not in offline mode.
 
 | Decisions run on | Key |
 |---|---|
