@@ -35,7 +35,7 @@ import statistics
 import time
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from jarvis.live.base import (
@@ -70,7 +70,8 @@ from jarvis.live.local_voice.base import (
     TalkReply,
     TextToSpeech,
 )
-from jarvis.live.local_voice.text import clean_transcript, is_noise_phrase, sentences, spoken_text
+from jarvis.live.local_voice.text import SentenceStream, clean_transcript, is_noise_phrase, sentences, spoken_text
+from jarvis.live.local_voice.turn import TurnModels
 from jarvis.live.local_voice.vad import FRAME_BYTES, FRAME_MS, Vad, VadEvent, VadSettings
 from jarvis.live.openai_codec import heard_words
 
@@ -83,6 +84,10 @@ QUIET_NOISE_DB = 18.0  # a noise phrase from an utterance less than this far abo
 SHORT_NOISE_MS = 600  # a noise phrase from an utterance with less voiced time than this is dropped, however loud
 MUTE_AFTER_S = 1.0  # a muted mic sends nothing: an utterance with no audio for this long ends
 MUTE_POLL_S = 0.1
+# How sure Smart Turn must be that the sentence is finished, by silence so far (ms). A wrong guess costs little:
+# when the user goes on before any answer is heard, both parts are answered together (_stop_for_input).
+FINISHED_AT = {300: 0.9, 600: 0.6}
+UNFINISHED_SILENCE_MS = 1400  # and the silence that ends a turn that never sounds finished
 HISTORY_MAX_MESSAGES = 40
 HISTORY_MAX_CHARS = 8000
 SPOKEN_KEPT = 8  # responses kept by number, so a late interrupt can still cut one
@@ -129,6 +134,13 @@ class _Reply:
     number: int | None = None
     assistant: dict[str, Any] | None = None
     task: asyncio.Task[None] | None = None
+    started: float = 0.0
+    said: list[str] = field(default_factory=list)  # the sentences given to the voice so far
+    parts: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)  # the same, for _speak; None ends them
+    speech: asyncio.Task[None] | None = None  # _speak, from the first sentence on
+    text: asyncio.Future[str] = field(default_factory=lambda: asyncio.get_running_loop().create_future())  # the whole answer
+    first_sentence_ms: int = 0
+    first_audio_ms: int = 0  # from the end of the user's speech
     talk_ms: int = 0
     prompt_tokens: int = 0
     out_tokens: int = 0
@@ -163,11 +175,13 @@ class LocalVoiceBackend:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         voice: str | None = None,
         language: str | None = None,
+        turn: Callable[[], Awaitable[TurnModels | None]] | None = None,
     ) -> None:
         """No I/O here: the session builds instances to read ``caps``. ``pace`` is how many times faster
         than real time audio is emitted; ``clock`` and ``sleep`` drive the mute watch and the timings.
         ``voice`` and ``language`` are the ones the engines were built with: a start that asks for another
-        voice or language is refused, because the engines cannot change them."""
+        voice or language is refused, because the engines cannot change them. ``turn`` loads the models that hear
+        speech and the end of a turn; without them the detector goes by loudness and ``vad.end_silence_ms``."""
         if pace <= 0:
             raise ValueError(f"pace must be positive, got {pace}")
         self.caps = Capabilities(
@@ -182,6 +196,8 @@ class LocalVoiceBackend:
         self._pace = pace
         self._clock = clock
         self._sleep = sleep
+        self._load_turn = turn
+        self._turn_models: TurnModels | None = None
         self._voice = voice
         self._language_built = language
 
@@ -245,6 +261,11 @@ class LocalVoiceBackend:
             raise LocalVoiceError(f"{late} within {CHECK_TIMEOUT_S:g} s") from None
         except (SpeechError, TalkError) as exc:
             raise LocalVoiceError(exc.reason) from exc
+        self._turn_models = None if self._load_turn is None else await self._load_turn()
+        if self._turn_models is not None:
+            settings = replace(self._vad_settings, end_silence_ms=UNFINISHED_SILENCE_MS, pauses_ms=tuple(FINISHED_AT))
+            self._vad_settings = settings
+            self._vad = Vad(settings, self._turn_models.speech_gate())
         self._instructions = cfg.instructions
         # Converted once, so the start of every request stays the same and a server can reuse its prompt cache.
         self._tools = [
@@ -372,11 +393,24 @@ class LocalVoiceBackend:
             self._emit(SpeechStarted(recv_t_us=now_us()))
             self._stop_for_input()
             return
+        if event.kind == "pause":
+            self._spawn(self._end_if_finished(event))
+            return
         self._utterance = False
         self._emit(SpeechStopped(recv_t_us=now_us()))
         self._pending_stt.append(_Pending(event.pcm, True, self._clock(), event.level_db, event.voiced_ms))
         if self._stt_task is None:
             self._stt_task = self._spawn(self._transcribe_pending())
+
+    async def _end_if_finished(self, pause: VadEvent) -> None:
+        assert self._turn_models is not None
+        sure = await self._turn_models.finished(pause.pcm)
+        if sure < FINISHED_AT[pause.silence_ms]:
+            return
+        end = self._vad.finish(pause.at)
+        if end is not None:
+            log.info("local voice: the turn sounds finished (%.2f) after %d ms of silence", sure, pause.silence_ms)
+            self._on_vad(end)
 
     async def _transcribe_pending(self) -> None:
         while self._pending_stt:
@@ -433,7 +467,7 @@ class LocalVoiceBackend:
             answers, self._held = self._held, []
             self._want_reply = False
             turn, self._turn = self._turn, None
-            reply = _Reply(answers=answers, turn=turn)
+            reply = _Reply(answers=answers, turn=turn, started=self._clock())
             self._reply = reply
             reply.task = self._spawn(self._run_reply(reply))
 
@@ -446,76 +480,118 @@ class LocalVoiceBackend:
     async def _run_reply(self, reply: _Reply) -> None:
         answered = [call_id for call_id, _ in reply.answers]
         self._trim(HISTORY_MAX_CHARS, keep=answered)
+        stream = SentenceStream()
+
+        def on_text(text: str) -> None:
+            if self._reply is not reply:
+                return  # stopped meanwhile
+            for part in stream.feed(text):
+                self._say(reply, part)
+
         retried = False
-        while True:
-            started = self._clock()
-            try:
-                answer = await self._talk.reply(self._request(answered), self._tools)
-            except TalkError as exc:
-                if exc.too_long and not retried:
-                    retried = True
-                    self._trim(self._history_chars() // 2, keep=answered)
-                    log.warning(CONTEXT_FULL)
-                    continue
-                await self._talk_failed(reply, exc.reason)
+        try:
+            while True:
+                started = self._clock()
+                try:
+                    answer = await self._talk.reply(self._request(answered), self._tools, on_text)
+                except TalkError as exc:
+                    if exc.too_long and not retried and not reply.said:
+                        retried = True
+                        self._trim(self._history_chars() // 2, keep=answered)
+                        log.warning(CONTEXT_FULL)
+                        continue
+                    await self._talk_failed(reply, exc.reason)
+                    return
+                break
+            self._emit_usage(answer)
+            if self._reply is not reply:
                 return
-            break
-        self._emit_usage(answer)
-        if self._reply is not reply:
-            return
-        self._note_talk_time(reply, _ms(self._clock() - started), answer)
-        text = spoken_text(answer.text)
-        if not text and not answer.calls:
-            if answer.finish == "max_tokens":
-                reason = (
-                    f"the talk model {self._talk.model} used all 512 tokens before answering (it may be thinking): "
-                    "choose an instruct model"
-                )
-            else:
-                reason = f"the talk model {self._talk.model} gave an empty answer"
-            await self._talk_failed(reply, reason)
-            return
-        message: dict[str, Any] = {"role": "assistant", "content": text or None}
-        calls = [(self._next_call_id(), call) for call in answer.calls]
-        if calls:
-            message["tool_calls"] = [
-                {"id": call_id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args)}}
-                for call_id, call in calls
-            ]
-        self._history.append(message)
-        reply.assistant = message
-        for call_id, call in calls:
-            self._open_calls[call_id] = message
-            self._emit(ToolCall(call_id, call.name, dict(call.args), recv_t_us=now_us()))
-        if not text:
-            self._end_reply(reply, heard=False)
-            return
-        reply.phase = "speaking"
-        await self._speak(reply, text)
+            self._note_talk_time(reply, _ms(self._clock() - started), answer)
+            text = spoken_text(answer.text)
+            if not text and not answer.calls:
+                if answer.finish == "max_tokens":
+                    reason = (
+                        f"the talk model {self._talk.model} used all 512 tokens before answering (it may be thinking): "
+                        "choose an instruct model"
+                    )
+                else:
+                    reason = f"the talk model {self._talk.model} gave an empty answer"
+                await self._talk_failed(reply, reason)
+                return
+            calls = [(self._next_call_id(), call) for call in answer.calls]
+            message = self._message(reply)
+            message["content"] = text or None
+            if calls:
+                message["tool_calls"] = [
+                    {"id": call_id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args)}}
+                    for call_id, call in calls
+                ]
+            for call_id, call in calls:
+                self._open_calls[call_id] = message
+                self._emit(ToolCall(call_id, call.name, dict(call.args), recv_t_us=now_us()))
+            # A model that gave nothing piece by piece is spoken from its whole answer.
+            for part in stream.finish() if reply.said else sentences(text):
+                self._say(reply, part)
+            if not reply.said:
+                self._end_reply(reply, heard=False)
+                return
+            await self._speech_done(reply, text)
+        finally:
+            if reply.speech is not None:
+                await _drop(reply.speech)
+
+    def _message(self, reply: _Reply) -> dict[str, Any]:
+        """The reply's assistant message, in the conversation from its first sentence on."""
+        if reply.assistant is None:
+            reply.assistant = {"role": "assistant", "content": None}
+            self._history.append(reply.assistant)
+        return reply.assistant
+
+    def _say(self, reply: _Reply, part: str) -> None:
+        """Speak ``part`` after what the reply says already."""
+        reply.said.append(part)
+        if not reply.fixed:
+            self._message(reply)["content"] = " ".join(reply.said)
+        reply.parts.put_nowait(part)
+        if reply.speech is None:
+            reply.phase = "speaking"
+            reply.first_sentence_ms = _ms(self._clock() - reply.started)
+            reply.speech = asyncio.ensure_future(self._speak(reply))
+
+    async def _speech_done(self, reply: _Reply, text: str) -> None:
+        """Nothing more to say: wait for the end of the speech. ``text``: the whole answer."""
+        reply.parts.put_nowait(None)
+        reply.text.set_result(text)
+        assert reply.speech is not None
+        await reply.speech
 
     async def _talk_failed(self, reply: _Reply, reason: str) -> None:
         self._emit(Error("talk_failed", False, reason, recv_t_us=now_us()))
+        if reply.said:
+            # The model broke off part-way: what it said stands.
+            await self._speech_done(reply, " ".join(reply.said))
+            return
         unheard = [call_id for call_id, _ in reply.answers]
         reply.answers = []
         self._remove_unheard(unheard)
         reply.fixed = True
-        reply.phase = "speaking"
-        await self._speak(reply, TALK_FAILED_SPEECH)
+        self._say(reply, TALK_FAILED_SPEECH)
+        await self._speech_done(reply, TALK_FAILED_SPEECH)
 
-    async def _speak(self, reply: _Reply, text: str) -> None:
-        parts = sentences(text)
+    async def _speak(self, reply: _Reply) -> None:
+        """Speak the parts of ``reply`` as they come, up to the None that ends them."""
         loop = asyncio.get_running_loop()
         chunk_bytes = 2 * CHUNK_SAMPLES
         due: float | None = None
         synth_started = self._clock()
         # The sentences are made ahead, in order, while the audio already made is emitted.
         queue: asyncio.Queue[tuple[str, bytes | None, list[int]] | SpeechError | None] = asyncio.Queue()
-        producer = asyncio.ensure_future(self._synthesize_all(parts, queue))
+        producer = asyncio.ensure_future(self._synthesize_all(reply.parts, queue))
         try:
             new_sentence = True
             while (item := await queue.get()) is not None:
                 if isinstance(item, SpeechError):
-                    self._synthesis_failed(reply, text, item.reason)
+                    self._synthesis_failed(reply, await reply.text, item.reason)
                     return
                 part, pcm, made = item
                 if pcm is None:
@@ -540,9 +616,10 @@ class LocalVoiceBackend:
         spoken = self._spoken[reply.number]
         spoken.ended = True
         self._emit(ResponseDone(reply.number, spoken.total, recv_t_us=now_us()))
+        self._log_turn(reply)
         self._end_reply(reply, heard=not reply.fixed)
 
-    async def _synthesize_all(self, parts: list[str], queue: asyncio.Queue[Any]) -> None:
+    async def _synthesize_all(self, parts: asyncio.Queue[str | None], queue: asyncio.Queue[Any]) -> None:
         """Put each sentence's audio on ``queue`` as (sentence, pcm, made) chunks, then (sentence, None, made); then None.
 
         ``made`` is [the sentence's samples made so far], updated as more come, so a cut weighs the whole sentence.
@@ -552,7 +629,7 @@ class LocalVoiceBackend:
         """
         stream = getattr(self._tts, "stream", None)
         try:
-            for part in parts:
+            while (part := await parts.get()) is not None:
                 made = [0]
                 chunks = stream(part) if stream is not None else _whole(self._tts.synthesize(part))
                 async for pcm in chunks:
@@ -576,7 +653,8 @@ class LocalVoiceBackend:
             self._spoken[reply.number] = _Spoken(assistant=reply.assistant, answers=answers)
             while len(self._spoken) > SPOKEN_KEPT:
                 self._spoken.popitem(last=False)
-            self._log_turn(reply)
+            if reply.turn is not None:
+                reply.first_audio_ms = _ms(self._clock() - reply.turn.t_end)
         spoken = self._spoken[reply.number]
         if made is not None:
             # ponytail: a sentence still being made is weighed by what was made so far, so a cut inside it counts
@@ -848,16 +926,16 @@ class LocalVoiceBackend:
         reply.out_tokens = answer.usage.output_tokens
 
     def _log_turn(self, reply: _Reply) -> None:
-        """The timings of a reply to speech, at its first audio. Sizes and times only, never words."""
+        """The timings of a reply to speech, once it is spoken. Sizes and times only, never words."""
         turn = reply.turn
         if turn is None or reply.fixed:
             return
         log.info(
-            "local voice turn %d: speech %d ms, to text %d ms (%s), reply %d ms (%s, prompt %d tokens, %d out)%s, "
-            "first audio %d ms (%s), total %d ms",
-            reply.number, turn.speech_ms, turn.stt_ms, self._stt.engine, reply.talk_ms, self._talk.model,
+            "local voice turn %d: speech %d ms, to text %d ms (%s), first sentence %d ms, whole reply %d ms (%s, prompt %d tokens, "
+            "%d out)%s, first audio %d ms after it (%s), total %d ms",
+            reply.number, turn.speech_ms, turn.stt_ms, self._stt.engine, reply.first_sentence_ms, reply.talk_ms, self._talk.model,
             reply.prompt_tokens, reply.out_tokens, ", cold" if reply.cold else "", reply.synth_ms, self._tts.engine,
-            _ms(self._clock() - turn.t_end),
+            reply.first_audio_ms,
         )
 
     # Plumbing.

@@ -33,7 +33,7 @@ class FakeEngine:
     async def run(self, fn: Any, *args: Any) -> Any:
         return fn(*args)
 
-    def chat_sync(self, messages: Any, tools: Any, max_tokens: int) -> ChatResult:
+    def chat_sync(self, messages: Any, tools: Any, max_tokens: int, on_token: Any = None) -> ChatResult:
         self.seen.append((messages, tools, max_tokens))
         result = self.results.pop(0)
         if isinstance(result, Exception):

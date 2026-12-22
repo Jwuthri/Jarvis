@@ -496,6 +496,23 @@ class FrontScreenTest(unittest.TestCase):
         self.tools.front = "com.apple.Notes"
         self.screen = MacFrontScreen(FakeQuartz(), windows=FakeWindows(), run=self.tools, temp_root=self.folder)
 
+    def test_the_app_in_front_as_macos_prints_it_and_the_one_behind_jarvis(self) -> None:
+        # What `lsappinfo info -only name,pid,bundleid` prints on macOS 26.
+        told = {
+            "ASN:0x0-0x1:": f'"LSDisplayName"="Notes"\n"pid"={PID}\n"CFBundleIdentifier"="com.apple.Notes"\n',
+            "ASN:0x0-0x2:": '"LSDisplayName"="Jarvis"\n"pid"=77\n"CFBundleIdentifier"="dev.jarvis.app"\n',
+        }
+        front = ["ASN:0x0-0x1:"]
+
+        def run(command: list[str], **_: Any) -> Any:
+            out = {"front": front[0] + "\n", "find": 'ASN:0x0-0x1-"Notes": \n'}.get(command[1]) or told[command[-1]]
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        screen = MacFrontScreen(FakeQuartz(), windows=FakeWindows(), run=run, temp_root=self.folder)
+        self.assertEqual(screen.front_app(), ControlTarget("com.apple.Notes", "Notes", PID))
+        front[0], screen._own_pid = "ASN:0x0-0x2:", 77
+        self.assertEqual(screen.front_app(), ControlTarget("com.apple.Notes", "Notes", PID))
+
     def test_the_front_window_is_saved_as_a_png_and_shrunk_for_the_model(self) -> None:
         self.assertEqual(self.screen.front_app(), NOTES)
         path = self.folder / "Screenshot.png"

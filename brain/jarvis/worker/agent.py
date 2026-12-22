@@ -124,6 +124,7 @@ class ToolUse:
     id: str
     name: str
     input: Any
+    about: str = ""  # live control: what the step acts on, for the client; no model sends it
 
 
 @dataclass(frozen=True, slots=True)

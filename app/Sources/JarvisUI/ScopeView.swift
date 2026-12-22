@@ -4,12 +4,15 @@ import SwiftUI
 
 /// The Scope card: a round lens on what is under Jarvis's pointer (the job frame of the action, cropped
 /// around it) with "Scope", a title and a line beside it, and the strip of the job's steps under them.
-/// Once the job ended, dragging along the strip moves the lens to the step under the finger. The compact
+/// A click on a step, or on the lens, opens its whole picture with what the step was for. Once the job ended,
+/// dragging along the strip moves the lens to the step under the finger. The compact
 /// form (camera on, or a short column) keeps a smaller lens, the text and a bar of the steps.
 public struct ScopeCard: View {
     let reading: ScopeReading
     let compact: Bool
     @State private var picked: Int?
+    /// The number of the step whose picture is open.
+    @State private var opened: OpenStep?
 
     public init(reading: ScopeReading, compact: Bool = false) {
         self.reading = reading
@@ -25,7 +28,8 @@ public struct ScopeCard: View {
 
     private var label: String {
         guard let shown else { return "Scope" }
-        return reading.phase == .done ? "Scope · step \(shown + 1) of \(reading.steps.count)" : "Scope · step \(shown + 1)"
+        let number = reading.steps[shown].number
+        return reading.phase == .done ? "Scope · step \(number) of \(reading.steps.last?.number ?? number)" : "Scope · step \(number)"
     }
 
     private var title: String {
@@ -43,6 +47,9 @@ public struct ScopeCard: View {
             HStack(spacing: 16) {
                 ScopeLens(frame: step.flatMap(reading.frame(of:)), step: step, live: reading.phase == .working,
                           diameter: compact ? Metrics.compactLens : Metrics.lens)
+                    .contentShape(Circle())
+                    .onTapGesture { if let step { opened = OpenStep(number: step.number) } }
+                    .help(step == nil ? "" : "Show this step large")
                 VStack(alignment: .leading, spacing: 4) {
                     Text(label).sectionLabel()
                     Text(title).font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text).lineLimit(2)
@@ -57,6 +64,7 @@ public struct ScopeCard: View {
         }
         .padding(Metrics.cardPadding)
         .card(radius: Radius.card)
+        .sheet(item: $opened) { open in StepPicture(reading: reading, number: open.number) }
     }
 
     @ViewBuilder private var strip: some View {
@@ -66,17 +74,115 @@ public struct ScopeCard: View {
                 .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .background(Palette.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
-            StepStrip(reading: reading, shown: shown ?? 0) { picked = $0 }
+            StepStrip(reading: reading, shown: shown ?? 0, pick: { picked = $0 }) { index in
+                picked = index
+                opened = OpenStep(number: reading.steps[index].number)
+            }
         }
     }
 }
 
+struct OpenStep: Identifiable {
+    let number: Int
+    var id: Int { number }
+}
+
+/// One step large: the whole picture it was decided on with a ring where it acted, what the user had asked, what
+/// the step did and what came of it. The arrows go to the steps beside it, also while the job goes on.
+struct StepPicture: View {
+    let reading: ScopeReading
+    @State var number: Int
+    @Environment(\.dismiss) private var dismiss
+
+    static let size = CGSize(width: 960, height: 700)
+
+    private var index: Int { reading.steps.firstIndex { $0.number >= number } ?? max(0, reading.steps.count - 1) }
+
+    private func go(_ by: Int) {
+        let next = index + by
+        if reading.steps.indices.contains(next) { number = reading.steps[next].number }
+    }
+
+    static func result(_ step: ScopeStep) -> String {
+        switch step.outcome {
+        case "done": "Done"
+        case "refused": "Stopped part-way by Jarvis's own checks"
+        case "failed": "Failed: the mouse or keyboard could not be used"
+        case let other?: other
+        case nil: "Doing it now"
+        }
+    }
+
+    var body: some View {
+        if reading.steps.indices.contains(index) {
+            let step = reading.steps[index]
+            VStack(alignment: .leading, spacing: 16) {
+                picture(step)
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Step \(step.number)").sectionLabel()
+                        Text(step.title).font(Typeface.caption).foregroundStyle(Palette.text).lineLimit(2)
+                        if let asked = step.asked { line("You had said", "“\(asked)”") }
+                        if let expected = step.expected { line("It expected", expected) }
+                        line("Result", Self.result(step), color: ScopeColors.outcome(step.outcome))
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Button { go(-1) } label: { Image(systemName: "chevron.left") }
+                            .keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0).accessibilityLabel("Step before")
+                        Button { go(1) } label: { Image(systemName: "chevron.right") }
+                            .keyboardShortcut(.rightArrow, modifiers: []).disabled(index == reading.steps.count - 1).accessibilityLabel("Next step")
+                        Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    }
+                    .buttonStyle(JarvisButtonStyle(.secondary, height: 30))
+                }
+            }
+            .padding(24)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background(Palette.background)
+        }
+    }
+
+    private func line(_ label: String, _ text: String, color: Color = Palette.text) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).foregroundStyle(Palette.secondary).frame(width: 90, alignment: .leading)
+            Text(text).foregroundStyle(color).lineLimit(2)
+        }
+        .font(Typeface.body)
+    }
+
+    @ViewBuilder private func picture(_ step: ScopeStep) -> some View {
+        ZStack {
+            Palette.inset
+            if let frame = reading.frame(of: step), let image = FrameImages.image(frame, maxPixel: ScopeColors.lensPixels) {
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                    .overlay {
+                        GeometryReader { geo in
+                            Circle().stroke(ScopeColors.outcome(step.outcome), lineWidth: 3).frame(width: 34, height: 34)
+                                .background(Circle().stroke(Color.black.opacity(0.5), lineWidth: 6))
+                                .position(x: (step.x - frame.area.x) / frame.area.w * geo.size.width,
+                                          y: (step.y - frame.area.y) / frame.area.h * geo.size.height)
+                        }
+                    }
+            } else {
+                Text("No picture was taken before this step.").font(Typeface.body).foregroundStyle(Palette.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.insetCard, style: .continuous))
+    }
+}
+
 /// The steps as small frames with the place of each action, a bar in the colour of its outcome and its
-/// number and kind. At most `visible` cells; once the job ended a drag across the strip picks a step.
+/// number and kind. At most `visible` cells; a click opens one, and once the job ended a drag across the strip
+/// picks a step.
 private struct StepStrip: View {
     let reading: ScopeReading
     let shown: Int
     let pick: (Int) -> Void
+    let open: (Int) -> Void
+    @State private var width: CGFloat = 1
     static let visible = 6
     static let slots = 4
 
@@ -88,24 +194,24 @@ private struct StepStrip: View {
         let indices = Array(start..<min(count, start + Self.visible))
         HStack(alignment: .top, spacing: 6) {
             ForEach(indices, id: \.self) { index in
-                StepCell(step: reading.steps[index], frame: reading.frame(of: reading.steps[index]), number: index + 1, selected: index == shown)
+                StepCell(step: reading.steps[index], frame: reading.frame(of: reading.steps[index]), selected: index == shown)
+                    .contentShape(Rectangle())
+                    .onTapGesture { open(index) }
+                    .help(reading.steps[index].title)
             }
             // Room for the steps to come while there are few.
             ForEach(0..<max(0, Self.slots - indices.count), id: \.self) { _ in StepCell.empty }
         }
-        .overlay {
-            if reading.phase == .done {
-                GeometryReader { geo in
-                    Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                        let fraction = min(max(drag.location.x / max(geo.size.width, 1), 0), 0.999)
-                        pick(Int(fraction * Double(count)))
-                    })
-                }
-            }
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .gesture(DragGesture(minimumDistance: 4).onChanged { drag in
+            let fraction = min(max(drag.location.x / max(width, 1), 0), 0.999)
+            pick(Int(fraction * Double(count)))
+        }, including: reading.phase == .done ? .all : .subviews)
         .accessibilityElement()
         .accessibilityLabel("Steps")
         .accessibilityValue("Step \(shown + 1) of \(count): \(reading.steps[shown].title)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(shown) }
         .accessibilityAdjustableAction { direction in
             guard reading.phase == .done else { return }
             switch direction {
@@ -120,7 +226,6 @@ private struct StepStrip: View {
 private struct StepCell: View {
     let step: ScopeStep
     let frame: JobFrame?
-    let number: Int
     let selected: Bool
 
     static var empty: some View {
@@ -140,8 +245,8 @@ private struct StepCell: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(selected ? Palette.text : Color.white.opacity(0.08), lineWidth: selected ? 2 : 1))
             Capsule().fill(ScopeColors.outcome(step.outcome)).frame(height: 3)
-            Text("\(number) · \(step.kind)").font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Palette.text : Palette.secondary).lineLimit(1)
+            Text("\(step.number) \(step.kind)").font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Palette.text : Palette.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
     }

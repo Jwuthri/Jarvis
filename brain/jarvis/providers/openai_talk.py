@@ -8,13 +8,15 @@ answer is ever logged.
 
 from __future__ import annotations
 
+import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 from jarvis.claude_prices import Usage, estimate_cost
-from jarvis.live.local_voice.base import TalkCall, TalkError, TalkReply
+from jarvis.live.local_voice.base import OnText, TalkCall, TalkError, TalkReply
 from jarvis.providers import neutral
-from jarvis.providers.local_chat import TALK_MAX_TOKENS, TALK_TIMEOUT_S, answer_text, stop_reason
+from jarvis.providers.local_chat import TALK_MAX_TOKENS, TALK_TIMEOUT_S, JoinedChunks, answer_text, stop_reason
 
 log = logging.getLogger(__name__)
 
@@ -65,13 +67,25 @@ class OpenAITalkModel:
     async def check(self) -> None:
         self._openai()
 
-    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+    async def reply(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], on_text: OnText | None = None
+    ) -> TalkReply:
         openai = self._openai()
+        import httpx  # comes with the openai package
+
         request: dict[str, Any] = {"model": self.model, "messages": messages, "max_completion_tokens": TALK_MAX_TOKENS}
         if tools:
             request["tools"] = tools
         try:
-            response = await self._client.chat.completions.create(**request)
+            if on_text is None:
+                response = await self._client.chat.completions.create(**request)
+            else:
+                joined = JoinedChunks(on_text)
+                chunks = await self._client.chat.completions.create(**request, stream=True, stream_options={"include_usage": True})
+                async with chunks:
+                    async for chunk in chunks:
+                        joined.add(chunk.model_dump())
+                response = json.loads(json.dumps(joined.body()), object_hook=lambda fields: SimpleNamespace(**fields))
         except openai.APITimeoutError:  # a subclass of APIConnectionError: tested first
             log.warning("talk model %s on OpenAI: timeout", self.model)
             raise TalkError("the talk model did not answer in time") from None
@@ -88,6 +102,9 @@ class OpenAITalkModel:
         except openai.APIConnectionError as exc:
             log.warning("talk model %s on OpenAI: unreachable (%s)", self.model, type(exc).__name__)
             raise TalkError("the talk model could not be reached") from None
+        except (openai.APIError, httpx.HTTPError) as exc:  # part-way through the answer
+            log.warning("talk model %s on OpenAI broke off (%s)", self.model, type(exc).__name__)
+            raise TalkError("the talk model broke off its answer") from None
         choices = getattr(response, "choices", None) or []
         if not choices:
             raise TalkError("the talk model gave an answer Jarvis cannot read")

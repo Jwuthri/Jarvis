@@ -556,11 +556,13 @@ public struct CursorEvent: Codable, Sendable, Equatable {
     public var x: Double
     public var y: Double
     public var label: String
+    /// What the action is on and what was expected of it, when the voice acts itself.
+    public var about: String?
     public var outcome: String?
     public var window: CursorWindow?
 
     enum CodingKeys: String, CodingKey {
-        case jobId = "job_id", phase, mode, x, y, label, outcome, window
+        case jobId = "job_id", phase, mode, x, y, label, about, outcome, window
     }
 }
 

@@ -458,6 +458,81 @@ class BargeInTest(LocalVoiceTestCase):
         self.assertEqual(self.of(ResponseDone)[0].response, 1)
 
 
+class FakeTurnModels:
+    """turn.TurnModels that is always ``sure`` this much."""
+
+    def __init__(self, sure: float) -> None:
+        self.sure, self.asked = sure, 0
+
+    async def load(self) -> Any:
+        return self
+
+    def speech_gate(self) -> Callable[[bytes], bool]:
+        return lambda frame: True
+
+    async def finished(self, pcm: bytes) -> float:
+        self.asked += 1
+        return self.sure
+
+
+class FinishedTurnTest(LocalVoiceTestCase):
+    async def test_a_finished_sentence_ends_the_turn_early_and_an_unfinished_one_waits(self) -> None:
+        for sure, silence_ms, ended in ((0.95, 340, True), (0.2, 1300, False), (0.2, 1440, True)):
+            with self.subTest(sure=sure, silence_ms=silence_ms):
+                self.events = []
+                self.make(texts=("open my calendar",))
+                models = FakeTurnModels(sure)
+                self.backend._load_turn = models.load
+                await self.connect()
+                await self.backend.send_audio(speech(600) + noise(silence_ms, self.floor_dbfs, seed=1))
+                await self.until(lambda: models.asked)
+                await asyncio.sleep(0.02)
+                self.assertEqual(bool(self.of(SpeechStopped)), ended)
+                await self.backend.close()
+
+
+class WritingTest(LocalVoiceTestCase):
+    async def test_a_sentence_is_spoken_while_the_model_still_writes(self) -> None:
+        answer = "You have two meetings today. The first is at ten."
+        self.make(texts=("what is on today",), replies=(talk_reply(answer),))
+        self.talk.written, self.talk.finish = ["You have two mee", "tings today. The", " first is at ten."], asyncio.Event()
+        await self.connect()
+        await self.utter()
+        await self.wait_for(Transcript, role="model")
+        self.assertEqual([t.text for t in self.model_lines()], ["You have two meetings today."])
+        self.assertEqual(self.of(Usage), [])  # the model is not done
+        self.talk.finish.set()
+        await self.wait_for(ResponseDone)
+        self.assertEqual([t.text for t in self.model_lines()], ["You have two meetings today.", "The first is at ten."])
+        await self.backend.send_text("go on", "user")
+        await self.until(lambda: len(self.talk.requests) == 2)
+        self.assertEqual(self.talk.requests[1][0][2], {"role": "assistant", "content": answer})
+
+    async def test_talking_over_a_reply_that_is_still_written_keeps_what_was_heard(self) -> None:
+        self.make(texts=("tell me", "stop there"), replies=(talk_reply("Fine, I stopped there now."),))
+        self.talk.written, self.talk.finish = ["This is the first sentence. And the se"], asyncio.Event()
+        await self.connect()
+        await self.utter()
+        await self.wait_for(Transcript, role="model")
+        await self.utter()
+        await self.wait_for(Interrupted)
+        await self.backend.interrupt(60000, response=1)
+        await self.until(lambda: len(self.talk.requests) == 2)
+        self.assertEqual(self.talk.cancelled, 1)
+        self.assertEqual(self.talk.requests[1][0][2:], [
+            {"role": "assistant", "content": "This is the first sentence."}, {"role": "user", "content": "stop there"},
+        ])
+
+    async def test_a_model_that_breaks_off_keeps_what_it_said(self) -> None:
+        self.make(texts=("tell me",), replies=(TalkError("the talk model broke off its answer"),))
+        self.talk.written = ["This is the first sentence. And the se"]
+        await self.connect()
+        await self.utter()
+        await self.wait_for(ResponseDone)
+        self.assertEqual([e.code for e in self.of(Error)], ["talk_failed"])
+        self.assertEqual([t.text for t in self.model_lines()], ["This is the first sentence."])
+
+
 class StreamingTest(LocalVoiceTestCase):
     async def test_a_streaming_voice_plays_a_sentence_before_it_is_made(self) -> None:
         self.make(texts=("hello",), replies=(talk_reply("Hello there."),), tts=StreamingTextToSpeech(delay_s=0.3))

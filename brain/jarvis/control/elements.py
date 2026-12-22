@@ -18,6 +18,7 @@ import ctypes
 import math
 import os
 import time
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -92,15 +93,21 @@ def _quoted(text: str) -> str:
 
 
 class ElementTable:
-    """The numbered elements of one screenshot: ``#1`` first, in reading order."""
+    """The numbered elements of one screenshot, in reading order. With the same ``numbers`` for each screenshot an
+    element keeps its number for as long as Jarvis acts, and a number never comes to mean another element: the voice
+    may call with a number of an older list. Elements that share role and name are told apart by their place."""
 
-    def __init__(self, elements: Sequence[Element], frame: Frame) -> None:
+    def __init__(self, elements: Sequence[Element], frame: Frame, numbers: dict[tuple[object, ...], int] | None = None) -> None:
         self.frame = frame
         self.items: dict[int, tuple[Element, list[int]]] = {}
-        for element in elements:
-            pixel = to_pixel(element.centre, frame)
-            if pixel is not None and len(self.items) < MAX_ELEMENTS:
-                self.items[len(self.items) + 1] = (element, pixel)
+        numbers = {} if numbers is None else numbers
+        shown = [(element, pixel) for element in elements if (pixel := to_pixel(element.centre, frame)) is not None]
+        same = Counter((element.role, element.name) for element, _ in shown)
+        for element, pixel in shown[:MAX_ELEMENTS]:
+            key: tuple[object, ...] = (element.role, element.name)
+            if not element.name or same[key] > 1:
+                key += (round(element.x), round(element.y))
+            self.items[numbers.setdefault(key, len(numbers) + 1)] = (element, pixel)
 
     def get(self, number: int) -> tuple[Element, list[int]] | None:
         return self.items.get(number)

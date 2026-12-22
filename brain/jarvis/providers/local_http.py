@@ -16,7 +16,7 @@ import json
 import secrets
 import socket
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -114,6 +114,7 @@ def _run(
     connect_timeout_s: float,
     read_timeout_s: float,
     max_bytes: int,
+    on_line: Callable[[bytes], None] | None = None,
 ) -> HttpResponse:
     connection: http.client.HTTPConnection | None = None
     try:
@@ -130,7 +131,13 @@ def _run(
         connection.endheaders(body)
         try:
             response = connection.getresponse()
-            data = response.read(max_bytes + 1)
+            if on_line is not None and response.status == 200:
+                data = b""
+                while len(data) <= max_bytes and (line := response.readline(max_bytes + 1)):
+                    data += line
+                    on_line(line)
+            else:
+                data = response.read(max_bytes + 1)
         except TimeoutError:
             raise _timed_out(target, read_timeout_s) from None
         if len(data) > max_bytes:
@@ -165,8 +172,10 @@ async def request(
     connect_timeout_s: float,
     read_timeout_s: float,
     max_bytes: int = MAX_BYTES,
+    on_line: Callable[[bytes], None] | None = None,
 ) -> HttpResponse:
-    """One HTTP request to a server on this Mac. A status of 400 or more is returned, not raised.
+    """One HTTP request to a server on this Mac. A status of 400 or more is returned, not raised. ``on_line``
+    gets each line of a 200 answer as it comes, in this event loop; the whole answer is returned as always.
 
     Raises ValueError for a URL that is not on this Mac, and LocalHttpError when there is no usable answer.
     """
@@ -175,10 +184,12 @@ async def request(
     if any(name.lower() in ("authorization", "host") for name in given):
         raise ValueError("a request to this Mac may not set its own Authorization or Host header")
     exchange = _Exchange()
+    loop = asyncio.get_running_loop()
+    each = None if on_line is None else lambda line: loop.call_soon_threadsafe(on_line, line)
     try:
         async with asyncio.timeout(connect_timeout_s + read_timeout_s):
             return await asyncio.to_thread(
-                _run, exchange, target, method, body, given, connect_timeout_s, read_timeout_s, max_bytes
+                _run, exchange, target, method, body, given, connect_timeout_s, read_timeout_s, max_bytes, each
             )
     except TimeoutError:
         exchange.abort()
@@ -204,9 +215,18 @@ async def get_json(url: str, *, timeout_s: float) -> tuple[int, Any]:
 
 
 async def post_json(
-    url: str, payload: Mapping[str, Any], *, connect_timeout_s: float, read_timeout_s: float
+    url: str, payload: Mapping[str, Any], *, connect_timeout_s: float, read_timeout_s: float,
+    on_event: Callable[[Any], None] | None = None,
 ) -> tuple[int, Any]:
-    """POST ``payload`` as JSON: the status and the parsed JSON body, or None when the body is not JSON."""
+    """POST ``payload`` as JSON: the status and the parsed JSON body, or None when the body is not JSON.
+    With ``on_event`` an answer may be server-sent events: it gets each one's JSON as it comes, and the body
+    is None for such an answer."""
+
+    def line(data: bytes) -> None:
+        assert on_event is not None
+        if data.startswith(b"data:") and (event := _parsed(data[5:])) is not None:
+            on_event(event)
+
     response = await request(
         "POST",
         url,
@@ -214,6 +234,7 @@ async def post_json(
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         connect_timeout_s=connect_timeout_s,
         read_timeout_s=read_timeout_s,
+        on_line=None if on_event is None else line,
     )
     return response.status, _parsed(response.body)
 

@@ -51,8 +51,9 @@ from jarvis.live.base import LiveBackend
 from jarvis.live.fake import FakeBackend, load_script
 from jarvis.live.local_voice import engines, tts_say
 from jarvis.live.local_voice.backend import LocalVoiceBackend
-from jarvis.live.local_voice.base import TalkError, TalkModel, TalkReply
+from jarvis.live.local_voice.base import OnText, TalkError, TalkModel, TalkReply
 from jarvis.live.local_voice.engines import SpeechSetup
+from jarvis.live.local_voice.turn import turn_models
 from jarvis.live.local_voice.vad import VadSettings
 from jarvis.live.openai_realtime import ProviderConnectError
 from jarvis.memory import MemoryStore, SummaryModel
@@ -217,7 +218,9 @@ class _RefusingTalk:
     async def check(self) -> None:
         raise TalkError(self._reason)
 
-    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+    async def reply(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], on_text: OnText | None = None
+    ) -> TalkReply:
         raise TalkError(self._reason)
 
 
@@ -233,7 +236,9 @@ def _local_voice(config: Config, status: ServerStatus, say_voices: Sequence[str]
     def new_backend() -> LiveBackend:
         # The engines are cached for the process, so a wake reuses what is loaded.
         stt, tts = engines.speech_engines(setup)
-        return LocalVoiceBackend(stt=stt, tts=tts, talk=talk, vad=vad, voice=setup.voice, language=setup.language)
+        # A silence the user set (--vad-silence-ms) is kept as it is: no model shortens it.
+        turn = turn_models if config.vad_silence_ms is None else None
+        return LocalVoiceBackend(stt=stt, tts=tts, talk=talk, vad=vad, voice=setup.voice, language=setup.language, turn=turn)
 
     return new_backend, refusal or engines.readiness(setup, say_voices=say_voices)
 

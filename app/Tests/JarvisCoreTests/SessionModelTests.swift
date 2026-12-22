@@ -927,12 +927,19 @@ private final class Harness {
         #expect(h.m.scopeSteps.isEmpty && h.m.scopeFrames.isEmpty, "a new job starts with no steps and no frames")
     }
 
-    @Test func scopeHoldsAtMostItsLimitOfFrames() async {
+    @Test func aStepSaysWhatItWasForAndKeepsItsPicture() async throws {
         let h = Harness()
         await h.live()
-        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"add milk","cost_usd":0,"access":"control","app":"Notes","approval":"click"}"#)
-        for step in 1...(ScopeReading.frameLimit + 5) { h.receive(frame(step)) }
-        #expect(h.m.scopeFrames.count == ScopeReading.frameLimit && h.m.scopeFrames.first?.step == 6)
+        h.receive(#"{"type":"transcript","role":"user","text":"Send it to Ana.","final":true,"turn":1}"#)
+        h.receive(#"{"type":"task","job_id":"job-9","phase":"started","text":"act","cost_usd":0,"access":"control","approval":"click"}"#)
+        h.receive(frame(1))
+        h.receive(#"{"type":"cursor","job_id":"job-9","phase":"begin","mode":"drive","x":10,"y":20,"label":"click at 5, 10","about":"“Send” (button); expected: the message goes out"}"#)
+        for step in 2...40 { h.receive(frame(step)) }  // Jarvis looks again every two seconds
+        #expect(h.m.scopeFrames.map(\.step) == [1, 40], "the step's picture and the newest look")
+        let step = try #require(h.m.scopeSteps.first)
+        #expect(step.title == "Click “Send” (button)" && step.expected == "the message goes out")
+        #expect(step.asked == "Send it to Ana." && step.number == 1 && step.kind == "click")
+        #expect(ScopeStep(x: 0, y: 0, label: "press cmd+s", about: "expected: it is saved").title == "Press cmd+s")
     }
 
     @Test func orbBlockSaysWhatTheBoardSays() async {

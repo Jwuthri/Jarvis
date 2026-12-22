@@ -30,6 +30,21 @@ class LevelTest(unittest.TestCase):
 
 
 class VadTest(unittest.TestCase):
+    def test_a_pause_can_end_the_turn_unless_the_user_goes_on(self) -> None:
+        vad = Vad(VadSettings(end_silence_ms=1400, pauses_ms=(300,)))
+        start, pause = vad.feed(quiet(1000) + speech(600) + quiet(300, seed=1))
+        self.assertEqual((start.kind, pause.kind, pause.silence_ms), ("start", "pause", 300))
+        vad.feed(speech(200))
+        self.assertIsNone(vad.finish(pause.at))  # said more since
+        (again,) = vad.feed(quiet(300, seed=2))
+        end = vad.finish(again.at)
+        assert end is not None
+        self.assertEqual((end.kind, end.voiced_ms), ("end", 800))
+        self.assertIsNone(vad.finish(again.at))
+
+    def test_a_loud_sound_that_is_not_speech_opens_nothing(self) -> None:
+        self.assertEqual(Vad(VadSettings(), lambda frame: False).feed(quiet(1000) + speech(600) + quiet(1000)), [])
+
     def test_one_utterance_with_pre_roll_and_trailing_silence_cut(self) -> None:
         events = run(quiet(1000) + speech(600) + quiet(1000, seed=1))
         self.assertEqual([e.kind for _, e in events], ["start", "end"])

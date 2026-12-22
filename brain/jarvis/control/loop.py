@@ -69,7 +69,7 @@ import time
 import unicodedata
 import hashlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
 from jarvis.control.driver import BackgroundDriver, Button, Driver, DriverError, Screenshot, WindowArea
@@ -301,6 +301,7 @@ class _Plan:
     text_length: int | None = None
     pointer_after: Point | None = None  # where the pointer is once the action is done; None: where it was
     keyboard: bool = False  # typing and key presses, refused while secure input is on
+    about: str = ""  # what the voice acts on and expects (control/live.py), for the client
 
 
 class ControlWorker:
@@ -639,6 +640,8 @@ class ControlWorker:
         if state.actions >= limits.max_actions:
             raise _End(f"the worker used all {limits.max_actions} mouse and keyboard actions")
         plan = self._plan(kind, args, state, stop)
+        if use.about:
+            plan = replace(plan, about=use.about)
         if self._gate is not None:
             # The Decider's risk gate (control/live.loop_gate): a risky action is refused before any step is posted.
             front = state.target.bundle_id if state.target is not None else await run_to_end(self._driver.frontmost_app)
@@ -778,6 +781,8 @@ class ControlWorker:
         }
         if outcome is not None:
             message["outcome"] = outcome
+        if plan.about:
+            message["about"] = plan.about
         if window is not None and state.target is not None:
             message["window"] = {
                 "id": window.window_id, "app": state.target.name, "bundle_id": state.target.bundle_id,

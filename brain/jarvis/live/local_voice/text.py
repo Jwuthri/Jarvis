@@ -72,6 +72,41 @@ def sentences(text: str) -> list[str]:
     return result
 
 
+_THOUGHT = re.compile(r"<think>.*?</think>", re.DOTALL)
+_HIDDEN = re.compile(r"<(?:think|tool_call)\b")  # nothing from here on is spoken until the block is closed (or ever, for a call)
+_OPEN_LIST_NUMBER = re.compile(r"(?:^|\n)[ \t]*\d+[.)]\s*\Z")
+
+
+class SentenceStream:
+    """An answer cut into the pieces to speak while the model still writes it. Close to what ``sentences`` of the
+    ``spoken_text`` of the whole answer gives; only a short last piece is not joined to the one before it."""
+
+    def __init__(self) -> None:
+        self._raw = ""
+
+    def feed(self, text: str) -> list[str]:
+        """Take what the model just wrote; give the pieces that are complete now."""
+        self._raw = _THOUGHT.sub("", self._raw + text)
+        hidden = _HIDDEN.search(self._raw)
+        seen = self._raw if hidden is None else self._raw[: hidden.start()]
+        ready = 0
+        for match in _SENTENCE_END.finditer(seen):
+            head = seen[: match.end()]
+            if head.count("```") % 2 or head.count("[[") > head.count("]]") or _OPEN_LIST_NUMBER.search(head):
+                continue
+            if len(spoken_text(seen[ready : match.end()])) >= MIN_SENTENCE_CHARS:
+                ready = match.end()
+        if not ready:
+            return []
+        done, self._raw = self._raw[:ready], self._raw[ready:]
+        return sentences(spoken_text(done))
+
+    def finish(self) -> list[str]:
+        """The rest, once the model is done."""
+        rest, self._raw = _HIDDEN.split(self._raw, maxsplit=1)[0], ""
+        return sentences(spoken_text(rest))
+
+
 def _cut_long(piece: str) -> list[str]:
     parts: list[str] = []
     while len(piece) > LONG_SENTENCE_CHARS:

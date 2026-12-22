@@ -835,7 +835,7 @@
     },
     "cursor": {
       "title": "cursor (brain to client)",
-      "description": "Where a control job acts, so a client can draw Jarvis's own cursor (a desktop app: an overlay pointer; the web page: a line of text). phase 'begin' comes right before an input action is posted, phase 'end' once it is done (outcome 'done'), stopped part-way by a guard ('refused') or failed ('failed'); an action that a guard refuses before it starts sends neither. x and y are global screen points (origin at the top-left corner of the main display, y down), where the action happens: the point of a click, the start of a drag on begin and its end on end, Jarvis's last position (or the window's centre) for typing and keys. label is brain-written and never holds typed text ('click at 512, 300', 'type 12 characters', in a dry run 'would click at 512, 300'). mode is the brain's control mode: in 'drive' the real pointer is there too, in 'dry-run' nothing happens there, in 'background' only Jarvis's cursor is there and window is the target app's front window (its window number, app name and bundle id, and bounds in global points). The cursor of a job ends with the job's task end phase.",
+      "description": "Where a control job acts, so a client can draw Jarvis's own cursor (a desktop app: an overlay pointer; the web page: a line of text). phase 'begin' comes right before an input action is posted, phase 'end' once it is done (outcome 'done'), stopped part-way by a guard ('refused') or failed ('failed'); an action that a guard refuses before it starts sends neither. x and y are global screen points (origin at the top-left corner of the main display, y down), where the action happens: the point of a click, the start of a drag on begin and its end on end, Jarvis's last position (or the window's centre) for typing and keys. label is brain-written and never holds typed text ('click at 512, 300', 'type 12 characters', in a dry run 'would click at 512, 300'). about, when the voice acts itself, is what the action is on and what the voice expected of it ('\u201cSend\u201d (button); expected: the message goes out'), never typed text. mode is the brain's control mode: in 'drive' the real pointer is there too, in 'dry-run' nothing happens there, in 'background' only Jarvis's cursor is there and window is the target app's front window (its window number, app name and bundle id, and bounds in global points). The cursor of a job ends with the job's task end phase.",
       "type": "object",
       "properties": {
         "type": {"const": "cursor"},
@@ -845,6 +845,7 @@
         "x": {"type": "number"},
         "y": {"type": "number"},
         "label": {"type": "string", "minLength": 1, "maxLength": 120},
+        "about": {"type": "string", "minLength": 1, "maxLength": 300},
         "outcome": {"enum": ["done", "refused", "failed"]},
         "window": {
           "type": "object",

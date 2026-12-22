@@ -482,7 +482,11 @@ public final class SessionModel {
         setCursor(new)
         // A begin opens a step on the newest frame; its end gives the step its outcome.
         if event.phase == "begin" {
-            scopeSteps.append(ScopeStep(x: event.x, y: event.y, label: event.label, frame: scopeFrames.last?.step))
+            let asked = transcript.last { ($0.role == .user || $0.role == .typed) && !$0.noWords }?.text
+            scopeSteps.append(ScopeStep(
+                x: event.x, y: event.y, label: event.label, frame: scopeFrames.last?.step,
+                number: (scopeSteps.last?.number ?? 0) + 1, about: event.about, asked: asked
+            ))
             if scopeSteps.count > ScopeReading.stepLimit { scopeSteps.removeFirst(scopeSteps.count - ScopeReading.stepLimit) }
         } else if let open = scopeSteps.lastIndex(where: { $0.outcome == nil }) {
             scopeSteps[open].outcome = new.outcome
@@ -491,8 +495,10 @@ public final class SessionModel {
 
     private func onFrame(_ frame: JobFrame) {
         guard !halted, let job, job.id == frame.jobId, job.isControl, job.state == .running else { return }
+        // Each step keeps its picture; of the looks in between only the newest stays, for the step to come.
+        let used = Set(scopeSteps.compactMap(\.frame))
+        scopeFrames.removeAll { !used.contains($0.step) }
         scopeFrames.append(frame)
-        if scopeFrames.count > ScopeReading.frameLimit { scopeFrames.removeFirst(scopeFrames.count - ScopeReading.frameLimit) }
     }
 
     private func setCursor(_ new: JarvisCursor?) {

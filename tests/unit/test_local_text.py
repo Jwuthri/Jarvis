@@ -1,6 +1,6 @@
 import unittest
 
-from jarvis.live.local_voice.text import CODE_LEFT_OUT, clean_transcript, is_noise_phrase, sentences, spoken_text
+from jarvis.live.local_voice.text import CODE_LEFT_OUT, SentenceStream, clean_transcript, is_noise_phrase, sentences, spoken_text
 
 
 class SpokenTextTest(unittest.TestCase):
@@ -22,6 +22,21 @@ class SpokenTextTest(unittest.TestCase):
 
     def test_words_with_underscores_and_arithmetic_stay(self) -> None:
         self.assertEqual(spoken_text("call fetch_invoice and 2 * 3 * 4"), "call fetch_invoice and 2 * 3 * 4")
+
+
+class SentenceStreamTest(unittest.TestCase):
+    def test_pieces_come_when_complete_whatever_the_cuts(self) -> None:
+        text = (
+            "<think>Hm. What now? Let me see. </think>Sure. Here is **the plan. It is** short!\n1. Buy some oat milk.\n2. Call Dana at 3.5.\n"
+            "```sh\nls. -a. now it is long enough\n```\nThat is all I have. <tool_call>\n<function=x>. Never spoken, never at all. </function></tool_call>"
+        )
+        whole = " ".join(sentences(spoken_text(text.split("</think>")[1].split("<tool_call>")[0])))
+        for size in (1, 3, 7, 1000):
+            with self.subTest(size=size):
+                stream = SentenceStream()
+                parts = [part for at in range(0, len(text), size) for part in stream.feed(text[at : at + size])]
+                self.assertIn("Sure. Here is the plan.", parts)  # before the end of the answer
+                self.assertEqual(" ".join([*parts, *stream.finish()]), whole)
 
 
 class SentencesTest(unittest.TestCase):

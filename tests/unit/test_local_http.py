@@ -36,6 +36,30 @@ class LocalHttpTest(unittest.IsolatedAsyncioTestCase):
         record = self.server.requests[-1]
         self.assertEqual((record["method"], record["path"]), ("GET", "/v1/models"))
 
+    async def test_events_come_while_the_server_still_sends(self) -> None:
+        more = asyncio.Event()
+
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {"n": 1}\n\n')
+            await writer.drain()
+            await more.wait()
+            writer.write(b'data: {"n": 2}\n\ndata: [DONE]\n\n')
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        seen: list[Any] = []
+
+        def on_event(event: Any) -> None:
+            seen.append(event)
+            more.set()  # the second event is sent only once the first is here
+
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/x"
+        answer = await local_http.post_json(url, {}, connect_timeout_s=2, read_timeout_s=2, on_event=on_event)
+        self.assertEqual((answer, seen), ((200, None), [{"n": 1}, {"n": 2}]))
+
     async def test_post_json_and_headers(self) -> None:
         self.server.reply_with(chat_answer("hello"))
         status, body = await local_http.post_json(

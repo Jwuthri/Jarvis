@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -141,8 +142,9 @@ Via = Literal["accessibility", "events", "cursor"]
 Pressed = Literal["pressed", "focused"]
 
 _ASN_ANY = re.compile(r"ASN:0x[0-9a-fA-F]+-0x[0-9a-fA-F]+")
-_PID = re.compile(r"\bpid = (\d+)")
-_NAME = re.compile(r'^"([^"\n]+)"', re.MULTILINE)
+# ``lsappinfo info`` prints ``pid = 42`` and ``"Notes" ASN:...``; with ``-only`` it prints ``"pid"=42`` and ``"LSDisplayName"="Notes"``.
+_PID = re.compile(r'\bpid"? ?= ?(\d+)')
+_NAME = re.compile(r'^(?:"LSDisplayName"=)?"([^"\n]+)"(?!=)', re.MULTILINE)
 
 
 class AccessibilityDenied(DriverError):
@@ -433,10 +435,20 @@ class MacFrontScreen(MacScreen):
     def __init__(self, quartz: Any = None, *, windows: WindowSource | None = None, run: Runner = subprocess.run, temp_root: Any = None) -> None:
         super().__init__(quartz, run=run, temp_root=temp_root)
         self._windows = WindowList() if windows is None else windows
+        self._own_pid = os.getppid()  # the Jarvis app starts the brain
 
     def front_app(self) -> ControlTarget | None:
-        """The app in front, with its process id, or None when it cannot be told."""
-        return self._front()
+        """The app the user works in, with its process id: the one in front, or the one behind Jarvis's own window
+        when that is in front. None when it cannot be told."""
+        front = self._front()
+        if front is None or front.pid != self._own_pid:
+            return front
+        for info in self._windows.windows():
+            size = info.area.size
+            if info.pid != front.pid and info.layer == 0 and info.alpha > 0 and size.width >= MIN_WINDOW_PT and size.height >= MIN_WINDOW_PT:
+                found = _ASN_ANY.search(self._lsappinfo("find", f"pid={info.pid}") or "")
+                return front if found is None else self._info(found.group(0) + ":")
+        return front
 
     def grab(self, path: Path, *, pid: int | None, long_edge: int) -> Screenshot:
         """Save a full-size PNG at ``path`` of the front window of process ``pid``, or of the main display when

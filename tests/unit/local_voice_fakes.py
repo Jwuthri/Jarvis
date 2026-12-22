@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from jarvis.claude_prices import Usage
-from jarvis.live.local_voice.base import IN_RATE, OUT_RATE, SpeechError, TalkCall, TalkError, TalkReply
+from jarvis.live.local_voice.base import IN_RATE, OUT_RATE, OnText, SpeechError, TalkCall, TalkError, TalkReply
 
 TONE_HZ = 300.0
 
@@ -148,18 +148,29 @@ class FakeTalk:
         self.check_error: str | None = None
         self.checks = 0
         self.cancelled = 0
+        self.written: list[str] = []  # handed to on_text one by one before the next answer
+        self.finish: asyncio.Event | None = None  # when set, holds that answer after the last piece
 
     async def check(self) -> None:
         self.checks += 1
         if self.check_error is not None:
             raise TalkError(self.check_error)
 
-    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+    async def reply(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], on_text: OnText | None = None
+    ) -> TalkReply:
         self.requests.append((messages, tools))
         try:
             if self.gate is not None:
                 await self.gate.wait()
             await asyncio.sleep(self.delay_s)
+            written, self.written = self.written, []
+            for piece in written:
+                assert on_text is not None
+                on_text(piece)
+                await asyncio.sleep(0)
+            if written and self.finish is not None:
+                await self.finish.wait()
         except asyncio.CancelledError:
             self.cancelled += 1
             raise

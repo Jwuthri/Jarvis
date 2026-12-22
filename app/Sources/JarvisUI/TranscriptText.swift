@@ -13,19 +13,15 @@ struct TranscriptText: NSViewRepresentable {
     func makeNSView(context: Context) -> TranscriptTextView { TranscriptTextView.make() }
 
     func updateNSView(_ view: TranscriptTextView, context: Context) {
-        view.show(lines)
         view.onSelect = { [selecting] now in if selecting?.wrappedValue != now { selecting?.wrappedValue = now } }
+        view.onTops = { [tops] now in if let tops, tops.wrappedValue != now { tops.wrappedValue = now } }
+        view.show(lines)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: TranscriptTextView, context: Context) -> CGSize? {
         let width = min(proposal.width ?? 640, 640)
         guard width > 0, width.isFinite else { return nil }
-        let height = nsView.height(width: width)
-        if let tops {
-            let now = nsView.tops()
-            if tops.wrappedValue != now { DispatchQueue.main.async { tops.wrappedValue = now } }
-        }
-        return CGSize(width: width, height: height)
+        return CGSize(width: width, height: nsView.height(width: width))
     }
 }
 
@@ -33,7 +29,12 @@ final class TranscriptTextView: NSTextView {
     static let lineID = NSAttributedString.Key("jarvis.line")
     static let dash = NSAttributedString.Key("jarvis.dash")
     var onSelect: (Bool) -> Void = { _ in }
+    var onTops: ([String: CGFloat]) -> Void = { _ in }
+    /// How often the tops were read: the test that the layout comes to rest counts it.
+    private(set) var told = 0
     private var lines: [TranscriptLine] = []
+    /// The heights measured for the text shown now, by width: SwiftUI asks for several widths in every pass.
+    private var heights: [CGFloat: CGFloat] = [:]
 
     static func make() -> TranscriptTextView {
         let container = NSTextContainer(size: NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude))
@@ -70,16 +71,38 @@ final class TranscriptTextView: NSTextView {
         storage.replaceCharacters(in: NSRange(location: start, length: storage.length - start), with: added)
         if selected.length > 0, NSMaxRange(selected) <= storage.length { setSelectedRange(selected) }
         lines = new
+        heights = [:]
+        needsLayout = true
     }
 
     func height(width: CGFloat) -> CGFloat {
+        if let known = heights[width] { return known }
         guard let textContainer, let layoutManager else { return 0 }
-        if textContainer.size.width != width { textContainer.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
+        let shown = textContainer.size.width
+        fit(width)
         layoutManager.ensureLayout(for: textContainer)
-        return ceil(layoutManager.usedRect(for: textContainer).height)
+        let height = ceil(layoutManager.usedRect(for: textContainer).height)
+        heights[width] = height
+        if frame.width > 0 { fit(shown) }
+        return height
+    }
+
+    private func fit(_ width: CGFloat) {
+        guard let textContainer, textContainer.size.width != width else { return }
+        textContainer.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+    }
+
+    /// Only here, at the width the text is shown at, are the tops told: told while SwiftUI measures, those of one
+    /// width and then of another laid out the board again without end.
+    override func layout() {
+        fit(frame.width)
+        super.layout()
+        let now = tops()
+        DispatchQueue.main.async { [weak self] in self?.onTops(now) }
     }
 
     func tops() -> [String: CGFloat] {
+        told += 1
         guard let storage, let layoutManager, let textContainer else { return [:] }
         var tops: [String: CGFloat] = [:]
         storage.enumerateAttribute(Self.lineID, in: NSRange(location: 0, length: storage.length)) { id, range, _ in

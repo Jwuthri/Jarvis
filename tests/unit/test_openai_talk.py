@@ -76,6 +76,35 @@ class OpenAITalkTest(unittest.IsolatedAsyncioTestCase):
             await talk_model(MODEL).reply(MESSAGES, TOOLS)
         return caught.exception
 
+    async def test_a_streamed_answer_is_handed_over_as_it_comes(self) -> None:
+        def chunk(content: str | None = None, *, calls: Any = None, finish: str | None = None, usage: Any = None) -> Any:
+            choices = [] if usage else [{"delta": {"content": content, "tool_calls": calls}, "finish_reason": finish}]
+            return SimpleNamespace(model_dump=lambda: {"choices": choices, "usage": usage})
+
+        class Stream:
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *_: Any) -> None:
+                return None
+
+            async def __aiter__(self) -> Any:
+                yield chunk("Let me ")
+                yield chunk("look.")
+                yield chunk(calls=[{"index": 0, "id": "c1", "function": {"name": "remember", "arguments": '{"fa'}}])
+                yield chunk(calls=[{"index": 0, "function": {"arguments": 'ct": "x"}'}}], finish="tool_calls")
+                yield chunk(usage={"prompt_tokens": 100, "completion_tokens": 9, "prompt_tokens_details": {"cached_tokens": 40}})
+
+        self.answer(Stream())
+        heard: list[str] = []
+        reply = await talk_model(MODEL).reply(MESSAGES, TOOLS, heard.append)
+        self.assertEqual(heard, ["Let me ", "look."])
+        self.assertEqual((reply.text, reply.finish), ("Let me look.", "tool_use"))
+        self.assertEqual([(c.name, c.args) for c in reply.calls], [("remember", {"fact": "x"})])
+        self.assertEqual((reply.usage.input_tokens, reply.usage.cache_read_input_tokens, reply.usage.output_tokens), (60, 40, 9))
+        (request,) = self.openai.requests  # type: ignore[attr-defined]
+        self.assertEqual((request["stream"], request["stream_options"]), (True, {"include_usage": True}))
+
     async def test_check_builds_the_client(self) -> None:
         talk = talk_model(MODEL)
         await talk.check()

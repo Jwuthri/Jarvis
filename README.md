@@ -955,7 +955,7 @@ These models cost nothing and need no key. They are slower than the cloud models
 
 ### The local voice
 
-Your voice never leaves this Mac: speech is turned into text on this Mac, a chat model answers, and macOS speaks the answer. The answer comes after you stop talking, sentence by sentence, so the local voice is slower than the realtime voices. The talk model can be on this Mac or OpenAI; with OpenAI, the text of what you say, what Jarvis remembers about you and the answers of zoom and jobs go to OpenAI, and the hour cap counts it when the talk model has a price. The Apple speech helper reports itself as on-device; Jarvis cannot check that, and it runs the helper with no keys in its environment. Jarvis waits 0.7 s of silence before it answers; change it with --vad-silence-ms.
+Your voice never leaves this Mac: speech is turned into text on this Mac, a chat model answers, and macOS speaks the answer. The answer comes after you stop talking, sentence by sentence, and Jarvis starts to speak while the rest is still being written; the local voice is still slower than the realtime voices. The talk model can be on this Mac or OpenAI; with OpenAI, the text of what you say, what Jarvis remembers about you and the answers of zoom and jobs go to OpenAI, and the hour cap counts it when the talk model has a price. The Apple speech helper reports itself as on-device; Jarvis cannot check that, and it runs the helper with no keys in its environment. Jarvis waits 0.7 s of silence before it answers; change it with --vad-silence-ms.
 
 ### Offline mode
 

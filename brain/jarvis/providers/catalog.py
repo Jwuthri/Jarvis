@@ -31,7 +31,7 @@ from jarvis import claude_prices
 from jarvis.control.guards import DENIED_APPS
 from jarvis.lifecycle.cost import LIVE_PRICES, LivePrice
 from jarvis.live import gemini_codec
-from jarvis.live.local_voice import tts_mlx
+from jarvis.live.local_voice import tts_mlx, turn
 from jarvis.live.local_voice.engines import DEFAULT_VOICE, SPEECH_ENGINES, SPEECH_MODELS, TTS_MODELS
 from jarvis.providers import mlx_model
 from jarvis.providers.local_server import ServerStatus
@@ -368,7 +368,7 @@ PRESETS: tuple[Preset, ...] = (
 OfflineKind = Literal["speech", "voice", "llm", "decision"]
 HF_QWEN35_4B, HF_SELFJEV = mlx_model.BASE[0], mlx_model.ADAPTER[0]
 # The revisions the engine loads: a download fetches exactly these.
-REVISIONS: Mapping[str, str] = MappingProxyType(dict((mlx_model.BASE, mlx_model.ADAPTER)))
+REVISIONS: Mapping[str, str] = MappingProxyType({**dict((mlx_model.BASE, mlx_model.ADAPTER)), **turn.REVISIONS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,6 +380,7 @@ class OfflineModel:
     note: str  # one line of trade-offs
     repos: tuple[str, ...] = ()  # the Hugging Face repos it downloads
     ollama: bool = False  # downloaded with ollama pull
+    extras: tuple[str, ...] = ()  # small repos that come with the download; the model counts as there without them
 
 
 # One line of trade-offs per speech model of engines.SPEECH_MODELS and TTS_MODELS (their ids, labels, repos and
@@ -394,7 +395,8 @@ _NOTES = {
     "say": "No download: the voices of say. Flatter than the others.",
 }
 OFFLINE_MODELS: tuple[OfflineModel, ...] = (
-    *(OfflineModel("speech", m.id, m.label, m.size_mb, _NOTES[m.id], (m.repo,) if m.repo else ()) for m in SPEECH_MODELS),
+    *(OfflineModel("speech", m.id, m.label, m.size_mb, _NOTES[m.id], (m.repo,) if m.repo else (),
+                   extras=tuple(turn.REVISIONS)) for m in SPEECH_MODELS),
     OfflineModel("speech", "apple-speech", "Apple speech", 0, "No download here: macOS keeps its own model, in the languages it offers."),
     OfflineModel("speech", "whisper-server", "Your whisper server", 0, "A whisper.cpp server you run on this Mac."),
     *(OfflineModel("voice", tts_mlx.DEFAULT_VOICES.get(m.id, "default"), m.label, m.size_mb, _NOTES[m.id], (m.repo,) if m.repo else ())
@@ -620,7 +622,7 @@ async def start_download(
             if entry.ollama:
                 await pull(model_id, count)
             else:
-                for repo in entry.repos:
+                for repo in (*entry.repos, *entry.extras):
                     if not repo_downloaded(repo):
                         _repo_dir(repo).mkdir(parents=True, exist_ok=True)
                         _unfinished(repo).touch()

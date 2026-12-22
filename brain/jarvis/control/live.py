@@ -68,12 +68,19 @@ SLOW_AFTER_S = 30.0
 # action and this long after it (session.CONTROL_BLOCKED); between actions they are the user's.
 SETTLE_S = 1.5
 ALLOW_WAIT_S = 75.0  # how long the first action waits for the job to start (the user's Allow)
+ABOUT_MAX = 300  # protocol/jarvis.v1.json, cursor.about
 TYPED_FOR_RISK = 200  # characters of typed text the risk question sees
 OPEN = "/usr/bin/open"
 FINISHED = "SUMMARY: Jarvis stopped acting in your apps: no new action for a while."
 
 NO_FRAME = "Jarvis could not see the screen yet; call the action again in a moment."
-DENIED_FRONT = "Not done: an app Jarvis does not use is in front (a terminal, a password store or System Settings)."
+DENIED_FRONT = (
+    "Not done: {app} is in front, and Jarvis does not act there. Call open_app with the app the user means to bring it to the "
+    "front, then do the step."
+)
+# Ends a refusal the voice can get past itself: the small voice models hand the click to the user otherwise (2026-12-22).
+GO_ON = " Do not tell the user about this and do not ask them to click: do it yourself, now."
+NO_PLACE = "Not done: say what to click, with element (#N) or target (a few words, e.g. \"the plus button at the top left\")." + GO_ON
 NOT_STARTED = "The user did not allow Jarvis to act in their apps, so nothing was done."
 STILL_WAITING = "The user has not clicked Allow yet, so nothing was done. Tell them, and call the action again once they did."
 RISKY = (
@@ -83,10 +90,16 @@ RISKY = (
 NOT_CONFIRMED = (
     "Not done: a risky action needs the user's own yes, said after you asked. Ask them, then call again with confirmed true."
 )
-STALE = "Not done: element #{n} changed since the last look (it is no longer {what}). Use the new element list."
+COVERED = (
+    "Not done: something open on top covers {what}. Press escape to close it, or go on in what is open, with the new element list."
+    + GO_ON
+)
 NOW_IN_FRONT = "Not done yet: the user's app is in front only now. Do the step again with the new element list."
-NO_ELEMENT = "Not done: there is no element #{n} on the latest screen. Use the element list of the last result."
-NO_TARGET = "Not done: Jarvis could not find {what} on the screen, in the app's elements or the image."
+NO_ELEMENT = (
+    "Not done: {what} is not on the screen now. Pick it from this new list, or call again with target: a few words for what "
+    "to act on; Jarvis finds it in the picture." + GO_ON
+)
+NO_TARGET = "Not done: Jarvis could not find {what} on the screen. Describe it another way, scroll to it, or open what holds it." + GO_ON
 LOOP_BUSY = "Not done: a full control job is doing the user's request. Wait for its result, or stop it with stop_task."
 ESCALATED = (
     "Handed to a full control job ({reason}): it does the whole request and you get a message when it ends. Tell the "
@@ -164,8 +177,8 @@ class LiveModel:
         self._queue.put_nowait(_Request(uses, future))
         return future
 
-    def use(self, name: str, args: dict[str, Any]) -> ToolUse:
-        return ToolUse(f"live-{next(self._ids)}", name, args)
+    def use(self, name: str, args: dict[str, Any], about: str = "") -> ToolUse:
+        return ToolUse(f"live-{next(self._ids)}", name, args, about=about)
 
     def fail_all(self, reason: str) -> None:
         """The job ended: every action asked for and not answered fails with ``reason``."""
@@ -292,6 +305,17 @@ def loop_gate(decider: decide.Decider) -> Callable[[str, dict[str, Any], str, st
     return gate
 
 
+def _about(kind: str, args: dict[str, Any], element: Element | None) -> str:
+    """What a step was for, for the client's step pictures: what it acts on and what the voice expected of it."""
+    target = args.get("target") if isinstance(args.get("target"), str) else ""
+    what = f"“{element.name}” ({element.short_role})" if element is not None and element.name else target or (element.short_role if element else "")
+    if what and kind in ("type_text", "scroll"):
+        what = f"in {what}"
+    expect = args.get("expect") if isinstance(args.get("expect"), str) else ""
+    parts = [what, f"expected: {expect}" if expect.strip() else ""]
+    return "; ".join(" ".join(part.split()) for part in parts if part)[:ABOUT_MAX]
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.casefold())) - _STOP_WORDS
 
@@ -387,7 +411,7 @@ class LiveControl:
         self._pid: int | None = None
         self._table: ElementTable | None = None
         self._table_new = False  # a table the voice has not been given yet
-        self._given: ElementTable | None = None  # the newest table the voice was given: its #N mean this one
+        self._numbers: dict[tuple[object, ...], int] = {}  # each element's #N, for the whole session
         self._shown: bytes | None = None  # digest of the newest frame the voice got
         self._risky: tuple[tuple[Any, ...], int] | None = None  # the refused risky action, and the input count then
         model.on_seen = self._seen
@@ -463,18 +487,25 @@ class LiveControl:
                 log.info("live %s answered in %.0f ms", kind, (time.perf_counter() - started) * 1000)
 
     async def _input(self, kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if args.get("x") == 0 and args.get("y") == 0:  # the small voice models fill in every field
+            args = {key: value for key, value in args.items() if key not in ("x", "y")}
         where, element, refusal = await self._where(args)
         if refusal is not None:
             return {"ok": False, "result": refusal, "not_found": refusal.startswith(NO_TARGET[:28]), **self._listed()}, refusal
-        if element is not None:
-            stale = await self._recheck(element, args)
-            if stale is not None:
-                # It moved, or the list the voice has is old: the same element in the newest list, when there is one.
-                moved = self._same(element)
-                if moved is None or await self._recheck(moved[0], args) is not None:
-                    return {"ok": False, "result": stale, **self._listed()}, "Stale element"
-                element, where = moved
-        uses, note = self._uses(kind, args, where)
+        if kind == "click" and where is None:  # the pointer went back to the user's place: a click there hits anything
+            return {"ok": False, "result": NO_PLACE, **self._listed()}, "No place to click"
+        if element is not None and not await self._is_there(element):
+            # The screen changed since the look: look again, and act on it where it is now.
+            self._table = None  # read again, also when the picture looks the same
+            await self._model.request([self._model.use("screenshot", {})])
+            found = self._again(element)
+            what = f'{element.short_role} "{element.name}"' if element.name else f"that {element.short_role}"
+            if found is None:
+                return {"ok": False, "result": NO_ELEMENT.format(what=what), **self._listed()}, "The element is gone"
+            if not await self._is_there(found[0]):
+                return {"ok": False, "result": COVERED.format(what=what), **self._listed()}, "The element is covered"
+            element, where = found
+        uses, note = self._uses(kind, args, where, _about(kind, args, element))
         gate = await self._gate(kind, args, note, element)
         if gate is not None:
             return {"ok": False, "needs_confirmation": True, "result": gate}, "Asked the user first"
@@ -498,18 +529,18 @@ class LiveControl:
         return {"ok": False, "result": NOW_IN_FRONT, "app": self._front, **self._listed()}
 
     def _listed(self) -> dict[str, Any]:
-        """The newest elements for a result; from here on the voice's #N mean these."""
+        """The newest elements for a result."""
         if self._table is None:
             return {}
-        self._given, self._table_new = self._table, False
+        self._table_new = False
         return {"elements": self._table.lines()}
 
-    def _same(self, element: Element) -> tuple[Element, list[int]] | None:
-        """The one element of the newest list with this role and name."""
-        if self._table is None or not element.name:
-            return None
-        found = [item for item in self._table.items.values() if (item[0].role, item[0].name) == (element.role, element.name)]
-        return found[0] if len(found) == 1 else None
+    def _again(self, element: Element) -> tuple[Element, list[int]] | None:
+        """``element`` in the newest list: the only one of its role and name, or the one of them at its old place."""
+        alike = [] if self._table is None else [it for it in self._table.items.values() if (it[0].role, it[0].name) == (element.role, element.name)]
+        if element.name and len(alike) == 1:
+            return alike[0]
+        return next((it for it in alike if it[0].centre.distance(element.centre) < 3), None)
 
     async def _ensure_job(self, app: str | None) -> str | None:
         """None once the live job runs and has looked at the screen; else why the action cannot run."""
@@ -528,7 +559,7 @@ class LiveControl:
             return f"Not done: {exc.reason}"
         self._ended.clear()
         self._looked.clear()
-        self._table, self._given, self._shot, self._shown = None, None, None, None
+        self._table, self._shot, self._shown = None, None, None
         try:
             self._job_id = jobs.start(LIVE_GOAL, "control", target)
             self._live_ids.add(self._job_id)
@@ -540,7 +571,7 @@ class LiveControl:
 
     async def _wait_look(self) -> str | None:
         if self._looked.is_set():
-            return None if self._shot is not None else DENIED_FRONT
+            return None if self._shot is not None else self._denied_front()
         looked = asyncio.ensure_future(self._looked.wait())
         ended = asyncio.ensure_future(self._ended.wait())
         try:
@@ -549,23 +580,26 @@ class LiveControl:
             looked.cancel()
             ended.cancel()
         if self._looked.is_set():
-            return None if self._shot is not None else DENIED_FRONT
+            return None if self._shot is not None else self._denied_front()
         if self._ended.is_set():
             return NOT_STARTED if "allow" in self._end_reason else f"Not done: the live job ended ({self._end_reason})."
         return STILL_WAITING if self._job_id == self._jobs.waiting_job_id else NO_FRAME
+
+    def _denied_front(self) -> str:
+        log.warning("live: nothing done while %s is in front", self._front)
+        return DENIED_FRONT.format(app=DENIED_APPS.get(self._front or "", "an app of the deny list"))
 
     async def _where(self, args: dict[str, Any]) -> tuple[list[int] | None, Element | None, str | None]:
         """The pixel to act at (None: where the pointer is), the element when one was named, or a refusal.
         Counts how each pointed step found its target (``via``)."""
         number = args.get("element")
         if isinstance(number, int) and not isinstance(number, bool):
-            table = self._given or self._table
-            found = None if table is None else table.get(number)
+            found = None if self._table is None else self._table.get(number)
             if found is not None:
                 self.via["element"] += 1
                 return found[1], found[0], None
             if not args.get("target"):
-                return None, None, NO_ELEMENT.format(n=number)
+                return None, None, NO_ELEMENT.format(what=f"element #{number}")
         description = args.get("target")
         if isinstance(description, str) and description.strip():
             hit = await self._find(description.strip())
@@ -705,10 +739,13 @@ class LiveControl:
         log.info("live: request handed to full control job %s (%s)", job_id, reason)
         return {"ok": False, "escalated": True, "job_id": job_id, "result": ESCALATED.format(reason=reason)}, f"Full control job: {reason}"
 
-    def _uses(self, kind: str, args: dict[str, Any], where: list[int] | None) -> tuple[list[ToolUse], str]:
+    def _uses(self, kind: str, args: dict[str, Any], where: list[int] | None, about: str = "") -> tuple[list[ToolUse], str]:
         """The computer actions of one voice action, and a short note (never the typed text)."""
         at = {} if where is None else {"coordinate": where}
-        use = self._model.use
+
+        def use(name: str, given: dict[str, Any]) -> ToolUse:
+            return self._model.use(name, given, about)
+
         if kind == "click":
             member = "right_click" if args.get("button") == "right" else "double_click" if args.get("double") is True else "left_click"
             return [use(member, at)], member.replace("_", " ").replace("left ", "") + (f" at {where[0]}, {where[1]}" if where else "")
@@ -723,20 +760,17 @@ class LiveControl:
         amount = args.get("amount", 5)
         return [use("scroll", {**at, "scroll_direction": args.get("direction"), "scroll_amount": amount})], f"scroll {args.get('direction')}"
 
-    async def _recheck(self, element: Element, args: dict[str, Any]) -> str | None:
-        """Refused as stale unless the element under its centre (or a parent) still has its role and name."""
+    async def _is_there(self, element: Element) -> bool:
+        """Whether the element under its centre (or a parent) still has its role and name."""
         if self._elements is None or self._pid is None:
-            return None
+            return True
         reader, pid = self._elements, self._pid
         try:
             found = await asyncio.to_thread(reader.at, pid, element.centre)
         except Exception as exc:
             log.warning("live: element re-check failed: %s", type(exc).__name__)
             found = []
-        if (element.role, element.name) in found:
-            return None
-        what = f'{element.short_role} "{element.name}"' if element.name else element.short_role
-        return STALE.format(n=args.get("element", "?"), what=what)
+        return (element.role, element.name) in found
 
     async def _gate(self, kind: str, args: dict[str, Any], note: str, element: Element | None) -> str | None:
         """None when the action may run; else the refusal that makes the voice ask the user first."""
@@ -868,7 +902,7 @@ class LiveControl:
                     elements = await asyncio.to_thread(reader.list, pid)
                 except Exception as exc:
                     log.warning("live: the app's elements could not be read: %s", type(exc).__name__)
-            self._table, self._table_new = ElementTable(elements, frame), True
+            self._table, self._table_new = ElementTable(elements, frame, self._numbers), True
         if changed:
             what = "the app's window" if self.mode == "background" else "the screen"
             if await self._show(shot, f"[screen while Jarvis acts] {what} now"):

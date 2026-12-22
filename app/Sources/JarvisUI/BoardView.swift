@@ -43,7 +43,7 @@ public struct BoardView: View {
                     if let status = model.brainStatus, let text = status.keyNotice, let provider = status.keysNeeded.first?.provider {
                         KeyLine(text: text) { commands.showKey(provider) }.padding(.top, 12)
                     }
-                    if let banner = model.controlBanner { QuietLine(text: banner).padding(.top, 10) }
+                    if let banner = model.controlBanner { QuietLine(text: banner).padding(.vertical, 10) }
                     Conversation(model: model, ui: ui, now: now)
                     if let status = model.toolStatus(now: now) {
                         Text(status.text).font(Typeface.small).foregroundStyle(status.isNotice ? Palette.stop : Palette.secondary)

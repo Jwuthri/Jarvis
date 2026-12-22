@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -81,6 +81,9 @@ class TalkReply:
     cost_usd: float | None  # 0.0 on this Mac; None when the model has no price
 
 
+OnText = Callable[[str], None]
+
+
 class TalkModel(Protocol):
     provider: str
     model: str
@@ -88,6 +91,9 @@ class TalkModel(Protocol):
     async def check(self) -> None:
         """Fail fast when the model cannot be used (no server, no package, no key). Raises TalkError."""
 
-    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+    async def reply(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], on_text: OnText | None = None
+    ) -> TalkReply:
         """One Chat Completions call. ``messages`` start with the system message; ``tools`` are
-        {"type": "function", "function": {...}} entries. Cancellable. Raises TalkError."""
+        {"type": "function", "function": {...}} entries. ``on_text`` gets the answer piece by piece while the
+        model writes it, as it wrote it (<think> and <tool_call> blocks included). Cancellable. Raises TalkError."""

@@ -18,7 +18,7 @@ from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
-from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, NOW_IN_FRONT, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
+from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, NO_PLACE, LOOP_BUSY, NOT_STARTED, NOW_IN_FRONT, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
 from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
@@ -124,6 +124,7 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
         self.inputs = 1
         self.text = "click send"
         self.shown: list[str] = []
+        self.sent: list[dict[str, Any]] = []
         self.ran: list[list[str]] = []
         self.model = LiveModel(idle_s=30.0, stream_s=0.05)
         self.pointer = FakePointer()
@@ -135,7 +136,7 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
             self.loop_model = ScriptedModel(list(self.LOOP_SCRIPT))
             loop = ControlWorker(self.loop_model, self.driver, audit, limits=ControlLimits(min_action_interval_s=0.0), gate=loop_gate(self.decider))
             control = TwoPaths(self.worker, loop)
-        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=control)
+        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=control, on_cursor=self.keep)
         self.live = LiveControl(
             self.jobs, self.model, self.decider, mode="drive", denied=deny_list(), elements=self.elements, show=self.show,
             user_inputs=lambda: self.inputs, last_user_text=lambda: self.text, audit=self.worker.audit_action,
@@ -167,6 +168,9 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
     def installed(self, name: str) -> list[ControlTarget]:
         return {"notes": [ControlTarget("com.apple.Notes", "Notes")], "terminal": [ControlTarget("com.apple.Terminal", "Terminal")]}.get(name.lower(), [])
 
+    async def keep(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+
     def clicks(self) -> list[tuple[Any, ...]]:
         return [event for event in self.driver.posted if event[0] == "click"]
 
@@ -182,12 +186,12 @@ class ActionTest(LiveTestCase):
         self.assertEqual(result["elements"][0].split(" @")[0], '#1 button "Send"')
         self.assertEqual(self.shown, ["[screen while Jarvis acts] the screen now"])  # one frame: the screen did not change
 
-    async def test_an_element_that_changed_since_the_look_is_refused_and_nothing_is_clicked(self) -> None:
+    async def test_an_element_under_something_else_is_refused_and_nothing_is_clicked(self) -> None:
         await self.live.act("scroll", {"direction": "down"})
         self.elements.under = [("AXButton", "Delete")]
         result, _ = await self.live.act("click", {"element": 1})
         self.assertFalse(result["ok"])
-        self.assertIn('no longer button "Send"', result["result"])
+        self.assertIn('covers button "Send"', result["result"])
         self.assertEqual(self.clicks(), [])
 
     async def test_an_element_that_moved_is_clicked_where_it_is_now(self) -> None:
@@ -203,8 +207,31 @@ class ActionTest(LiveTestCase):
         await self.new_list([TO])
         result, _ = await self.live.act("click", {"element": 1})
         self.assertFalse(result["ok"])
-        self.assertEqual([line.split(" @")[0] for line in result["elements"]], ['#1 textfield "To"'])
-        self.assertTrue((await self.live.act("click", {"element": 1}))[0]["ok"])  # #1 means To from here on
+        self.assertEqual([line.split(" @")[0] for line in result["elements"]], ['#2 textfield "To"'])  # its number stays
+        self.assertTrue((await self.live.act("click", {"element": 2}))[0]["ok"])
+
+    async def test_a_click_right_after_the_app_changed_looks_again_and_lands(self) -> None:
+        await self.live.act("scroll", {"direction": "down"})
+        self.model._stream_s = 60.0  # no look in between: the list is old
+        await asyncio.sleep(0.1)
+        self.elements.elements = [TO, Element("AXButton", "Send", 500.0, 400.0, 80.0, 30.0)]
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual([(round(x), round(y)) for _, x, y, *_ in self.clicks()], [(540, 415)])
+
+    async def test_a_click_without_a_place_or_at_the_corner_clicks_nothing(self) -> None:
+        for args in ({}, {"x": 0, "y": 0}):
+            result, _ = await self.live.act("click", args)
+            self.assertEqual((result["ok"], result["result"]), (False, NO_PLACE))
+        self.assertEqual(self.clicks(), [])
+
+    async def test_the_client_is_told_what_a_step_acts_on(self) -> None:
+        await self.live.act("click", {"element": 1, "expect": "the message goes out"})
+        await self.live.act("type_text", {"element": 2, "text": "secret"})
+        begins = [message for message in self.sent if message["type"] == "cursor" and message["phase"] == "begin"]
+        self.assertEqual([message["about"] for message in begins], [
+            "“Send” (button); expected: the message goes out", "in “To” (textfield)", "in “To” (textfield)",
+        ])
 
     async def test_with_jarviss_own_window_in_front_the_app_behind_it_is_used(self) -> None:
         own = [Element("AXButton", "Whole screen", 10.0, 700.0, 80.0, 30.0)]
@@ -224,7 +251,7 @@ class ActionTest(LiveTestCase):
 
     async def test_an_unknown_element_number_is_refused(self) -> None:
         result, _ = await self.live.act("click", {"element": 9})
-        self.assertIn("no element #9", result["result"])
+        self.assertIn("element #9 is not on the screen", result["result"])
         self.assertEqual(self.clicks(), [])
 
     async def test_a_description_is_matched_to_an_element_by_the_decider(self) -> None:
@@ -245,7 +272,7 @@ class ActionTest(LiveTestCase):
     async def test_nothing_is_seen_or_done_while_an_app_of_the_deny_list_is_in_front(self) -> None:
         self.driver.front = "com.apple.Terminal"
         result, _ = await self.live.act("press", {"keys": "return"})
-        self.assertEqual(result["result"], DENIED_FRONT)
+        self.assertEqual(result["result"], DENIED_FRONT.format(app="Terminal"))
         self.assertEqual(self.shown, [])
         self.assertFalse(any(event[0] == "key" for event in self.driver.posted))
 

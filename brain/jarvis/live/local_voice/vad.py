@@ -15,6 +15,10 @@ wake arrives faster than real time.
   frames first is dropped and emits nothing, so a cough or a door stops nothing.
 - Speech ends (event ``end``) after ``end_silence_ms`` of unvoiced frames, whose audio is cut off, or at
   ``max_utterance_ms``.
+- With ``speech`` (turn.TurnModels.speech_gate) a frame is voiced only when that hears speech in it too, so
+  music, typing and a door open nothing.
+- With ``pauses_ms`` an event ``pause`` comes after that much silence. The backend asks Smart Turn whether the
+  sentence sounds finished and ends the turn there with ``finish``; else the silence goes on to ``end_silence_ms``.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import math
 import sys
 from array import array
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -46,6 +51,7 @@ class VadSettings:
     start_frames: int = 4  # voiced frames among the last 6 that open a candidate utterance
     min_speech_ms: int = 200  # voiced time a candidate needs before it counts as speech
     end_silence_ms: int = 700  # unvoiced time that ends the turn (--vad-silence-ms)
+    pauses_ms: tuple[int, ...] = ()  # unvoiced times, below end_silence_ms, that make a "pause" event
     max_utterance_ms: int = 20000  # longest utterance; it ends there
     preroll_ms: int = 500  # audio kept before the start frame
     floor_window_ms: int = 3000  # the noise floor is a low percentile of this much recent audio
@@ -65,10 +71,12 @@ class VadSettings:
 
 @dataclass(frozen=True, slots=True)
 class VadEvent:
-    kind: Literal["start", "end"]
+    kind: Literal["start", "pause", "end"]
     pcm: bytes = b""  # "end": the utterance, pre-roll included, trailing silence cut
     voiced_ms: int = 0  # "end"
     level_db: float = 0.0  # "end": mean level of the voiced frames minus the floor at the end, in dB
+    silence_ms: int = 0  # "pause": how long it is; its ``pcm`` holds the silence too
+    at: int = 0  # "pause": which silence it is, for ``finish``
 
 
 def frame_level(frame: bytes) -> float | None:
@@ -86,8 +94,10 @@ def frame_level(frame: bytes) -> float | None:
 class Vad:
     """Finds the start and the end of each utterance in a stream of mic audio."""
 
-    def __init__(self, settings: VadSettings) -> None:
+    def __init__(self, settings: VadSettings, speech: Callable[[bytes], bool] | None = None) -> None:
         self._settings = settings
+        self._speech = speech
+        self._pauses = {-(-ms // FRAME_MS) for ms in settings.pauses_ms}
         self._min_speech_frames = -(-settings.min_speech_ms // FRAME_MS)
         self._end_frames = -(-settings.end_silence_ms // FRAME_MS)
         self._max_frames = settings.max_utterance_ms // FRAME_MS
@@ -122,6 +132,12 @@ class Vad:
         del self._buffer[:whole]
         return events
 
+    def finish(self, at: int) -> VadEvent | None:
+        """End the turn in the silence ``at`` of a pause event, or None when the user spoke again since."""
+        if not self._started or not self._silent_run or self._frame_count - self._silent_run != at:
+            return None
+        return self._end(cut=self._silent_run)
+
     # Internals.
 
     def _reset_utterance(self) -> None:
@@ -137,7 +153,8 @@ class Vad:
         level = frame_level(frame)
         if level is not None:
             self._learn_floor(level)
-        voiced = level is not None and level >= max(self._floor + self._settings.margin_db, self._settings.min_speech_dbfs)
+        speech = self._speech is None or self._speech(frame)  # it hears every frame, quiet ones too
+        voiced = speech and level is not None and level >= max(self._floor + self._settings.margin_db, self._settings.min_speech_dbfs)
         if not self._open:
             recent = [lvl for lvl in list(self._recent)[1 - RECENT_FRAMES :] if lvl is not None]
             calibrated = self._nonzero >= CALIBRATION_FRAMES
@@ -173,6 +190,10 @@ class Vad:
             return self._end(cut=self._silent_run)
         if self._frame_count >= self._max_frames:
             return self._end(cut=self._silent_run)
+        if self._silent_run in self._pauses:
+            return VadEvent(
+                "pause", pcm=b"".join(self._frames), silence_ms=self._silent_run * FRAME_MS, at=self._frame_count - self._silent_run,
+            )
         return None
 
     def _end(self, *, cut: int) -> VadEvent:

@@ -89,6 +89,7 @@ def take_screenshot_tool(
         whole = args.get("whole_screen") is True
         front = await asyncio.to_thread(grabber.front_app)
         if front is None:
+            log.warning("take_screenshot refused: the app in front is unknown")
             return ToolOutcome({"error": UNKNOWN_FRONT}, "No screenshot: the app in front is unknown", phase="denied")
         if front.bundle_id in denied:
             app = DENIED_APPS.get(front.bundle_id, front.name)
@@ -103,6 +104,7 @@ def take_screenshot_tool(
         try:
             shot = await asyncio.to_thread(grabber.grab, path, pid=None if whole else front.pid, long_edge=SCREENSHOT_LONG_EDGE)
         except DriverError as exc:
+            log.warning("take_screenshot failed: %s", exc.reason)
             path.unlink(missing_ok=True)  # a PNG whose copy failed is not kept: a failure leaves no file
             raise ToolFailure(exc.reason) from None
         shown = await show(shot, what)

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from jarvis.claude_prices import Usage
-from jarvis.live.local_voice.base import TalkCall, TalkError, TalkReply
+from jarvis.live.local_voice.base import OnText, TalkCall, TalkError, TalkReply
 from jarvis.memory import SUMMARY_PROMPT, SummaryError, SummaryReply
 from jarvis.net_guard import shown_text
 from jarvis.providers import neutral
@@ -89,6 +89,53 @@ def answer_text(content: Any) -> str:
         return ""
     text = _THINK.sub("", content).strip()
     return "" if text.startswith("<think>") else text
+
+
+class JoinedChunks:
+    """The chunks of a streamed Chat Completions answer, put together as the body a plain call gives.
+    ``on_text`` gets each piece of text as it comes."""
+
+    def __init__(self, on_text: OnText) -> None:
+        self._on_text = on_text
+        self._text: list[str] = []
+        self._calls: dict[int, dict[str, Any]] = {}
+        self._finish: Any = None
+        self._usage: Any = None
+        self._some = False
+
+    def add(self, chunk: Any) -> None:
+        if not isinstance(chunk, dict):
+            return
+        if isinstance(chunk.get("usage"), dict):
+            self._usage = chunk["usage"]  # the last chunk has the whole count
+        choices = chunk.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        if not isinstance(choice, dict):
+            return
+        self._some = True
+        self._finish = choice.get("finish_reason") or self._finish
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            return
+        for place, raw in enumerate(delta.get("tool_calls") or []):
+            index, function = raw.get("index"), raw.get("function") or {}
+            call = self._calls.setdefault(index if isinstance(index, int) else place, {"id": None, "function": {"name": "", "arguments": ""}})
+            call["id"] = raw.get("id") or call["id"]
+            call["function"]["name"] = function.get("name") or call["function"]["name"]
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                call["function"]["arguments"] += arguments
+            elif arguments is not None:
+                call["function"]["arguments"] = arguments  # a server that sends the whole object at once
+        if isinstance(delta.get("content"), str) and delta["content"]:
+            self._text.append(delta["content"])
+            self._on_text(delta["content"])
+
+    def body(self) -> dict[str, Any] | None:
+        if not self._some:
+            return None
+        message = {"content": "".join(self._text), "tool_calls": [self._calls[index] for index in sorted(self._calls)]}
+        return {"choices": [{"message": message, "finish_reason": self._finish}], "usage": self._usage}
 
 
 def _count(value: Any) -> int:
@@ -226,12 +273,19 @@ class _LocalChat:
             )
         return Usage(input_tokens=prompt_tokens, output_tokens=_count(usage.get("completion_tokens")), cost_usd=0.0)
 
-    async def call(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int) -> _Answer:
-        """One Chat Completions call. Raises _Failed."""
+    async def call(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int, on_text: OnText | None = None
+    ) -> _Answer:
+        """One Chat Completions call, streamed when there is an ``on_text``. Raises _Failed."""
         problem = await remote_problem(self.server, self.model)
         if problem is not None:
             raise _Failed(problem)
         request: dict[str, Any] = {"model": self.model, "messages": messages, "stream": False, "max_tokens": max_tokens}
+        joined = None
+        if on_text is not None:
+            joined = JoinedChunks(on_text)
+            request["stream"] = True
+            request["stream_options"] = {"include_usage": True}
         if tools:
             request["tools"] = tools
         if is_ollama(self.server):
@@ -241,6 +295,7 @@ class _LocalChat:
             status, body = await post_json(
                 f"{self.server.url}/chat/completions", request,
                 connect_timeout_s=CONNECT_TIMEOUT_S, read_timeout_s=self._timeout_s,
+                on_event=None if joined is None else joined.add,
             )
         except LocalHttpError as exc:
             if exc.kind == "refused":
@@ -257,6 +312,8 @@ class _LocalChat:
             if error and not _repeats_prompt(error, request):
                 log.warning("local server at %s said: %s", self._where, shown_text(error, ERROR_LOG_CHARS))
             raise self._status_failure(status, error)
+        if joined is not None and body is None:
+            body = joined.body()
         return self._answer(body, messages)
 
     def _answer(self, body: Any, messages: list[dict[str, Any]]) -> _Answer:
@@ -470,9 +527,11 @@ class LocalTalkModel:
         if problem is not None:
             raise TalkError(problem)
 
-    async def reply(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> TalkReply:
+    async def reply(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], on_text: OnText | None = None
+    ) -> TalkReply:
         try:
-            answer = await self._chat.call(messages, tools, TALK_MAX_TOKENS)
+            answer = await self._chat.call(messages, tools, TALK_MAX_TOKENS, on_text)
         except _Failed as exc:
             raise TalkError(exc.reason, too_long=exc.too_long) from None
         calls: list[TalkCall] = []

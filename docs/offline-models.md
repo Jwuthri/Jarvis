@@ -206,6 +206,15 @@ Today's `on_this_mac` preset needs about 11 GB of disk and four models. This set
 
 The streamed column was measured on 21 December 2026 after the streaming change, five warm runs: the brain hands Qwen3-TTS audio to the app every 0.32 s of speech as the model makes it (mlx-audio's `stream=True`, `streaming_interval=0.32`), instead of after the whole sentence. Qwen3-TTS makes speech about 3× faster than real time (5.9–7.4 s of audio in 1.8–2.6 s), so the chunks stay ahead of playback. Talk-over still cancels the reply: the brain stops the model at its next chunk and the app flushes what it holds. Kokoro and `say` still give a sentence whole. Decisions were not in this path.
 
+**After two changes, 22 December 2026.** Two small models on this Mac (Silero for speech, Smart Turn for "have you finished?") now end a turn, and the first sentence is spoken while the model still writes the rest. Medians of three runs, end of speech to first sound:
+
+| Talk model | Before | After |
+|---|---|---|
+| Qwen3.5-4B on this Mac | 2.38 s | **1.16 s** |
+| OpenAI `gpt-6-luna` | 2.52 s | **1.61 s** |
+
+The silence waited for before a turn ends fell from a median of 704 ms to 307 ms. Synthetic voices only: with a 400 ms pause inside a sentence, 7 of 16 were taken for the end (0 before); with 800 ms, 13 of 16 (16 before). When you go on before any sound of the answer was played, Jarvis drops that answer and takes both parts as one turn.
+
 **Decisions, measured on this Mac** (21 December 2026, main at `ff111bf`): `make_decider("local:selfjev-4b-vision")`, adapter on, through `jarvis.decide`; a frame is a 1,400 × 1,000 app screenshot (JPEG). Two fresh processes, five warm calls each.
 
 | Questions | Cold (first call, model load included) | Warm median (min–max) |

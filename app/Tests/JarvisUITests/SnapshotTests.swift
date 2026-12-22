@@ -319,9 +319,28 @@ private final class Clock {
         let done = try #require(ScopeReading.reading(sample.model))
         #expect(done.phase == .done && done.steps.allSatisfy { $0.outcome == "done" })
         try render("scope-done", width: 388) { ScopeCard(reading: done) }
+        try render("scope-step", width: StepPicture.size.width) { StepPicture(reading: done, number: 2) }
         // A crop near the frame's corner keeps the action at the lens's centre.
         let corner = try #require(ScopeLens.crop(done.frames[0], step: ScopeStep(x: 300, y: 80, label: "click")))
         #expect(abs(corner.rect.minX - 0.5) < 0.01 && abs(corner.rect.minY - 0.5) < 0.01)
+    }
+
+    /// The conversation settles once it is laid out. It once laid itself out without end, a full CPU core.
+    @Test func theBoardWithAConversationComesToRest() async throws {
+        let sample = await Sample()
+        let view = BoardView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now, start: {})
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: BoardView.defaultSize), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        window.layoutIfNeeded()
+        func texts(_ view: NSView) -> [TranscriptTextView] { (view as? TranscriptTextView).map { [$0] } ?? view.subviews.flatMap(texts) }
+        let text = try #require(texts(host).first)
+        try await Task.sleep(for: .seconds(1))
+        let before = text.told
+        try await Task.sleep(for: .seconds(1))
+        #expect(before > 0 && text.told - before < 5, "\(before), then \(text.told)")
+        window.close()
     }
 
     /// The main window: just after launch, and while a job works in an app, at its default, smallest and

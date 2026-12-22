@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.claude_prices import Usage
-from jarvis.live.local_voice.base import TalkError
+from jarvis.live.local_voice.base import OnText, TalkError
 from jarvis.providers import local_chat, neutral
 
 log = logging.getLogger(__name__)
@@ -287,7 +287,7 @@ class Engine:
 
     def chat_sync(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int,
-        on_token: Callable[[], None] | None = None,
+        on_token: Callable[[str], None] | None = None,
     ) -> ChatResult:
         from mlx_vlm import stream_generate
         from mlx_vlm.utils import load_image
@@ -305,7 +305,7 @@ class Engine:
         ):
             text.append(last.text)
             if on_token is not None:
-                on_token()
+                on_token(last.text)
         assert last is not None
         answer, calls = parse_output("".join(text), tools)
         finish = "length" if last.generation_tokens >= max_tokens and not calls else "stop"
@@ -373,6 +373,10 @@ def engine() -> Engine:
 # --- the roles, on local_chat's classes ---------------------------------------------------------------------------
 
 
+class _Stopped(Exception):
+    """The caller of a chat was cancelled."""
+
+
 class MlxChat:
     """Stands in for ``local_chat._LocalChat``: the same ``call``, answered by the engine (adapter off)."""
 
@@ -383,9 +387,23 @@ class MlxChat:
         self._label = label
         self._engine = engine_ or engine()
 
-    async def call(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int) -> local_chat._Answer:
+    async def call(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int, on_text: OnText | None = None
+    ) -> local_chat._Answer:
+        loop = asyncio.get_running_loop()
+        stopped = False
+
+        def on_token(text: str) -> None:
+            if stopped:
+                raise _Stopped  # nobody waits for the rest, and the next call waits for this thread
+            if on_text is not None:
+                loop.call_soon_threadsafe(on_text, text)
+
         try:
-            result: ChatResult = await self._engine.run(self._engine.chat_sync, messages, tools, max_tokens)
+            result: ChatResult = await self._engine.run(self._engine.chat_sync, messages, tools, max_tokens, on_token)
+        except asyncio.CancelledError:
+            stopped = True
+            raise
         except EngineError as exc:
             raise local_chat._Failed(exc.reason) from None
         except ValueError:
