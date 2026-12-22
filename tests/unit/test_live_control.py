@@ -18,13 +18,13 @@ from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
-from jarvis.control.live import DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
+from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
 from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
 from jarvis.tools.act import act_tools
 from jarvis.tools.registry import SessionView
-from jarvis.tools.tasks import NO_USER_INPUT_REASON
+from jarvis.tools.tasks import NO_USER_INPUT_REASON, task_tools
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.jobs import JobManager
 
@@ -392,6 +392,37 @@ class RouteTest(LiveTestCase):
         self.assertIn("Jarvis does not send, delete, pay or enter credentials in a control job", refused["content"])
 
 
+    async def test_a_failed_risk_check_is_told_as_jarviss_own_fault(self) -> None:
+        self.decider.malformed = True
+        with self.assertLogs("jarvis.control.live", "WARNING"):
+            refusal = await loop_gate(self.decider)("key", {"text": "cmd+space"}, "press cmd+space", "com.apple.finder")
+        assert refusal is not None
+        self.assertIn("Jarvis's own safety check failed (no usable answer to risk)", refusal)
+        self.assertIn("not a permission", refusal)
+        self.assertNotIn("irreversible", refusal)
+
+    async def run_task(self, goal: str) -> Any:
+        tools = task_tools(self.jobs, lambda: self.inputs, lambda: False, before_control=self.live.yield_to_task)
+        return await tools[0].handler({"goal": goal, "access": "control"})
+
+    async def test_run_task_leaves_a_quick_request_to_the_voice(self) -> None:
+        self.text = "open my calendar"
+        for _ in range(2):  # calling it again does not get around the route
+            outcome = await self.run_task("Open Calendar and read tomorrow's meetings")
+            self.assertEqual((outcome.phase, outcome.result["reason"]), ("denied", ACT_YOURSELF))
+        self.assertIsNone(self.jobs.snapshot())
+        self.assertEqual(self.decider.asked, [("route", "Open Calendar and read tomorrow's meetings")])
+        await self.live.act("click", {"element": 1})
+        outcome = await self.run_task("Finish it")  # the voice tried first: now the full job may run
+        self.assertIn("job_id", outcome.result)
+
+    async def test_run_task_starts_a_long_request(self) -> None:
+        self.decider.route = "task"
+        outcome = await self.run_task("Go through every email from Ana")
+        self.assertIn("job_id", outcome.result)
+        self.assertEqual(self.live.routes, {"task": 1})
+
+
 class StepLimitTest(LiveTestCase):
     LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
     OPTIONS = {"max_fast_steps": 2}
@@ -514,7 +545,11 @@ class DeciderTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([q["type"] for q in body["questions"]], ["score", "choice"])
         self.assertEqual(len(body["questions"][0]["levels"]), 5)
         self.assertEqual(body["questions"][1]["choices"], [{"value": "#1 a"}, {"value": "#2 b"}])
-        self.assertEqual(body["input"][1]["image_url"], "data:image/jpeg;base64,SlBFRw==")
+        # The API takes messages only: bare content parts got HTTP 400, and every action was refused (2026-12-21).
+        (message,) = body["input"]
+        self.assertEqual((message["type"], message["role"]), ("message", "user"))
+        self.assertEqual(message["content"][0], {"type": "input_text", "text": "press Send"})
+        self.assertEqual(message["content"][1]["image_url"], "data:image/jpeg;base64,SlBFRw==")
         self.assertNotIn("sk-test", json.dumps(body))
 
     async def test_a_refusal_or_bad_value_is_malformed_and_a_dead_service_falls_back(self) -> None:

@@ -95,8 +95,7 @@ struct AgreementScreen: View {
         let model = controller.model
         let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
         let language = model.brainStatus?.language ?? Locale.current.identifier(.bcp47)
-        // Scrolls, so every part stays reachable at any window height.
-        ScrollView { TimelineView(.periodic(from: .now, by: 2)) { _ in
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
             AgreementView(
                 draft: controller.agreement, senses: Senses.current(), keys: keys.rows,
                 reportedDayCap: model.usage?.capDayUsd, locked: model.job?.isLive == true,
@@ -121,6 +120,7 @@ struct AgreementScreen: View {
                     ) { action in
                         switch action {
                         case .download(let id): model.downloadModel(id)
+                        case .cancelDownload(let id): model.cancelDownload(id)
                         case .use(let local): model.useModel(local)
                         case .usePreset(let id):
                             // Every job asks first from the next start too ("Before every job").
@@ -135,10 +135,10 @@ struct AgreementScreen: View {
                     }
                 }
             )
-        } }
+        }
         .background(Palette.background)
         .background(ResizableWindow())
-        .frame(minWidth: 560, idealWidth: 720, minHeight: 520, idealHeight: 820)
+        .frame(minWidth: 760, idealWidth: 860, minHeight: 520, idealHeight: 680)
         .sheet(isPresented: Binding(get: { controller.ui.showKeys }, set: { controller.ui.showKeys = $0 })) {
             VStack(alignment: .trailing, spacing: 16) {
                 KeysView(keys: keys, controller: controller)

@@ -134,6 +134,8 @@ VALUE_FLAGS: tuple[tuple[str, str, str], ...] = (
     ("--speech-rate", "speech_rate", "local.speech_rate"),
     ("--offline", "offline", "limits.offline"),
 )
+# The flags that lock nothing under --voice-from-app.
+APP_FLAGS = ("--backend", "--model", "--speech-helper", "--offline")
 # The flags that tune one voice provider: each locks the voice provider.
 VOICE_TUNING_FLAGS = (
     ("--turn-detection", "turn_detection"), ("--vad-silence-ms", "vad_silence_ms"), ("--vad-eagerness", "vad_eagerness"),
@@ -438,6 +440,8 @@ def flag_locks(args: Any) -> list[tuple[str, str]]:
             locks.setdefault(field, flag)
     for key, flag in _access_flags(args).items():
         locks.setdefault(f"access.{key}", flag)
+    if args.voice_from_app and args.backend != "fake":
+        return [(field, flag) for field, flag in locks.items() if flag not in APP_FLAGS]
     return list(locks.items())
 
 

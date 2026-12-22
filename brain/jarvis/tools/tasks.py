@@ -49,6 +49,7 @@ NAMES = (RUN_TASK, TASK_STATUS, STOP_TASK)
 TASK_RESULT_SCHEDULING: ToolScheduling = "when_idle"
 USER_INPUT_WINDOW_S = 30.0
 QUICK_DEADLINE_S = 5.0  # run_task and task_status only look at the manager
+ROUTED_DEADLINE_S = 15.0  # the decision model routes a control request first (decide.LOCAL_TIMEOUT_S on this Mac)
 # stop_task waits until the job has ended; a file tool running at that moment stops at its next file.
 STOP_DEADLINE_S = 15.0
 
@@ -159,6 +160,11 @@ _GOAL_PROPERTY: dict[str, Any] = {
     "maxLength": GOAL_MAX_CHARS,
     "description": "What the job must find out or do, clearly, in the user's words.",
 }
+# Added to the run_task description under live control: without it the voice sent "open Calendar" to a full job.
+LIVE_CONTROL_NOTE = (
+    ' Use access "control" only for long work across many screens: open an app, look inside it, click or type with '
+    "open_app and the other action tools yourself."
+)
 RUN_TASK_PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {"goal": _GOAL_PROPERTY},
@@ -298,12 +304,13 @@ def _user_asked_recently(view: SessionView) -> str | None:
 
 def task_tools(
     jobs: JobManager, user_inputs: Callable[[], int], capped: Callable[[], bool], *, control: bool = True,
-    before_control: Callable[[], Awaitable[None]] | None = None,
+    before_control: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> list[Tool]:
     """The three tools, all working on ``jobs``. run_task takes an access mode only when ``jobs`` can
     run write jobs (a write root is configured and the sandbox self-test passed) or control jobs (the
     control preflight passed), unless ``control`` is False (live control without a control model).
-    ``before_control`` runs before a control job starts (live control: an idle live job makes room).
+    ``before_control`` gets the goal before a control job starts and may refuse it with a reason (live control: a
+    quick request is the voice's own; else an idle live job makes room).
     ``capped`` tells whether a spending cap holds; run_task is refused then.
 
     ``user_inputs`` counts the user's finished utterances and typed texts. A task_status call for an
@@ -353,7 +360,10 @@ def task_tools(
                 target = replace(target, name=quotable(target.name))
         asks = access in CONSENT_ACCESS and jobs.would_ask(access, target)
         if access == "control" and before_control is not None:
-            await before_control()
+            refusal = await before_control(goal)
+            if refusal is not None:
+                log.info("run_task refused: a quick request, the voice acts itself")
+                return ToolOutcome({"refused": True, "reason": refusal}, "Quick request: Jarvis does it itself", "denied")
         try:
             job_id = jobs.start(goal, access, target)
         except JobBusy as exc:
@@ -404,12 +414,13 @@ def task_tools(
     return [
         Tool(
             name=RUN_TASK,
-            description=run_task_description(scope, offered, offered and jobs.control_dry_run, background),
+            description=run_task_description(scope, offered, offered and jobs.control_dry_run, background)
+            + (LIVE_CONTROL_NOTE if offered and before_control is not None else ""),
             parameters=run_task_parameters(modes, offered and jobs.control_dry_run, background),
             handler=run_task,
             scheduling=TASK_RESULT_SCHEDULING,
             start_text="Starting a job",
-            deadline_s=QUICK_DEADLINE_S,
+            deadline_s=QUICK_DEADLINE_S if before_control is None else ROUTED_DEADLINE_S,
             precondition=_user_asked_recently,
         ),
         Tool(

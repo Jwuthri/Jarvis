@@ -1,5 +1,6 @@
 """The catalogue of the settings screen: roles, providers, curated models, voices, presets and readiness."""
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -400,7 +401,7 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         async def send(m: dict) -> None:
             sent.append(m)
 
-        def fetch(repo: str) -> None:
+        async def fetch(repo: str) -> None:
             fetched.append(repo)
             self.snapshot(repo, catalog.REVISIONS.get(repo, "abc"))
 
@@ -423,7 +424,7 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         async def send(m: dict) -> None:
             sent.append(m)
 
-        def fetch(repo: str) -> None:
+        async def fetch(repo: str) -> None:
             fetched.append(repo)
             self.snapshot(repo, catalog.REVISIONS[repo])
 
@@ -444,7 +445,7 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         async def send(m: dict) -> None:
             sent.append(m)
 
-        def fetch(repo: str) -> None:
+        async def fetch(repo: str) -> None:
             raise AssertionError("nothing may be fetched")
 
         for model_id, offline in (("qwen3-asr-0.6b", True), ("nope", False), ("apple-speech", False)):
@@ -458,7 +459,7 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         async def send(m: dict) -> None:
             sent.append(m)
 
-        def fetch(repo: str) -> None:
+        async def fetch(repo: str) -> None:
             raise RuntimeError("no network")
 
         task = await catalog.start_download("kokoro:af_heart", send, offline=False, fetch=fetch, every_s=0.01)
@@ -466,6 +467,63 @@ class OfflineModelsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1]["state"], "failed")
         self.assertEqual(sent[-1]["message"], "The download failed: no network")
         self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID["kokoro:af_heart"], ()), "missing")
+
+
+    async def test_cancel_stops_the_download_and_says_so(self) -> None:
+        sent: list[dict] = []
+        stopped = asyncio.Event()
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        async def fetch(repo: str) -> None:
+            self.snapshot(repo, "abc")  # one file is here already
+            try:
+                await asyncio.sleep(60)
+            finally:
+                stopped.set()
+
+        await catalog.start_download("kokoro:af_heart", send, offline=False, fetch=fetch, every_s=0.01)
+        await asyncio.sleep(0.03)
+        await catalog.cancel_download("kokoro:af_heart", send)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(sent[-1], {"type": "model.progress", "id": "kokoro:af_heart", "state": "cancelled"})
+        self.assertEqual(catalog.offline_state(catalog.OFFLINE_BY_ID["kokoro:af_heart"], ()), "missing")
+        for m in sent:
+            schema.validate("brain", m)
+
+    async def test_ollama_reports_its_bytes_and_a_cancel_closes_the_pull(self) -> None:
+        sent: list[dict] = []
+        closed = asyncio.Event()
+
+        async def send(m: dict) -> None:
+            sent.append(m)
+
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            head = await reader.readuntil(b"\r\n\r\n")
+            self.assertTrue(head.startswith(b"POST /api/pull HTTP/1.0"))
+            writer.write(b"HTTP/1.0 200 OK\r\n\r\n")
+            for layer in (b"a", b"b"):
+                writer.write(b'{"status":"pulling","digest":"%s","total":900,"completed":700}\n' % layer)
+            await writer.drain()
+            await reader.read()  # until the brain hangs up (the request body comes first)
+            closed.set()
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        address = server.sockets[0].getsockname()
+        await catalog.start_download(
+            "qwen3-vl:8b", send, offline=False, every_s=0.01,
+            pull=lambda model, progress: catalog._ollama_pull(model, progress, address),
+        )
+        async with asyncio.timeout(5):
+            while sent[-1:] == [] or sent[-1]["bytes"] != 1400:
+                await asyncio.sleep(0.01)
+            await catalog.cancel_download("qwen3-vl:8b", send)
+            await closed.wait()
+        self.assertEqual(sent[-1]["state"], "cancelled")
 
 
 class DecisionStatusTest(unittest.TestCase):

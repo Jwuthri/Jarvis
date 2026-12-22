@@ -630,6 +630,15 @@ class StartTest(Folders):
         self.assertIn("--speech-rate: must be 0 (the system's rate) or 90 to 360", self.usage_error("--speech-rate", "20"))
         self.assertIn("--talk-provider: In this version the talk model runs on this Mac or on OpenAI only.", self.usage_error("--talk-provider", "xai"))
 
+    def test_the_app_s_voice_flags_lock_nothing(self) -> None:
+        flags = ("--backend", "local", "--model", "apple-speech", "--speech-helper", "/x/jarvis-speech", "--no-offline")
+        resolved = self.resolve(*flags, "--voice-from-app", "--no-memory", file=self.file())
+        self.assertEqual(resolved.values["roles"]["voice"]["provider"], "local")
+        self.assertEqual(resolved.values["local"]["speech_helper"], "/x/jarvis-speech")
+        self.assertFalse(resolved.values["limits"]["offline"])
+        self.assertEqual([lock["field"] for lock in resolved.locks], ["limits.memory"])
+        self.assertIn("roles.voice.provider", [lock["field"] for lock in self.resolve(*flags, file=self.file()).locks])
+
     def test_the_voice_on_this_mac_and_offline_mode_from_the_flags(self) -> None:
         resolved = self.resolve("--backend", "local")
         self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "default"})

@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import logging
 import os
 import re
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -417,9 +419,17 @@ def _repo_dir(repo: str) -> Path:
     return hf_cache() / ("models--" + repo.replace("/", "--"))
 
 
+def _unfinished(repo: str) -> Path:
+    """A file that is there from the start of Jarvis's download of ``repo`` to its end: a stopped one leaves some
+    files of the snapshot, which must not look like the whole model."""
+    return _repo_dir(repo) / ".jarvis-unfinished"
+
+
 def repo_downloaded(repo: str) -> bool:
     """Whether a snapshot of ``repo`` is in the cache (a folder with files under snapshots/; for a pinned repo,
     the folder of its revision)."""
+    if _unfinished(repo).exists():
+        return False
     snapshots = _repo_dir(repo) / "snapshots"
     try:
         return any(
@@ -504,33 +514,63 @@ def _offline_models(server_models: Sequence[str]) -> list[dict[str, Any]]:
 
 # The downloads under way in this brain process: model id -> bytes so far. One per model at a time.
 _downloads: dict[str, int] = {}
-_download_tasks: set[asyncio.Task[None]] = set()
+_download_tasks: dict[str, asyncio.Task[None]] = {}
 Send = Callable[[dict[str, Any]], Awaitable[Any]]
+OLLAMA_ADDRESS = ("127.0.0.1", 11434)
 
 
-def _hf_fetch(repo: str) -> None:
+async def _hf_fetch(repo: str) -> None:
+    """Download ``repo`` in a process of its own: it can be stopped at once, and it does not inherit the offline
+    switch the speech engines set in the brain. A stopped download leaves its parts, which the next one goes on from."""
+    env = {name: value for name, value in os.environ.items() if name != "HF_HUB_OFFLINE"}
+    code = "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2] or None)"
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, repo, REVISIONS.get(repo) or "", env=env,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
     try:
-        from huggingface_hub import snapshot_download
-    except ImportError as exc:
-        raise RuntimeError("the huggingface_hub package is not installed: pip install huggingface_hub") from exc
-    snapshot_download(repo_id=repo, revision=REVISIONS.get(repo))
-
-
-async def _ollama_pull(model: str) -> None:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "ollama", "pull", model, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        )
-    except FileNotFoundError as exc:
-        raise RuntimeError("Ollama is not installed: get it from ollama.com") from exc
-    _, err = await proc.communicate()
+        _, err = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     if proc.returncode != 0:
-        raise RuntimeError(err.decode(errors="replace").strip().splitlines()[-1] if err.strip() else f"ollama pull ended with {proc.returncode}")
+        raise RuntimeError((err.decode(errors="replace").strip().splitlines() or [f"it ended with {proc.returncode}"])[-1])
+
+
+async def _ollama_pull(model: str, progress: Callable[[int], None], address: tuple[str, int] = OLLAMA_ADDRESS) -> None:
+    """Pull ``model`` through Ollama's API, which reports bytes per layer. Closing the connection stops the pull.
+    ponytail: Ollama at its usual port, as ``ollama pull`` has it; take the address from the settings if someone moves it."""
+    try:
+        reader, writer = await asyncio.open_connection(*address)
+    except OSError as exc:
+        raise RuntimeError("Ollama is not running: open it, or get it from ollama.com") from exc
+    try:
+        body = json.dumps({"model": model}).encode()
+        # HTTP/1.0: the answer is plain lines of JSON until the server closes, without chunks.
+        writer.write(b"POST /api/pull HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        await writer.drain()
+        while (await reader.readline()).strip():  # the status line and headers; an error is in the body too
+            pass
+        layers: dict[str, int] = {}
+        status = ""
+        while line := await reader.readline():
+            event = json.loads(line)
+            if "error" in event:
+                raise RuntimeError(str(event["error"]))
+            status = event.get("status", status)
+            if "digest" in event:
+                layers[event["digest"]] = event.get("completed", 0)
+                progress(sum(layers.values()))
+        if status != "success":
+            raise RuntimeError("Ollama stopped before the model was complete")
+    finally:
+        writer.close()
 
 
 async def start_download(
-    model_id: str, send: Send, *, offline: bool, fetch: Callable[[str], None] = _hf_fetch,
-    pull: Callable[[str], Awaitable[None]] = _ollama_pull, every_s: float = 1.0,
+    model_id: str, send: Send, *, offline: bool, fetch: Callable[[str], Awaitable[None]] = _hf_fetch,
+    pull: Callable[[str, Callable[[int], None]], Awaitable[None]] = _ollama_pull, every_s: float = 1.0,
 ) -> asyncio.Task[None] | None:
     """Start downloading ``model_id`` after the user's click and report it with model.progress messages.
     Refused, with one failed message, in offline mode, for an unknown id and for a model with nothing to
@@ -558,36 +598,59 @@ async def start_download(
         except Exception:  # the session that asked may be gone; the next settings message shows the state
             log.debug("model.progress not sent", exc_info=True)
 
+    def count(done: int) -> None:
+        _downloads[model_id] = done
+
+    async def tick() -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            if not entry.ollama:
+                count(sum(_repo_bytes(repo) for repo in entry.repos))
+            await report("downloading")
+
     async def run() -> None:
+        ticker = asyncio.create_task(tick())
         try:
+            await report("downloading")
             if entry.ollama:
-                await report("downloading")
-                await pull(model_id)
+                await pull(model_id, count)
             else:
                 for repo in entry.repos:
-                    if repo_downloaded(repo):
-                        continue
-                    done = asyncio.get_running_loop().run_in_executor(None, fetch, repo)
-                    while True:
-                        await report("downloading")
-                        try:
-                            await asyncio.wait_for(asyncio.shield(done), every_s)
-                            break
-                        except TimeoutError:
-                            _downloads[model_id] = sum(_repo_bytes(r) for r in entry.repos)
-            _downloads[model_id] = total
+                    if not repo_downloaded(repo):
+                        _repo_dir(repo).mkdir(parents=True, exist_ok=True)
+                        _unfinished(repo).touch()
+                        await fetch(repo)
+                        _unfinished(repo).unlink()
+            ticker.cancel()
+            count(total)
             log.info("downloaded %s", model_id)
             await report("done")
+        except asyncio.CancelledError:
+            ticker.cancel()
+            log.info("download of %s cancelled", model_id)
+            await report("cancelled")
+            raise
         except Exception as exc:
+            ticker.cancel()
             log.warning("download of %s failed: %s", model_id, exc)
-            await report("failed", message=f"The download failed: {exc}")
+            await report("failed", message=settings_text(f"The download failed: {exc}"))
         finally:
             _downloads.pop(model_id, None)
+            _download_tasks.pop(model_id, None)
 
     task = asyncio.get_running_loop().create_task(run(), name=f"download-{model_id}")
-    _download_tasks.add(task)
-    task.add_done_callback(_download_tasks.discard)
+    _download_tasks[model_id] = task
     return task
+
+
+async def cancel_download(model_id: str, send: Send) -> None:
+    """Stop the download of ``model_id`` (the user's Cancel click). The answer goes to who cancels too: the
+    session that started the download may be gone."""
+    task = _download_tasks.get(model_id)
+    if task is not None:
+        task.cancel()
+        await asyncio.wait([task])
+    await send({"type": "model.progress", "id": model_id, "state": "cancelled"})
 
 
 def providers_for(role: str) -> tuple[Provider, ...]:

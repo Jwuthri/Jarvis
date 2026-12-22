@@ -867,6 +867,11 @@ public final class SessionModel {
         }
     }
 
+    /// The user's Cancel click on a download; the brain answers with model.progress cancelled.
+    public func cancelDownload(_ id: String) {
+        _ = send(.modelCancel(ModelRef(id: id)), failure: "the download goes on")
+    }
+
     /// Use a model of this Mac where it belongs (the voice, its voice, or every text role).
     public func useModel(_ model: LocalModel) {
         if let message = settingsMessage?.applyUsing(model) { sendApply(message) }

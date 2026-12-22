@@ -97,15 +97,36 @@ private let localSettings = #"""
             "-m", "jarvis", "serve", "--backend", "local", "--port", "0",
             "--model", "apple-speech", "--speech-helper", "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech",
         ])
-        #expect(!arguments(["JarvisBackend": "openai"]).contains("--speech-helper"), "only the voice on this Mac runs the helper")
+        #expect(arguments(["JarvisBackend": "openai"]).contains("--voice-from-app"), "Settings may change the voice while the brain runs")
+        #expect(!arguments(["JarvisBackend": "openai"]).contains("--model"))
+        #expect(arguments(["JarvisBackend": "local", "JarvisLocalSpeech": "whisper-small"]).contains("whisper-small"))
         let noHelper = arguments(["JarvisBackend": "local"], helper: nil)
         #expect(noHelper.contains("apple-speech") && !noHelper.contains("--speech-helper"), "without a helper the brain reports it")
     }
 
     @Test func offlineIsOneFlag() {
         #expect(arguments(["JarvisOffline": true]).contains("--offline"))
-        #expect(!arguments([:]).contains("--offline"))
+        #expect(!arguments([:]).contains("--offline") && !arguments([:]).contains("--no-offline"), "never chosen here: the settings file decides")
+        #expect(arguments(["JarvisOffline": false]).contains("--no-offline"))
         #expect(VoiceBackend.local.title == "this Mac")
+    }
+
+    @Test func whatTheBrainRunsIsKeptForTheNextStart() throws {
+        let name = "dev.jarvis.app.remember-tests"
+        UserDefaults().removePersistentDomain(forName: name)
+        let store = try #require(UserDefaults(suiteName: name))
+        func status(_ provider: String, _ model: String, offline: Bool) throws -> BrainStatus {
+            let json = #"{"values":{"roles":{"voice":{"provider":"\#(provider)","model":"\#(model)"}},"limits":{"offline":\#(offline)}}}"#
+            return BrainStatus(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        }
+        #expect(try !BrainSettings.remember(status("openai", "gpt-realtime-2.1", offline: false), in: store))
+        #expect(try BrainSettings.remember(status("local", "qwen3-asr-0.6b", offline: true), in: store))
+        let kept = BrainLaunch.arguments(BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:]))
+        #expect(kept.contains("local") && kept.contains("qwen3-asr-0.6b") && kept.contains("--offline"))
+        #expect(try BrainSettings.remember(status("openai", "gpt-realtime-2.1", offline: false), in: store))
+        #expect(BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:]).backend == "openai")
+        store.set("fake", forKey: "JarvisBackend")
+        #expect(try !BrainSettings.remember(status("local", "apple-speech", offline: true), in: store), "the test voice stays")
     }
 
     @Test func theHelperIsFoundInsideTheApp() {

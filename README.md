@@ -306,14 +306,18 @@ asking. It stands still with Reduce Motion, without Metal, and while its window 
 **Diagnostics** (menu bar or **More**) shows the link and media numbers: the voice provider and model,
 round trip, playback buffer and underruns, audio rates, and frames sent.
 
-**The agreement** opens at the first launch and is also **Settings** (⌘,): one letter in Jarvis's voice
-where every choice is a word you can click. Next to it are the three senses (Hear: Microphone, See:
-Screen Recording, Act: Accessibility) with their permission state and a button to the right page of
-System Settings, and the provider keys with their Keychain state (**Manage keys**). **Sounds good**
-keeps the choices and restarts the brain when they changed; **Try a dry run first** does the same with
-control jobs as a dry run. Reading the permission states never asks for them.
+**Settings** (⌘,) also opens at the first launch. A sidebar has five pages: **General** (permissions, the
+daily limit, memory, shortcuts), **Voice**, **Models**, **Using your apps** and **Privacy**. **Sounds good**
+keeps the choices of every page and restarts the brain when they changed; **Try a dry run first** does the
+same with control jobs as a dry run. Reading the permission states never asks for them.
 
-| Word in the letter | Choices | What the brain is started with |
+**Models** says what runs now: each part of Jarvis with its model and where it runs, an online provider or
+this Mac. **Run Jarvis on** changes every part at once, for example to All OpenAI or All on this Mac. The
+models of this Mac are in four lists that stay closed until you open them; a download shows its progress and
+a **Cancel** button (what is here already stays, so a later download goes on from it). These changes apply at
+once and are kept for the next start: the app passes `--voice-from-app`, so its start flags lock nothing here.
+
+| Choice | Values | What the brain is started with |
 |---|---|---|
 | I talk with you through ... | OpenAI, Gemini, xAI, a test voice | `--backend openai`, `gemini`, `xai` or `fake` |
 | ... and answer on ... | your speakers, without listening while I talk, your headset | `--echo-guard auto`, `half-duplex`, `off` |
@@ -322,10 +326,7 @@ control jobs as a dry run. Reading the permission states never asks for them.
 | I remember ... | what you tell me, nothing | nothing, or `--no-memory` |
 | I stop spending at ... | the limit in my settings, $2, $5, $10, $20 a day, no limit | nothing, or `--cap-day-usd 2` ... `0` |
 
-Not choices yet, so written as plain text: the providers for looking, jobs and apps (they come from the
-brain's settings file), the microphone (the macOS default; there is no picker yet), and what Jarvis
-sees (only the window you share). "What you tell me" holds unless the brain's settings file turns
-memory off.
+Memory holds unless the brain's settings file turns it off.
 
 **The voice on this Mac and offline mode.** In the letter, the voice word has a fourth choice, **this
 Mac**: the brain is started with `--backend local --model apple-speech --speech-helper
@@ -343,8 +344,7 @@ brain refuses connections to other computers; programs on this Mac are outside t
 model server on this Mac (Ollama, LM Studio or another, its version and model count, and the models it
 refuses because they run elsewhere), whether Apple speech is ready or why not, the roles that cannot run
 and why, and the brain's own lines on what leaves your Mac, with "nothing" only when the brain says so.
-The talk model and the models of zoom, jobs, apps and memory are set in the brain's settings, not in the
-app. This needs a brain that knows `--backend local` and `--offline`; an older brain refuses to start
+This needs a brain that knows `--backend local` and `--offline`; an older brain refuses to start
 with them and says so. The brain refuses a speech helper that lies in a folder Jarvis may write, is a
 link, or can be changed by others: put Jarvis.app in /Applications (`ditto app/build/Jarvis.app
 /Applications/Jarvis.app`) when the repository is a write folder.
@@ -1089,7 +1089,8 @@ else the default shown.
 | | `--stt-model` | Settings, else the engine's default | Hugging Face id already downloaded, or a folder, for `mlx-whisper` and `parakeet-mlx` |
 | | `--speech-helper` | Settings, else none | Full path of the Apple speech helper (`apple-speech`). Jarvis refuses a helper that another user could change, or swap through a folder on its path |
 | | `--speech-rate` | Settings, else 0 | Words per minute for `say`: 0 (the system's rate) or 90 to 360 |
-| | `--offline` | Settings, else off | Offline mode: every role on this Mac, and the brain refuses other connections |
+| | `--offline`, `--no-offline` | Settings, else off | Offline mode: every role on this Mac, and the brain refuses other connections |
+| | `--voice-from-app` | off | `--backend`, `--model`, `--speech-helper` and `--offline` only say how to start; Settings may change them while Jarvis runs. The Mac app passes it |
 | Zoom | `--look-provider`, `--look-model` | Settings, else `anthropic`, `claude-haiku-5-5` | Provider and model that read snapshots |
 | Jobs | `--worker-provider`, `--worker-model` | Settings, else `anthropic`, `claude-sonnet-5-5` | Provider and model of read and write jobs |
 | | `--read-root` | Settings, else your home folder | Folder jobs may read (repeatable) |

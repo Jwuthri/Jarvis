@@ -185,13 +185,22 @@ final class AppController: SessionEffects, AppCommands {
         closeLink()
         let link = BrainLink(address: address, sessionId: sessionId, voice: hub, handlers: BrainLink.Handlers(
             status: { [weak self] status, welcome in self?.model.linkChanged(status, welcome: welcome) },
-            message: { [weak self] message in self?.model.receive(message) },
+            message: { [weak self] message in self?.receive(message) },
             lost: { [weak self] in self?.model.socketLost() },
             rtt: { [weak self] ms in self?.model.stats.rttMs = ms }
         ))
         links.with { $0 = link }
         hub.link.with { $0 = link }
         link.start()
+    }
+
+    private func receive(_ message: BrainMessage) {
+        // Settings changed in the brain ("Use", a preset) hold for the next start too, and the open form shows them.
+        if case .settings(let settings) = message, !restarting, BrainSettings.remember(settings.status, in: .standard) {
+            agreement.backend = settings.status.roles["voice"]?.provider.flatMap(VoiceBackend.init(rawValue:)) ?? agreement.backend
+            agreement.offline = settings.status.offline ?? agreement.offline
+        }
+        model.receive(message)
     }
 
     /// The brain went away: forget the socket and tell the model.

@@ -62,7 +62,7 @@ import Testing
 
     @Test func letterChoicesBecomeStartFlags() {
         func arguments(_ defaults: [String: Any]) -> [String] {
-            Array(BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7))
+            BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7).filter { $0 != "--voice-from-app" }
         }
         #expect(arguments([:]) == ["--no-control", "--echo-guard", "auto"], "memory and the cap stay with the brain's settings")
         #expect(arguments(["JarvisControl": "background", "JarvisControlApproval": "each"]).prefix(5) == ["--allow-control", "--control-mode", "background", "--control-approval", "each"])

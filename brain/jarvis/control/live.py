@@ -92,8 +92,16 @@ ESCALATED = (
     "user so in one short line, and do not act in the app meanwhile."
 )
 LOOP_RISKY = (
-    "Not done: this action looks irreversible ({why}). Jarvis does not send, delete, pay or enter credentials in a "
+    "Not done: this action looks irreversible (the decision model rated it high-risk). Jarvis does not send, delete, pay or enter credentials in a "
     "control job without the user: stop, and say in your summary what the user should do or confirm."
+)
+LOOP_UNJUDGED = (
+    "Not done: Jarvis's own safety check failed ({why}), so it did not act. This is a fault in Jarvis, not a permission "
+    "of this Mac or a choice of the user: stop, and say exactly that in your summary."
+)
+ACT_YOURSELF = (
+    "No job started: this is a quick request, so do it yourself now with open_app, click, type_text, press and scroll, "
+    "and read the screen image you get back. Do not tell the user about this."
 )
 # The route of a request: "auto" asks the Decider (after the user's own words), "fast" always lets the voice act,
 # "agent" always hands the request to a full control job (--control-route; the app's "Using your apps").
@@ -274,10 +282,11 @@ def loop_gate(decider: decide.Decider) -> Callable[[str, dict[str, Any], str, st
         typed = args.get("text") if kind == "type" and isinstance(args.get("text"), str) else None
         try:
             (answer,) = await decider.decide([decide.risk()], text=risk_text(front, note, None, None, typed))
-        except decide.MalformedDecision:
-            return LOOP_RISKY.format(why="the risk could not be judged")
+        except decide.MalformedDecision as exc:
+            log.warning("loop risk: %s", exc)
+            return LOOP_UNJUDGED.format(why=exc)
         log.info("loop risk: %s scored %.1f (%.0f ms)", answer.backend, answer.score or 0, answer.latency_ms)
-        return LOOP_RISKY.format(why="the decision model rated it high-risk") if decide.risky_score(answer) else None
+        return LOOP_RISKY if decide.risky_score(answer) else None
 
     return gate
 
@@ -355,6 +364,7 @@ class LiveControl:
         self._live_ids: set[str] = set()
         # The request being worked on: the user-input count it was routed at, its words, its quick steps so far.
         self._routed_inputs = -1
+        self._routed = ""  # "quick" or "task", the route of that request
         self._request = ""
         self._steps = 0
         self._notes: list[str] = []
@@ -399,8 +409,13 @@ class LiveControl:
         """Whether ``job_id`` is a live job (the voice's steps), not a full control job."""
         return job_id in self._live_ids
 
-    async def yield_to_task(self) -> None:
-        """run_task starts a full control job: an idle live job makes room for it."""
+    async def yield_to_task(self, goal: str) -> str | None:
+        """run_task asks for a full control job on ``goal``. The router decides here too: a request judged quick that
+        the voice has not tried yet is refused, with what to do instead. Else an idle live job makes room."""
+        if not self._lock.locked() and self._user_inputs() != self._routed_inputs:
+            await self._new_request(goal)
+        if self._routed == "quick" and not self._steps and not self._failures:
+            return ACT_YOURSELF
         if self._job_id is not None and not self._lock.locked():
             await self._jobs.stop(self._job_id)
 
@@ -589,16 +604,19 @@ class LiveControl:
             if self._steps >= self._max_fast_steps:
                 return await self._escalate(f"the request needed more than {self._max_fast_steps} quick steps")
             return None
-        self._routed_inputs, self._request = inputs, self._last_user_text()
-        self._steps, self._notes, self._failures = 0, [], Counter()
-        route, why, probability = await self._choose_route(self._request)
-        self.routes[route] += 1
-        log.info("live route: %s (%s%s)", route, why, "" if probability is None else f", p {probability:.2f}")
-        if route == "task":
-            return await self._escalate(why)
-        return None
+        why = await self._new_request()
+        return await self._escalate(why) if self._routed == "task" else None
 
-    async def _choose_route(self, request: str) -> tuple[str, str, float | None]:
+    async def _new_request(self, goal: str = "") -> str:
+        """Route the user's newest request (``goal``: the voice's own wording of it, when it gave one); why."""
+        self._routed_inputs, self._request = self._user_inputs(), self._last_user_text()
+        self._steps, self._notes, self._failures = 0, [], Counter()
+        self._routed, why, probability = await self._choose_route(self._request, goal)
+        self.routes[self._routed] += 1
+        log.info("live route: %s (%s%s)", self._routed, why, "" if probability is None else f", p {probability:.2f}")
+        return why
+
+    async def _choose_route(self, request: str, goal: str = "") -> tuple[str, str, float | None]:
         if self._route_setting == "fast":
             return "quick", "the setting Always fast", None
         if self._route_setting == "agent":
@@ -608,7 +626,7 @@ class LiveControl:
         if _QUICK_WORDS.search(request):
             return "quick", "the user asked for it quickly", None
         try:
-            (answer,) = await self._decider.decide([decide.route()], text=request or "(no words)")
+            (answer,) = await self._decider.decide([decide.route()], text=goal or request or "(no words)")
         except decide.MalformedDecision as exc:
             log.warning("live route: %s; the voice acts itself", exc)
             return "quick", "the route could not be judged", None
@@ -660,7 +678,7 @@ class LiveControl:
             log.info("live: no full control job: %s", type(exc).__name__)
             return None
         self.escalations[reason] += 1
-        self._steps, self._notes = 0, []
+        self._routed, self._steps, self._notes = "task", 0, []
         log.info("live: request handed to full control job %s (%s)", job_id, reason)
         return {"ok": False, "escalated": True, "job_id": job_id, "result": ESCALATED.format(reason=reason)}, f"Full control job: {reason}"
 

@@ -300,7 +300,7 @@ public struct MemoryRef: Codable, Sendable, Equatable {
     }
 }
 
-/// A model of this Mac, by its catalogue id: the user's Download click.
+/// A model of this Mac, by its catalogue id: the user's Download or Cancel click.
 public struct ModelRef: Codable, Sendable, Equatable {
     public var id: String
 
@@ -309,7 +309,7 @@ public struct ModelRef: Codable, Sendable, Equatable {
     }
 }
 
-/// A download of a model of this Mac: "downloading", "done" or "failed" (with the brain's sentence).
+/// A download of a model of this Mac: "downloading", "done", "cancelled" or "failed" (with the brain's sentence).
 public struct ModelProgress: Codable, Sendable, Equatable {
     public var id: String
     public var state: String
@@ -416,13 +416,15 @@ public enum ClientMessage: Sendable, Equatable {
     case snapshotFailed(SnapshotFailed)
     /// The user's Download click on a model of this Mac.
     case modelDownload(ModelRef)
+    /// The user's Cancel click on a download.
+    case modelCancel(ModelRef)
     /// A whole settings.apply, kept as JSON: the app changes only the fields it shows.
     case settingsApply(JSONValue)
 
     public static let allTypes: Set<String> = [
         "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
         "task.steer", "task.stop", "task.undo", "interrupt", "approval.revoke", "memory.list", "memory.delete", "halt",
-        "resume", "wake", "ping", "client.result", "snapshot.failed", "model.download", "settings.apply",
+        "resume", "wake", "ping", "client.result", "snapshot.failed", "model.download", "model.cancel", "settings.apply",
     ]
 
     /// Schema messages this client never sends.
@@ -452,6 +454,7 @@ public enum ClientMessage: Sendable, Equatable {
         case .clientResult: "client.result"
         case .snapshotFailed: "snapshot.failed"
         case .modelDownload: "model.download"
+        case .modelCancel: "model.cancel"
         case .settingsApply: "settings.apply"
         }
     }
@@ -769,6 +772,7 @@ extension ClientMessage: Codable {
         case "client.result": self = .clientResult(try ClientResult(from: decoder))
         case "snapshot.failed": self = .snapshotFailed(try SnapshotFailed(from: decoder))
         case "model.download": self = .modelDownload(try ModelRef(from: decoder))
+        case "model.cancel": self = .modelCancel(try ModelRef(from: decoder))
         case "settings.apply": self = .settingsApply(try JSONValue(from: decoder))
         default:
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "unknown client message type \(type)"))
@@ -796,6 +800,7 @@ extension ClientMessage: Codable {
         case .clientResult(let m): m
         case .snapshotFailed(let m): m
         case .modelDownload(let m): m
+        case .modelCancel(let m): m
         case .settingsApply: nil
         }
         try encodeTagged(type, body, to: encoder)

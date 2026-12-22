@@ -1022,6 +1022,25 @@ private final class Harness {
         #expect(h.effects.sent.last == .modelDownload(ModelRef(id: model.id)))
         h.receive(#"{"type":"model.progress","id":"qwen3.5-4b-selfjev","state":"failed","message":"Offline mode is on."}"#)
         #expect(h.m.downloads[model.id]?.message == "Offline mode is on.")
+        h.m.cancelDownload(model.id)
+        #expect(h.effects.sent.last == .modelCancel(ModelRef(id: model.id)))
+        h.receive(#"{"type":"model.progress","id":"qwen3.5-4b-selfjev","state":"cancelled"}"#)
+        #expect(h.m.downloads[model.id]?.state == "cancelled")
+    }
+
+    @Test func settingsSayWhatIsInUseAndWhere() throws {
+        func status(_ voice: String, _ worker: String) throws -> BrainStatus {
+            let json = #"{"values":{"roles":{"voice":{"provider":"\#(voice)","model":"v"},"talk":{"provider":"local","model":"t"},"worker":{"provider":"\#(worker)","model":"w"}},"limits":{"offline":false}},"catalog":{"providers":[{"id":"openai","label":"OpenAI","short":"OpenAI"}],"presets":[{"id":"all","label":"All OpenAI","roles":{"voice":{"provider":"openai","model":"v"},"worker":{"provider":"openai","model":"w"}},"limits":{"offline":false}}]}}"#
+            return BrainStatus(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        }
+        let online = try status("openai", "openai")
+        #expect(online.inUseNow.map(\.role) == ["voice", "worker"], "the talk model waits for a voice on this Mac")
+        #expect(online.inUseNow.allSatisfy { $0.place == "OpenAI" && !$0.onThisMac } && online.currentPreset?.id == "all")
+        #expect(online.inUseSummary == "Everything runs online, on OpenAI. No model of this Mac is used.")
+        let mixed = try status("local", "openai")
+        #expect(mixed.inUseNow.map(\.place) == ["This Mac", "This Mac", "OpenAI"] && mixed.currentPreset == nil)
+        #expect(mixed.inUseSummary.hasPrefix("A mix"))
+        #expect(try status("local", "local").inUseSummary == "Everything runs on this Mac.")
     }
 
     @Test func theDecisionLineIsNeverSilent() throws {

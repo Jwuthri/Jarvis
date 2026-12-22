@@ -194,6 +194,19 @@ public struct BrainStatus: Sendable, Equatable {
         public let voice: String?
     }
 
+    /// One preset of the catalogue: a choice for every role at once, such as "All OpenAI".
+    public struct Preset: Sendable, Equatable, Identifiable {
+        public let id: String
+        public let label: String
+        public let note: String
+        let roles: [String: RoleValues]
+        let offline: Bool?
+    }
+
+    /// The presets, in the brain's order.
+    public let presets: [Preset]
+    /// The display name of each provider, by id.
+    public let providerLabels: [String: String]
     /// The role values in force, by role.
     public let roles: [String: RoleValues]
     public let running: [Role]
@@ -210,17 +223,74 @@ public struct BrainStatus: Sendable, Equatable {
         models = local?["models"]?.arrayValue?.compactMap(Self.localModel) ?? []
         selfJevProblem = local?["decision"]?["problem"]?.stringValue
         selfJevAdapter = local?["decision"]?["adapter"]?.boolValue
-        var roles: [String: RoleValues] = [:]
-        if case .object(let values)? = raw["values"]?["roles"] {
-            for (role, fields) in values {
-                roles[role] = RoleValues(provider: fields["provider"]?.stringValue, model: fields["model"]?.stringValue, voice: fields["voice"]?.stringValue)
-            }
+        roles = Self.roleValues(raw["values"]?["roles"])
+        presets = raw["catalog"]?["presets"]?.arrayValue?.compactMap { preset in
+            guard let id = preset["id"]?.stringValue, let label = preset["label"]?.stringValue else { return nil }
+            return Preset(id: id, label: label, note: preset["note"]?.stringValue ?? "", roles: Self.roleValues(preset["roles"]),
+                          offline: preset["limits"]?["offline"]?.boolValue)
+        } ?? []
+        providerLabels = (raw["catalog"]?["providers"]?.arrayValue ?? []).reduce(into: [:]) { labels, provider in
+            if let id = provider["id"]?.stringValue { labels[id] = provider["short"]?.stringValue ?? provider["label"]?.stringValue }
         }
-        self.roles = roles
         running = raw["running"]?.arrayValue?.compactMap(Self.role) ?? []
         egress = raw["egress"].flatMap(Self.egress)
         offline = raw["values"]?["limits"]?["offline"]?.boolValue
         language = raw["values"]?["language"]?.stringValue
+    }
+
+    private static func roleValues(_ value: JSONValue?) -> [String: RoleValues] {
+        guard case .object(let roles)? = value else { return [:] }
+        return roles.mapValues { RoleValues(provider: $0["provider"]?.stringValue, model: $0["model"]?.stringValue, voice: $0["voice"]?.stringValue) }
+    }
+
+    /// The preset whose every choice is in force, or nil for a mix of the user's own.
+    public var currentPreset: Preset? {
+        presets.first { preset in
+            (preset.offline == nil || preset.offline == (offline ?? false)) && !preset.roles.isEmpty
+                && preset.roles.allSatisfy { role, chosen in roles[role]?.provider == chosen.provider && roles[role]?.model == chosen.model }
+        }
+    }
+
+    /// One line of "In use now": what a part of Jarvis runs on.
+    public struct InUse: Sendable, Equatable, Identifiable {
+        public let role: String
+        public let title: String
+        public let model: String
+        /// "OpenAI", or "This Mac".
+        public let place: String
+        public let onThisMac: Bool
+        /// Why it does not run as chosen, in the brain's words.
+        public let problem: String?
+
+        public var id: String { role }
+    }
+
+    /// What each part of Jarvis runs on now. The talk model counts only with a voice on this Mac: an online
+    /// voice thinks for itself. A part that is off is left out, except apps: the choice waits for them.
+    public var inUseNow: [InUse] {
+        let parts = [("voice", "Voice"), ("talk", "Answers"), ("decision", "Quick decisions"), ("control", "Using your apps"),
+                     ("vision", "Looking closely"), ("worker", "Longer jobs"), ("summary", "Memory notes")]
+        return parts.compactMap { role, title in
+            guard let chosen = roles[role], let provider = chosen.provider, let model = chosen.model else { return nil }
+            if role == "talk", roles["voice"]?.provider != "local" { return nil }
+            let entry = running.first { $0.role == role }
+            let label = provider == "local" ? "This Mac" : providerLabels[provider] ?? provider
+            var problem = entry?.state == "unavailable" ? entry?.reason ?? "It cannot run now." : nil
+            if role == "decision", let line = decisionLine, !line.ready { problem = line.text }
+            return InUse(role: role, title: title, model: models.first { $0.id == model }?.label ?? model, place: label,
+                         onThisMac: provider == "local", problem: problem)
+        }
+    }
+
+    /// The answer to "online or on this Mac?" in one line.
+    public var inUseSummary: String {
+        let online = inUseNow.filter { !$0.onThisMac }
+        var places: [String] = []
+        for part in online where !places.contains(part.place) { places.append(part.place) }
+        guard !online.isEmpty else { return "Everything runs on this Mac." }
+        let names = places.joined(separator: " and ")
+        return online.count == inUseNow.count ? "Everything runs online, on \(names). No model of this Mac is used."
+            : "A mix: some parts run online, on \(names), and some on this Mac."
     }
 
     private static func server(_ value: JSONValue) -> Server? {

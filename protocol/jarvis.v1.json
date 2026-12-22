@@ -57,7 +57,8 @@
         {"$ref": "#/$defs/client.result"},
         {"$ref": "#/$defs/snapshot.failed"},
         {"$ref": "#/$defs/settings.apply"},
-        {"$ref": "#/$defs/model.download"}
+        {"$ref": "#/$defs/model.download"},
+        {"$ref": "#/$defs/model.cancel"}
       ],
       "examples": [{"type": "ping", "t_us": 1500000}]
     },
@@ -439,9 +440,20 @@
       "required": ["type", "job_id"],
       "examples": [{"type": "task.stop", "job_id": "job-3"}]
     },
+    "model.cancel": {
+      "title": "model.cancel (client to brain)",
+      "description": "The user's Cancel click on a download. The brain stops it and answers with model.progress cancelled, also when nothing downloads. The parts already here stay, so a later download goes on from them.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "model.cancel"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "required": ["type", "id"],
+      "examples": [{"type": "model.cancel", "id": "qwen3-asr-0.6b"}]
+    },
     "model.download": {
       "title": "model.download (client to brain)",
-      "description": "The user's Download click on a model of catalog.local.models. Nothing downloads before it. The brain answers with model.progress: downloading (about once a second), then done or failed. Refused (model.progress failed, with a sentence) in offline mode, for an id the catalogue does not list and for a model with nothing to download; a click while the same model downloads starts nothing. The download goes on after the session ends (a restart with new settings).",
+      "description": "The user's Download click on a model of catalog.local.models. Nothing downloads before it. The brain answers with model.progress: downloading (about once a second), then done, failed or cancelled. Refused (model.progress failed, with a sentence) in offline mode, for an id the catalogue does not list and for a model with nothing to download; a click while the same model downloads starts nothing. The download goes on after the session ends (a restart with new settings).",
       "type": "object",
       "properties": {
         "type": {"const": "model.download"},
@@ -2562,12 +2574,12 @@
     },
     "model.progress": {
       "title": "model.progress (brain to client)",
-      "description": "A download of a model of this Mac: state downloading (bytes so far of total_bytes, an estimate), done, or failed with message, a sentence for the user.",
+      "description": "A download of a model of this Mac: state downloading (bytes so far of total_bytes, an estimate), done, cancelled (the user's model.cancel), or failed with message, a sentence for the user.",
       "type": "object",
       "properties": {
         "type": {"const": "model.progress"},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
-        "state": {"enum": ["downloading", "done", "failed"]},
+        "state": {"enum": ["downloading", "done", "failed", "cancelled"]},
         "bytes": {"type": "integer", "minimum": 0},
         "total_bytes": {"type": "integer", "minimum": 0},
         "message": {"type": "string", "minLength": 1, "maxLength": 300}

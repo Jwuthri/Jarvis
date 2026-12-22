@@ -59,16 +59,18 @@ public enum BrainLaunch {
         arguments += settings.echo.arguments
         if !settings.memory { arguments.append("--no-memory") }
         if let cap = settings.dayCap { arguments += ["--cap-day-usd", DayCap.flag(cap)] }
-        if settings.offline { arguments.append("--offline") }
+        if settings.offline { arguments.append("--offline") } else if settings.offlineChosen { arguments.append("--no-offline") }
         arguments += settings.extraArguments
         return arguments
     }
 
-    /// The voice on this Mac: Apple's speech recognition through the helper inside the app. Without a helper
-    /// the flag is left out and the brain reports that none is set.
+    /// The voice on this Mac: its speech model, Apple's until the user picks another. The helper inside the app is
+    /// always named, so Apple speech can be picked later; without one the brain reports that none is set.
+    /// --voice-from-app: Settings may change these while the brain runs (BrainSettings.remember keeps the change).
     static func localVoiceArguments(_ settings: BrainSettings) -> [String] {
-        guard settings.backend == VoiceBackend.local.rawValue else { return [] }
-        return ["--model", "apple-speech"] + (settings.speechHelper.map { ["--speech-helper", $0] } ?? [])
+        guard settings.backend != VoiceBackend.fake.rawValue else { return [] }
+        let model = settings.backend == VoiceBackend.local.rawValue ? ["--model", settings.localSpeech] : []
+        return model + (settings.speechHelper.map { ["--speech-helper", $0] } ?? []) + ["--voice-from-app"]
     }
 
     /// The Apple speech helper inside the app bundle, or nil when the bundle holds none (a build without it).
@@ -153,6 +155,8 @@ public struct BrainSettings: Sendable, Equatable {
     public static let agreedKey = "JarvisAgreed"
     /// Offline mode: the brain connects only to programs on this Mac.
     public static let offlineKey = "JarvisOffline"
+    /// The speech model of the voice on this Mac, as the brain last ran it.
+    public static let localSpeechKey = "JarvisLocalSpeech"
     /// The switch "Let Jarvis use the mouse and keyboard" of earlier versions (true meant drive).
     public static let legacyDriveControlKey = "JarvisDriveControl"
 
@@ -173,6 +177,10 @@ public struct BrainSettings: Sendable, Equatable {
     public var offline: Bool
     /// The Apple speech helper inside the app, for the voice on this Mac; nil when the app has none.
     public var speechHelper: String?
+    /// The speech model of the voice on this Mac.
+    public var localSpeech = "apple-speech"
+    /// Whether the user chose offline on or off here; else the brain's settings file decides.
+    public var offlineChosen = false
 
     public init(
         repository: String?, backend: String, extraArguments: [String], control: ControlChoice = .off, echo: EchoChoice = .speakers,
@@ -206,8 +214,26 @@ public struct BrainSettings: Sendable, Equatable {
             repository: repository, backend: backend, extraArguments: extra, control: control, echo: echo,
             ask: ask, memory: memory, dayCap: dayCap, offline: defaults[offlineKey] as? Bool ?? false, speechHelper: speechHelper
         )
+        settings.localSpeech = defaults[localSpeechKey] as? String ?? settings.localSpeech
+        settings.offlineChosen = defaults[offlineKey] is Bool
         settings.route = (defaults[routeKey] as? String).flatMap(RouteChoice.init(rawValue:)) ?? .auto
         return settings
+    }
+
+    /// Keep the voice and offline mode the brain runs now for the next start: "Use" and the presets change them
+    /// in the brain. True when something changed.
+    @discardableResult
+    public static func remember(_ status: BrainStatus, in defaults: UserDefaults) -> Bool {
+        let now = load(defaults: defaults.dictionaryRepresentation(), infoPlist: [:])
+        guard now.backend != VoiceBackend.fake.rawValue, let voice = status.roles["voice"],
+              let provider = voice.provider, VoiceBackend(rawValue: provider) != nil else { return false }
+        let speech = provider == VoiceBackend.local.rawValue ? voice.model ?? now.localSpeech : now.localSpeech
+        let offline = status.offline ?? now.offline
+        guard provider != now.backend || speech != now.localSpeech || offline != now.offline else { return false }
+        defaults.set(provider, forKey: backendKey)
+        defaults.set(speech, forKey: localSpeechKey)
+        defaults.set(offline, forKey: offlineKey)
+        return true
     }
 
     /// The control choice to write when the defaults still hold only the old switch, else nil. The app

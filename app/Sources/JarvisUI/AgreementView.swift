@@ -91,8 +91,45 @@ public struct KeyRow: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Settings, and the first-run welcome: a plain form in sections. Each row is a label, a standard
-/// control and at most one line of help.
+/// The pages of Settings, in the sidebar's order.
+public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
+    case general, voice, models, apps, privacy
+
+    public var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .voice: "Voice"
+        case .models: "Models"
+        case .apps: "Using your apps"
+        case .privacy: "Privacy"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .voice: "mic.fill"
+        case .models: "cpu"
+        case .apps: "cursorarrow"
+        case .privacy: "lock.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .general: Color(hex: 0x7C7C82)
+        case .voice: Color(hex: 0xD0694F)
+        case .models: Color(hex: 0x5F86E6)
+        case .apps: Color(hex: 0xD29F42)
+        case .privacy: Color(hex: 0x4FA978)
+        }
+    }
+}
+
+/// Settings, and the first-run welcome: a sidebar of pages, each a plain form in sections. Each row is a
+/// label, a standard control and at most one line of help.
 public struct AgreementView: View {
     let draft: AgreementDraft
     let senses: [Sense]
@@ -114,12 +151,13 @@ public struct AgreementView: View {
     let localModels: LocalModelsSection?
     /// "What leaves your Mac" starts collapsed.
     @State private var showLeaves: Bool
+    @State private var pane: SettingsPane
 
     public init(
         draft: AgreementDraft, senses: [Sense], keys: [KeyRow], reportedDayCap: Double?, locked: Bool,
         status: BrainStatus?, changed: Bool, speech: SpeechSetup?, speechAction: @escaping (SpeechSetup.Action) -> Void,
         openSense: @escaping (Sense) -> Void, manageKeys: @escaping () -> Void, agree: @escaping () -> Void, dryRunFirst: @escaping () -> Void,
-        showLeaves: Bool = false, localModels: LocalModelsSection? = nil
+        showLeaves: Bool = false, pane: SettingsPane = .general, localModels: LocalModelsSection? = nil
     ) {
         self.draft = draft
         self.senses = senses
@@ -136,178 +174,248 @@ public struct AgreementView: View {
         self.dryRunFirst = dryRunFirst
         self.localModels = localModels
         _showLeaves = State(initialValue: showLeaves)
+        _pane = State(initialValue: pane)
     }
 
     public var body: some View {
-        @Bindable var draft = draft
-        VStack(alignment: .leading, spacing: 28) {
-            HStack(spacing: 14) {
-                OrbView(mood: .standby, size: 44, live: true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Settings").font(.system(size: 26, weight: .bold))
-                    Text("Changes apply when you press Sounds good. Jarvis restarts if it needs to.").font(Typeface.body).foregroundStyle(Palette.secondary)
+        HStack(alignment: .top, spacing: 0) {
+            sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                // Outside the scroll view, so rows never slide under the title.
+                Text(pane.title).font(.system(size: 22, weight: .bold)).padding(EdgeInsets(top: 24, leading: 28, bottom: 14, trailing: 28))
+                    .accessibilityAddTraits(.isHeader)
+                if pane == .models, let localModels, localModels.confirm != nil || localModels.note != nil {
+                    ModelsNotice(section: localModels).frame(maxWidth: 640).padding(EdgeInsets(top: 0, leading: 28, bottom: 14, trailing: 28))
                 }
-            }
-
-            SettingsSection("Voice") {
-                SettingsRow("Voice provider", help: "Who Jarvis talks with you through. Jobs and apps use the providers in the settings file.") {
-                    Picker("Voice provider", selection: $draft.backend) {
-                        ForEach(VoiceBackend.allCases) { Text(Self.backendTitle($0)).tag($0) }
-                    }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) { page }
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .padding(EdgeInsets(top: 2, leading: 28, bottom: 28, trailing: 28))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if draft.backend == .local, let speech {
-                    SpeechSetupRow(setup: speech, action: speechAction, enabled: !locked).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
-                }
-                SettingsRow("Sound plays on", help: draft.echo.help) {
-                    Picker("Sound plays on", selection: $draft.echo) {
-                        ForEach(EchoChoice.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                SettingsRow("Shortcuts", help: "Space cuts Jarvis off. Esc twice stops everything.") {
-                    HStack(spacing: 4) { Keycap("space"); Text("·").foregroundStyle(Palette.secondary); Keycap("esc"); Keycap("esc") }
-                }
-            }
-
-            .disabled(locked)
-
-            if let localModels {
-                SettingsSection("Models on this Mac") {
-                    localModels.padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            SettingsSection("Using your apps") {
-                SettingsRow("Jarvis can use your apps", help: draft.control.help) {
-                    Picker("Jarvis can use your apps", selection: $draft.control) {
-                        ForEach(ControlChoice.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                switch draft.control {
-                case .off:
-                    EmptyView()
-                case .background, .drive:
-                    SettingsRow("Ask before using an app", help: draft.control == .drive
-                        ? "Once per session: one Allow covers every job until Jarvis restarts or you press STOP."
-                        : "Jarvis shows a card and waits for your OK.") {
-                        Picker("Ask before using an app", selection: $draft.ask) {
-                            ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
-                        }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    }
-                    SettingsRow("How I do it", help: draft.route.help) {
-                        Picker("How I do it", selection: $draft.route) {
-                            ForEach(RouteChoice.allCases) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    }
-                case .dryRun:
-                    SettingsRow("Ask before using an app", help: "In this mode Jarvis always asks first.") {
-                        Text("Before every job").font(Typeface.body).foregroundStyle(Palette.secondary)
-                    }
-                }
-            }
-
-            .disabled(locked)
-
-            SettingsSection("Memory") {
-                SettingsRow("Remember what you tell me", help: draft.memory ? "Kept on this Mac, between sessions." : "Jarvis forgets everything when a session ends.") {
-                    Toggle("Remember what you tell me", isOn: $draft.memory).toggleStyle(.switch).labelsHidden()
-                }
-            }
-
-            .disabled(locked)
-
-            SettingsSection("Spending") {
-                SettingsRow("Daily limit", help: "Jarvis stops spending on providers when it reaches this.") {
-                    Picker("Daily limit", selection: $draft.dayCap) {
-                        Text(settingsCapTitle).tag(Double?.none)
-                        ForEach(DayCap.choices, id: \.self) { Text(DayCap.words($0) ?? "No limit").tag(Double?.some($0)) }
-                    }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
-                }
-            }
-
-            .disabled(locked)
-
-            SettingsSection("Privacy") {
-                SettingsRow("Share", help: draft.shareMode.note) {
-                    Picker("Share", selection: $draft.shareMode) {
-                        ForEach(ShareKind.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                OfflineSwitch(on: draft.offline, enabled: !locked, offThisMac: changed ? [] : status?.rolesOffThisMac ?? []) { draft.offline = $0 }
-                    .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
-                if !changed, let status, LocalStatusSection.showsLines(status) {
-                    LocalStatusSection(status: status)
-                        .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
-                }
-                DisclosureGroup(isExpanded: $showLeaves) {
-                    leavesBlock.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Text("What leaves your Mac").font(Typeface.bodyStrong)
-                }
-                .padding(.vertical, 12)
-                .rowDivider()
-            }
-
-            SettingsSection("Permissions") {
-                ForEach(senses) { sense in
-                    SettingsRow(sense.permission, help: Self.senseHelp(sense)) {
-                        switch sense.state {
-                        case .allowed:
-                            StatusDot(text: "Allowed", on: true)
-                        case .notAsked:
-                            Text("Asked when you start").font(Typeface.small).foregroundStyle(Palette.secondary)
-                        case .off:
-                            Button("Allow…") { openSense(sense) }
-                                .buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
-                                .accessibilityLabel("Open System Settings for \(sense.permission)")
-                        }
-                    }
-                }
-            }
-
-            SettingsSection("API keys") {
-                ForEach(keys) { key in
-                    SettingsRow("\(key.label) key", help: key.status) {
-                        if key.ready {
-                            StatusDot(text: "Ready", on: true)
-                        } else {
-                            Button("Add key", action: manageKeys).buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
-                        }
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button("Manage keys…", action: manageKeys).buttonStyle(JarvisButtonStyle(.quiet, height: 26, compact: true))
-                }
-                .padding(.vertical, 8)
-                .rowDivider()
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                if locked {
-                    Text("A job is running. Settings are locked until it ends.").font(Typeface.body).foregroundStyle(Palette.secondary)
-                }
-                HStack(spacing: 8) {
-                    Button("Sounds good", action: agree).buttonStyle(JarvisButtonStyle(.primary, height: 40))
-                        .help("Save these settings.")
-                    Button("Try a dry run first", action: dryRunFirst).buttonStyle(JarvisButtonStyle(.quiet, height: 40))
-                        .help("Jarvis looks at your screen and says what it would do; nothing is clicked or typed.")
-                }
-                .disabled(locked)
+                .id(pane)
+                footer
             }
         }
         .tint(Palette.accent)
-        .frame(maxWidth: 640, alignment: .leading)
-        .padding(EdgeInsets(top: 32, leading: 32, bottom: 32, trailing: 32))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.background)
         .foregroundStyle(Palette.text)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(SettingsPane.allCases) { item in
+                Button { pane = item } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(item.tint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Text(item.title).font(.system(size: 13, weight: item == pane ? .semibold : .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8).frame(height: 36)
+                    .background(item == pane ? Palette.orbDeep : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(item == pane ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .frame(width: 188)
+        .frame(maxHeight: .infinity)
+        .card(radius: Radius.insetCard)
+        .padding(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 0))
+    }
+
+    /// Saves the choices of every page; the models change on their own, at once.
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button("Sounds good", action: agree).buttonStyle(JarvisButtonStyle(.primary)).help("Save these settings.")
+            Button("Try a dry run first", action: dryRunFirst).buttonStyle(JarvisButtonStyle(.quiet))
+                .help("Jarvis looks at your screen and says what it would do; nothing is clicked or typed.")
+            Spacer(minLength: 8)
+            Text(locked ? "A job is running. Settings are locked until it ends." : changed ? "Not saved yet. Jarvis restarts to use these." : "")
+                .font(Typeface.small).foregroundStyle(Palette.secondary).lineLimit(2)
+        }
+        .disabled(locked)
+        .padding(.horizontal, 28).padding(.vertical, 14)
+        .rowDivider()
+    }
+
+    @ViewBuilder private var page: some View {
+        switch pane {
+        case .general: generalPage
+        case .voice: voicePage
+        case .models: modelsPage
+        case .apps: appsPage
+        case .privacy: privacyPage
+        }
+    }
+
+    @ViewBuilder private var generalPage: some View {
+        @Bindable var draft = draft
+        SettingsSection("Permissions") {
+            ForEach(senses) { sense in
+                SettingsRow(sense.permission, help: Self.senseHelp(sense)) {
+                    switch sense.state {
+                    case .allowed:
+                        StatusDot(text: "Allowed", on: true)
+                    case .notAsked:
+                        Text("Asked when you start").font(Typeface.small).foregroundStyle(Palette.secondary)
+                    case .off:
+                        Button("Allow…") { openSense(sense) }
+                            .buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
+                            .accessibilityLabel("Open System Settings for \(sense.permission)")
+                    }
+                }
+            }
+        }
+        SettingsSection("Spending") {
+            SettingsRow("Daily limit", help: "Jarvis stops spending on providers when it reaches this.") {
+                Picker("Daily limit", selection: $draft.dayCap) {
+                    Text(settingsCapTitle).tag(Double?.none)
+                    ForEach(DayCap.choices, id: \.self) { Text(DayCap.words($0) ?? "No limit").tag(Double?.some($0)) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+            }
+        }
+        .disabled(locked)
+        SettingsSection("Memory") {
+            SettingsRow("Remember what you tell me", help: draft.memory ? "Kept on this Mac, between sessions." : "Jarvis forgets everything when a session ends.") {
+                Toggle("Remember what you tell me", isOn: $draft.memory).toggleStyle(.switch).labelsHidden()
+            }
+        }
+        .disabled(locked)
+        SettingsSection("Shortcuts") {
+            SettingsRow("Interrupt and stop", help: "Space cuts Jarvis off. Esc twice stops everything.") {
+                HStack(spacing: 4) { Keycap("space"); Text("·").foregroundStyle(Palette.secondary); Keycap("esc"); Keycap("esc") }
+            }
+        }
+    }
+
+    @ViewBuilder private var voicePage: some View {
+        @Bindable var draft = draft
+        SettingsSection("Talking") {
+            SettingsRow("Voice provider", help: "Who Jarvis talks with you through. The rest of Jarvis is under Models.") {
+                Picker("Voice provider", selection: $draft.backend) {
+                    ForEach(VoiceBackend.allCases) { Text(Self.backendTitle($0)).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+            }
+            if draft.backend == .local, let speech {
+                SpeechSetupRow(setup: speech, action: speechAction, enabled: !locked).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
+            }
+            SettingsRow("Sound plays on", help: draft.echo.help) {
+                Picker("Sound plays on", selection: $draft.echo) {
+                    ForEach(EchoChoice.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+        }
+        .disabled(locked)
+    }
+
+    @ViewBuilder private var modelsPage: some View {
+        if let status, !status.inUseNow.isEmpty {
+            SettingsSection("In use now") { InUseList(status: status) }
+            if let localModels, !status.presets.isEmpty {
+                SettingsSection("Change them all at once") {
+                    SettingsRow("Run Jarvis on", help: status.currentPreset?.note ?? "Your own mix. Pick one to change every part; Jarvis restarts with it.") {
+                        Picker("Run Jarvis on", selection: Binding(get: { status.currentPreset?.id ?? "" }, set: { if !$0.isEmpty { localModels.action(.usePreset($0)) } })) {
+                            if status.currentPreset == nil { Text("My own mix").tag("") }
+                            ForEach(status.presets) { Text($0.label).tag($0.id) }
+                        }
+                        .pickerStyle(.menu).labelsHidden().fixedSize().disabled(!localModels.enabled)
+                    }
+                }
+            }
+        } else {
+            Text("The models show here once Jarvis is running.").font(Typeface.body).foregroundStyle(Palette.secondary)
+        }
+        if let localModels {
+            SettingsSection("Models on this Mac") { localModels }
+        }
+        SettingsSection("API keys") {
+            ForEach(keys) { key in
+                SettingsRow("\(key.label) key", help: key.status) {
+                    if key.ready {
+                        StatusDot(text: "Ready", on: true)
+                    } else {
+                        Button("Add key", action: manageKeys).buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Manage keys…", action: manageKeys).buttonStyle(JarvisButtonStyle(.quiet, height: 26, compact: true))
+            }
+            .padding(.vertical, 8)
+            .rowDivider()
+        }
+    }
+
+    @ViewBuilder private var appsPage: some View {
+        @Bindable var draft = draft
+        SettingsSection("Mouse and keyboard") {
+            SettingsRow("Jarvis can use your apps", help: draft.control.help) {
+                Picker("Jarvis can use your apps", selection: $draft.control) {
+                    ForEach(ControlChoice.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            switch draft.control {
+            case .off:
+                EmptyView()
+            case .background, .drive:
+                SettingsRow("Ask before using an app", help: draft.control == .drive
+                    ? "Once per session: one Allow covers every job until Jarvis restarts or you press STOP."
+                    : "Jarvis shows a card and waits for your OK.") {
+                    Picker("Ask before using an app", selection: $draft.ask) {
+                        ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                SettingsRow("How I do it", help: draft.route.help) {
+                    Picker("How I do it", selection: $draft.route) {
+                        ForEach(RouteChoice.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+            case .dryRun:
+                SettingsRow("Ask before using an app", help: "In this mode Jarvis always asks first.") {
+                    Text("Before every job").font(Typeface.body).foregroundStyle(Palette.secondary)
+                }
+            }
+        }
+        .disabled(locked)
+    }
+
+    @ViewBuilder private var privacyPage: some View {
+        @Bindable var draft = draft
+        SettingsSection("What Jarvis shares") {
+            SettingsRow("Share", help: draft.shareMode.note) {
+                Picker("Share", selection: $draft.shareMode) {
+                    ForEach(ShareKind.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            OfflineSwitch(on: draft.offline, enabled: !locked, offThisMac: changed ? [] : status?.rolesOffThisMac ?? []) { draft.offline = $0 }
+                .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
+            if !changed, let status, LocalStatusSection.showsLines(status) {
+                LocalStatusSection(status: status)
+                    .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
+            }
+            DisclosureGroup(isExpanded: $showLeaves) {
+                leavesBlock.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                Text("What leaves your Mac").font(Typeface.bodyStrong)
+            }
+            .padding(.vertical, 12)
+            .rowDivider()
+        }
     }
 
     // MARK: - Words
@@ -428,7 +536,7 @@ private struct StatusDot: View {
     }
 }
 
-private extension View {
+extension View {
     /// The hairline between rows of a section.
     func rowDivider() -> some View {
         overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }

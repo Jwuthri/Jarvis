@@ -16,9 +16,9 @@ judgments around each action, in tens of milliseconds to a few hundred, never a 
 Every backend implements ``Decider.decide(questions, text=, images=, state=) -> list[Answer]``, answers in
 question order. Backends, by spec (the "decision" role of the settings, ``make_decider``):
 
-- ``openai:gpt-6-luna``: the OpenAI Decisions API, POST /v1/decisions (API reference read on 2026-12-21:
-  input parts, questions of type predicate, choice or score with levels, answers in order, a refusal per
-  question possible). The cloud default.
+- ``openai:gpt-6-luna``: the OpenAI Decisions API, POST /v1/decisions (checked against the API on 2026-12-21 with
+  scripts/check_decider.py: input is a list of messages, bare content parts get HTTP 400; questions of type
+  predicate, choice or score with levels, answers in order, a refusal per question possible). The cloud default.
 - ``openrouter:<model>``: Jev on OpenRouter's Decisions endpoint (``typesafe/jev-1.14``), with OPENROUTER_API_KEY.
 - ``local:selfjev-4b-vision``: SelfJev on this Mac (``providers/selfjev_mlx.decide``: the SelfJev LoRA on the
   shared Qwen3.5-4B), through ``SelfJevDecider``: predicate -> Noul, choice -> Choice, score -> Score.
@@ -331,7 +331,7 @@ class OpenAIDecider:
         if state:
             parts.append({"type": "input_text", "text": json.dumps(state, ensure_ascii=False)})
         parts += [_image_part(jpeg) for jpeg in images]
-        body = {"model": self.model, "input": parts, "questions": [_wire_question(q) for q in questions]}
+        body = {"model": self.model, "input": [{"type": "message", "role": "user", "content": parts}], "questions": [_wire_question(q) for q in questions]}
         reply = await self.post(self.url, body, {"Authorization": f"Bearer {self.key}"}, REMOTE_TIMEOUT_S)
         return parse_answers(questions, reply.get("answers"), self.name, start)
 

@@ -1152,6 +1152,10 @@ class Session:
         """The user's Download click on a model of this Mac; refused in offline mode. Runs on after this session ends."""
         await provider_catalog.start_download(message["id"], self._send, offline=net_guard.offline())
 
+    async def _on_model_cancel(self, message: dict[str, Any]) -> None:
+        """The user's Cancel click on a download."""
+        await provider_catalog.cancel_download(message["id"], self._send)
+
     async def _on_memory_list(self, message: dict[str, Any]) -> None:
         if self._memory is None:
             await self._send_error("memory_off", "memory.list ignored: the brain was started with --no-memory")

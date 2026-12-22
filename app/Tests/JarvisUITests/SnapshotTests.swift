@@ -424,13 +424,17 @@ private final class Clock {
         ]
         let keys = [KeyRow(label: "OpenAI", status: "In your Keychain", ready: true), KeyRow(label: "Anthropic", status: "Not added yet", ready: false)]
         // Native pickers and switches are AppKit views: only a window draws them.
-        try renderInWindow("agreement", width: 760, height: 1520) {
-            AgreementView(
-                draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
-                status: nil, changed: false, speech: nil, speechAction: { _ in },
-                openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}, showLeaves: true
-            )
-            .padding(-24)
+        let status = BrainStatus(try Self.onlineSettings())
+        let models = LocalModelsSection(status: status, downloads: [:], confirm: nil, note: nil, enabled: true) { _ in }
+        for pane in SettingsPane.allCases {
+            try renderInWindow("settings-\(pane.rawValue)", width: 860, height: 680) {
+                AgreementView(
+                    draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
+                    status: status, changed: false, speech: nil, speechAction: { _ in },
+                    openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}, showLeaves: true, pane: pane, localModels: models
+                )
+                .padding(-24)
+            }
         }
     }
 
@@ -467,12 +471,12 @@ private final class Clock {
             ("agreement-this-mac", SpeechSetup.Model.notInstalled, sample.model.brainStatus),
             ("agreement-this-mac-ready", SpeechSetup.Model.installed, sample.model.brainStatus),
         ] {
-            try renderInWindow(name, width: 760, height: 1520) {
+            try renderInWindow(name, width: 860, height: 680) {
                 AgreementView(
                     draft: draft, senses: senses, keys: keys, reportedDayCap: nil, locked: false,
                     status: status, changed: false,
                     speech: SpeechSetup(language: "English (United States)", model: model, permission: .notNeeded), speechAction: { _ in },
-                    openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}
+                    openSense: { _ in }, manageKeys: {}, agree: {}, dryRunFirst: {}, pane: name.hasSuffix("ready") ? .privacy : .voice
                 )
                 .padding(-24)
             }
@@ -492,8 +496,23 @@ extension SnapshotTests {
         ]
         let confirm = SettingsConfirm(values: .object([:]), confirmId: "c-1", lines: ["Offline mode turns on: Jarvis refuses connections to other computers."])
         try render("local-models", width: 720) {
-            LocalModelsSection(status: status, downloads: downloads, confirm: confirm, note: nil, enabled: true) { _ in }.padding(24)
+            VStack(spacing: 16) {
+                let section = LocalModelsSection(status: status, downloads: downloads, confirm: confirm, note: nil, enabled: true, open: ["speech": true]) { _ in }
+                ModelsNotice(section: section)
+                InUseList(status: status)
+                section
+            }
+            .padding(24)
         }
+    }
+
+    /// The same models with every role on OpenAI, as after "All OpenAI".
+    static func onlineSettings() throws -> JSONValue {
+        let roles = #"{"voice":{"provider":"openai","model":"gpt-realtime-2.1","voice":"marin"},"vision":{"provider":"openai","model":"gpt-6.1-terra"},"worker":{"provider":"openai","model":"gpt-6.2-sol"},"control":{"provider":"openai","model":"gpt-6.1-terra"},"summary":{"provider":"openai","model":"gpt-6-luna"},"decision":{"provider":"openai","model":"gpt-6-luna"}}"#
+        func json(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+        return try json(localModelsJSON).setting(["values", "roles"], json(roles)).setting(["running"], json("[]"))
+            .setting(["catalog", "providers"], json(#"[{"id":"openai","label":"OpenAI","short":"OpenAI"}]"#))
+            .setting(["catalog", "presets"], json(#"[{"id":"all_openai","label":"All OpenAI","note":"Everything on OpenAI: one key.","limits":{"offline":false},"roles":"# + roles + "}]"))
     }
 
     static let localModelsJSON = #"""
