@@ -40,6 +40,9 @@ public struct BoardView: View {
                     OrbBlock(model: model, levels: levels, start: start).padding(.bottom, 8)
                     Hairline()
                     if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() }.padding(.top, 12) }
+                    if let status = model.brainStatus, let text = status.keyNotice, let provider = status.keysNeeded.first?.provider {
+                        KeyLine(text: text) { commands.showKey(provider) }.padding(.top, 12)
+                    }
                     if let banner = model.controlBanner { QuietLine(text: banner).padding(.top, 10) }
                     Conversation(model: model, ui: ui, now: now)
                     if let status = model.toolStatus(now: now) {

@@ -311,11 +311,24 @@ daily limit, memory, shortcuts), **Voice**, **Models**, **Using your apps** and 
 keeps the choices of every page and restarts the brain when they changed; **Try a dry run first** does the
 same with control jobs as a dry run. Reading the permission states never asks for them.
 
-**Models** says what runs now: each part of Jarvis with its model and where it runs, an online provider or
-this Mac. **Run Jarvis on** changes every part at once, for example to All OpenAI or All on this Mac. The
-models of this Mac are in four lists that stay closed until you open them; a download shows its progress and
-a **Cancel** button (what is here already stays, so a later download goes on from it). These changes apply at
-once and are kept for the next start: the app passes `--voice-from-app`, so its start flags lock nothing here.
+**Models** has four rows: **Speech to text**, **Text to speech**, **Agent** and **Decisions**. Each says what it
+runs on now and opens to its models, **Local** (this Mac) or **Cloud**. Every row is a choice of its own, for
+example gpt-realtime for speech and Jev for decisions. Only the two speech rows go together: a live voice model
+hears and speaks, and the voice of this Mac needs both. Moving the agent to another provider takes its helpers
+(apps, looking, memory, answers) to that provider's default models where it has them. **Use** applies at once and
+is kept for the next start (the app passes `--voice-from-app`, so its start flags lock nothing here). A model whose
+provider has no key asks for the key first; it goes to the Keychain, Jarvis restarts and then uses the model. When
+something in use has no key, its row and the main window say so. **Run Jarvis on** changes every row at once. A
+download shows its progress and a **Cancel** button (what is here already stays, so a later download goes on from it).
+
+| Decisions run on | Key |
+|---|---|
+| `gpt-6-luna` on OpenAI's Decisions API (default) | `OPENAI_API_KEY` |
+| `gemini-decision-2` on Google's Decisions API (not tested yet) | `GEMINI_API_KEY` |
+| Jev, `typesafe/jev-1.14`, through OpenRouter | `OPENROUTER_API_KEY` |
+| SelfJev on this Mac | none |
+
+`PYTHONPATH=brain python scripts/check_decider.py openrouter:typesafe/jev-1.14` asks one of them live.
 
 | Choice | Values | What the brain is started with |
 |---|---|---|

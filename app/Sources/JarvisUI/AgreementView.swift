@@ -78,13 +78,16 @@ public struct Sense: Identifiable, Sendable, Equatable {
 
 /// A provider key and whether the Keychain holds it.
 public struct KeyRow: Identifiable, Sendable, Equatable {
+    /// The provider's id, such as "openrouter".
+    public let provider: String
     public let label: String
     public let status: String
     public let ready: Bool
 
-    public var id: String { label }
+    public var id: String { provider }
 
-    public init(label: String, status: String, ready: Bool) {
+    public init(provider: String, label: String, status: String, ready: Bool) {
+        self.provider = provider
         self.label = label
         self.status = status
         self.ready = ready
@@ -145,10 +148,12 @@ public struct AgreementView: View {
     let speechAction: (SpeechSetup.Action) -> Void
     let openSense: (Sense) -> Void
     let manageKeys: () -> Void
+    /// Ask for one provider's key.
+    let addKey: (String) -> Void
     let agree: () -> Void
     let dryRunFirst: () -> Void
     /// The models of this Mac to download and use; nil before the brain sends its list.
-    let localModels: LocalModelsSection?
+    let localModels: ModelsSection?
     /// "What leaves your Mac" starts collapsed.
     @State private var showLeaves: Bool
     @State private var pane: SettingsPane
@@ -156,8 +161,8 @@ public struct AgreementView: View {
     public init(
         draft: AgreementDraft, senses: [Sense], keys: [KeyRow], reportedDayCap: Double?, locked: Bool,
         status: BrainStatus?, changed: Bool, speech: SpeechSetup?, speechAction: @escaping (SpeechSetup.Action) -> Void,
-        openSense: @escaping (Sense) -> Void, manageKeys: @escaping () -> Void, agree: @escaping () -> Void, dryRunFirst: @escaping () -> Void,
-        showLeaves: Bool = false, pane: SettingsPane = .general, localModels: LocalModelsSection? = nil
+        openSense: @escaping (Sense) -> Void, manageKeys: @escaping () -> Void, addKey: @escaping (String) -> Void, agree: @escaping () -> Void, dryRunFirst: @escaping () -> Void,
+        showLeaves: Bool = false, pane: SettingsPane = .general, localModels: ModelsSection? = nil
     ) {
         self.draft = draft
         self.senses = senses
@@ -170,6 +175,7 @@ public struct AgreementView: View {
         self.speechAction = speechAction
         self.openSense = openSense
         self.manageKeys = manageKeys
+        self.addKey = addKey
         self.agree = agree
         self.dryRunFirst = dryRunFirst
         self.localModels = localModels
@@ -299,11 +305,18 @@ public struct AgreementView: View {
     @ViewBuilder private var voicePage: some View {
         @Bindable var draft = draft
         SettingsSection("Talking") {
-            SettingsRow("Voice provider", help: "Who Jarvis talks with you through. The rest of Jarvis is under Models.") {
-                Picker("Voice provider", selection: $draft.backend) {
-                    ForEach(VoiceBackend.allCases) { Text(Self.backendTitle($0)).tag($0) }
+            if let voice = status?.now(.voice), draft.backend != .fake {
+                // One place to choose it: Models.
+                SettingsRow("Voice", help: "\(voice.model), \(voice.onThisMac ? "on this Mac" : "on \(voice.place)").") {
+                    Button("Change in Models") { pane = .models }.buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
                 }
-                .pickerStyle(.menu).labelsHidden().fixedSize()
+            } else {
+                SettingsRow("Voice provider", help: "Who Jarvis talks with you through.") {
+                    Picker("Voice provider", selection: $draft.backend) {
+                        ForEach(VoiceBackend.allCases) { Text(Self.backendTitle($0)).tag($0) }
+                    }
+                    .pickerStyle(.menu).labelsHidden().fixedSize()
+                }
             }
             if draft.backend == .local, let speech {
                 SpeechSetupRow(setup: speech, action: speechAction, enabled: !locked).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).rowDivider()
@@ -319,12 +332,12 @@ public struct AgreementView: View {
     }
 
     @ViewBuilder private var modelsPage: some View {
-        if let status, !status.inUseNow.isEmpty {
-            SettingsSection("In use now") { InUseList(status: status) }
-            if let localModels, !status.presets.isEmpty {
+        if let status, let localModels, status.now(.speech) != nil {
+            SettingsSection("What Jarvis runs on") { localModels }
+            if !status.presets.isEmpty {
                 SettingsSection("Change them all at once") {
                     SettingsRow("Run Jarvis on", help: status.currentPreset?.note ?? "Your own mix. Pick one to change every part; Jarvis restarts with it.") {
-                        Picker("Run Jarvis on", selection: Binding(get: { status.currentPreset?.id ?? "" }, set: { if !$0.isEmpty { localModels.action(.usePreset($0)) } })) {
+                        Picker("Run Jarvis on", selection: Binding(get: { status.currentPreset?.id ?? "" }, set: { if !$0.isEmpty { localModels.action(.choose(.preset($0))) } })) {
                             if status.currentPreset == nil { Text("My own mix").tag("") }
                             ForEach(status.presets) { Text($0.label).tag($0.id) }
                         }
@@ -335,16 +348,15 @@ public struct AgreementView: View {
         } else {
             Text("The models show here once Jarvis is running.").font(Typeface.body).foregroundStyle(Palette.secondary)
         }
-        if let localModels {
-            SettingsSection("Models on this Mac") { localModels }
-        }
         SettingsSection("API keys") {
             ForEach(keys) { key in
-                SettingsRow("\(key.label) key", help: key.status) {
+                let needed = status?.keysNeeded.first { $0.provider == key.provider }
+                SettingsRow("\(key.label) key", help: needed.map { "Missing. Needed for: \($0.titles.joined(separator: ", ").lowercased())." } ?? key.status) {
                     if key.ready {
                         StatusDot(text: "Ready", on: true)
                     } else {
-                        Button("Add key", action: manageKeys).buttonStyle(JarvisButtonStyle(.secondary, height: 26, compact: true))
+                        Button("Add key…") { addKey(key.provider) }
+                            .buttonStyle(JarvisButtonStyle(needed == nil ? .secondary : .primary, height: 26, compact: true))
                     }
                 }
             }

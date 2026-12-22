@@ -877,6 +877,24 @@ public final class SessionModel {
         if let message = settingsMessage?.applyUsing(model) { sendApply(message) }
     }
 
+    /// The first provider whose key ``choice`` needs and the brain does not have.
+    public func missingKey(for choice: ModelChoice) -> String? {
+        guard let settings = settingsMessage, let message = settings.apply(choice) else { return nil }
+        return settings.missingKeys(in: message).first
+    }
+
+    /// Apply a choice of Settings > Models.
+    public func choose(_ choice: ModelChoice) {
+        if case .preset(let id) = choice { return usePreset(id) }
+        if let message = settingsMessage?.apply(choice) { sendApply(message) }
+    }
+
+    /// The voice name of the live voice in use, such as "marin".
+    public func useVoice(_ name: String) {
+        guard let settings = settingsMessage, let values = settings.raw["values"] else { return }
+        sendApply(settings.apply(values.setting(["roles", "voice", "voice"], .string(name))))
+    }
+
     /// Apply a preset of the catalogue, such as "on_this_mac". A preset that asks for approval "each" first
     /// takes approvals back, which the brain keeps across the restart the settings bring.
     public func usePreset(_ id: String) {

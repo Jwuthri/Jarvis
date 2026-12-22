@@ -20,6 +20,9 @@ question order. Backends, by spec (the "decision" role of the settings, ``make_d
   scripts/check_decider.py: input is a list of messages, bare content parts get HTTP 400; questions of type
   predicate, choice or score with levels, answers in order, a refusal per question possible). The cloud default.
 - ``openrouter:<model>``: Jev on OpenRouter's Decisions endpoint (``typesafe/jev-1.14``), with OPENROUTER_API_KEY.
+  Questions and answers are maps by name (checked against the API on 2026-12-21).
+- ``gemini:gemini-decision-2``: Google's Decisions API, with GEMINI_API_KEY. Same maps; written from its documentation,
+  not yet asked live.
 - ``local:selfjev-4b-vision``: SelfJev on this Mac (``providers/selfjev_mlx.decide``: the SelfJev LoRA on the
   shared Qwen3.5-4B), through ``SelfJevDecider``: predicate -> Noul, choice -> Choice, score -> Score.
 - ``heuristic``: ``LocalDecider``, offline and instant, deliberately cautious: the fallback of every backend.
@@ -60,6 +63,7 @@ REMOTE_TIMEOUT_S = 2.5  # a decision slower than this is answered by the heurist
 LOCAL_TIMEOUT_S = 8.0
 OPENAI_URL = "https://api.openai.com/v1/decisions"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/decisions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 
 
 class MalformedDecision(ValueError):
@@ -336,13 +340,80 @@ class OpenAIDecider:
         return parse_answers(questions, reply.get("answers"), self.name, start)
 
 
-@dataclass
-class OpenRouterDecider(OpenAIDecider):
-    """Jev (or another decision model) on OpenRouter's Decisions endpoint, same request shape."""
+def _keyed_question(q: Question) -> dict[str, Any]:
+    """A question as OpenRouter and Google take it, in a map by name. A choice's keys are the options' numbers, with
+    the option as the description: an option can be longer than a key may be (128 characters at Google)."""
+    item: dict[str, Any] = {"type": "noul" if q.kind == "predicate" else q.kind, "instructions": q.instructions}
+    if q.kind == "choice":
+        item["criteria"] = {str(i): option for i, option in enumerate(q.options)}
+    elif q.kind == "score":
+        item["criteria"] = list(_legend(q))
+    return item
 
+
+def keyed_rows(questions: Sequence[Question], answers: Any) -> list[dict[str, Any]]:
+    """Answers that come back in a map by name, as the rows ``parse_answers`` checks."""
+    if not isinstance(answers, dict):
+        raise MalformedDecision("the decision answers do not match the questions")
+    rows: list[dict[str, Any]] = []
+    for q in questions:
+        found = answers.get(q.name)
+        row = dict(found) if isinstance(found, dict) else {}
+        if q.kind == "predicate" and row.get("type") == "noul":
+            row = {"type": "predicate", "probability": row.get("noul")}
+        elif q.kind == "choice":
+            row["choice"] = {str(i): option for i, option in enumerate(q.options)}.get(str(row.get("choice")))
+        rows.append(row)
+    return rows
+
+
+@dataclass
+class OpenRouterDecider:
+    """Jev (or another decision model) on OpenRouter's Decisions endpoint
+    (https://openrouter.ai/docs/guides/features/decisions)."""
+
+    key: str
     url: str = OPENROUTER_URL
     model: str = "typesafe/jev-1.14"
+    post: Post = _post
     name: str = "openrouter:typesafe/jev-1.14"
+
+    def _request(self, text: str, images: Sequence[bytes]) -> tuple[dict[str, Any], dict[str, str]]:
+        """The body without its questions, and the header with the key."""
+        body: dict[str, Any] = {"model": self.model, "state": text}
+        if images:  # every asset must be named in the state
+            names = [f"screenshot_{i}" for i in range(1, len(images) + 1)]
+            body["state"] = text + "\nScreenshots: " + ", ".join(names)
+            body["assets"] = {
+                name: {"format": "jpeg", "data_base64": base64.b64encode(jpeg).decode("ascii")} for name, jpeg in zip(names, images)
+            }
+        return body, {"Authorization": f"Bearer {self.key}"}
+
+    async def decide(
+        self, questions: Sequence[Question], *, text: str = "", images: Sequence[bytes] = (), state: dict[str, Any] | None = None,
+    ) -> list[Answer]:
+        start = time.perf_counter()
+        body, headers = self._request((text or "(no text)") + ("\n" + json.dumps(state, ensure_ascii=False) if state else ""), images)
+        body["questions"] = {q.name: _keyed_question(q) for q in questions}
+        reply = await self.post(self.url, body, headers, REMOTE_TIMEOUT_S)
+        return parse_answers(questions, keyed_rows(questions, reply.get("answers")), self.name, start)
+
+
+@dataclass
+class GeminiDecider(OpenRouterDecider):
+    """Google's decision model on the Gemini Decisions API (https://aistudio.google.com/docs/decisions)."""
+
+    url: str = GEMINI_URL
+    model: str = "gemini-decision-2"
+    name: str = "gemini:gemini-decision-2"
+
+    def _request(self, text: str, images: Sequence[bytes]) -> tuple[dict[str, Any], dict[str, str]]:
+        blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        blocks += [
+            {"type": "image", "data": base64.b64encode(jpeg).decode("ascii"), "mime_type": "image/jpeg", "resolution": "low"}
+            for jpeg in images
+        ]
+        return {"model": self.model, "input": blocks}, {"x-goog-api-key": self.key}
 
 
 SelfJevDecide = Callable[..., Awaitable[dict[str, Any]]]  # selfjev_mlx.decide(state, {name: question})
@@ -469,6 +540,12 @@ def make_decider(
         if env.get("OPENROUTER_API_KEY"):
             return Guarded(OpenRouterDecider(env["OPENROUTER_API_KEY"], model=model, name=f"openrouter:{model}"))
         return Fallback(spec, "no OPENROUTER_API_KEY")
+    if provider == "gemini":
+        model = model or "gemini-decision-2"
+        key = env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY")
+        if key:
+            return Guarded(GeminiDecider(key, model=model, name=f"gemini:{model}"))
+        return Fallback(spec, "no GEMINI_API_KEY")
     if provider == "local":
         model = model or "selfjev-4b-vision"
         problem = local_problem()

@@ -42,6 +42,8 @@ final class AppController: SessionEffects, AppCommands {
     private var lastEscape = 0.0
     private var micLightOff: DispatchWorkItem?
     private var restarting = false
+    /// A model choice that waited for its key: applied when the restarted brain sends its settings.
+    private var pendingChoice: ModelChoice?
     /// The panels' options, read once when the app starts.
     private let surfaceOptions = SurfaceOptions.load(.standard)
     /// A session without audio devices (PracticeAudio), read once when the app starts.
@@ -139,7 +141,11 @@ final class AppController: SessionEffects, AppCommands {
     }
 
     /// Start the brain again after it stopped (the user's click).
-    func restartBrain() {
+    func restartBrain() { restartBrain(then: nil) }
+
+    /// Start the brain again, then apply ``choice``.
+    func restartBrain(then choice: ModelChoice?) {
+        pendingChoice = choice
         guard !restarting else { return }
         restarting = true
         Task {
@@ -201,6 +207,24 @@ final class AppController: SessionEffects, AppCommands {
             agreement.offline = settings.status.offline ?? agreement.offline
         }
         model.receive(message)
+        if case .settings = message, !restarting, let choice = pendingChoice {
+            pendingChoice = nil
+            choose(choice)
+        }
+    }
+
+    /// A choice in Settings > Models. One that needs a key Jarvis does not have asks for it first, and changes nothing until then.
+    func choose(_ choice: ModelChoice) {
+        if let provider = model.missingKey(for: choice) {
+            ui.keyEntry = KeyEntry(provider: provider, choice: choice)
+            return
+        }
+        // Every job asks first from the next start too ("Before every job").
+        if case .preset(let id) = choice, LocalModel.presetApproval(id, in: model.settingsMessage?.raw) == "each" {
+            agreement.ask = .each
+            UserDefaults.standard.set(AskChoice.each.rawValue, forKey: BrainSettings.askKey)
+        }
+        model.choose(choice)
     }
 
     /// The brain went away: forget the socket and tell the model.
@@ -294,6 +318,11 @@ final class AppController: SessionEffects, AppCommands {
         panels.closeConsole(because: "Settings opens")
         openSettingsWindow?()
         if !model.controlRunning { NSApp.activate() }
+    }
+
+    func showKey(_ provider: String) {
+        ui.keyEntry = KeyEntry(provider: provider)
+        showSettings()
     }
 
     /// The user agreed to the letter: keep its choices, and restart the brain when they changed.

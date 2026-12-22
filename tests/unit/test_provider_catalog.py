@@ -96,7 +96,7 @@ class ModelsTest(unittest.TestCase):
 class ChoicesTest(unittest.TestCase):
     def test_every_role_and_provider_pair(self) -> None:
         choices = {(c["role"], c["provider"]): c for c in message()["choices"]}
-        self.assertEqual(len(choices), 4 + 5 * 6 + 3)  # the decision model: OpenAI, OpenRouter or this Mac
+        self.assertEqual(len(choices), 4 + 5 * 6 + 4)  # the decision model: OpenAI, Google, OpenRouter or this Mac
         self.assertNotIn(("voice", "openrouter"), choices)
         self.assertNotIn(("voice", "anthropic"), choices)
         unavailable = {pair: c["reason"] for pair, c in choices.items() if not c["available"]}
@@ -193,7 +193,7 @@ class OnThisMacTest(unittest.TestCase):
         self.assertEqual(catalog.PROVIDERS, ("anthropic", "openai", "gemini", "xai", "openrouter", "local"))
         self.assertEqual(catalog.VOICE_PROVIDERS, ("openai", "gemini", "xai", "local"))
         self.assertEqual(catalog.ROLES, ("voice", "vision", "worker", "control", "summary", "talk", "decision"))
-        self.assertEqual(catalog.providers_for("decision"), ("openai", "openrouter", "local"))
+        self.assertEqual(catalog.providers_for("decision"), ("openai", "gemini", "openrouter", "local"))
         self.assertEqual(catalog.default_model("decision", "openai"), "gpt-6-luna")
         self.assertEqual(catalog.CHAT_ROLES, ("vision", "worker", "control", "summary"))
         self.assertEqual(catalog.providers_for("talk"), catalog.PROVIDERS)
@@ -233,7 +233,8 @@ class OnThisMacTest(unittest.TestCase):
                 "SelfJev (Qwen3.5-4B with the SelfJev adapter) on this Mac. Until it is installed, a simple offline check "
                 "answers, which asks you before more actions."
             ),
-            ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint. Not tested yet.",
+            ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint.",
+            ("decision", "gemini"): "Google's Decisions API. Not tested yet.",
         })
         self.assertTrue(choices[("talk", "openai")]["available"])
 

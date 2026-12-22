@@ -104,6 +104,7 @@ struct AgreementScreen: View {
                 speechAction: { controller.speechSetup.perform($0, language: language) },
                 openSense: { NSWorkspace.shared.open($0.settingsURL) },
                 manageKeys: { controller.ui.showKeys = true },
+                addKey: { controller.ui.keyEntry = KeyEntry(provider: $0) },
                 agree: {
                     controller.agree()
                     done()
@@ -114,7 +115,7 @@ struct AgreementScreen: View {
                     done()
                 },
                 localModels: model.brainStatus.flatMap { status in
-                    status.models.isEmpty ? nil : LocalModelsSection(
+                    ModelsSection(
                         status: status, downloads: model.downloads, confirm: model.settingsConfirm, note: model.settingsNote,
                         enabled: model.job?.isLive != true
                     ) { action in
@@ -122,13 +123,9 @@ struct AgreementScreen: View {
                         case .download(let id): model.downloadModel(id)
                         case .cancelDownload(let id): model.cancelDownload(id)
                         case .use(let local): model.useModel(local)
-                        case .usePreset(let id):
-                            // Every job asks first from the next start too ("Before every job").
-                            if LocalModel.presetApproval(id, in: model.settingsMessage?.raw) == "each" {
-                                controller.agreement.ask = .each
-                                UserDefaults.standard.set(AskChoice.each.rawValue, forKey: BrainSettings.askKey)
-                            }
-                            model.usePreset(id)
+                        case .choose(let choice): controller.choose(choice)
+                        case .voiceName(let name): model.useVoice(name)
+                        case .addKey(let provider): controller.ui.keyEntry = KeyEntry(provider: provider)
                         case .confirm: model.confirmSettings()
                         case .cancel: model.cancelSettings()
                         }
@@ -148,6 +145,9 @@ struct AgreementScreen: View {
             .frame(width: 760)
             .background(Palette.background)
             .jarvisRoot()
+        }
+        .sheet(item: Binding(get: { controller.ui.keyEntry }, set: { controller.ui.keyEntry = $0 })) {
+            KeyEntryView(entry: $0, keys: keys, controller: controller)
         }
         .task(id: language) { await controller.speechSetup.refresh(language: language) }
         .onAppear {

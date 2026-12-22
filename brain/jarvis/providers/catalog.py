@@ -45,8 +45,9 @@ ROLES: tuple[Role, ...] = ("voice", "vision", "worker", "control", "summary", "t
 CHAT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary")
 PROVIDERS: tuple[Provider, ...] = ("anthropic", "openai", "gemini", "xai", "openrouter", "local")
 VOICE_PROVIDERS: tuple[Provider, ...] = ("openai", "gemini", "xai", "local")
-# The decision model answers typed questions (jarvis.decide): the OpenAI and OpenRouter Decisions APIs, or SelfJev here.
-DECISION_PROVIDERS: tuple[Provider, ...] = ("openai", "openrouter", "local")
+# The decision model answers typed questions (jarvis.decide): the Decisions APIs of OpenAI, Google and OpenRouter, or
+# SelfJev here. It is a choice of its own: no other role changes it.
+DECISION_PROVIDERS: tuple[Provider, ...] = ("openai", "gemini", "openrouter", "local")
 # The roles that answer through a chat model: the work roles and the talk model.
 TEXT_ROLES: tuple[Role, ...] = ("vision", "worker", "control", "summary", "talk")
 
@@ -150,7 +151,8 @@ CHOICE_NOTES: Mapping[tuple[Role, Provider], str] = MappingProxyType({
         "SelfJev (Qwen3.5-4B with the SelfJev adapter) on this Mac. Until it is installed, a simple offline check answers, "
         "which asks you before more actions."
     ),
-    ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint. Not tested yet.",
+    ("decision", "openrouter"): "Jev on OpenRouter's Decisions endpoint.",
+    ("decision", "gemini"): "Google's Decisions API. Not tested yet.",
 })
 
 
@@ -246,6 +248,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
     # The OpenAI Decisions API serves gpt-6-luna only (API reference, 2026-12-21).
     "decision": {
         "openai": ("gpt-6-luna",),
+        "gemini": ("gemini-decision-2",),  # https://aistudio.google.com/docs/decisions
         "openrouter": ("typesafe/jev-1.14",),
         "local": (LOCAL_DECISION,),
     },
@@ -320,12 +323,13 @@ PRESETS: tuple[Preset, ...] = (
         MappingProxyType({
             "voice": _role("gemini", "gemini-live-1", "Zephyr"), "vision": _role("gemini", "gemini-4-hydrogen"),
             "worker": _role("gemini", "gemini-4-neon"), "control": _role("gemini", "gemini-4-hydrogen"),
-            "summary": _role("gemini", "gemini-helium"),
+            "summary": _role("gemini", "gemini-helium"), "decision": _role("gemini", "gemini-decision-2"),
         }),
     ),
     Preset(
         "all_xai", "All xAI",
-        "Everything but control on xAI. Not tested yet. Control stays as it is: xAI cannot run control jobs in this version.",
+        "Everything but control and decisions on xAI. Not tested yet. Those two stay as they are: xAI cannot run control "
+        "jobs in this version and has no decision model.",
         MappingProxyType({
             "voice": _role("xai", "grok-voice-3.0", "eve"), "vision": _role("xai", "grok-4.7"),
             "worker": _role("xai", "grok-4.7"), "summary": _role("xai", "grok-4.7"),
@@ -339,7 +343,7 @@ PRESETS: tuple[Preset, ...] = (
             "voice": _OPENAI_VOICE, "vision": _role("openrouter", "anthropic/claude-haiku-5.5"),
             "worker": _role("openrouter", "anthropic/claude-sonnet-5.5"),
             "control": _role("openrouter", "anthropic/claude-sonnet-5.5"),
-            "summary": _role("openrouter", "anthropic/claude-haiku-5.5"),
+            "summary": _role("openrouter", "anthropic/claude-haiku-5.5"), "decision": _role("openrouter", "typesafe/jev-1.14"),
         }),
     ),
     Preset(

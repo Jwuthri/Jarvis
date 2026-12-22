@@ -1036,11 +1036,8 @@ private final class Harness {
         let online = try status("openai", "openai")
         #expect(online.inUseNow.map(\.role) == ["voice", "worker"], "the talk model waits for a voice on this Mac")
         #expect(online.inUseNow.allSatisfy { $0.place == "OpenAI" && !$0.onThisMac } && online.currentPreset?.id == "all")
-        #expect(online.inUseSummary == "Everything runs online, on OpenAI. No model of this Mac is used.")
         let mixed = try status("local", "openai")
         #expect(mixed.inUseNow.map(\.place) == ["This Mac", "This Mac", "OpenAI"] && mixed.currentPreset == nil)
-        #expect(mixed.inUseSummary.hasPrefix("A mix"))
-        #expect(try status("local", "local").inUseSummary == "Everything runs on this Mac.")
     }
 
     @Test func theDecisionLineIsNeverSilent() throws {
@@ -1056,6 +1053,59 @@ private final class Harness {
         #expect(try status("", #"{"adapter":true}"#).decisionLine?.ready == true)
         let cloud = try status("", #"{"adapter":true}"#, role: #"{"provider":"openai","model":"gpt-6-luna"}"#).decisionLine
         #expect(cloud?.text == "Decisions: openai:gpt-6-luna, checked when Jarvis acts in apps.")
+    }
+
+    /// OpenAI everywhere, with an OpenAI key only.
+    private static let mix = #"""
+    {"type":"settings","revision":1,"values":{"roles":{"voice":{"provider":"openai","model":"gpt-realtime-2.1","voice":"marin"},
+      "talk":{"provider":"local","model":"small"},"worker":{"provider":"openai","model":"sol"},"control":{"provider":"openai","model":"terra"},
+      "decision":{"provider":"openai","model":"luna"}},"limits":{"offline":false}},
+     "catalog":{"providers":[{"id":"openrouter","label":"OpenRouter","short":"OpenRouter"}],
+      "choices":[{"role":"decision","provider":"openrouter","available":true,"credential_found":false},
+        {"role":"control","provider":"xai","available":false,"credential_found":true},{"role":"talk","provider":"xai","available":false,"credential_found":true}],
+      "models":[{"role":"voice","provider":"gemini","id":"live","label":"live"},{"role":"decision","provider":"openrouter","id":"jev","label":"jev"},
+        {"role":"talk","provider":"openai","id":"luna","label":"luna"},{"role":"worker","provider":"xai","id":"grok","label":"grok"},
+        {"role":"control","provider":"xai","id":"grok","label":"grok"}],
+      "voices":[{"provider":"gemini","id":"Zephyr"},{"provider":"openai","id":"marin"}],
+      "local":{"models":[{"kind":"speech","id":"asr","label":"ASR","state":"missing"},{"kind":"speech","id":"apple-speech","label":"Apple","state":"builtin"},
+        {"kind":"voice","id":"tts","label":"TTS","state":"installed"}]}}}
+    """#
+
+    @Test func eachPartIsItsOwnChoiceAndAMissingKeyIsAskedFor() throws {
+        let h = Harness()
+        h.open()
+        h.receive(Self.mix)
+        let status = try #require(h.m.brainStatus)
+        func model(_ part: ModelPart, _ provider: String) throws -> CloudModel {
+            try #require(status.cloudModels(part).first { $0.provider == provider }?.models.first)
+        }
+        /// "provider:model" of every role after the last settings.apply.
+        func roles() throws -> [String: String] {
+            guard case .settingsApply(let apply) = h.effects.sent.last, case .object(let roles)? = apply["values"]?["roles"] else { return [:] }
+            return roles.mapValues { "\($0["provider"]?.stringValue ?? ""):\($0["model"]?.stringValue ?? "")" }
+        }
+        // Jev with a live OpenAI voice is a fine mix; without its key the app asks for that key.
+        let jev = ModelChoice.cloud(.decision, try model(.decision, "openrouter"))
+        #expect(h.m.missingKey(for: jev) == "openrouter")
+        h.m.choose(jev)
+        #expect(try roles() == ["voice": "openai:gpt-realtime-2.1", "talk": "local:small", "worker": "openai:sol", "control": "openai:terra", "decision": "openrouter:jev"])
+        // A live voice covers both speech rows, with a voice of its own; nothing else moves.
+        let live = ModelChoice.cloud(.voice, try model(.speech, "gemini"))
+        #expect(h.m.missingKey(for: live) == nil)
+        h.m.choose(live)
+        #expect(try roles() == ["voice": "gemini:live", "talk": "local:small", "worker": "openai:sol", "control": "openai:terra", "decision": "openai:luna"])
+        guard case .settingsApply(let apply) = h.effects.sent.last else { return }
+        #expect(apply["values"]?["roles"]?["voice"]?["voice"] == .string("Zephyr"))
+        // The agent takes its helpers along where the provider can do them; the decision model stays.
+        h.m.choose(.cloud(.agent, try model(.agent, "xai")))
+        #expect(try roles() == ["voice": "openai:gpt-realtime-2.1", "talk": "local:small", "worker": "xai:grok", "control": "openai:terra", "decision": "openai:luna"])
+        // A voice of this Mac takes speech to text off the live model too, and the agent's provider answers.
+        h.m.useModel(try #require(status.models.first { $0.id == "tts" }))
+        #expect(try roles() == ["voice": "local:apple-speech", "talk": "openai:luna", "worker": "openai:sol", "control": "openai:terra", "decision": "openai:luna"])
+        // In use without its key: said, with whose key it is.
+        h.receive(Self.mix.replacingOccurrences(of: #""decision":{"provider":"openai","model":"luna"}"#, with: #""decision":{"provider":"openrouter","model":"jev"}"#))
+        #expect(h.m.brainStatus?.now(.decision)?.missingKey == "openrouter")
+        #expect(h.m.brainStatus?.keyNotice == "No OpenRouter key. Needed for: decisions.")
     }
 
     @Test func usingSelfJevSetsTheDecisionRole() throws {

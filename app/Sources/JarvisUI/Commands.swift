@@ -8,6 +8,8 @@ public protocol AppCommands: AnyObject {
     func restartBrain()
     func reconnect()
     func showSettings()
+    /// Settings, asking for the key of ``provider``.
+    func showKey(_ provider: String)
     /// The main window, the one that opens at launch.
     func showMainWindow()
     func showDiagnostics()
@@ -66,8 +68,23 @@ public final class UIState {
     public var memoryToDelete: MemoryItem?
     /// The keys sheet of the agreement.
     public var showKeys = false
+    /// The provider whose key Settings asks for, and the choice that waits for it.
+    public var keyEntry: KeyEntry?
 
     public init() {}
+}
+
+/// A provider's key to ask for; ``choice`` is applied once it is saved.
+public struct KeyEntry: Identifiable, Sendable, Equatable {
+    public let provider: String
+    public let choice: ModelChoice?
+
+    public var id: String { provider }
+
+    public init(provider: String, choice: ModelChoice? = nil) {
+        self.provider = provider
+        self.choice = choice
+    }
 }
 
 extension CapsuleState {

@@ -21,14 +21,9 @@ public struct BrainSettingsMessage: Sendable, Equatable {
         var values = raw["values"] ?? .object([:])
         switch model.kind {
         case "speech":
-            // A voice of another provider is no voice of this Mac: the system voice then.
-            if values["roles"]?["voice"]?["provider"]?.stringValue != "local" {
-                values = values.setting(["roles", "voice", "voice"], .string("default"))
-            }
-            values = values.setting(["roles", "voice", "provider"], .string("local"))
-            values = values.setting(["roles", "voice", "model"], .string(model.id))
+            values = voiceOnThisMac(values).setting(["roles", "voice", "model"], .string(model.id))
         case "voice":
-            values = values.setting(["roles", "voice", "voice"], .string(model.id))
+            values = voiceOnThisMac(values).setting(["roles", "voice", "voice"], .string(model.id))
         case "decision":
             values = values.setting(["roles", "decision", "provider"], .string("local"))
             values = values.setting(["roles", "decision", "model"], .string(model.id))
@@ -207,6 +202,12 @@ public struct BrainStatus: Sendable, Equatable {
     public let presets: [Preset]
     /// The display name of each provider, by id.
     public let providerLabels: [String: String]
+    /// The online models of each role a provider can do, in the brain's order: the first of a provider is its default.
+    public let cloud: [String: [CloudModel]]
+    /// The providers without a key, by role.
+    let withoutKey: [String: Set<String>]
+    /// The voice names of each provider, default first.
+    public let voices: [String: [String]]
     /// The role values in force, by role.
     public let roles: [String: RoleValues]
     public let running: [Role]
@@ -231,6 +232,20 @@ public struct BrainStatus: Sendable, Equatable {
         } ?? []
         providerLabels = (raw["catalog"]?["providers"]?.arrayValue ?? []).reduce(into: [:]) { labels, provider in
             if let id = provider["id"]?.stringValue { labels[id] = provider["short"]?.stringValue ?? provider["label"]?.stringValue }
+        }
+        var unavailable: Set<String> = []
+        withoutKey = (raw["catalog"]?["choices"]?.arrayValue ?? []).reduce(into: [:]) { missing, choice in
+            guard let role = choice["role"]?.stringValue, let provider = choice["provider"]?.stringValue else { return }
+            if choice["available"]?.boolValue == false { unavailable.insert("\(role):\(provider)") }
+            if choice["credential_found"]?.boolValue == false { missing[role, default: []].insert(provider) }
+        }
+        cloud = (raw["catalog"]?["models"]?.arrayValue ?? []).reduce(into: [:]) { cloud, model in
+            guard let role = model["role"]?.stringValue, let provider = model["provider"]?.stringValue, provider != "local",
+                  let id = model["id"]?.stringValue, !unavailable.contains("\(role):\(provider)") else { return }
+            cloud[role, default: []].append(CloudModel(provider: provider, model: id, label: model["label"]?.stringValue ?? id, hint: model["hint"]?.stringValue))
+        }
+        voices = (raw["catalog"]?["voices"]?.arrayValue ?? []).reduce(into: [:]) { voices, voice in
+            if let provider = voice["provider"]?.stringValue, let id = voice["id"]?.stringValue { voices[provider, default: []].append(id) }
         }
         running = raw["running"]?.arrayValue?.compactMap(Self.role) ?? []
         egress = raw["egress"].flatMap(Self.egress)
@@ -261,36 +276,34 @@ public struct BrainStatus: Sendable, Equatable {
         public let onThisMac: Bool
         /// Why it does not run as chosen, in the brain's words.
         public let problem: String?
+        /// The provider, when its key is missing.
+        public let missingKey: String?
 
         public var id: String { role }
     }
 
+    /// The roles as the app names them, in its order.
+    static let parts = [("voice", "Voice"), ("talk", "Answers"), ("decision", "Decisions"), ("control", "Using your apps"),
+                        ("vision", "Looking closely"), ("worker", "Agent"), ("summary", "Memory notes")]
+
     /// What each part of Jarvis runs on now. The talk model counts only with a voice on this Mac: an online
     /// voice thinks for itself. A part that is off is left out, except apps: the choice waits for them.
     public var inUseNow: [InUse] {
-        let parts = [("voice", "Voice"), ("talk", "Answers"), ("decision", "Quick decisions"), ("control", "Using your apps"),
-                     ("vision", "Looking closely"), ("worker", "Longer jobs"), ("summary", "Memory notes")]
-        return parts.compactMap { role, title in
+        Self.parts.compactMap { role, title in
             guard let chosen = roles[role], let provider = chosen.provider, let model = chosen.model else { return nil }
             if role == "talk", roles["voice"]?.provider != "local" { return nil }
             let entry = running.first { $0.role == role }
-            let label = provider == "local" ? "This Mac" : providerLabels[provider] ?? provider
+            let label = label(ofProvider: provider)
             var problem = entry?.state == "unavailable" ? entry?.reason ?? "It cannot run now." : nil
             if role == "decision", let line = decisionLine, !line.ready { problem = line.text }
+            let noKey = lacksKey(role: role, provider: provider)
+            if noKey {
+                problem = "No \(label) key, so this cannot run." + (role == "decision" ? " Until you add one, a simple offline check answers and asks you more often." : "")
+            }
             return InUse(role: role, title: title, model: models.first { $0.id == model }?.label ?? model, place: label,
-                         onThisMac: provider == "local", problem: problem)
+                         onThisMac: provider == "local", problem: problem,
+                         missingKey: noKey ? provider : nil)
         }
-    }
-
-    /// The answer to "online or on this Mac?" in one line.
-    public var inUseSummary: String {
-        let online = inUseNow.filter { !$0.onThisMac }
-        var places: [String] = []
-        for part in online where !places.contains(part.place) { places.append(part.place) }
-        guard !online.isEmpty else { return "Everything runs on this Mac." }
-        let names = places.joined(separator: " and ")
-        return online.count == inUseNow.count ? "Everything runs online, on \(names). No model of this Mac is used."
-            : "A mix: some parts run online, on \(names), and some on this Mac."
     }
 
     private static func server(_ value: JSONValue) -> Server? {
@@ -318,14 +331,14 @@ public struct BrainStatus: Sendable, Equatable {
         )
     }
 
-    /// Whether the settings in force use ``model``: the voice on this Mac for speech and voices, any text role on this Mac for answers.
+    /// Whether the settings in force use ``model``: the voice on this Mac for speech and voices, the agent for answers.
     public func inUse(_ model: LocalModel) -> Bool {
         let voice = roles["voice"]
         switch model.kind {
         case "speech": return voice?.provider == "local" && voice?.model == model.id
         case "voice": return voice?.provider == "local" && voice?.voice == model.id
         case "decision": return roles["decision"]?.provider == "local" && roles["decision"]?.model == model.id
-        case "llm": return BrainSettingsMessage.textRoles.filter { $0 != "control" }.contains { roles[$0]?.provider == "local" && roles[$0]?.model == model.id }
+        case "llm": return roles["worker"]?.provider == "local" && roles["worker"]?.model == model.id
         default: return false
         }
     }

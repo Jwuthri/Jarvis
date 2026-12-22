@@ -11,6 +11,19 @@ public struct ProviderKey: Sendable, Equatable, Identifiable {
     /// Variables that count as the key being set in the app's own environment.
     public let environmentNames: [String]
 
+    /// The provider's page where the user makes a key.
+    public var page: URL? {
+        let page = switch id {
+        case "openai": "https://platform.openai.com/api-keys"
+        case "anthropic": "https://platform.claude.com/settings/keys"
+        case "gemini": "https://aistudio.google.com/apikey"
+        case "xai": "https://console.x.ai"
+        case "openrouter": "https://openrouter.ai/settings/keys"
+        default: ""
+        }
+        return URL(string: page)
+    }
+
     /// Variable names as the provider packages read them.
     public static let all: [ProviderKey] = [
         ProviderKey(id: "openai", label: "OpenAI", variable: "OPENAI_API_KEY", environmentNames: ["OPENAI_API_KEY"]),

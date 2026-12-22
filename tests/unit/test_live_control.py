@@ -575,6 +575,39 @@ class DeciderTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             decide.make_decider("openai:gpt-6.2-sol", env={"OPENAI_API_KEY": "k"})
 
+    async def test_openrouter_and_google_take_questions_and_answer_by_name(self) -> None:
+        sent: list[tuple[str, dict[str, Any], dict[str, str]]] = []
+
+        async def post(url: str, body: dict[str, Any], headers: dict[str, str], timeout_s: float) -> dict[str, Any]:
+            sent.append((url, body, headers))
+            return {"answers": {
+                "risk": {"type": "score", "score": 3.2, "confidence": 0.8},
+                "target": {"type": "choice", "choice": "1", "confidence": 0.9},
+                "addressed_to_agent": {"type": "noul", "noul": 0.97, "confidence": 0.97},
+            }}
+
+        questions = [decide.risk(), decide.target(["#1 a", "#2 b"]), decide.addressed_to_agent()]
+        for decider in (decide.OpenRouterDecider("k", post=post), decide.GeminiDecider("k", post=post)):
+            with self.subTest(decider.name):
+                risk, target, addressed = await decider.decide(questions, text="press Send", images=[b"JPEG"])
+                self.assertEqual((risk.score, target.choice, target.probability, addressed.probability), (3.2, "#2 b", 0.9, 0.97))
+        (_, router, router_headers), (_, google, google_headers) = sent
+        self.assertEqual(router["questions"], google["questions"])
+        self.assertEqual(router["questions"]["target"]["criteria"], {"0": "#1 a", "1": "#2 b"})
+        self.assertEqual(router["questions"]["risk"]["criteria"], list(decide.RISK_LEGEND))
+        self.assertIn("screenshot_1", router["state"])  # OpenRouter refuses an asset the state does not name
+        self.assertEqual(router["assets"]["screenshot_1"]["format"], "jpeg")
+        self.assertEqual([block["type"] for block in google["input"]], ["text", "image"])
+        self.assertEqual((router_headers, google_headers), ({"Authorization": "Bearer k"}, {"x-goog-api-key": "k"}))
+
+    async def test_a_keyed_answer_that_does_not_fit_is_malformed(self) -> None:
+        for answers in (None, [], {}, {"target": {"type": "refusal"}}, {"target": {"type": "choice", "choice": "7"}}):
+            async def post(*_: Any, answers: Any = answers) -> dict[str, Any]:
+                return {"answers": answers}
+
+            with self.subTest(answers=answers), self.assertRaises(decide.MalformedDecision):
+                await decide.OpenRouterDecider("k", post=post).decide([decide.target(["#1 a", "#2 b"])], text="x")
+
 
 class SelfJevTest(unittest.IsolatedAsyncioTestCase):
     """The local decision model calls providers/selfjev_mlx.decide with its own types, and never falls back silently."""

@@ -23,17 +23,21 @@ final class KeysModel {
         })
     }
 
-    func save(_ key: ProviderKey) {
+    /// True when the key is in the Keychain.
+    @discardableResult
+    func save(_ key: ProviderKey) -> Bool {
+        defer { refresh() }
         do {
             let value = try ProviderKey.cleaned(drafts[key.id] ?? "")
             try KeyStore.save(value, for: key.variable)
             drafts[key.id] = nil
             message = "\(key.label) key saved."
             needsRestart = true
+            return true
         } catch {
-            message = "\(key.label): \(error.localizedDescription)"
+            message = "\(key.label): \((error as? ProviderKey.EntryProblem)?.description ?? error.localizedDescription)"
+            return false
         }
-        refresh()
     }
 
     func remove(_ key: ProviderKey) {
@@ -47,18 +51,74 @@ final class KeysModel {
         refresh()
     }
 
-    func restarted() { needsRestart = false }
+    func restarted() {
+        needsRestart = false
+        message = nil
+    }
 
     /// The keys as the agreement shows them.
     var rows: [KeyRow] {
         ProviderKey.all.map { key in
             let status = statuses[key.id] ?? .missing
-            return KeyRow(label: key.label, status: status == .missing ? "Not added yet" : status.text, ready: status != .missing)
+            return KeyRow(provider: key.id, label: key.label, status: status == .missing ? "Not added yet" : status.text, ready: status != .missing)
         }
     }
 
     func draft(_ id: String) -> Binding<String> {
         Binding(get: { self.drafts[id, default: ""] }, set: { self.drafts[id] = $0 })
+    }
+}
+
+/// One provider's key, asked for where it is needed: saving it restarts the brain, then applies the choice that waited.
+struct KeyEntryView: View {
+    let entry: KeyEntry
+    let keys: KeysModel
+    let controller: AppController
+
+    private var waiting: String? {
+        switch entry.choice {
+        case .cloud(let part, let model): "\(part.title) needs it to use \(model.label)."
+        case .preset(let id): (controller.model.brainStatus?.presets.first { $0.id == id }?.label).map { "\"\($0)\" needs it." }
+        case nil: nil
+        }
+    }
+
+    var body: some View {
+        if let key = ProviderKey.all.first(where: { $0.id == entry.provider }) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Add your \(key.label) key").font(Typeface.cardTitle)
+                Text([waiting, "It stays in your Keychain. Jarvis restarts to use it, which ends a conversation."].compactMap { $0 }.joined(separator: " "))
+                    .font(Typeface.body).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
+                SecureField("Paste the key", text: keys.draft(key.id)).textFieldStyle(.plain).font(Typeface.body)
+                    .padding(.horizontal, 12).frame(height: 36)
+                    .background(Palette.inset, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                    .onSubmit { save(key) }
+                if let message = keys.message { Text(message).font(Typeface.small).foregroundStyle(Palette.text) }
+                HStack(spacing: 8) {
+                    if let page = key.page { Link("Get a key", destination: page).font(Typeface.body) }
+                    Spacer()
+                    Button("Cancel") { close(key) }.buttonStyle(JarvisButtonStyle(.quiet))
+                    Button(entry.choice == nil ? "Save" : "Save and use") { save(key) }
+                        .buttonStyle(JarvisButtonStyle(.primary)).disabled((keys.drafts[key.id] ?? "").isEmpty)
+                }
+            }
+            .padding(24)
+            .frame(width: 440)
+            .background(Palette.background)
+            .jarvisRoot()
+        }
+    }
+
+    private func save(_ key: ProviderKey) {
+        guard keys.save(key) else { return }
+        keys.restarted()
+        controller.ui.keyEntry = nil
+        controller.restartBrain(then: entry.choice)
+    }
+
+    private func close(_ key: ProviderKey) {
+        keys.drafts[key.id] = nil
+        controller.ui.keyEntry = nil
     }
 }
 
