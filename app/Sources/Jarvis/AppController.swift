@@ -41,6 +41,7 @@ final class AppController: SessionEffects, AppCommands {
     private var keyMonitor: Any?
     private var lastEscape = 0.0
     private var micLightOff: DispatchWorkItem?
+    let updater = Updater()
     private var restarting = false
     /// A model choice that waited for its key: applied when the restarted brain sends its settings.
     private var pendingChoice: ModelChoice?
@@ -299,7 +300,7 @@ final class AppController: SessionEffects, AppCommands {
     func closeCamera() { camera.close() }
     func cursorChanged(_ cursor: JarvisCursor?) { overlay.show(cursor) }
 
-    /// Start a session, as Start in the menu bar does (the board's orb).
+    /// Start a session, as the board's orb does.
     func startSession() {
         Task { await model.start() }
     }

@@ -18,7 +18,7 @@ struct JarvisApp: App {
         .defaultSize(BoardView.defaultSize)
 
         MenuBarExtra {
-            MenuBarView(controller: delegate.controller, model: delegate.controller.model)
+            MenuBarView(controller: delegate.controller)
         } label: {
             MenuBarLabel(controller: delegate.controller, model: delegate.controller.model)
         }

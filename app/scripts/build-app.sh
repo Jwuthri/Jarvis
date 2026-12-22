@@ -55,6 +55,10 @@ cp "$APP_DIR/Support/Info.plist" "$OUT/Contents/Info.plist"
 # The icon is rendered from Support/AppIcon.svg by scripts/make-icon.swift.
 cp "$APP_DIR/Support/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
 plutil -insert JarvisRepository -string "$REPO" "$OUT/Contents/Info.plist"
+# The commit "Look for Updates…" compares with GitHub's main.
+if COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null)"; then
+  plutil -insert JarvisCommit -string "$COMMIT" "$OUT/Contents/Info.plist"
+fi
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 
 # Signature: JARVIS_SIGN_IDENTITY, else the first "Apple Development" identity in the keychain, else ad hoc.

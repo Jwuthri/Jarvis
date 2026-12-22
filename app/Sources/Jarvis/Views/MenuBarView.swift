@@ -3,26 +3,16 @@ import JarvisCore
 import JarvisUI
 import SwiftUI
 
-/// The menu-bar item: the state at a glance, and the actions that matter from any app.
+/// The menu-bar menu. Everything about a session (start, interrupt, stop, diagnostics) is in the main window; STOP also has its shortcut.
 struct MenuBarView: View {
     let controller: AppController
-    let model: SessionModel
 
     var body: some View {
-        Text(Display.badge(model.stateLabel))
-        Divider()
-        Button(model.liveRequested ? "End session" : "Start") {
-            Task { model.liveRequested ? await model.stop() : await model.start() }
-        }
-        .disabled(model.starting || (!model.liveRequested && !model.connected))
-        if model.canInterrupt { Button("Interrupt Jarvis") { model.interrupt() } }
-        Button("STOP (\(StopHotKey.description))") { model.halt(reason: "menu bar") }
-        if model.showsResume, model.brainLive != "capped" { Button("Resume") { model.resume() } }
-        Divider()
         Button("Jarvis") { controller.showMainWindow() }
-        Button("Console") { controller.toggleConsole(from: "menu bar") }
-        Button("Diagnostics") { controller.showDiagnostics() }
-        Button("Quit Jarvis") { NSApp.terminate(nil) }
+        Button("Settings…") { controller.showSettings() }
+        Button(controller.updater.title) { Task { await controller.updater.look(offline: controller.model.brainStatus?.offline == true) } }
+            .disabled(controller.updater.state != .idle)
+        Button("Quit") { NSApp.terminate(nil) }
     }
 }
 

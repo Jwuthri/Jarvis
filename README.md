@@ -285,6 +285,10 @@ since a restart would end it. Earlier versions' switch "Let Jarvis use the mouse
 **My mouse** (on) or **Off** once. The app's control choice wins over the brain's settings file; read
 and write folders stay as set there. Do not put a control option in `JarvisBrainArguments`.
 
+**The menu bar** item has four entries: **Jarvis**, **Settings…**, **Look for Updates…** and **Quit**. An update is
+new commits on GitHub's `main`: Jarvis lists them and, when you agree, pulls them, installs the brain's packages if
+`requirements.txt` changed, builds the app and restarts. It never overwrites local changes; it stops and says so.
+
 **The main window** opens with the app (menu bar > **Jarvis** brings it back). It shows the same blocks
 as the console in two columns: on the left the orb with its state and caption, what Jarvis sees and where
 its voice plays; on the right the cost meter, the scope and **Jarvis can use apps**; **Transcript**,
@@ -292,7 +296,7 @@ its voice plays; on the right the cost meter, the scope and **Jarvis can use app
 meter and the scope are always there: at zero before anything is spent, idle while no job uses an app.
 If the screen is shorter than the window, the window scrolls; so does the console.
 
-**The transcript window** (menu bar > **Transcript**, the main window, or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
+**The transcript window** (the main window or the console; while a control job runs it opens without bringing Jarvis to the front). Your words small, Jarvis's
 words large, and what it did as notes in the margin beside the sentence that started it: the live job
 with each step and **Stop this job**; ended jobs with a check, their result and time, and **Undo
 changes** for the last write job. Approvals in force are a margin note with one **Take back** button
@@ -303,7 +307,7 @@ living cloud: calm and darker in standby, brighter with a glow that follows your
 listening, a wave through it while working, a rippling rim while speaking, a larger bright core while
 asking. It stands still with Reduce Motion, without Metal, and while its window is hidden or covered.
 
-**Diagnostics** (menu bar or **More**) shows the link and media numbers: the voice provider and model,
+**Diagnostics** (**More**) shows the link and media numbers: the voice provider and model,
 round trip, playback buffer and underruns, audio rates, and frames sent.
 
 **Settings** (⌘,) also opens at the first launch. A sidebar has five pages: **General** (permissions, the
@@ -378,7 +382,7 @@ job ends. With your mouse and keyboard it has no label, since that job takes ful
 | 5 | Click the capsule, then **STOP**; click **Resume** in the capsule; try Esc twice and ⌃⌥⌘. from another app | Silence until Resume | |
 | 6 | Click the capsule, then **Share a window** | The system picker offers single windows only; the console says which window Jarvis sees | |
 | 7 | Open **Transcript**, click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
-| 8 | Quit Jarvis (⌘Q, or **Quit Jarvis** in the menu bar) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
+| 8 | Quit Jarvis (⌘Q, or **Quit** in the menu bar) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
 | 9 | Save the OpenAI and Anthropic keys (Settings > **Manage keys**), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the transcript window or Console.app says which key is missing |
 
 **Permissions and the ad-hoc signature.** Without a developer identity the app is signed ad hoc.
@@ -404,7 +408,7 @@ then says so. Quit the old brain with `pkill -f "jarvis serve"` and click **Rest
 |---|---|
 | Echo on speakers, no headset (`auto`, then `half-duplex`) | Ask something with a long answer and stay quiet: the reply must end on its own, not "(interrupted)". Then talk over it: it must stop. After each reply, `brain.log` has the echo guard's line (frames held back, the echo level it learned) |
 | Gain control off | Console.app, subsystem `dev.jarvis.app`, category `audio`: the Start line says `automatic gain control off`. Whether it lowers the echo is not measured |
-| Interrupt | Space, the **Interrupt** button and the menu-bar item each cut a long answer; Esc twice still stops everything |
+| Interrupt | Space and the **Interrupt** button each cut a long answer; Esc twice still stops everything |
 | The four control choices | Each restarts the brain; Off refuses a control job; Dry run says what it would do and touches nothing; Background puts the card with **For this session**; My mouse asks every time |
 | Jarvis's cursor | In the background: the blue pointer and the window outline follow the job in the target app while your own pointer stays free, and Jarvis never comes to the front. With my mouse and keyboard: the pointer sits where the real one clicks. On a second display: the pointer is on the right display |
 | The capsule's place | Centred under the menu bar, or right under the camera notch, on the menu-bar screen; it follows a change of displays |
