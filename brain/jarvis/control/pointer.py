@@ -1,6 +1,6 @@
 """The pointer: finds a described target in a screenshot when the app's accessibility tree has nothing for it.
 
-``find`` (control/live.py) resolves a description in this order: the ``#N`` accessibility table (no model), the
+``_find`` (control/live.py) resolves a description in this order: the ``#N`` accessibility table (no model), the
 Decider's ``target`` choice when several elements match, then a Pointer on the newest frame (canvas or web
 content without accessibility), and only last raw x and y from the voice, which is logged every time.
 

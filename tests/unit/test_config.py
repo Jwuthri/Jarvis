@@ -865,7 +865,7 @@ class IntegrationStartupTest(unittest.TestCase):
         )
         with (
             mock.patch.object(macos, "QuartzReader"), mock.patch.object(macos, "Quartz") as quartz,
-            mock.patch.object(macos_watch, "PidQuartz") as pid_quartz, mock.patch.object(macos_watch, "WindowList"),
+            mock.patch.object(macos_watch, "PidQuartz") as pid_quartz,
         ):
             worker = sup.control_worker(drive, audit, agent.ClaudeWorkerModel())
         self.assertFalse(worker.dry_run)

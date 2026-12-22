@@ -16,18 +16,24 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from jarvis.control.geometry import Frame, Point
-from jarvis.control.macos_background import ROLE, VALUE, Accessibility, _CGPoint
+from jarvis.control.macos_background import ROLE, VALUE, Accessibility, WindowInfo, WindowList, _CGPoint
 
 MAX_ELEMENTS = 80  # lines the voice model gets
 MAX_NODES = 1500  # accessibility nodes visited per read: a big web page must not stall the action
 MAX_DEPTH = 30
 MAX_PARENTS = 3  # how far the re-check climbs from the element under the point
 NAME_CHARS = 60
+NORMAL_LAYER = 0  # kCGNormalWindowLevel
+MENU_LAYER = 101  # kCGPopUpMenuWindowLevel: an open menu, a right-click menu included, is a window of its own there
+RAISE_WAIT_S = 0.6  # how long an app may take to come to the front
+MIN_WINDOW_PT = 100  # smaller normal windows are not where the user works
 AX_VALUE_CG_SIZE = 2
 ACTIONABLE = frozenset({
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
@@ -60,9 +66,16 @@ class ElementReader(Protocol):
         """The actionable elements of ``pid``'s focused window, in reading order. [] when unreadable."""
         ...
 
+    def leave_jarvis(self) -> bool:
+        """Bring the app behind Jarvis's own window to the front, when that window is in front. True when it did."""
+
     def at(self, pid: int, point: Point) -> list[tuple[str, str]]:
         """(role, name) of the element under ``point`` in ``pid`` and of up to MAX_PARENTS parents."""
         ...
+
+
+def _is_work(window: WindowInfo) -> bool:
+    return window.area.size.width >= MIN_WINDOW_PT and window.area.size.height >= MIN_WINDOW_PT
 
 
 def to_pixel(point: Point, frame: Frame) -> list[int] | None:
@@ -107,20 +120,74 @@ class MacElements(Accessibility):
     """ElementReader on this Mac: the accessibility tree of an app's focused window. Needs the Accessibility
     permission drive and background mode already need; a read that fails is an empty table, never an error."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._windows = WindowList()
+        self._own_pid = os.getppid()  # the Jarvis app starts the brain; a brain started in Terminal has no window of its own
+
     def list(self, pid: int) -> list[Element]:
+        """The items of an open menu first, then the elements of the focused window."""
         app = self.application(pid)
         try:
+            out: list[Element] = []
+            for menu in self._menus(app, pid):
+                try:
+                    self._walk(menu, 0, out, [0])
+                finally:
+                    self.release(menu)
             window = self.element_attribute(app, "AXFocusedWindow")
             if window is None:
-                return []
-            out: list[Element] = []
+                return out
             try:
                 self._walk(window, 0, out, [0])
             finally:
                 self.release(window)
-            return out
+            return list(dict.fromkeys(out))
         finally:
             self.release(app)
+
+    def leave_jarvis(self) -> bool:
+        windows = [w for w in self._windows.windows() if w.layer == NORMAL_LAYER and w.alpha > 0 and _is_work(w)]
+        if not windows or windows[0].pid != self._own_pid:
+            return False
+        behind = next((w.pid for w in windows if w.pid != self._own_pid), None)
+        if behind is None:
+            return False
+        app = self.application(behind)
+        try:
+            if not self.set_true(app, "AXFrontmost"):
+                return False
+        finally:
+            self.release(app)
+        until = time.monotonic() + RAISE_WAIT_S
+        while time.monotonic() < until:
+            time.sleep(0.05)
+            front = next((w for w in self._windows.windows() if w.layer == NORMAL_LAYER and _is_work(w)), None)
+            if front is not None and front.pid == behind:
+                time.sleep(0.1)  # its focus follows
+                return True
+        return False
+
+    def _menus(self, app: int, pid: int) -> list[int]:
+        """The open menus of ``pid``. They are in no element's children: the way in is the item under the menu's window."""
+        menus: list[int] = []
+        for window in self._windows.windows():
+            if window.pid != pid or window.layer != MENU_LAYER:
+                continue
+            area = window.area
+            element = self.element_at(app, Point(area.origin.x + area.size.width / 2, area.origin.y + area.size.height / 2))
+            for _ in range(MAX_PARENTS):
+                if element is None or self.text_attribute(element, ROLE) == "AXMenu":
+                    break
+                parent = self.element_attribute(element, "AXParent")
+                self.release(element)
+                element = parent
+            if element is not None:
+                if self.text_attribute(element, ROLE) == "AXMenu":
+                    menus.append(element)
+                else:
+                    self.release(element)
+        return menus
 
     def at(self, pid: int, point: Point) -> list[tuple[str, str]]:
         app = self.application(pid)

@@ -84,6 +84,7 @@ NOT_CONFIRMED = (
     "Not done: a risky action needs the user's own yes, said after you asked. Ask them, then call again with confirmed true."
 )
 STALE = "Not done: element #{n} changed since the last look (it is no longer {what}). Use the new element list."
+NOW_IN_FRONT = "Not done yet: the user's app is in front only now. Do the step again with the new element list."
 NO_ELEMENT = "Not done: there is no element #{n} on the latest screen. Use the element list of the last result."
 NO_TARGET = "Not done: Jarvis could not find {what} on the screen, in the app's elements or the image."
 LOOP_BUSY = "Not done: a full control job is doing the user's request. Wait for its result, or stop it with stop_task."
@@ -386,6 +387,7 @@ class LiveControl:
         self._pid: int | None = None
         self._table: ElementTable | None = None
         self._table_new = False  # a table the voice has not been given yet
+        self._given: ElementTable | None = None  # the newest table the voice was given: its #N mean this one
         self._shown: bytes | None = None  # digest of the newest frame the voice got
         self._risky: tuple[tuple[Any, ...], int] | None = None  # the refused risky action, and the input count then
         model.on_seen = self._seen
@@ -438,7 +440,7 @@ class LiveControl:
             try:
                 if self._loop_running():
                     return {"ok": False, "result": LOOP_BUSY}, "A full control job is running"
-                if kind != "find" and args.get("confirmed") is not True:
+                if args.get("confirmed") is not True:
                     handed = await self._route()
                     if handed is not None:
                         return handed
@@ -447,9 +449,12 @@ class LiveControl:
                 refusal = await self._ensure_job(args.get("app") if self.mode == "background" else None)
                 if refusal is not None:
                     return {"ok": False, "result": refusal}, refusal
-                if kind == "find":
-                    return await self._find_tool(args)
+                left = await self._leave_jarvis(args)
+                if left is not None:
+                    return left, "The app is in front now"
                 out, note = await self._input(kind, args)
+                if out.get("ok") is False:
+                    log.warning("live %s refused: %s", kind, note)  # never the text typed
                 return await self._after(kind, args, out, note)
             except LiveEnded as exc:
                 return {"ok": False, "result": f"Not done: {exc}"}, "The live job ended"
@@ -460,12 +465,16 @@ class LiveControl:
     async def _input(self, kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
         where, element, refusal = await self._where(args)
         if refusal is not None:
-            return {"ok": False, "result": refusal, "not_found": refusal.startswith(NO_TARGET[:28])}, refusal
-        uses, note = self._uses(kind, args, where)
+            return {"ok": False, "result": refusal, "not_found": refusal.startswith(NO_TARGET[:28]), **self._listed()}, refusal
         if element is not None:
             stale = await self._recheck(element, args)
             if stale is not None:
-                return {"ok": False, "result": stale}, "Stale element"
+                # It moved, or the list the voice has is old: the same element in the newest list, when there is one.
+                moved = self._same(element)
+                if moved is None or await self._recheck(moved[0], args) is not None:
+                    return {"ok": False, "result": stale, **self._listed()}, "Stale element"
+                element, where = moved
+        uses, note = self._uses(kind, args, where)
         gate = await self._gate(kind, args, note, element)
         if gate is not None:
             return {"ok": False, "needs_confirmation": True, "result": gate}, "Asked the user first"
@@ -473,6 +482,34 @@ class LiveControl:
         return await self._answer(results, note, args), note
 
     # Steps of an action.
+
+    async def _leave_jarvis(self, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Drive mode acts on the app in front, and right after the user clicked or typed in Jarvis that is Jarvis's
+        own window: the app behind it comes to the front first. A result only when the step named an element of the
+        list from before, which was Jarvis's own."""
+        if self.mode != "drive" or self._elements is None or not await asyncio.to_thread(self._elements.leave_jarvis):
+            return None
+        log.info("live: Jarvis's own window was in front; the app behind it is in front now")
+        self._table = None  # Jarvis's own: the look reads the app's, also when the picture looks the same
+        await self._model.request([self._model.use("screenshot", {})])
+        if args.get("element") is None or args.get("target"):
+            args.pop("element", None)
+            return None
+        return {"ok": False, "result": NOW_IN_FRONT, "app": self._front, **self._listed()}
+
+    def _listed(self) -> dict[str, Any]:
+        """The newest elements for a result; from here on the voice's #N mean these."""
+        if self._table is None:
+            return {}
+        self._given, self._table_new = self._table, False
+        return {"elements": self._table.lines()}
+
+    def _same(self, element: Element) -> tuple[Element, list[int]] | None:
+        """The one element of the newest list with this role and name."""
+        if self._table is None or not element.name:
+            return None
+        found = [item for item in self._table.items.values() if (item[0].role, item[0].name) == (element.role, element.name)]
+        return found[0] if len(found) == 1 else None
 
     async def _ensure_job(self, app: str | None) -> str | None:
         """None once the live job runs and has looked at the screen; else why the action cannot run."""
@@ -491,7 +528,7 @@ class LiveControl:
             return f"Not done: {exc.reason}"
         self._ended.clear()
         self._looked.clear()
-        self._table, self._shot, self._shown = None, None, None
+        self._table, self._given, self._shot, self._shown = None, None, None, None
         try:
             self._job_id = jobs.start(LIVE_GOAL, "control", target)
             self._live_ids.add(self._job_id)
@@ -522,11 +559,13 @@ class LiveControl:
         Counts how each pointed step found its target (``via``)."""
         number = args.get("element")
         if isinstance(number, int) and not isinstance(number, bool):
-            found = None if self._table is None else self._table.get(number)
-            if found is None:
+            table = self._given or self._table
+            found = None if table is None else table.get(number)
+            if found is not None:
+                self.via["element"] += 1
+                return found[1], found[0], None
+            if not args.get("target"):
                 return None, None, NO_ELEMENT.format(n=number)
-            self.via["element"] += 1
-            return found[1], found[0], None
         description = args.get("target")
         if isinstance(description, str) and description.strip():
             hit = await self._find(description.strip())
@@ -573,22 +612,6 @@ class LiveControl:
         (answer,) = await self._decider.decide([decide.target(options)], text=description, images=self._images())
         log.info("live target: %s chose %r of %d (%.0f ms)", answer.backend, answer.choice, len(options), answer.latency_ms)
         return lines.get(answer.choice or "")
-
-    async def _find_tool(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
-        description = args.get("target")
-        if not isinstance(description, str) or not description.strip():
-            return {"found": False, "result": "Say what to find in target."}, "Nothing to find"
-        hit = await self._find(description.strip())
-        if hit is None:
-            refusal = NO_TARGET.format(what=repr(description.strip()[:80]))
-            handed = await self._escalate("Jarvis could not find it in the app's elements or the image")
-            return handed if handed is not None else ({"found": False, "result": refusal}, "Not found")
-        pixel, element, number, via = hit
-        self.via[via] += 1
-        if number is not None and self._table is not None:
-            line = self._table.lines()[list(self._table.items).index(number)]
-            return {"found": True, "element": number, "line": line, "via": "accessibility"}, f"Found #{number}"
-        return {"found": True, "x": pixel[0], "y": pixel[1], "via": via}, f"Found at {pixel[0]}, {pixel[1]}"
 
     # Routing and escalation.
 
@@ -769,9 +792,8 @@ class LiveControl:
             )
             out["expected_effect_seen"] = (done.probability or 0.0) >= 0.5
             out["screen_changed_unexpectedly"] = (replan.probability or 0.0) >= 0.5
-        if self._table is not None and self._table_new:
-            out["elements"] = self._table.lines()
-            self._table_new = False
+        if self._table_new:
+            out.update(self._listed())
         return out
 
     async def _open(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:

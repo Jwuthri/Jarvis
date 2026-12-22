@@ -17,7 +17,7 @@ from jarvis.control.live import LiveControl
 from jarvis.tools.registry import SessionView, Tool, ToolFailure, ToolOutcome
 from jarvis.tools.tasks import NO_USER_INPUT_REASON, USER_INPUT_WINDOW_S
 
-NAMES = ("find", "click", "type_text", "press", "scroll", "open_app")
+NAMES = ("click", "type_text", "press", "scroll", "open_app")
 DEADLINE_S = 100.0  # the first action of a job waits for the user's Allow (ALLOW_WAIT_S) and a look
 MAX_TEXT = 1000
 MAX_KEYS = 40
@@ -46,7 +46,7 @@ def act_tools(live: LiveControl) -> list[Tool]:
         async def run(args: dict[str, Any]) -> ToolOutcome:
             _check(kind, args)
             result, text = await live.act(kind, args)
-            worked = result.get("ok") or result.get("found") or result.get("escalated")
+            worked = result.get("ok") or result.get("escalated")
             return ToolOutcome(result, text, "ok" if worked else "denied")
 
         return run
@@ -58,13 +58,12 @@ def act_tools(live: LiveControl) -> list[Tool]:
 
     where_text = (
         " Name what to act on with element (its #N from the newest element list) or target (a short description: Jarvis "
-        "finds it). Use x and y in pixels of the newest screen image only when neither works."
+        "finds it on the screen, also when it is not in the list). Use x and y in pixels of the newest screen image only "
+        "when neither works."
     )
     tools = [
-        ("find", "Find something on the screen of the user's app by a short description, without acting: the app's "
-         "elements first, then the image. Returns its #N element, or x and y when only the image shows it.",
-         _schema({"target": {"type": "string", "minLength": 1, "maxLength": 200}, **({"app": _APP} if background else {})}, ("target",))),
-        ("click", "Click in the user's app, as the user asked." + where_text,
+        ("click", "Move the pointer and click in the user's app: a left click, a right click with button right (it opens the "
+         "menu; click its item next), or a double click with double true." + where_text,
          _schema({**where, "button": {"type": "string", "enum": ["left", "right"]}, "double": {"type": "boolean"}, **common})),
         ("type_text", "Type text in the user's app. With element, target or x and y it clicks that field first; without, "
          "it types where the focus is.", _schema({"text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}, **where, **common}, ("text",))),

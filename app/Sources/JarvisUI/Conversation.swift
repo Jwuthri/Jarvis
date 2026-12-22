@@ -61,6 +61,8 @@ struct Conversation: View {
     let model: SessionModel
     let ui: UIState
     let now: Double
+    @State private var tops: [String: CGFloat] = [:]
+    @State private var selecting = false
 
     var body: some View {
         let blocks = TranscriptBlock.blocks(model.transcript, jobs: model.feedJobs, anchors: model.jobAnchors)
@@ -68,7 +70,7 @@ struct Conversation: View {
         let margin = !model.approvals.isEmpty || blocks.contains { !$0.jobs.isEmpty }
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 22) {
                     if !model.approvals.isEmpty {
                         HStack(alignment: .top, spacing: 40) {
                             Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
@@ -78,69 +80,29 @@ struct Conversation: View {
                     if blocks.isEmpty {
                         Text("What you say and what I answer shows here.").font(Typeface.body).foregroundStyle(Palette.secondary)
                     }
-                    ForEach(blocks) { block in
-                        HStack(alignment: .top, spacing: 40) {
-                            Group {
-                                if let line = block.line { LineView(line: line).frame(maxWidth: 640, alignment: .leading) } else { Color.clear.frame(height: 1) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            if margin {
-                                VStack(alignment: .leading, spacing: 14) {
-                                    ForEach(block.jobs, id: \.id) { job in JobNote(job: job, model: model, ui: ui, now: now) }
+                    HStack(alignment: .top, spacing: 40) {
+                        TranscriptText(lines: model.transcript, tops: $tops, selecting: $selecting).frame(maxWidth: .infinity, alignment: .leading)
+                        if margin {
+                            let notes = blocks.filter { !$0.jobs.isEmpty }
+                            MarginNotes(tops: notes.map { $0.line.flatMap { tops[$0.id] } ?? 0 }) {
+                                ForEach(notes) { block in
+                                    VStack(alignment: .leading, spacing: 14) {
+                                        ForEach(block.jobs, id: \.id) { job in JobNote(job: job, model: model, ui: ui, now: now) }
+                                    }
                                 }
-                                .frame(width: 220, alignment: .leading)
                             }
+                            .frame(width: 220, alignment: .leading)
                         }
-                        .id(block.id)
                     }
+                    Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: model.transcript.last) { _, last in
-                if let last { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onChange(of: model.transcript.last) {
+                // Never under a selection: the text would move away from the mouse.
+                if !selecting { proxy.scrollTo("end", anchor: .bottom) }
             }
-        }
-    }
-}
-
-private struct LineView: View {
-    let line: TranscriptLine
-
-    var body: some View {
-        switch line.role {
-        case .user, .typed:
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Rectangle().fill(Palette.secondary).frame(width: 12, height: 1.5)
-                    .alignmentGuide(.firstTextBaseline) { d in d.height / 2 + 4 }
-                Group {
-                    if line.noWords {
-                        Text("(no words heard)")
-                    } else if line.role == .typed {
-                        Text(line.text) + Text("  typed").font(Typeface.label)
-                    } else {
-                        Text(line.text)
-                    }
-                }
-                .font(.system(size: 14)).foregroundStyle(Palette.secondary).opacity(line.final ? 1 : 0.7)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .textSelection(.enabled)
-            .accessibilityLabel("You said: \(line.text)")
-        case .model:
-            Group {
-                if line.cut {
-                    Text(line.text) + Text(line.text.isEmpty ? "(interrupted)" : " (interrupted)").foregroundStyle(Palette.secondary)
-                } else {
-                    Text(line.text)
-                }
-            }
-            .font(Typeface.spoken).tracking(-0.33).lineSpacing(3)
-            .foregroundStyle(line.speaking ? Palette.text.opacity(0.75) : Palette.text)
-            .textSelection(.enabled)
-            .accessibilityLabel("Jarvis said: \(line.text)")
-        case .system:
-            Text(line.text).font(Typeface.small).foregroundStyle(Palette.secondary).textSelection(.enabled)
         }
     }
 }

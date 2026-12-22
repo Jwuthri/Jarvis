@@ -1,23 +1,17 @@
 """The driver of drive mode ("My mouse"): the user watches Jarvis work in the app in front, and keeps
 their own mouse and keyboard.
 
-``MacWatchDriver`` sees the whole main display, as ``MacDriver`` does, but leaves the user's pointer
-alone where it can:
+``MacWatchDriver`` sees the whole main display, as ``MacDriver`` does:
 
-- A click, a scroll or a move on a normal window (layer 0) of the app in front is posted to that app's
-  process alone (CGEventPostToPid, with the window's number in the event, as background mode does). The
-  system pointer does not move; the app shows Jarvis's own cursor where it acts.
-- Typing and key presses go to the app in front's process too, so a user who clicks elsewhere
-  part-way does not get Jarvis's text. The system shortcuts of ``keys.BACKGROUND_FORBIDDEN`` (Spotlight,
-  switching apps or spaces, ...) only work at the HID event tap, so they are posted there.
-- Everything else borrows the real pointer for one action and puts it back: a drag (a drag session
-  follows the real pointer), and a click or scroll anywhere that is not a normal window of the app in
-  front (another app's window, which this brings to the front; the Dock, the menu bar, a menu, Spotlight).
+- A click, a scroll or a drag borrows the real pointer for one action and puts it back where the user left
+  it. Mouse events posted to the app's process alone (CGEventPostToPid) would leave the pointer still, but
+  they reach an app without a window number, and AppKit drops them: the button is never pressed.
+- Typing and key presses go to the app in front's process, so a user who clicks elsewhere part-way does
+  not get Jarvis's text. The system shortcuts of ``keys.BACKGROUND_FORBIDDEN`` (Spotlight, switching apps
+  or spaces, ...) only work at the HID event tap, so they are posted there.
 
 The app in front is read by ``frontmost_app``, which the job loop calls right before every step to check
-the deny list; its process is the one the next step's events go to. Not measured on every app: that the
-app in front reacts to events posted to its process; an app that does not shows no change, and the model
-tries another way.
+the deny list; its process is the one the next step's keys go to.
 """
 
 from __future__ import annotations
@@ -31,41 +25,34 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from jarvis.control.driver import Button, DriverError, ScrollDirection
+from jarvis.control.driver import Button, ScrollDirection
 from jarvis.control.geometry import Point
 from jarvis.control.keys import KeyCombo, Modifier, background_refusal
 from jarvis.control.macos import (
     LSAPPINFO,
     LSAPPINFO_TIMEOUT_S,
     MOUSE_BUTTON,
-    MOUSE_DOWN,
     MOUSE_MOVED,
-    MOUSE_UP,
     MacDriver,
     Runner,
     _quiet,
-    flags_of,
     parse_bundle_id,
     parse_front_asn,
 )
-from jarvis.control.macos_background import PidQuartz, WindowInfo, WindowList
+from jarvis.control.macos_background import PidQuartz
 
-NORMAL_LAYER = 0  # kCGNormalWindowLevel
-# ponytail: Jarvis's own cursor panel sits on the point it acts on, at the status bar level (25), and must
-# not hide the window under it; skipping that layer also skips status items, whose menu bar below borrows.
-STATUS_LAYER = 25
+DWELL_S = 0.1  # the pointer stays this long after an action: an open menu picks the item the pointer is on, not the click's
 _PID = re.compile(r'"pid"=(\d+)')
 
 
 class MacWatchDriver(MacDriver):
-    """The Driver of drive mode. ``quartz`` (a Quartz), ``pid_quartz`` (a PidQuartz), ``windows`` (a
-    WindowList), ``run``, ``sleep`` and ``temp_root`` are seams for tests."""
+    """The Driver of drive mode. ``quartz`` (a Quartz), ``pid_quartz`` (a PidQuartz), ``run``,
+    ``sleep`` and ``temp_root`` are seams for tests."""
 
     def __init__(
         self,
         quartz: Any = None,
         pid_quartz: Any = None,
-        windows: Any = None,
         *,
         run: Runner = subprocess.run,
         sleep: Callable[[float], None] = time.sleep,
@@ -73,7 +60,6 @@ class MacWatchDriver(MacDriver):
     ) -> None:
         super().__init__(quartz, run=run, sleep=sleep, temp_root=temp_root)
         self._pid_quartz = PidQuartz() if pid_quartz is None else pid_quartz
-        self._windows = WindowList() if windows is None else windows
         self._front_pid: int | None = None
         self._global_key = False
 
@@ -101,44 +87,17 @@ class MacWatchDriver(MacDriver):
 
     # Input.
 
-    def move(self, to: Point) -> None:
-        """Hover in the app in front; elsewhere only Jarvis's cursor moves."""
-        self._require_accessibility()
-        window = self._front_window_at(to)
-        if window is not None:
-            self._pid_quartz.post_mouse(window.pid, window.window_id, MOUSE_MOVED, to, MOUSE_BUTTON["left"], 0)
-
     def click(self, at: Point, *, button: Button, count: int, modifiers: frozenset[Modifier]) -> None:
-        if count not in (1, 2):
-            raise DriverError(f"{count} clicks at once are not supported")
-        self._require_accessibility()
-        window = self._front_window_at(at)
-        if window is None:
-            with self._borrowed():
-                super().click(at, button=button, count=count, modifiers=modifiers)
-            return
-        flags = flags_of(modifiers)
-        post = self._pid_quartz.post_mouse
-        post(window.pid, window.window_id, MOUSE_MOVED, at, MOUSE_BUTTON["left"], flags)
-        for state in range(1, count + 1):
-            post(window.pid, window.window_id, MOUSE_DOWN[button], at, MOUSE_BUTTON[button], flags, state)
-            post(window.pid, window.window_id, MOUSE_UP[button], at, MOUSE_BUTTON[button], flags, state)
+        with self._borrowed():
+            super().click(at, button=button, count=count, modifiers=modifiers)
 
     def drag(self, start: Point, end: Point, *, modifiers: frozenset[Modifier], stop: threading.Event) -> None:
-        self._require_accessibility()
         with self._borrowed():
             super().drag(start, end, modifiers=modifiers, stop=stop)
 
     def scroll(self, at: Point, *, direction: ScrollDirection, amount: int, modifiers: frozenset[Modifier]) -> None:
-        self._require_accessibility()
-        window = self._front_window_at(at)
-        if window is None:
-            with self._borrowed():
-                super().scroll(at, direction=direction, amount=amount, modifiers=modifiers)
-            return
-        vertical = {"up": amount, "down": -amount}.get(direction, 0)
-        horizontal = {"left": amount, "right": -amount}.get(direction, 0)
-        self._pid_quartz.post_scroll(window.pid, at, vertical, horizontal, flags_of(modifiers))
+        with self._borrowed():
+            super().scroll(at, direction=direction, amount=amount, modifiers=modifiers)
 
     def key(self, combo: KeyCombo) -> None:
         self._global_key = background_refusal(combo) is not None
@@ -163,21 +122,12 @@ class MacWatchDriver(MacDriver):
             with self._lock:
                 self._held_keys.discard(code)
 
-    def _front_window_at(self, at: Point) -> WindowInfo | None:
-        """The window under ``at`` when it is a normal window of the app in front, else None."""
-        for info in self._windows.windows():
-            area = info.area
-            inside = area.origin.x <= at.x < area.origin.x + area.size.width and area.origin.y <= at.y < area.origin.y + area.size.height
-            if info.layer == STATUS_LAYER or info.alpha <= 0 or not inside:
-                continue
-            return info if info.layer == NORMAL_LAYER and info.pid == self._front_pid else None
-        return None
-
     @contextmanager
     def _borrowed(self) -> Iterator[None]:
         """The real pointer for one action: it is put back where the user left it afterwards."""
         home = self._quartz.pointer()
         try:
             yield
+            self._sleep(DWELL_S)
         finally:
             self._quartz.post_mouse(MOUSE_MOVED, home, MOUSE_BUTTON["left"], 0)

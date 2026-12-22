@@ -18,7 +18,7 @@ from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
-from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
+from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, LOOP_BUSY, NOT_STARTED, NOW_IN_FRONT, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
 from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
@@ -48,9 +48,16 @@ class FakeElements:
     def __init__(self, elements: Sequence[Element] = (SEND, TO)) -> None:
         self.elements = list(elements)
         self.under: list[tuple[str, str]] | None = None  # what the re-check finds; None: the listed elements
+        self.behind: list[Element] | None = None  # the app behind Jarvis's own window, while that is in front
 
     def list(self, pid: int) -> list[Element]:
         return list(self.elements)
+
+    def leave_jarvis(self) -> bool:
+        if self.behind is None:
+            return False
+        self.elements, self.behind = self.behind, None
+        return True
 
     def at(self, pid: int, point: Point) -> list[tuple[str, str]]:
         if self.under is not None:
@@ -183,6 +190,38 @@ class ActionTest(LiveTestCase):
         self.assertIn('no longer button "Send"', result["result"])
         self.assertEqual(self.clicks(), [])
 
+    async def test_an_element_that_moved_is_clicked_where_it_is_now(self) -> None:
+        await self.live.act("scroll", {"direction": "down"})  # the voice has the list: #1 is Send
+        await self.new_list([TO, Element("AXButton", "Send", 500.0, 400.0, 80.0, 30.0)])  # and not this one, where #1 is To
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(result["ok"], result)
+        ((_, x, y, *_),) = self.clicks()
+        self.assertEqual((round(x), round(y)), (540, 415))
+
+    async def test_a_refusal_brings_the_newest_list(self) -> None:
+        await self.live.act("scroll", {"direction": "down"})
+        await self.new_list([TO])
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertFalse(result["ok"])
+        self.assertEqual([line.split(" @")[0] for line in result["elements"]], ['#1 textfield "To"'])
+        self.assertTrue((await self.live.act("click", {"element": 1}))[0]["ok"])  # #1 means To from here on
+
+    async def test_with_jarviss_own_window_in_front_the_app_behind_it_is_used(self) -> None:
+        own = [Element("AXButton", "Whole screen", 10.0, 700.0, 80.0, 30.0)]
+        self.elements.elements, self.elements.behind = own, [SEND, TO]
+        result, _ = await self.live.act("click", {"target": "the Send button"})
+        self.assertTrue(result["ok"], result)
+        self.elements.elements, self.elements.behind = own, [SEND, TO]
+        result, _ = await self.live.act("click", {"element": 1})  # a number of Jarvis's own list
+        self.assertEqual((result["ok"], result["result"]), (False, NOW_IN_FRONT))
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def new_list(self, elements: list[Element]) -> None:
+        before = self.live._table
+        self.elements.elements = elements
+        self.driver.shot = Screenshot(jpeg(1280, 831) + b"OTHER", ImageSize(1280, 831))
+        await until(lambda: self.live._table is not before)
+
     async def test_an_unknown_element_number_is_refused(self) -> None:
         result, _ = await self.live.act("click", {"element": 9})
         self.assertIn("no element #9", result["result"])
@@ -233,18 +272,18 @@ class ActionTest(LiveTestCase):
 
 class FindTest(LiveTestCase):
     async def test_one_element_matching_by_its_words_needs_no_model(self) -> None:
-        result, _ = await self.live.act("find", {"target": "the Send button"})
-        self.assertEqual((result["found"], result["element"], result["via"]), (True, 1, "accessibility"))
+        result, _ = await self.live.act("click", {"target": "the Send button"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.live.via, {"element": 1})
         self.assertNotIn("target", [name for name, _ in self.decider.asked])
         self.assertEqual(self.pointer.asked, [])
 
     async def test_several_matches_go_to_the_decider(self) -> None:
         self.elements.elements = [SEND, Element("AXButton", "Send later", 300.0, 100.0, 80.0, 30.0), TO]
         self.decider.choice = '#2 button "Send later"'
-        result, _ = await self.live.act("find", {"target": "send later"})
-        self.assertEqual(result["element"], 2)  # "later" matches one element only: no question
-        result, _ = await self.live.act("find", {"target": "send"})
-        self.assertEqual(result["element"], 2)
+        await self.live.act("click", {"target": "send later"})  # "later" matches one element only: no question
+        await self.live.act("click", {"target": "send"})
+        self.assertEqual([300 < x < 380 for _, x, *_ in self.clicks()], [True, True])
         target = [text for name, text in self.decider.asked if name == "target"]
         self.assertEqual(target, ["send"])
 
@@ -481,7 +520,7 @@ class VoiceToolTest(LiveTestCase):
 
     async def test_the_voice_has_the_action_tools_and_only_a_user_who_just_spoke_starts_acting(self) -> None:
         tools = {tool.name: tool for tool in act_tools(self.live)}
-        self.assertEqual(list(tools), ["find", "click", "type_text", "press", "scroll", "open_app"])
+        self.assertEqual(list(tools), ["click", "type_text", "press", "scroll", "open_app"])
         click = tools["click"]
         assert click.precondition is not None
         self.assertEqual(click.precondition(self.view(None)), NO_USER_INPUT_REASON)
@@ -692,7 +731,7 @@ class InstructionsTest(unittest.TestCase):
     def test_the_voice_says_plainly_that_it_acts_in_apps_itself(self) -> None:
         text = voice_instructions(look_closely=True, tasks=True, control=True, control_live=True, screenshot=True)
         for sentence in (
-            "You act in the user's apps yourself, right away, with find, click, type_text, press, scroll and open_app.",
+            "You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app.",
             "Before an action that sends, deletes, pays or enters a password, Jarvis stops it and you must ask the user;",
             "Never claim an action worked unless its result says ok.",
         ):
