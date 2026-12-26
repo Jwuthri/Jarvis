@@ -368,6 +368,7 @@ struct TypeLine: View {
 struct BoardBar: View {
     let model: SessionModel
     let ui: UIState
+    let commands: AppCommands
 
     var body: some View {
         HStack(spacing: 8) {
@@ -384,6 +385,10 @@ struct BoardBar: View {
                 .popover(isPresented: Binding(get: { model.memory.open }, set: { if $0 != model.memory.open { model.toggleMemory() } }), arrowEdge: .top) {
                     ScrollView { MemoryPanel(model: model, ui: ui) }.frame(width: 440, height: 300).background(Palette.surface)
                 }
+            PermissionModeMenu(mode: ui.permissionMode) { commands.changePermissionMode($0) }
+                .disabled(!model.canChangePermissionMode)
+                .help(model.canChangePermissionMode ? ui.permissionMode.help :
+                      model.connected ? "Finish the current action to change permission mode." : "Waiting for Jarvis to connect.")
             Spacer(minLength: 4)
             if model.liveRequested {
                 Button("End session") { Task { await model.stop() } }
@@ -414,6 +419,37 @@ struct BoardBar: View {
         case .starting: "Opening camera…"
         case .off: "Start camera"
         }
+    }
+}
+
+private struct PermissionModeMenu: View {
+    let mode: PermissionMode
+    let change: @MainActor (PermissionMode) -> Void
+
+    var body: some View {
+        let color = mode == .auto ? Palette.accent : Palette.done
+        let shape = RoundedRectangle(cornerRadius: Radius.button, style: .continuous)
+        Menu {
+            Picker("Permission mode", selection: Binding(get: { mode }, set: { change($0) })) {
+                Text("Auto — Act without asking").tag(PermissionMode.auto)
+                Text("Safe — Ask for approval").tag(PermissionMode.safe)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: mode == .auto ? "bolt.fill" : "checkmark.shield.fill")
+                Text(mode.title).font(Typeface.bodyStrong)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 12).frame(height: Metrics.buttonHeight)
+            .background(color.opacity(0.13), in: shape)
+            .overlay(shape.strokeBorder(color.opacity(0.32)))
+            .contentShape(shape)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Permission mode")
+        .accessibilityValue(mode.title)
     }
 }
 

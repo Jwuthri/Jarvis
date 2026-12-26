@@ -6,6 +6,7 @@ import Observation
 @MainActor
 public protocol AppCommands: AnyObject {
     func newChat(temporary: Bool)
+    func changePermissionMode(_ mode: PermissionMode)
     func restartBrain()
     func reconnect()
     func showSettings()
@@ -65,6 +66,8 @@ public final class UIState {
     var loadingPicture: UUID?
     var preview: ChatPreview?
     public var typed = ""
+    /// The saved choice, independent of any edits still open in Settings.
+    public var permissionMode: PermissionMode = .defaultMode
     var historyOpen = false
     static let capsuleClosedKey = "JarvisCapsuleClosed"
     /// The user closed the bar under the menu bar; it stays closed, also after a restart, until the menu brings it back.

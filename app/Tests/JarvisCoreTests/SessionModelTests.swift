@@ -259,6 +259,28 @@ private final class Harness {
         #expect(h.m.transcript.last?.text == "Finished" && h.m.transcript.last?.final == true)
     }
 
+    @Test func modeSwitchIsAvailableWhileStoppedButNotDuringAnApprovalOrReconnect() async {
+        let h = Harness()
+        #expect(!h.m.canChangePermissionMode)
+        await h.live()
+        let chat = h.m.chatID
+        h.receive(#"{"type":"transcript","role":"user","text":"Plan my day","turn":1,"final":true}"#)
+        #expect(h.m.canChangePermissionMode)
+        h.receive(#"{"type":"confirm.request","confirm_id":"c-3","job_id":"job-5","action":"worker.write","detail":"g","question":"?","tier":"click","expires_ms":30000}"#)
+        #expect(!h.m.canChangePermissionMode)
+        h.m.halt(reason: "stop button")
+        #expect(h.m.canChangePermissionMode)
+        h.m.linkChanged(.connecting)
+        h.m.socketLost()
+        #expect(!h.m.canChangePermissionMode)
+        h.effects.sent = []
+        h.open(welcome(session: "s-2"))
+        #expect(h.effects.sentTypes().first == "halt")
+        #expect(h.m.halted && h.m.canChangePermissionMode)
+        #expect(h.m.chatID == chat && h.m.transcript.last?.text == "Plan my day")
+        #expect(h.effects.gates.last?.upload == false)
+    }
+
     @Test func reconnectAfterANewBrainSessionStartsLiveAgain() async {
         let h = Harness()
         await h.live()

@@ -42,6 +42,7 @@ private final class QuietEffects: SessionEffects {
 @MainActor
 private final class QuietCommands: AppCommands {
     func newChat(temporary: Bool) {}
+    func changePermissionMode(_ mode: PermissionMode) {}
     func restartBrain() {}
     func reconnect() {}
     func showSettings() {}
@@ -386,6 +387,7 @@ private final class Clock {
     @Test func board() async throws {
         let off = await Sample(session: false)
         #expect(off.model.usage == nil && off.model.job == nil && !off.model.liveRequested)
+        #expect(off.ui.permissionMode == .auto && off.model.canChangePermissionMode)
         try board("board-off", off)
         off.ui.typed = "Help me plan my day."
         try board("board-draft", off, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
@@ -397,6 +399,7 @@ private final class Clock {
         try board("board-search", search)
         let working = await Sample()
         #expect(working.model.controlRunning && working.model.usage?.usdTodayByRole?.count == 4)
+        #expect(!working.model.canChangePermissionMode)
         try board("board-working", working)
         try board("board-narrow", working, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
         try board("board-wide", working, size: CGSize(width: 1600, height: 960))
@@ -445,8 +448,11 @@ private final class Clock {
     @Test func boardNarrowStopped() async throws {
         let sample = await Sample(controlRunning: false)
         sample.model.halt(reason: "test")
-        #expect(sample.model.showsResume)
-        try board("board-narrow-stopped", sample, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
+        #expect(sample.model.showsResume && sample.model.canChangePermissionMode)
+        let size = CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight)
+        try board("board-narrow-stopped", sample, size: size)
+        sample.ui.permissionMode = .safe
+        try board("board-narrow-stopped-safe", sample, size: size)
     }
 
     private func board(_ name: String, _ sample: Sample, size: CGSize = BoardView.defaultSize) throws {

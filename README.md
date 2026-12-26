@@ -741,9 +741,10 @@ can answer it. No answer within 60 seconds means no.
 
 ### Approvals: fewer Allow clicks
 
-On Mac, open **Settings → Using your apps → Permission mode**, pick **Safe** or **Auto**,
-then choose **Save and restart**. The app remembers the choice. **Task routing** only decides
-whether the voice or a separate worker handles the request.
+On Mac, click **Auto ▾** or **Safe ▾** next to Memory below the message box. Jarvis saves the
+choice and briefly reconnects in the same chat. You can switch while paused. If an action is
+running, finish or stop it first. You can also choose **Settings → Using your apps → Permission mode**.
+**Task routing** only decides whether the voice or a separate worker handles the request.
 
 - **Safe** asks the first time you need access. Choose **Allow once** or **For this session**
   when offered. **My mouse** can cover the whole session. **Background** asks separately for

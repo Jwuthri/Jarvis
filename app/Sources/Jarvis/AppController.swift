@@ -111,6 +111,8 @@ final class AppController: SessionEffects, AppCommands {
 
     func launch() {
         Self.migrateSettings(UserDefaults.standard)
+        ui.permissionMode = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(),
+                                              infoPlist: Bundle.main.infoDictionary ?? [:]).permissionMode
         NSApp.appearance = NSAppearance(named: .darkAqua)
         // Compile the orb's shader now rather than when the main window first opens.
         OrbView.prepare()
@@ -256,8 +258,7 @@ final class AppController: SessionEffects, AppCommands {
         }
         // Every job asks first from the next start too ("Before every job").
         if case .preset(let id) = choice, LocalModel.presetApproval(id, in: model.settingsMessage?.raw) == "each" {
-            agreement.permissionMode = .safe
-            UserDefaults.standard.set(PermissionMode.safe.rawValue, forKey: BrainSettings.permissionModeKey)
+            savePermissionMode(.safe)
             agreement.ask = .each
             UserDefaults.standard.set(AskChoice.each.rawValue, forKey: BrainSettings.askKey)
         }
@@ -369,6 +370,22 @@ final class AppController: SessionEffects, AppCommands {
         }
     }
 
+    private func savePermissionMode(_ mode: PermissionMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: BrainSettings.permissionModeKey)
+        agreement.permissionMode = mode
+        ui.permissionMode = mode
+    }
+
+    func changePermissionMode(_ mode: PermissionMode) {
+        guard !restarting, model.canChangePermissionMode, mode != ui.permissionMode else { return }
+        savePermissionMode(mode)
+        // Keep this chat, its draft and any STOP, including one spoken to the old brain.
+        if model.brainHalted && !model.haltRequested { model.halt(reason: "stay stopped") }
+        model.linkChanged(.connecting)
+        dropLink()
+        restartBrain()
+    }
+
     func showSettings() {
         panels.closeConsole(because: "Settings opens")
         openSettingsWindow?()
@@ -385,6 +402,7 @@ final class AppController: SessionEffects, AppCommands {
         let current = BrainSettings.load(defaults: UserDefaults.standard.dictionaryRepresentation(), infoPlist: Bundle.main.infoDictionary ?? [:])
         let restart = agreement.save(to: .standard, current: current)
         model.shareMode = agreement.shareMode
+        ui.permissionMode = agreement.permissionMode
         if restart { restartBrain() }
     }
 

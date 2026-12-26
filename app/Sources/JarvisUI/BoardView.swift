@@ -91,7 +91,7 @@ public struct BoardView: View {
                 }
                 VStack(spacing: 14) {
                     TypeLine(model: model, ui: ui, suggestions: empty)
-                    BoardBar(model: model, ui: ui)
+                    BoardBar(model: model, ui: ui, commands: commands)
                 }
                 .padding(.horizontal, Metrics.boardPadding).padding(.bottom, 22)
             }

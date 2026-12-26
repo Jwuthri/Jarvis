@@ -169,6 +169,11 @@ public final class SessionModel {
     public var canType: Bool {
         connected && liveRequested && !halted && !controlRunning && Self.uploadStates.contains(brainLive) && brainLive != "connecting"
     }
+    /// Changing modes reconnects the brain. Never interrupt an active action or carry a pending decision over.
+    public var canChangePermissionMode: Bool {
+        connected && canSwitchChat && runningTools.isEmpty && confirms.isEmpty && questions.isEmpty
+            && settingsConfirm == nil && !history.busy
+    }
     public var showsResume: Bool { halted || (connected && brainLive == "capped") }
     public var showsWake: Bool { stateLabel == "standby" }
     /// Jarvis is speaking a reply that Interrupt (or Space) can cut.
