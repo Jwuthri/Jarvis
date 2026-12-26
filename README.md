@@ -284,8 +284,9 @@ button and **Memory** under the message field. **End session** closes the microp
 share. **STOP** or Esc twice stops speech, tools and jobs, and pauses uploads. **Resume** allows the
 session to continue. Stopped jobs stay stopped.
 
-**New chat** (⌘N) asks before ending the session and clearing the conversation, pictures, search and
-drafts. Finish or stop any active job first. Click **Start session** when ready. This session skips
+Choose **History → New chat** on Mac or press **⌘N** even when the sidebar is closed. Jarvis asks
+before ending the session and clearing the conversation, pictures, search and drafts. Finish or stop
+any active job first. Click **Start session** when ready. This session skips
 loading saved memories, including after wake. It keeps your files, settings, saved memories and spending
 limits. Your usual memory settings still govern saving new facts and summaries.
 

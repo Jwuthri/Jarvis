@@ -5,7 +5,7 @@ import SwiftUI
 struct HistorySidebar: View {
     let model: SessionModel
     let ui: UIState
-    let temporary: () -> Void
+    let startChat: (_ temporary: Bool) -> Void
     @State private var search = ""
     @State private var selected: ChatSummary?
     @State private var name = ""
@@ -19,6 +19,12 @@ struct HistorySidebar: View {
             HStack {
                 Text("Chat history").font(Typeface.cardTitle)
                 Spacer()
+                Button { startChat(false) } label: {
+                    Label("New chat", systemImage: "square.and.pencil")
+                }
+                .buttonStyle(JarvisButtonStyle(.primary, height: 30, compact: true))
+                .disabled(!model.canSwitchChat || history.busy)
+                .help("Start a new conversation (⌘N)")
                 IconAction("Back to session details", symbol: "xmark") {
                     history.cancel()
                     ui.historyOpen = false
@@ -77,7 +83,7 @@ struct HistorySidebar: View {
                 }
             }
             Hairline()
-            Button(action: temporary) {
+            Button { startChat(true) } label: {
                 Label("Temporary chat", systemImage: "bubble.left.and.text.bubble.right")
                     .frame(maxWidth: .infinity)
             }

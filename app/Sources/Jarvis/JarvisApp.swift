@@ -16,6 +16,7 @@ struct JarvisApp: App {
             .jarvisRoot()
         }
         .defaultSize(BoardView.defaultSize)
+        .commands { ChatCommands() }
 
         MenuBarExtra {
             MenuBarView(controller: delegate.controller)

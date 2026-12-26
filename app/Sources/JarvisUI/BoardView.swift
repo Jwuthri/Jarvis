@@ -1,6 +1,32 @@
 import JarvisCore
 import SwiftUI
 
+private struct NewChatKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+private extension FocusedValues {
+    var newChatAction: NewChatKey.Value? {
+        get { self[NewChatKey.self] }
+        set { self[NewChatKey.self] = newValue }
+    }
+}
+
+/// Keep the shortcut with the conversation window, even when History is closed.
+public struct ChatCommands: Commands {
+    @FocusedValue(\.newChatAction) private var newChat
+
+    public init() {}
+
+    public var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New chat") { newChat?() }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(newChat == nil)
+        }
+    }
+}
+
 /// The voice stage contracts above the first message. The composer, STOP and session controls
 /// stay put while the transcript and the details on the right scroll independently.
 public struct BoardView: View {
@@ -27,6 +53,17 @@ public struct BoardView: View {
     }
 
     private var empty: Bool { model.transcript.isEmpty && model.confirms.isEmpty && model.questions.isEmpty }
+
+    private func requestChat(temporary: Bool) {
+        guard model.canSwitchChat, !model.history.busy else { return }
+        self.temporary = temporary
+        confirmNewChat = true
+    }
+
+    private var newChatAction: NewChatKey.Value? {
+        guard model.canSwitchChat, !model.history.busy, !confirmNewChat else { return nil }
+        return { requestChat(temporary: false) }
+    }
 
     public var body: some View {
         HStack(spacing: 0) {
@@ -61,10 +98,7 @@ public struct BoardView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(Palette.hairline).frame(width: 1)
             if ui.historyOpen {
-                HistorySidebar(model: model, ui: ui) {
-                    temporary = true
-                    confirmNewChat = true
-                }
+                HistorySidebar(model: model, ui: ui, startChat: requestChat)
             } else {
                 SessionDetails(model: model, commands: commands, ui: ui, now: now)
             }
@@ -73,6 +107,7 @@ public struct BoardView: View {
         .background(Palette.background)
         .foregroundStyle(Palette.text)
         .tint(Palette.accent)
+        .focusedSceneValue(\.newChatAction, newChatAction)
         .sheet(item: ui.binding(\.preview)) { ChatPictureSheet(picture: $0) }
         .onChange(of: model.job?.isLive) {
             if model.job?.isLive == true { ui.historyOpen = false; model.history.cancel() }
@@ -97,13 +132,6 @@ public struct BoardView: View {
                 .foregroundStyle(LinearGradient(colors: [Palette.orbHighlight, Palette.role("vision")], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .accessibilityHidden(true)
             Text("Jarvis").font(.system(size: 21, weight: .semibold)).tracking(-0.4)
-            Button { temporary = false; confirmNewChat = true } label: {
-                Label("New chat", systemImage: "square.and.pencil")
-            }
-            .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true))
-            .keyboardShortcut("n", modifiers: .command)
-            .disabled(!model.canSwitchChat)
-            .help(model.job?.isLive == true ? "Finish or stop the current job first" : "Start a new conversation (⌘N)")
             if model.hasHistory {
                 Button {
                     ui.historyOpen.toggle()
