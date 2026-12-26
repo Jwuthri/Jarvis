@@ -89,7 +89,7 @@ public struct BoardView: View {
             }
             .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true))
             .keyboardShortcut("n", modifiers: .command)
-            .disabled(model.starting || model.job?.isLive == true)
+            .disabled(!model.canSwitchChat)
             .help(model.job?.isLive == true ? "Finish or stop the current job first" : "Start a new conversation (⌘N)")
             Spacer()
             if !model.transcript.isEmpty {

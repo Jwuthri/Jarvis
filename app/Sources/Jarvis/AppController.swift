@@ -322,7 +322,8 @@ final class AppController: SessionEffects, AppCommands {
     // MARK: - AppCommands
 
     func newChat() {
-        guard !restarting, !model.starting, model.job?.isLive != true else { return }
+        guard !restarting, model.canSwitchChat else { return }
+        restarting = true
         panels.closeConsole(because: "new chat")
         model.linkChanged(.connecting)
         closeLink()
@@ -330,7 +331,9 @@ final class AppController: SessionEffects, AppCommands {
         Task {
             await model.stop()
             model.clearChat()
-            restartBrain()
+            await brain.stop()
+            brain.start(manual: true)
+            restarting = false
         }
     }
 

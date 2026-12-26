@@ -70,6 +70,8 @@ public final class SessionModel {
     public private(set) var freshChat = false
     private var liveStart: ClientMessage { .liveStart(LiveStart(fresh: freshChat ? true : nil)) }
     public private(set) var starting = false
+    public private(set) var stopping = false
+    public var canSwitchChat: Bool { !starting && !stopping && job?.isLive != true && job?.undoing != true }
     public private(set) var haltRequested = false
     public private(set) var pace = CapturePace.paused
     public private(set) var share: SourceState = .off
@@ -155,7 +157,7 @@ public final class SessionModel {
     public var controlRunning: Bool { job.map { $0.isControl && $0.state == .running } ?? false }
     public var canStartSource: Bool { connected && liveRequested && !controlRunning }
     public var canType: Bool {
-        connected && liveRequested && !halted && Self.uploadStates.contains(brainLive) && brainLive != "connecting"
+        connected && liveRequested && !halted && !controlRunning && Self.uploadStates.contains(brainLive) && brainLive != "connecting"
     }
     public var showsResume: Bool { halted || (connected && brainLive == "capped") }
     public var showsWake: Bool { stateLabel == "standby" }
@@ -347,7 +349,8 @@ public final class SessionModel {
         let key = "\(transcriptSession):\(message.role):\(message.turn)"
         let cut = message.cut == true
         // A cut line holds what the user heard; the full text may still arrive and must not replace it.
-        if !cut, transcript.last(where: { $0.id == key })?.cut == true { return }
+        if !cut, let previous = transcript.last(where: { $0.id == key }),
+           previous.cut || (previous.final && !message.final) { return }
         let picture = role == .model && message.final && !cut ? message.image : nil
         upsertLine(key, role: role, text: message.text, final: message.final, cut: cut, image: picture)
     }
@@ -664,13 +667,21 @@ public final class SessionModel {
         // Start is the user's own go-ahead, so it lifts a STOP pressed before this live run.
         if halted { resume() }
         sendMediaState()
-        _ = effects.send(liveStart)
+        guard effects.send(liveStart) else {
+            liveRequested = false
+            updateGate()
+            await effects.stopAudio()
+            showNotice("The connection closed before the session started. Reconnect and try again.")
+            return
+        }
         updateGate()
     }
 
     public func stop() async {
         startCancelled = true
         guard liveRequested else { return }
+        stopping = true
+        defer { stopping = false }
         liveRequested = false
         freshChat = false
         releaseShare()
@@ -685,7 +696,7 @@ public final class SessionModel {
 
     /// The controller closes the old link before clearing the UI and starting a fresh brain.
     public func clearChat() {
-        guard !liveRequested, !starting, job?.isLive != true else { return }
+        guard !liveRequested, canSwitchChat else { return }
         linkChanged(.connecting)
         socketLost()
         freshChat = true

@@ -763,6 +763,14 @@ test('a picture joins its question and a draft is kept for a voice without image
   assert.equal(app.ui.transcript.querySelector('.chat-image').firstElementChild.src, 'data:image/jpeg;base64,/9j/2Q==');
 });
 
+test('a delayed partial transcript cannot overwrite the completed message', () => {
+  const app = makeApp();
+  const msg = { type: 'transcript', text: 'All done', role: 'model', final: true, turn: 1 };
+  app.onJson(msg);
+  app.onJson({ ...msg, text: 'All', final: false });
+  assert.equal(app.ui.transcript.querySelector('.text').textContent, 'All done');
+});
+
 test('only completed screenshot messages can show pictures, with a bounded history', () => {
   const app = makeApp();
   const msg = { type: 'transcript', text: 'Capture', role: 'model', final: true, image: '/9j/2Q==' };

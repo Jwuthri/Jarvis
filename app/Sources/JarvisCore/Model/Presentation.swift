@@ -108,7 +108,7 @@ extension SessionModel {
     }
 
     /// True when Start can begin a session: the brain is connected, and no session runs or is starting.
-    public var canStart: Bool { connected && !liveRequested && !starting }
+    public var canStart: Bool { connected && !liveRequested && !starting && !stopping }
 
     /// True when a click on the orb starts a session: Start can begin one, and nothing else (a stop, a
     /// cost limit, a question) is what the capsule shows.
@@ -119,7 +119,7 @@ extension SessionModel {
 
     /// The words of the reply Jarvis is speaking: the newest model line.
     public var spokenText: String {
-        transcript.last(where: { $0.role == .model })?.text ?? ""
+        transcript.last(where: { $0.role == .model && $0.image == nil })?.text ?? ""
     }
 }
 

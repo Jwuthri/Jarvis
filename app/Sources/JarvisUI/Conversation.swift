@@ -284,7 +284,7 @@ struct TypeLine: View {
                     .focused($focused).onSubmit(send)
                     .accessibilityLabel("Message Jarvis")
                 if (!ui.typed.isEmpty || ui.picture != nil) && !model.canType {
-                    Text(model.showsResume ? "Resume to send" : model.liveRequested || model.starting ? "Waiting…" : "Start to send")
+                    Text(model.controlRunning ? "Finish app control to send" : model.showsResume ? "Resume to send" : model.liveRequested || model.starting ? "Waiting…" : "Start to send")
                         .font(Typeface.small).foregroundStyle(Palette.secondary)
                 }
                 let enabled = model.canType && ui.loadingPicture == nil && (ui.picture != nil || !ui.typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

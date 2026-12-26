@@ -2033,6 +2033,7 @@ export class App {
    */
   onTranscript({ role, text, final, turn, cut = false, image = null }) {
     const key = `${this.transcriptSession}:${role}:${turn}`;
+    if (!cut && !final && this.lines.get(key)?.dataset.final === 'true') return;
     if (!cut && this.lines.get(key)?.dataset.cut === 'true') {
       console.info(`ignoring a ${final ? 'final' : 'partial'} ${role} transcript for turn ${turn}: the line was cut`);
       return;
@@ -2105,6 +2106,7 @@ export class App {
       const pictures = [...this.lines.values()].map((entry) => entry.querySelector('.chat-image')).filter(Boolean);
       for (const stale of pictures.slice(0, -MAX_CHAT_IMAGES)) stale.remove();
     }
+    line.dataset.final = String(final);
     line.classList.toggle('partial', !final);
     line.classList.toggle('speaking', speaking);
     if (atBottom) panel.scrollTop = panel.scrollHeight;

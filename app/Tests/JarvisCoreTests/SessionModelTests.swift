@@ -14,6 +14,7 @@ final class RecordingEffects: SessionEffects {
     var shareResult: ShareInfo? = ShareInfo(label: "Notes", width: 1512, height: 982)
     var audioError: Error?
     var duringStart: (() -> Void)?
+    var duringStop: (() -> Void)?
 
     func send(_ message: ClientMessage) -> Bool {
         guard connected else { return false }
@@ -41,7 +42,7 @@ final class RecordingEffects: SessionEffects {
         calls.append("startAudio")
         duringStart?()
     }
-    func stopAudio() async { calls.append("stopAudio") }
+    func stopAudio() async { calls.append("stopAudio"); duringStop?() }
     var displays: [ShareDisplay] = []
     var shareTargets: [ShareTarget] = []
     func openShare(_ target: ShareTarget) async throws -> ShareInfo? { shareTargets.append(target); return shareResult }
@@ -183,6 +184,28 @@ private final class Harness {
         #expect(h.m.notice == "Could not start audio: no microphone")
     }
 
+    @Test func startFailureReleasesMicAndStopSerializesSessionChanges() async {
+        let h = Harness()
+        h.open()
+        h.effects.connected = false
+        await h.m.start()
+        #expect(!h.m.liveRequested && h.effects.calls.last == "stopAudio" && h.m.notice != nil)
+        h.effects.connected = true
+        await h.m.start()
+        h.effects.duringStop = { #expect(!h.m.canStart && !h.m.canSwitchChat) }
+        await h.m.stop()
+        h.effects.duringStop = nil
+        #expect(h.m.canStart && h.m.canSwitchChat)
+    }
+
+    @Test func latePartialDoesNotReplaceTheFinalTranscript() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"transcript","role":"model","text":"Finished","final":true,"turn":1}"#)
+        h.receive(#"{"type":"transcript","role":"model","text":"Fin","final":false,"turn":1}"#)
+        #expect(h.m.transcript.last?.text == "Finished" && h.m.transcript.last?.final == true)
+    }
+
     @Test func reconnectAfterANewBrainSessionStartsLiveAgain() async {
         let h = Harness()
         await h.live()
@@ -292,6 +315,8 @@ private final class Harness {
         await h.live()
         h.receive(#"{"type":"task","job_id":"job-8","phase":"started","text":"open calendar","cost_usd":0,"access":"control","dry_run":true}"#)
         #expect(h.m.controlRunning && !h.m.canStartSource)
+        #expect(!h.m.canSwitchChat && !h.m.canType && !h.m.sendText("keep my draft"))
+        #expect(!h.effects.sentTypes().contains("text"))
         #expect(h.m.controlBanner?.contains("Dry run") == true)
         #expect(h.m.job?.accessText == "dry run: shows what it would do")
         await h.m.startSharing()
