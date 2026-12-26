@@ -22,7 +22,7 @@ STORAGE_ERRORS = (sqlite3.Error, OSError, UnicodeError)
 
 class ChatStore:
     def __init__(self, state: Path) -> None:
-        self.folder = state / "chats"
+        self.folder = state.expanduser() / "chats"
 
     @contextmanager
     def _database(self) -> Iterator[sqlite3.Connection]:

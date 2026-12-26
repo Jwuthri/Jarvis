@@ -19,6 +19,13 @@ class StoreTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.store = ChatStore(self.root)
 
+    def test_default_state_path_resolves_to_the_users_home_before_creating_files(self):
+        with mock.patch.dict("os.environ", {"HOME": str(self.root)}):
+            store = ChatStore(Path("~/.jarvis"))
+            self.assertEqual(store.folder, self.root / ".jarvis" / "chats")
+            store.query({"action": "list"})
+            self.assertTrue((self.root / ".jarvis/chats/history.sqlite3").is_file())
+
     def test_saved_pictures_search_rename_and_delete_survive_restart(self):
         self.store.save("one", "1", "typed", " Describe   this ", False, "/9j/2Q==")
         self.store.save("one", "2", "model", "Zürich + 25%", False, None)

@@ -25,3 +25,7 @@ reference/
 
 # Swift package build output
 app/.build/
+
+# Local state and chat archives must never be committed
+.jarvis/
+**/chats/history.sqlite3*
