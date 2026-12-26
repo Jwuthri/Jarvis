@@ -70,6 +70,7 @@ class FakeAccessibility:
 
     def __init__(self) -> None:
         self.tree: dict[int, dict[str, Any]] = {}
+        self.main_window: WindowArea | None = None
         self.at: int | None = None  # the element under any point
         self.focused: int | None = None
         self.performed: list[tuple[int, str]] = []
@@ -97,6 +98,9 @@ class FakeAccessibility:
     def release(self, element: int) -> None:
         self.released.append(element)
 
+    def main_window_bounds(self, app: int) -> tuple[Point, ScreenSize] | None:
+        return None if self.main_window is None else (self.main_window.origin, self.main_window.size)
+
     def element_at(self, app: int, at: Point) -> int | None:
         return self._hand(self.at)
 
@@ -104,7 +108,7 @@ class FakeAccessibility:
         return self.tree[element]["pid"]
 
     def text_attribute(self, element: int, name: str) -> str | None:
-        return {"AXRole": self.tree[element]["role"], "AXSubrole": self.tree[element]["subrole"]}.get(name)
+        return {"AXRole": self.tree[element]["role"], "AXSubrole": self.tree[element]["subrole"]}.get(name, self.tree[element].get(name))
 
     def element_attribute(self, element: int, name: str) -> int | None:
         if name == "AXFocusedUIElement":
@@ -140,9 +144,10 @@ class FakeWindows:
             WindowInfo(3, PID, 3, 1.0, WindowArea(3, Point(0.0, 0.0), ScreenSize(400.0, 400.0))),  # a floating panel
             WindowInfo(WINDOW.window_id, PID, 0, 1.0, WINDOW),
         ]
+        self.other_spaces: list[WindowInfo] = []
 
-    def windows(self) -> list[WindowInfo]:
-        return list(self.list)
+    def windows(self, *, all_spaces: bool = False) -> list[WindowInfo]:
+        return self.list + (self.other_spaces if all_spaces else [])
 
 
 class Tools:
@@ -225,6 +230,34 @@ class ClickTest(DriverFixture):
         self.assertEqual(self.ax.performed, [(11, PRESS)])
         self.assertEqual(self.quartz.events, [])
         self.assertEqual(self.driver.last_via, "accessibility")
+        self.assertBalanced()
+
+    def test_a_calendar_event_gets_a_single_click_instead_of_opening_the_editor(self) -> None:
+        self.tools.running["com.apple.iCal"] = PID
+        self.tools.names["com.apple.iCal"] = "Calendar"
+        self.driver.begin(ControlTarget("com.apple.iCal", "Calendar", PID), self.stop)
+        self.ax.at = self.ax.element(10, role="AXStaticText", actions=(PRESS,))
+        self.ax.tree[10]["AXRoleDescription"] = "Event"
+        self.ax.focused = self.ax.element(11, role="AXPopover", actions=("AXCancel",))
+        self.driver.click(Point(400.0, 130.0), button="left", count=1, modifiers=frozenset())
+        self.assertEqual(self.ax.performed, [(10, PRESS), (11, "AXCancel")])
+        self.assertFalse(self.quartz.events)
+        self.assertBalanced()
+
+    def test_calendar_sidebar_label_is_never_a_keyboard_target(self) -> None:
+        self.tools.running["com.apple.iCal"] = PID
+        self.tools.names["com.apple.iCal"] = "Calendar"
+        self.driver.begin(ControlTarget("com.apple.iCal", "Calendar", PID), self.stop)
+        self.ax.at = self.ax.focused = self.ax.element(10, role="AXTextField", settable=(FOCUSED, SELECTED_TEXT))
+        self.ax.tree[10]["AXIdentifier"] = "calendarlist-title-field:Home"
+        self.driver.click(Point(400.0, 130.0), button="left", count=1, modifiers=frozenset())
+        for typing in (True, False):
+            self.assertIn("calendar name", self.driver.keyboard_refusal(typing=typing))
+        with self.assertRaisesRegex(DriverError, "calendar name"):
+            self.driver.type_text("Planning", stop=self.stop)
+        self.assertFalse(self.ax.set)
+        self.ax.tree[10]["AXIdentifier"] = "ToolBarSearchField"
+        self.assertIsNone(self.driver.keyboard_refusal(typing=True))
         self.assertBalanced()
 
     def test_a_text_field_gets_the_focus(self) -> None:
@@ -417,6 +450,31 @@ class TargetTest(DriverFixture):
             self.driver.begin(NOTES, self.stop)
         with self.assertRaisesRegex(DriverError, "no target app"):
             self.driver.window()
+
+    def test_bound_app_with_a_single_window_on_another_space(self) -> None:
+        self.ax.main_window = WINDOW
+        panel = WindowArea(124, Point(10, 10), ScreenSize(500, 500))
+        self.windows.other_spaces = [WindowInfo(124, PID, 0, 1.0, panel), self.windows.list.pop()]
+        self.assertIsNone(self.driver._front_window(PID), "no off-screen lookup outside a job")
+        self.bound()
+        self.assertEqual(self.driver.screenshot(1280).window, WINDOW)
+        self.assertIsNone(self.driver._front_window(999))
+        self.driver.end()
+        self.assertIsNone(self.driver._front_window(PID))
+
+    def test_other_spaces_do_not_override_the_visible_window_or_guess_between_hidden_windows(self) -> None:
+        other = WindowArea(4712, Point(10, 10), ScreenSize(850, 560))
+        self.windows.other_spaces = [WindowInfo(other.window_id, PID, 0, 1, other)]
+        self.bound()
+        self.assertEqual(self.driver.window(), WINDOW)
+        self.windows.other_spaces.append(self.windows.list.pop())
+        self.assertIsNone(self.driver.window(), "no main window reported by accessibility")
+        self.ax.main_window = WINDOW
+        self.assertEqual(self.driver.window(), WINDOW)
+        self.windows.other_spaces.append(WindowInfo(5234, PID, 0, 1, WindowArea(5234, WINDOW.origin, WINDOW.size)))
+        self.assertIsNone(self.driver.window())
+        with self.assertRaisesRegex(DriverError, "no window"):
+            self.driver.screenshot(1280)
 
     def test_the_screenshot_is_of_the_targets_front_window_alone(self) -> None:
         self.bound()

@@ -14,6 +14,7 @@ from typing import Any
 
 from jarvis import decide
 from jarvis.config import voice_instructions
+from jarvis.control.calendar_event import EventTarget
 from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
@@ -50,7 +51,7 @@ class PidDriver(FakeDriver):
 class FakeElements:
     def __init__(self, elements: Sequence[Element] = (SEND, TO)) -> None:
         self.elements = list(elements)
-        self.focus: str | None = None
+        self.focus: str | tuple[object, ...] | None = None
         self.under: list[tuple[str, str]] | None = None  # what the re-check finds; None: the listed elements
         self.behind: list[Element] | None = None  # the app behind Jarvis's own window, while that is in front
 
@@ -58,7 +59,7 @@ class FakeElements:
         return list(self.elements)
 
     def focus_key(self, pid: int) -> tuple[object, ...] | None:
-        return (self.focus,) if self.focus else None
+        return self.focus if isinstance(self.focus, tuple) else (self.focus,) if self.focus else None
 
     def leave_jarvis(self) -> bool:
         if self.behind is None:
@@ -347,7 +348,84 @@ class FindTest(LiveTestCase):
         self.assertEqual(match_score("the To field", SEND), 0.0)
 
 
+class CalendarTargetTest(LiveTestCase):
+    LOOP_SCRIPT = [text_turn("SUMMARY: Done")]
+    EVENT = "Planning. Starts on January 8, 2027 at 2:00\u202fPM and ends at 2:15\u202fPM."
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.driver.front = "com.apple.iCal"
+        self.text = 'Delete the visible meeting "Planning" on January 8, 2027 from 2:00 PM to 2:15 PM in Calendar.'
+        self.elements.elements = [Element("AXButton", self.EVENT, 100, 100, 80, 30), TO]
+        self.decider.route = "task"
+
+    def test_spoken_request_needs_a_complete_title_on_the_grid(self) -> None:
+        meeting = Element("AXStaticText", self.EVENT.replace("Planning", "Planning meeting"), 100, 100, 80, 30, "Work")
+        target = EventTarget.named_in_view("Can you delete the planning meeting?", [meeting])
+        self.assertIsNotNone(target)
+        self.assertIsNone(EventTarget.named_in_view("Delete the planning", [meeting]))
+        self.assertIsNone(EventTarget.named_in_view("Do not delete the planning meeting", [meeting]))
+        self.assertIsNone(EventTarget.named_in_view("Delete the planning meeting", []))
+
+    def test_removal_needs_the_same_calendar_and_an_intact_view(self) -> None:
+        target = EventTarget.from_request(self.text.replace("in Calendar", "on the Work calendar"))
+        assert target is not None
+        event = Element("AXStaticText", self.EVENT, 100, 100, 80, 30, "Work")
+        other = Element("AXStaticText", "Holiday", 100, 180, 80, 30, "Holidays")
+        duplicate = Element("AXStaticText", self.EVENT, 100, 210, 80, 30, "Home")
+        self.assertIsNone(target.unique([duplicate]))
+        self.assertIsNone(target.unique([event, duplicate]))
+        for after in ([], [TO], [event, other], [other, duplicate]):
+            self.assertFalse(target.removed([event, other], after))
+        self.assertTrue(target.removed([event, other], [other]))
+
+    async def test_only_the_exact_event_can_receive_one_delete(self) -> None:
+        for original, wrong in (("Planning", "Planning group"), ("January 8", "January 9"), ("2:00", "3:00"), ("2:15", "2:45")):
+            name = self.EVENT.replace(original, wrong)
+            self.elements.focus = ("AXButton", None, None, name)
+            result, _ = await self.live.act("press", {"keys": "backspace"})
+            self.assertFalse(result["ok"])
+        self.assertIsNotNone(await self.live.yield_to_task("delete meeting"))
+        self.elements.focus = ("AXTextField", None, None, self.EVENT)
+        for kind, args in [("type_text", {"text": "Planning"}), ("click", {"element": 2}), ("press", {"keys": "delete"})]:
+            self.assertFalse((await self.live.act(kind, args))[0]["ok"])
+        self.assertFalse(self.clicks())
+        self.assertTrue((await self.live.act("click", {"element": 1}))[0]["ok"])
+        event = ("AXButton", None, None, self.EVENT)
+        self.elements.focus = ("AXList", None, None, None, "AXSelectedChildren", 2, event, event)
+        self.assertFalse((await self.live.act("press", {"keys": "delete"}))[0]["ok"])
+        self.elements.focus = event
+        for args in ({"keys": "cmd+delete"}, {"keys": "delete", "repeat": 2}):
+            self.assertFalse((await self.live.act("press", args))[0]["ok"])
+        self.assertFalse(any(e[0] == "key" for e in self.driver.posted))
+        self.assertTrue((await self.live.act("press", {"keys": "delete"}))[0]["needs_confirmation"])
+        self.inputs, self.text = 2, "Yes."
+        done, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(done["ok"])
+        self.assertFalse(done["verified"])
+        self.assertFalse((await self.live.act("press", {"keys": "backspace"}))[0]["ok"])
+        self.assertEqual(self.driver.posted.count(("key", "backspace")), 1)
+        self.assertFalse(self.live.escalations)
+
+
 class RiskGateTest(LiveTestCase):
+    async def test_calendar_delete_never_counts_a_search_edit_as_removing_an_event(self) -> None:
+        self.driver.front = "com.apple.iCal"
+        self.text = "Delete the weekly meeting in Calendar."
+        self.elements.focus = "AXTextField"
+        wrong, _ = await self.live.act("press", {"keys": "delete"})
+        self.assertFalse(wrong["ok"])
+        self.assertIn("No event was deleted", wrong["result"])
+        self.assertFalse(any(event[0] == "key" for event in self.driver.posted))
+        self.elements.focus = "Weekly meeting"
+        question, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(question["needs_confirmation"])
+        self.inputs, self.text = 2, "Yes."
+        done, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(done["ok"])
+        self.assertFalse(done["verified"])
+        self.assertEqual(self.driver.posted.count(("key", "backspace")), 1)
+
     async def test_premature_confirmed_still_arms_the_exact_step_for_one_yes(self) -> None:
         self.decider.risk = 4.0
         self.driver.front = "com.apple.iCal"
@@ -516,6 +594,16 @@ class RouteTest(LiveTestCase):
         self.assertEqual((self.live.routes, self.live.escalations), ({"task": 1}, {"the decision model judged it a long task": 1}))
         self.assertFalse(self.live.owns(result["job_id"]))
 
+    async def test_an_unrelated_front_app_cannot_receive_retries_or_a_handoff(self) -> None:
+        result, _ = await self.live.act("open_app", {"app": "Notes"})
+        self.assertFalse(result["ok"])
+        for _ in range(2):
+            result, _ = await self.live.act("click", {"element": 1})
+            self.assertFalse(result["ok"])
+        self.assertIsNotNone(await self.live.yield_to_task("finish it"))
+        self.assertFalse(self.clicks())
+        self.assertFalse(self.live.escalations)
+
     async def test_a_quick_request_is_routed_once_and_the_voice_acts(self) -> None:
         await self.live.act("click", {"element": 1})
         await self.live.act("click", {"element": 2})
@@ -662,6 +750,7 @@ class FastSettingTest(LiveTestCase):
 
 class OpenAppTest(LiveTestCase):
     async def test_an_app_is_opened_by_its_bundle_id_and_audited(self) -> None:
+        self.driver.front = "com.apple.Notes"
         result, _ = await self.live.act("open_app", {"app": "Notes"})
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.ran, [["/usr/bin/open", "-b", "com.apple.Notes"]])
@@ -919,6 +1008,33 @@ if __name__ == "__main__":
 class SessionFlowTest(LiveCase):
     """The voice tool-call flow through the session: the voice calls click, the user allows the live job once,
     the step runs, the frame reaches the voice before the result, and the idle end is not announced."""
+
+    async def test_auto_verifies_the_event_change_without_an_approval_or_second_delete(self) -> None:
+        driver = PidDriver()
+        driver.front = "com.apple.iCal"
+        meeting = Element("AXStaticText", CalendarTargetTest.EVENT, 100, 100, 80, 30, "Work")
+        holiday = Element("AXStaticText", "Holiday", 100, 200, 80, 30, "Holidays")
+        reader = FakeElements([meeting, holiday])
+        control = ControlWorker(LiveModel(), driver, AuditLog(temporary_folder(self)), limits=ControlLimits(min_action_interval_s=0.0))
+        policy = ApprovalPolicy(control_mode="drive", automatic=("control",))
+        self.make_session(script=[READY], worker=FakeWorker(), options={"control": control, "approvals": policy, "elements": reader})
+        link = await self.attach()
+        backend = await self.start_live(link)
+        self.said()
+        request = 'In Calendar, delete only the visible meeting "Planning" on January 8, 2027 from 2:00 PM to 2:15 PM on the Work calendar.'
+        backend._emit(Transcript("user", request, True, recv_t_us=now_us()))
+        await link.wait_for(lambda m: m.get("type") == "transcript" and m["text"] == request)
+        driver.during_input = lambda: setattr(reader, "focus", ("AXStaticText", None, None, meeting.name))
+        self.call("select", "click", {"element": 1})
+        self.assertTrue((await self.result("select"))[2]["ok"])
+        driver.during_input = lambda: reader.elements.remove(meeting)
+        self.call("delete", "press", {"keys": "backspace"})
+        result = (await self.result("delete"))[2]
+        self.assertTrue(result["verified"], result)
+        self.call("again", "press", {"keys": "backspace"})
+        self.assertFalse((await self.result("again"))[2]["ok"])
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
+        self.assertEqual(link.messages("confirm.request"), [])
 
     async def test_auto_runs_a_requested_delete_once_without_a_card_or_spoken_approval(self) -> None:
         driver = PidDriver()

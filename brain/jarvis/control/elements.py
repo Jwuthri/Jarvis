@@ -52,6 +52,7 @@ class Element:
     y: float
     w: float
     h: float
+    calendar: str | None = None  # Calendar grid events expose their calendar through AXHelp
 
     @property
     def centre(self) -> Point:
@@ -146,7 +147,7 @@ class MacElements(Accessibility):
                     self._walk(menu, 0, out, [0])
                 finally:
                     self.release(menu)
-            window = self.element_attribute(app, "AXFocusedWindow")
+            window = self.element_attribute(app, "AXFocusedWindow") or self.element_attribute(app, "AXMainWindow")
             if window is None:
                 return out
             try:
@@ -257,10 +258,17 @@ class MacElements(Accessibility):
     def _walk(self, element: int, depth: int, out: list[Element], visited: list[int]) -> None:
         visited[0] += 1
         role = self.text_attribute(element, ROLE) or ""
-        if role in ACTIONABLE:
+        # Calendar grid items can have a custom role. Include these in the same numbered
+        # list and centre-point checks as standard buttons, even on a different desktop.
+        event = role == "AXStaticText" and (self.text_attribute(element, "AXRoleDescription") or "").casefold() == "event"
+        if role in ACTIONABLE or event:
             origin, size = self.position(element), self._size(element)
             if origin is not None and size is not None and size[0] > 0 and size[1] > 0:
-                out.append(Element(role, self._label(element), origin.x, origin.y, size[0], size[1]))
+                calendar = None
+                if event:
+                    help_text = self.text_attribute(element, "AXHelp") or ""
+                    calendar = help_text.partition("“")[2].partition("”")[0] or None
+                out.append(Element(role, self._label(element), origin.x, origin.y, size[0], size[1], calendar))
         if depth >= MAX_DEPTH or visited[0] >= MAX_NODES or len(out) >= MAX_ELEMENTS * 2:
             return
         with self._value(element, "AXChildren") as children:

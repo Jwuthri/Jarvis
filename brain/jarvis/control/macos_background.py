@@ -83,6 +83,7 @@ from jarvis.control.macos import (
     Runner,
     _CGPoint,
     _CGRect,
+    _CGSize,
     _fn,
     _quiet,
     flags_of,
@@ -108,6 +109,7 @@ WINDOW_UNDER_POINTER_FIELD = 91
 WINDOW_THAT_CAN_HANDLE_FIELD = 92
 # AXValue.h
 AX_VALUE_CG_POINT = 1
+AX_VALUE_CG_SIZE = 2
 # CoreFoundation
 CF_NUMBER_SINT64 = 4
 CF_NUMBER_FLOAT64 = 6
@@ -261,6 +263,20 @@ class Accessibility:
                 return None
         return Point(point.x, point.y)
 
+    def main_window_bounds(self, app: int) -> tuple[Point, ScreenSize] | None:
+        window = self.element_attribute(app, "AXMainWindow") or self.element_attribute(app, "AXFocusedWindow")
+        if window is None:
+            return None
+        try:
+            position = self.position(window)
+            size = _CGSize()
+            with self._value(window, "AXSize") as value:
+                if position is None or not value or not self._unwrap(value, AX_VALUE_CG_SIZE, ctypes.byref(size)):
+                    return None
+            return position, ScreenSize(size.width, size.height)
+        finally:
+            self.release(window)
+
     def element_attribute(self, element: int, name: str) -> int | None:
         """An attribute whose value is another element (AXParent, AXFocusedUIElement): owned, or None."""
         out = ctypes.c_void_p()
@@ -333,7 +349,7 @@ class WindowInfo:
 
 
 class WindowList:
-    """The window server's list of on-screen windows, front to back (CGWindowListCopyWindowInfo)."""
+    """The window server's list of windows, front to back (CGWindowListCopyWindowInfo)."""
 
     def __init__(self, frameworks: Frameworks | None = None) -> None:
         frameworks = load_frameworks() if frameworks is None else frameworks
@@ -343,8 +359,11 @@ class WindowList:
         self._rect = _fn(cg.CGRectMakeWithDictionaryRepresentation, ctypes.c_bool, [void_p, ctypes.POINTER(_CGRect)])
         self._keys = {name: void_p.in_dll(cg, f"kCGWindow{name}").value for name in ("Number", "OwnerPID", "Layer", "Bounds", "Alpha")}
 
-    def windows(self) -> list[WindowInfo]:
-        array = self._copy(WINDOW_LIST_ON_SCREEN_ONLY | WINDOW_LIST_EXCLUDE_DESKTOP, NULL_WINDOW_ID)
+    def windows(self, *, all_spaces: bool = False) -> list[WindowInfo]:
+        options = WINDOW_LIST_EXCLUDE_DESKTOP
+        if not all_spaces:
+            options |= WINDOW_LIST_ON_SCREEN_ONLY
+        array = self._copy(options, NULL_WINDOW_ID)
         if not array:
             raise DriverError("the window list could not be read")
         try:
@@ -404,6 +423,7 @@ class PidQuartz(QuartzEvents):
 
 class AccessibilityApi(Protocol):
     def application(self, pid: int) -> int: ...
+    def main_window_bounds(self, app: int) -> tuple[Point, ScreenSize] | None: ...
     def release(self, element: int) -> None: ...
     def element_at(self, app: int, at: Point) -> int | None: ...
     def pid(self, element: int) -> int | None: ...
@@ -417,7 +437,7 @@ class AccessibilityApi(Protocol):
 
 
 class WindowSource(Protocol):
-    def windows(self) -> list[WindowInfo]: ...
+    def windows(self, *, all_spaces: bool = False) -> list[WindowInfo]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,12 +481,14 @@ class MacFrontScreen(MacScreen):
         data, size = self._capture(["-o", "-l", str(info.window_id)], long_edge, keep=path)
         return Screenshot(data, size, window=info.area)
 
-    def _front_window(self, pid: int) -> WindowInfo | None:
-        for info in self._windows.windows():
+    def _app_windows(self, pid: int, *, all_spaces: bool = False) -> Iterator[WindowInfo]:
+        for info in self._windows.windows(all_spaces=all_spaces):
             size = info.area.size
             if info.pid == pid and info.layer == 0 and info.alpha > 0 and size.width >= MIN_WINDOW_PT and size.height >= MIN_WINDOW_PT:
-                return info
-        return None
+                yield info
+
+    def _front_window(self, pid: int) -> WindowInfo | None:
+        return next(self._app_windows(pid), None)
 
     def _lsappinfo(self, *args: str) -> str | None:
         try:
@@ -570,8 +592,24 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
 
     # Reads.
 
+    def _front_window(self, pid: int) -> WindowInfo | None:
+        """Only a bound background job may look beyond the active desktop. Never guess between windows."""
+        visible = super()._front_window(pid)
+        if visible is not None or self._bound is None or self._bound.pid != pid:
+            return visible
+        with self._application(pid) as app:
+            bounds = self._ax.main_window_bounds(app)
+        if bounds is None:
+            return None
+        # Calendar keeps several hidden panels on other Spaces. Match the actual main window only.
+        matches = [
+            window for window in self._app_windows(pid, all_spaces=True)
+            if (window.area.origin, window.area.size) == bounds
+        ]
+        return matches[0] if len(matches) == 1 else None
+
     def window(self) -> WindowArea | None:
-        """The target's front window now, or None when it has none on screen."""
+        """The bound app's front window or its only normal window on another Space."""
         info = self._front_window(self._target().pid)
         return None if info is None else info.area
 
@@ -590,6 +628,12 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
             return f"{bound.target.name} is no longer running as it was when the job started"
         return None
 
+    def _calendar_name(self, bound: _Bound, element: int) -> bool:
+        # The sidebar's editable labels accept the same AX text operations as the search box.
+        return bound.target.bundle_id == "com.apple.iCal" and (
+            self._ax.text_attribute(element, "AXIdentifier") or ""
+        ).startswith("calendarlist-title-field:")
+
     def keyboard_refusal(self, *, typing: bool) -> str | None:
         """Why Jarvis does not press keys in the target now: its focused element cannot be read, belongs to
         another app, or is a password field; and for ``typing``, why it does not type there: the element is
@@ -604,6 +648,8 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
                     return f"the focused field is not in {bound.target.name}, so Jarvis does not type there"
                 if self._ax.text_attribute(focused, SUBROLE) == SECURE_SUBROLE:
                     return "a password field has the focus, so Jarvis does not type or press keys now"
+                if self._calendar_name(bound, focused):
+                    return "the calendar name has focus. Select the event or the toolbar Search field first"
                 if typing and self._ax.text_attribute(focused, ROLE) not in TEXT_ROLES:
                     return f"the focused element of {bound.target.name} is not a text field Jarvis knows, so it does not type there"
             finally:
@@ -751,8 +797,14 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
                     held.append(element)
                     if self._ax.pid(element) != bound.pid:
                         return False  # not the target's element: the events below go to the target only
+                    if self._calendar_name(bound, element):
+                        # Select the row normally. AXFocused would instead start renaming it.
+                        return False
                     done = self._act_on(element, button)
                     if done is not None:
+                        if (bound.target.bundle_id == "com.apple.iCal" and done == "pressed"
+                                and (self._ax.text_attribute(element, "AXRoleDescription") or "").casefold() == "event"):
+                            self._close_event_details(app, bound.pid)
                         log.info("background %s by accessibility (%s)", "click" if button == "left" else "right-click", done)
                         return True
                     element = self._ax.element_attribute(element, PARENT)
@@ -762,6 +814,23 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
                 for ref in held:
                     self._ax.release(ref)
         return False
+
+    def _close_event_details(self, app: int, pid: int) -> None:
+        """AXPress on an event opens details. A plain click should leave the event selected."""
+        for _ in range(8):
+            self._sleep(0.05)
+            focus = self._ax.element_attribute(app, FOCUSED_ELEMENT)
+            if focus is None:
+                continue
+            try:
+                if self._ax.pid(focus) != pid:
+                    return
+                if self._ax.text_attribute(focus, ROLE) == "AXPopover":
+                    if "AXCancel" in self._ax.actions(focus):
+                        self._ax.perform(focus, "AXCancel")
+                    return
+            finally:
+                self._ax.release(focus)
 
     def _act_on(self, element: int, button: Button) -> Pressed | Literal["menu"] | None:
         actions = self._ax.actions(element)
@@ -783,6 +852,8 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
             try:
                 if self._ax.pid(focused) != bound.pid or not self._ax.settable(focused, SELECTED_TEXT):
                     return False
+                if self._calendar_name(bound, focused):
+                    raise DriverError("the calendar name has focus")
                 return self._ax.set_text(focused, SELECTED_TEXT, text)
             finally:
                 self._ax.release(focused)

@@ -42,13 +42,14 @@ from typing import Any
 from jarvis import decide
 from jarvis.claude_prices import Usage
 from jarvis.control.apps import find_installed
+from jarvis.control.calendar_event import CALENDAR, TEXT_ROLES, EventTarget
 from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementReader, ElementTable
 from jarvis.control.pointer import Pointer
 from jarvis.control.geometry import Frame, Point
 from jarvis.control.guards import DENIED_APPS, ControlLimits
 from jarvis.control.keys import KeyRefused, parse_combo
-from jarvis.control.loop import Gate
+from jarvis.control.loop import CALENDAR_EVENT_DELETE, Gate
 from jarvis.control.target import ControlTarget, TargetError
 from jarvis.worker.agent import ModelTurn, OnStep, ToolUse, WorkerResult
 from jarvis.worker.jobs import GOAL_MAX_CHARS, JobBusy, JobManager, JobSnapshot
@@ -95,6 +96,14 @@ NOT_CONFIRMED = (
     "Still waiting for the user's own yes. Do not repeat the question or retry until they answer."
 )
 DECLINED = "Nothing was changed. The reply did not clearly approve this action. Stop and follow the user's latest words."
+APP_CHANGED = "The app in front changed. Check the target again before acting."
+EVENT_SELECTED = "The requested Calendar event has focus. Press backspace once. Do not click or type."
+EVENT_STOP = "Stop. Cannot verify one matching Calendar event. No deletion confirmed."
+EVENT_REMOVED = (
+    "Verified in Calendar on this Mac. The requested event was deleted. The other visible events are unchanged. "
+    "Report the local deletion now. Do not claim server sync or start another job."
+)
+EVENT_UNVERIFIED = "Delete sent once. Could not verify removal in the same view. Do not repeat it."
 CALENDAR_DELETE = (
     "No Delete button found. Check the Calendar selection in the image. Only if the exact requested event is "
     "selected, call press with keys backspace (Mac Delete). Check the resulting image."
@@ -467,6 +476,9 @@ class LiveControl:
         self.can_escalate = can_escalate
         self._live_ids: set[str] = set()
         # The request being worked on: the user-input count it was routed at, its words, its quick steps so far.
+        self._expected_app: str | None = None
+        self._event: EventTarget | None = None
+        self._delete_result: str | None = None
         self._routed_inputs = -1
         self._routed = ""  # "quick" or "task", the route of that request
         self._request = ""
@@ -528,6 +540,10 @@ class LiveControl:
             return ACT_YOURSELF
         if not self._lock.locked() and self._user_inputs() != self._routed_inputs:
             await self._new_request(goal)
+        if self._event is not None:
+            return self._delete_result or ACT_YOURSELF + " Call open_app Calendar now. Follow the exact selection check in the result."
+        if self._expected_app and self._front != self._expected_app:
+            return APP_CHANGED
         if self._routed == "quick" and not self._steps and not self._failures:
             return ACT_YOURSELF
         if self._job_id is not None and not self._lock.locked():
@@ -540,6 +556,9 @@ class LiveControl:
         self._pending = None
         self._routed_inputs = -1
         self._request = ""
+        self._event = None
+        self._expected_app = None
+        self._delete_result = None
 
     def job_finished(self, snapshot: JobSnapshot) -> None:
         """Every job end; the live job's fails what still waits on it."""
@@ -592,6 +611,22 @@ class LiveControl:
                 log.info("live %s answered in %.0f ms", kind, (time.perf_counter() - started) * 1000)
 
     async def _input(self, kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        if self._expected_app and self._front != self._expected_app:
+            return {"ok": False, "result": APP_CHANGED}, "Wrong app in front"
+        self._bind_visible_event()
+        if self._event is not None:
+            if self._front != CALENDAR or self._delete_result:
+                return {"ok": False, "result": self._delete_result or EVENT_STOP}, "Calendar action stopped"
+            selected = self._event.focused(await _focus(self._elements, self._pid))
+            number = self._visible_event()
+            if selected and kind == "press" and str(args.get("keys")).casefold() in ("delete", "backspace"):
+                args = {"keys": "backspace", "repeat": args.get("repeat", 1), "confirmed": args.get("confirmed")}
+            elif (not selected and number and kind == "click" and args.get("element") == number
+                  and not args.get("double") and args.get("button") != "right"):
+                args = {"element": number, "confirmed": args.get("confirmed")}
+            else:
+                hint = EVENT_SELECTED if selected else self._select_event(number)
+                return {"ok": False, "result": hint}, "Calendar selection checked"
         if args.get("x") == 0 and args.get("y") == 0:  # the small voice models fill in every field
             args = {key: value for key, value in args.items() if key not in ("x", "y")}
         where, element, refusal = await self._where(args)
@@ -610,14 +645,80 @@ class LiveControl:
             if not await self._is_there(found[0]):
                 return {"ok": False, "result": COVERED.format(what=what), **self._listed()}, "The element is covered"
             element, where = found
+        calendar_delete = _delete_key(self._front, kind, args.get("keys")) and self._deleting_event()
+        if calendar_delete:
+            focus = await _focus(self._elements, self._pid) if not self._event else None
+            if focus and focus[0] in TEXT_ROLES:
+                self._pending = None
+                return {
+                    "ok": False, "result": "The text field has focus. No event was deleted. " + CALENDAR_EVENT_DELETE,
+                    **self._listed(),
+                }, "Calendar text field has focus"
+            if args.get("repeat", 1) != 1:
+                return {"ok": False, "result": "Select one event at a time. " + CALENDAR_EVENT_DELETE}, "Repeated delete refused"
         uses, note = self._uses(kind, args, where, _about(kind, args, element))
         gate = await self._gate(kind, args, note, element, where)
         if gate is not None:
             if self._pending is not None:
                 self._model.wait_for_answer()
             return {"ok": False, "needs_confirmation": self._pending is not None, "result": gate}, "Action not confirmed"
+        before: list[Element] = []
+        if self._event and calendar_delete:
+            before = await self._calendar_grid()
+            if not self._event.unique(before) or not self._event.focused(await _focus(self._elements, self._pid)):
+                return {"ok": False, "result": EVENT_STOP}, "Calendar selection changed"
+            self._delete_result = EVENT_UNVERIFIED  # consume this request before posting, including on timeout
         results = await self._model.request([*uses, self._model.use("screenshot", {})])
-        return await self._answer(results, note, args), note
+        result = await self._answer(results, note, args)
+        if self._event and result.get("ok"):
+            if calendar_delete:
+                verified = self._event.removed(before, await self._calendar_grid())
+                self._delete_result = EVENT_REMOVED if verified else EVENT_UNVERIFIED
+                result.update(verified=verified, result=self._delete_result)
+                log.info("live calendar: local removal verified=%s", verified)
+            else:
+                selected = self._event.focused(await _focus(self._elements, self._pid))
+                result["result"] = EVENT_SELECTED if selected else EVENT_STOP
+        elif calendar_delete and result.get("ok"):
+            result["result"] = (
+                "Key sent. Deletion is unverified. Search for the exact event title again before reporting success. "
+                "If it remains, do not repeat the key blindly."
+            )
+            result["verified"] = False
+        return result, note
+
+    async def _calendar_grid(self) -> list[Element]:
+        # Refresh independently of the screenshot cache. Closing the detail popover can
+        # briefly leave its old window bounds in the last screenshot.
+        if self._front != CALENDAR or self._elements is None or self._pid is None:
+            return []
+        try:
+            return await asyncio.to_thread(self._elements.list, self._pid)
+        except Exception as exc:
+            log.warning("could not verify the Calendar grid: %s", type(exc).__name__)
+            return []
+
+    def _bind_visible_event(self) -> None:
+        if not self._event and self._front == CALENDAR and self._table is not None:
+            self._event = EventTarget.named_in_view(self._request, [e for e, _ in self._table.items.values()])
+
+    def _visible_event(self) -> int | None:
+        if not self._event or not self._table:
+            return None
+        match = self._event.unique([item for item, _ in self._table.items.values()])
+        return next((n for n, (item, _) in self._table.items.items() if item is match), None)
+
+    @staticmethod
+    def _select_event(number: int | None) -> str:
+        return f"Click element #{number} once to select the exact event. Do not search or type." if number else EVENT_STOP
+
+    def _deleting_event(self) -> bool:
+        return self._front == CALENDAR and (
+            self._event is not None or bool(
+                re.search(r"\b(delete|remove|cancel)\b", self._request, re.I)
+                and re.search(r"\b(calendar|event|meeting|appointment)\b", self._request, re.I)
+            )
+        )
 
     # Steps of an action.
 
@@ -778,12 +879,17 @@ class LiveControl:
         """Route the user's newest request (``goal``: the voice's own wording of it, when it gave one); why."""
         self._routed_inputs, self._request = self._user_inputs(), self._last_user_text()
         self._steps, self._notes, self._failures = 0, [], Counter()
+        self._expected_app = None
+        self._event = EventTarget.from_request(self._request)
+        self._delete_result = None
         self._routed, why, probability = await self._choose_route(self._request, goal)
         self.routes[self._routed] += 1
         log.info("live route: %s (%s%s)", self._routed, why, "" if probability is None else f", p {probability:.2f}")
         return why
 
     async def _choose_route(self, request: str, goal: str = "") -> tuple[str, str, float | None]:
+        if self._event is not None:
+            return "quick", "keep the visible Calendar target bound to this request", None
         if self._route_setting == "fast":
             return "quick", "the setting Always fast", None
         if self._route_setting == "agent":
@@ -831,6 +937,8 @@ class LiveControl:
     async def _escalate(self, reason: str) -> tuple[dict[str, Any], str] | None:
         """Stop the live job and start a full control job on the request and what was done; None when none can run."""
         if self._pending is not None or decide.simple_yes(self._last_user_text()):
+            return None
+        if self._event is not None or (self._expected_app and self._front != self._expected_app):
             return None
         if not self.can_escalate:
             log.info("live: no full control job here, so the voice goes on (%s)", reason)
@@ -1008,6 +1116,7 @@ class LiveControl:
             if refusal is not None:
                 return {"ok": False, "result": refusal}, refusal
             return await self._after_open(f"working in {name.strip()} in the background"), f"Working in {name.strip()}"
+        expected_app = None
         if isinstance(url, str) and url.strip():
             command, what = [OPEN, url.strip()], "a web page"
             if not url.strip().lower().startswith(("https://", "http://")):
@@ -1022,6 +1131,7 @@ class LiveControl:
             if app.bundle_id in self._denied:
                 reason = f"Jarvis does not open {DENIED_APPS.get(app.bundle_id, app.name)}"
                 return {"ok": False, "result": f"Not done: {reason}."}, reason
+            expected_app = app.bundle_id
             command, what = [OPEN, "-b", app.bundle_id], app.name
         else:
             return {"ok": False, "result": "Not done: give the app's name or a web address."}, "Nothing to open"
@@ -1038,12 +1148,23 @@ class LiveControl:
         if error is not None:
             return {"ok": False, "result": f"Not done: {error}."}, error
         await asyncio.sleep(0.5)  # the app comes to the front
-        return await self._after_open(f"opened {what}"), f"Opened {what}"
+        self._expected_app = expected_app
+        result = await self._after_open(f"opened {what}")
+        if self._expected_app and self._front != self._expected_app:
+            return {"ok": False, "result": APP_CHANGED}, "Wrong app in front"
+        return result, f"Opened {what}"
 
     async def _after_open(self, said: str) -> dict[str, Any]:
         results = await self._model.request([self._model.use("screenshot", {})])
         out = await self._answer([{"content": said}, *results], said, {})
-        out["result"] = said
+        self._bind_visible_event()
+        if self._event and self._front == CALENDAR:
+            selected = self._event.focused(await _focus(self._elements, self._pid))
+            target = self._visible_event()
+            log.info("live calendar: unique visible match=%s, exact focus=%s", target is not None, selected)
+            out["result"] = self._delete_result or (EVENT_SELECTED if selected else self._select_event(target))
+        else:
+            out["result"] = said + (". " + CALENDAR_EVENT_DELETE if self._deleting_event() else "")
         return out
 
     def _images(self) -> list[bytes]:

@@ -262,7 +262,8 @@ _ACTS_ITSELF = (
     "list; give x and y only when neither works. You control the real mouse and keyboard: you can move the pointer, "
     "click, right-click, double-click and type. Never say you cannot, and never tell the user to click something "
     "themselves. Check the screen after each step. If a target is missing, try a menu or keyboard shortcut. "
-    "For a Calendar deletion, locate and verify the exact event, select it and use press with keys backspace. "
+    "For a Calendar deletion, use open_app Calendar first, select the exact event by number and press backspace once. "
+    "If Calendar returns verified true, report the local deletion once and stop. Do not claim it synced. "
     "Never claim an action worked unless its result says ok. Verify the intended change on screen before "
     "reporting success. The user can stop you by saying \"Jarvis, stop\" or with STOP."
 )
