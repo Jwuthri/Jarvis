@@ -35,8 +35,10 @@ _TOKENS = [
     re.compile(r"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}"),
     re.compile(r"xox[abprs]-[A-Za-z0-9\-]{10,}"),
     re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])"),
-    re.compile(r"eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]+"),
 ]
+# On a miss consume the rest of the first segment in one pass. Another "eyJ" inside it
+# would meet the same dots with an even shorter header, so retrying it only adds work.
+_JWT = re.compile(r"(eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+)|eyJ[A-Za-z0-9_-]*")
 _BEARER = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/\-]{16,}=*")
 # HTTP Basic credentials are base64 of "user:password". A plain word after "basic" ("basic usage") is
 # kept: the value must hold a digit, "+", "/" or "=".
@@ -106,6 +108,7 @@ def _redact_line(text: str) -> str:
     text = _PEM_BLOCK.sub(REDACTED, text)
     for pattern in _TOKENS:
         text = pattern.sub(REDACTED, text)
+    text = _JWT.sub(lambda m: REDACTED if m[1] else m[0], text)
     text = _BEARER.sub(lambda m: m.group(1) + REDACTED, text)
     text = _BASIC.sub(_basic, text)
     text = _URL_USERINFO.sub(lambda m: m.group(1) + REDACTED, text)

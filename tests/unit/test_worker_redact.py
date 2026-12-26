@@ -152,6 +152,10 @@ class RedactTest(unittest.TestCase):
         once = redact(text)
         self.assertEqual(redact(once), once)
 
+    def test_overlapping_prefixes_keep_non_tokens_and_redact_the_next_token(self) -> None:
+        self.assertEqual(redact("eyJeyJ.short." + FAKE_JWT), "eyJeyJ.short.[redacted]")
+        self.assertEqual(redact("log-" + "eyJ" * 200 + FAKE_JWT), "log-[redacted]")
+
     def test_hostile_input_takes_linear_time(self) -> None:
         hostile = [
             "a-" * 20_000,

@@ -198,8 +198,11 @@ class BackendTest(BackendCase):
         await self.push(START, END)
         await self.backend.send_text("[task 1 done]", "notify")
         self.assertEqual(sent_texts(self.factory.last.control()), [])
-        await asyncio.sleep(0.08)  # the model answered nothing within the wait
-        await settle()
+        # The notification starts its own reply timer. Check as soon as the first wait expires,
+        # before a loaded test machine can sleep through both deadlines.
+        async with asyncio.timeout(2):
+            while not self.of(Idle) or not sent_texts(self.factory.last.control()):
+                await asyncio.sleep(0.002)
         self.assertEqual(sent_texts(self.factory.last.control()), ["[task 1 done]"])
         self.assertEqual(len(self.of(Idle)), 1)
 
