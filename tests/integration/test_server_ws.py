@@ -16,6 +16,7 @@ if HAVE_WEBSOCKETS:
     from websockets.asyncio.client import ClientConnection, connect
     from websockets.exceptions import ConnectionClosed
 
+    from jarvis.history import ChatStore
     from jarvis.live.fake import FakeBackend, tone
     from jarvis.server import BrainServer
     from jarvis.session import Session
@@ -37,7 +38,7 @@ def hello(**fields: Any) -> str:
 @unittest.skipUnless(HAVE_WEBSOCKETS, SKIP_REASON)
 class ServerTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        base = Path(tempfile.mkdtemp())
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.web_root = base / "web"
         self.web_root.mkdir()
         (self.web_root / "index.html").write_text("<!doctype html><title>Jarvis</title>")
@@ -47,7 +48,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         os.symlink(base, self.web_root / "escape")
 
         self.session = Session(
-            backend_factory=lambda: FakeBackend(ttfa_ms=50, pace=4.0),
+            backend_factory=lambda: FakeBackend(ttfa_ms=50, pace=4.0), history=ChatStore(base),
             provider="fake", model="parrot", voice="none", language="en-US", instructions="test", vision=FakeVision(),
         )
         self.server = BrainServer(session=self.session, token=TOKEN, web_root=self.web_root, host="127.0.0.1", port=0)
@@ -97,6 +98,30 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             received.append(item)
             if predicate(item):
                 return received
+
+    async def test_mac_chat_can_be_opened_in_a_new_browser_session_without_starting_audio(self) -> None:
+        async with self.connect() as mac:
+            await mac.send(hello(client={"kind": "mac", "version": "test", "tools": []}))
+            welcome = json.loads(await mac.recv())
+            self.assertTrue(welcome["caps"]["history"])
+            await mac.send(json.dumps({"type": "live.start", "chat": "trip"}))
+            await self.recv_until(mac, lambda m: isinstance(m, dict) and m.get("live") == "listening")
+            await mac.send(json.dumps({"type": "text", "text": "Winter timetable"}))
+            await self.recv_until(mac, lambda m: isinstance(m, dict) and m["type"] == "audio.begin")
+            await mac.send(json.dumps({"type": "live.stop"}))
+            await self.recv_until(mac, lambda m: isinstance(m, dict) and m.get("live") == "off")
+
+        async with self.connect() as web:
+            await web.send(hello())
+            self.assertFalse(json.loads(await web.recv())["resumed"])
+            await web.send(json.dumps({"type": "history.request", "request": "a", "action": "list", "query": "winter"}))
+            results = await self.recv_until(web, lambda m: isinstance(m, dict) and m.get("request") == "a")
+            self.assertEqual(results[-1]["items"][0]["id"], "trip")
+            await web.send(json.dumps({"type": "history.request", "request": "b", "action": "open", "chat": "trip"}))
+            results = await self.recv_until(web, lambda m: isinstance(m, dict) and m.get("action") == "open")
+            lines = [m["line"] for m in results if isinstance(m, dict) and m.get("action") == "line"]
+            self.assertEqual((lines[0]["role"], lines[0]["text"]), ("typed", "Winter timetable"))
+            self.assertFalse(any(not isinstance(m, dict) or m["type"] == "audio.begin" for m in results))
 
     async def test_static_files(self) -> None:
         status, headers, body = await self.http("/")
