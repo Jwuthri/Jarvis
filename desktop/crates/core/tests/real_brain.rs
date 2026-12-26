@@ -74,6 +74,7 @@ async fn the_real_brain_welcomes_the_app_goes_live_and_halts() {
         mic: MicState::On,
         screen: OnOff::Off,
         camera: OnOff::Off,
+        share: None,
         w: None,
         h: None
     }));

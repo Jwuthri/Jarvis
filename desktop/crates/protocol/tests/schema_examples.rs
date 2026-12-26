@@ -68,7 +68,7 @@ fn every_client_example_round_trips() {
     let defs = message_defs(&schema, "clientMessage");
     assert_eq!(
         defs.len(),
-        22,
+        25,
         "client message count changed: update ClientMessage"
     );
     for def in defs
@@ -96,7 +96,7 @@ fn every_brain_example_round_trips() {
     let defs = message_defs(&schema, "brainMessage");
     assert_eq!(
         defs.len(),
-        25,
+        28,
         "brain message count changed: update BrainMessage"
     );
     for def in defs

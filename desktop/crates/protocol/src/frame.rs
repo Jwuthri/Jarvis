@@ -22,15 +22,18 @@ pub enum Kind {
     Voice = 4,
     /// Client to brain: piece of a snapshot image, stream = snapshot id.
     Snapshot = 5,
+    /// Client to brain: PCM16 LE mono played by the speakers at welcome.audio.out_rate, stream 0.
+    Played = 6,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Mic,
         Kind::Screen,
         Kind::Camera,
         Kind::Voice,
         Kind::Snapshot,
+        Kind::Played,
     ];
 
     pub fn from_u8(value: u8) -> Option<Kind> {
@@ -122,7 +125,7 @@ pub fn decode(data: &[u8]) -> Result<FrameRef<'_>, FrameError> {
 /// Per-kind sequence numbers for one sender: 0, 1, 2, ... wrapping from 2**32 - 1 back to 0.
 #[derive(Clone, Debug, Default)]
 pub struct SeqCounter {
-    next: [u32; 5],
+    next: [u32; Kind::ALL.len()],
 }
 
 impl SeqCounter {
@@ -150,6 +153,8 @@ mod tests {
         assert_eq!(seq.next(Kind::Mic), 0);
         assert_eq!(seq.next(Kind::Mic), 1);
         assert_eq!(seq.next(Kind::Screen), 0);
+        assert_eq!(seq.next(Kind::Played), 0);
+        assert_eq!(seq.next(Kind::Played), 1);
         seq.next[Kind::Mic.index()] = u32::MAX;
         assert_eq!(seq.next(Kind::Mic), u32::MAX);
         assert_eq!(seq.next(Kind::Mic), 0);

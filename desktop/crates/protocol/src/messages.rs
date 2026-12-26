@@ -46,6 +46,13 @@ pub enum OnOff {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum ShareKind {
+    Window,
+    Screen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PlaybackState {
     Done,
     Flushed,
@@ -403,6 +410,54 @@ pub enum QuestionOutcome {
     Cancelled,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum HistoryRequest {
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
+    },
+    Open {
+        chat: String,
+    },
+    Rename {
+        chat: String,
+        title: String,
+    },
+    Delete {
+        chat: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub id: String,
+    pub title: String,
+    pub updated: f64,
+    pub count: u64,
+    pub pictures: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryLine {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+    pub cut: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameArea {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
 // ---- client to brain ----
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -433,6 +488,8 @@ pub enum ClientMessage {
         mic: MicState,
         screen: OnOff,
         camera: OnOff,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        share: Option<ShareKind>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         w: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -509,6 +566,16 @@ pub enum ClientMessage {
     },
     #[serde(rename = "snapshot.failed")]
     SnapshotFailed { id: u16, reason: SnapshotFailReason },
+    #[serde(rename = "history.request")]
+    HistoryRequest {
+        request: String,
+        #[serde(flatten)]
+        action: HistoryRequest,
+    },
+    #[serde(rename = "model.download")]
+    ModelDownload { id: String },
+    #[serde(rename = "model.cancel")]
+    ModelCancel { id: String },
 }
 
 impl ClientMessage {
@@ -604,11 +671,47 @@ pub enum BrainMessage {
     },
     #[serde(rename = "memory.items")]
     MemoryItems { items: Vec<MemoryItem> },
+    #[serde(rename = "history.result")]
+    HistoryResult {
+        request: String,
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<HistoryItem>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<HistoryLine>,
+    },
+    #[serde(rename = "job.frame")]
+    JobFrame {
+        job_id: String,
+        step: u64,
+        media_type: String,
+        data: String,
+        area: FrameArea,
+    },
+    #[serde(rename = "model.progress")]
+    ModelProgress {
+        id: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
     #[serde(rename = "usage")]
     Usage {
         usd_session: f64,
         usd_hour: f64,
         usd_today: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usd_today_by_role: Option<std::collections::BTreeMap<String, f64>>,
         cap_hour_usd: f64,
         cap_day_usd: f64,
         estimated: bool,
@@ -657,7 +760,7 @@ impl std::error::Error for ParseError {}
 
 /// The brain message types this client reads. The settings family is not among them yet: this app
 /// has no settings screen, so those messages are logged and dropped as unknown.
-const BRAIN_TYPES: [&str; 23] = [
+const BRAIN_TYPES: [&str; 26] = [
     "welcome",
     "state",
     "transcript",
@@ -677,6 +780,9 @@ const BRAIN_TYPES: [&str; 23] = [
     "question.closed",
     "memory.added",
     "memory.items",
+    "history.result",
+    "job.frame",
+    "model.progress",
     "usage",
     "error",
     "pong",

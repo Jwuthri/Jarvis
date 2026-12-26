@@ -657,6 +657,7 @@ impl Model {
                 cap_hour_usd,
                 cap_day_usd,
                 estimated,
+                ..
             } => {
                 self.usage = Some(Usage {
                     usd_session,
@@ -697,6 +698,10 @@ impl Model {
             | BrainMessage::AudioBegin { .. }
             | BrainMessage::AudioEnd { .. }
             | BrainMessage::AudioFlush { .. } => {}
+            // The desktop window has no history, frame preview, or model download view yet.
+            BrainMessage::HistoryResult { .. }
+            | BrainMessage::JobFrame { .. }
+            | BrainMessage::ModelProgress { .. } => {}
             // This client offers no client-executed tools and shows no worker questions, as the web client.
             BrainMessage::ClientCall { .. }
             | BrainMessage::Question(_)
@@ -967,6 +972,8 @@ impl Model {
             } else {
                 OnOff::Off
             },
+            // The desktop picker reports a label and size, without a source kind.
+            share: None,
             w: size.map(|(w, _)| w),
             h: size.map(|(_, h)| h),
         });
