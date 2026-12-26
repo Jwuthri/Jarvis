@@ -741,7 +741,7 @@ class Sandbox:
             self._running.add(running)
         try:
             try:
-                return self._execute(argv, cwd=cwd, env=env, timeout_s=timeout_s, cancel=cancel, running=running)
+                result = self._execute(argv, cwd=cwd, env=env, timeout_s=timeout_s, cancel=cancel, running=running)
             finally:
                 # Also after a stop or a failure: a process that left the group is not killed with it.
                 if sweep is not None and not sweep():
@@ -751,6 +751,11 @@ class Sandbox:
             with self._idle:
                 self._running.discard(running)
                 self._idle.notify_all()
+        # A sibling's cleanup can reap a process before the polling loop observes STOP.
+        # The command remains cancellable until it leaves the running set, including its own cleanup.
+        if running.stop.is_set() or (cancel is not None and cancel.is_set()):
+            raise CommandStopped()
+        return result
 
     def _execute(
         self, argv: list[str], *, cwd: str, env: dict[str, str], timeout_s: float, cancel: threading.Event | None,

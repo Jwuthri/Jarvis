@@ -524,6 +524,15 @@ class RunnerTest(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 2.0)
         self.assertEqual(self.sandbox.running, 0)
 
+    def test_stop_during_cleanup_cannot_report_success(self) -> None:
+        def sweep() -> bool:
+            self.assertFalse(self.sandbox.stop_all(wait_s=0))
+            return True
+
+        with self.assertRaises(CommandStopped):
+            self.sandbox.execute(["/usr/bin/true"], cwd=str(self.root), env={}, cancel=None, timeout_s=5, sweep=sweep)
+        self.assertEqual(self.sandbox.running, 0)
+
     def test_stop_all(self) -> None:
         errors: list[BaseException] = []
 
