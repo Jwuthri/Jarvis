@@ -120,16 +120,23 @@ public struct BoardView: View {
                 TranscriptTools(finder: ui.finder)
                 Rectangle().fill(Palette.boundary).frame(width: 1, height: 16).padding(.horizontal, 4)
             }
-            HStack(spacing: 7) {
-                if model.temporaryChat { Image(systemName: "lock").foregroundStyle(Palette.accent) }
-                else { Circle().fill(model.connected ? Palette.done : Palette.role("control")).frame(width: 7, height: 7) }
-                Text(model.connected ? (model.temporaryChat ? "Temporary" : "Connected") : model.stateLabel.capitalized)
-                    .font(Typeface.body).foregroundStyle(Palette.secondary)
+            ViewThatFits(in: .horizontal) {
+                connection(showText: true)
+                connection(showText: false)
             }
-            .accessibilityElement(children: .combine)
             IconAction("Settings", symbol: "gearshape") { commands.showSettings() }
         }
         .padding(.horizontal, Metrics.boardPadding).frame(height: 72)
+    }
+
+    private func connection(showText: Bool) -> some View {
+        let status = model.connected ? (model.temporaryChat ? "Temporary" : "Connected") : model.stateLabel.capitalized
+        return HStack(spacing: 7) {
+            if model.temporaryChat { Image(systemName: "lock").foregroundStyle(Palette.accent) }
+            else { Circle().fill(model.connected ? Palette.done : Palette.role("control")).frame(width: 7, height: 7) }
+            if showText { Text(status).font(Typeface.body).foregroundStyle(Palette.secondary) }
+        }
+        .fixedSize().accessibilityElement(children: .ignore).accessibilityLabel(status).help(status)
     }
 
     @ViewBuilder private var notices: some View {

@@ -12,7 +12,7 @@ struct SessionDetails: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Session details").font(Typeface.cardTitle)
+                Text(model.controlRunning ? "Live activity" : "Session details").font(Typeface.cardTitle)
                 Spacer()
                 IconAction("Diagnostics", symbol: "waveform.path.ecg") { commands.showDiagnostics() }
             }
@@ -20,11 +20,10 @@ struct SessionDetails: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        if let job = model.job, job.isLive {
+                        if let job = model.job, let reading = ScopeReading.reading(model) {
+                            ControlActivity(reading: reading, model: model, job: job, now: now).id(job.id)
+                        } else if let job = model.job, job.isLive {
                             JobNote(job: job, model: model, ui: ui, now: now).id(job.id)
-                        }
-                        if let reading = ScopeReading.reading(model) {
-                            ScopeCard(reading: reading).id("scope-" + (model.job?.id ?? ""))
                         }
                         if !model.approvals.isEmpty { ApprovalsNote(model: model) }
                         if model.camera.isOn {
@@ -64,7 +63,8 @@ struct SessionDetails: View {
             }
             detail("mic", "Microphone", model.liveRequested ? (model.halted ? "Paused" : "On") : "Off",
                    active: model.liveRequested && !model.halted)
-            detail("rectangle.on.rectangle", "Screen", model.shareTitle ?? "Not shared", active: model.share.isOn)
+            let available = model.welcome?.caps.onDemand == true
+            detail("rectangle.on.rectangle", "Screen", model.shareTitle ?? (available ? "On request" : "Not shared"), active: model.share.isOn)
             detail("video", "Camera", model.camera.isOn ? "On" : "Off", active: model.camera.isOn)
         }
         .padding(.vertical, 4)

@@ -2257,8 +2257,8 @@ class ToolSessionTest(SessionTestCase):
 
     def interrupting_look(self) -> Any:
         """look_closely with "interrupt" scheduling, the path a tool whose result replaces the playing reply takes."""
-        def tool(snapshots: Any, vision: Any, job_views: Any) -> Any:
-            return dataclasses.replace(look_closely_tool(snapshots, vision, job_views), scheduling="interrupt")
+        def tool(snapshots: Any, vision: Any, job_views: Any, **options: Any) -> Any:
+            return dataclasses.replace(look_closely_tool(snapshots, vision, job_views, **options), scheduling="interrupt")
 
         return mock.patch("jarvis.tools.catalog.look_closely_tool", tool)
 

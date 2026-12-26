@@ -253,6 +253,7 @@ struct TypeLine: View {
 
     private var placeholder: String {
         if ui.picture != nil { return "Ask about this image (optional)" }
+        if model.controlRunning { return "Speak to Jarvis or stop the job to type" }
         if model.canType { return "Message Jarvis" }
         if model.showsResume { return "Resume to send a message" }
         if model.liveRequested || model.starting { return "Waiting for the session…" }
