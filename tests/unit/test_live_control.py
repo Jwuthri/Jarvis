@@ -22,10 +22,13 @@ from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, NO_PLACE, 
 from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
+from jarvis.live.base import SpeechStopped, Transcript
+from jarvis.session import now_us
 from jarvis.tools.act import act_tools
 from jarvis.tools.registry import SessionView
 from jarvis.tools.tasks import NO_USER_INPUT_REASON, task_tools
 from jarvis.worker.audit import AuditLog
+from jarvis.worker.approval import ApprovalPolicy, control_scope
 from jarvis.worker.jobs import JobManager
 
 from tests.unit.test_control_geometry import jpeg
@@ -47,11 +50,15 @@ class PidDriver(FakeDriver):
 class FakeElements:
     def __init__(self, elements: Sequence[Element] = (SEND, TO)) -> None:
         self.elements = list(elements)
+        self.focus: str | None = None
         self.under: list[tuple[str, str]] | None = None  # what the re-check finds; None: the listed elements
         self.behind: list[Element] | None = None  # the app behind Jarvis's own window, while that is in front
 
     def list(self, pid: int) -> list[Element]:
         return list(self.elements)
+
+    def focus_key(self, pid: int) -> tuple[object, ...] | None:
+        return (self.focus,) if self.focus else None
 
     def leave_jarvis(self) -> bool:
         if self.behind is None:
@@ -88,6 +95,8 @@ class FakeDecider:
             answer = decide.Answer(q.name, q.kind, backend=self.name)
             if q.kind == "score":
                 answer.score = self.risk
+            elif q.name == "approves_action":
+                answer.probability = float(decide.simple_yes(text))
             elif q.name == "route":
                 answer.choice, answer.probability = self.route, 0.8
             elif q.kind == "choice":
@@ -136,7 +145,9 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
             self.loop_model = ScriptedModel(list(self.LOOP_SCRIPT))
             loop = ControlWorker(self.loop_model, self.driver, audit, limits=ControlLimits(min_action_interval_s=0.0), gate=loop_gate(self.decider))
             control = TwoPaths(self.worker, loop)
-        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=control, on_cursor=self.keep)
+        self.approvals = ApprovalPolicy(control="session", control_mode="drive")
+        self.jobs = JobManager(FakeWorker(), on_task=self.ignore, on_finished=self.finished, consent=self.consent, control=control,
+                               on_cursor=self.keep, approvals=self.approvals)
         self.live = LiveControl(
             self.jobs, self.model, self.decider, mode="drive", denied=deny_list(), elements=self.elements, show=self.show,
             user_inputs=lambda: self.inputs, last_user_text=lambda: self.text, audit=self.worker.audit_action,
@@ -337,6 +348,72 @@ class FindTest(LiveTestCase):
 
 
 class RiskGateTest(LiveTestCase):
+    async def test_premature_confirmed_still_arms_the_exact_step_for_one_yes(self) -> None:
+        self.decider.risk = 4.0
+        self.driver.front = "com.apple.iCal"
+        self.text = "Can you delete the random meeting?"
+        first, _ = await self.live.act("press", {"keys": "BackSpace", "confirmed": True})
+        self.assertTrue(first["needs_confirmation"])
+        self.assertNotIn(("key", "backspace"), self.driver.posted)
+        self.inputs, self.text = 2, "Yes."
+        done, _ = await self.live.act("press", {"keys": "backspace", "repeat": 1, "confirmed": True})
+        self.assertTrue(done["ok"], done)
+        repeated, _ = await self.live.act("press", {"keys": "backspace", "confirmed": True})
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(self.driver.posted.count(("key", "backspace")), 1)
+
+    async def test_an_addressed_no_or_unrelated_reply_cannot_confirm(self) -> None:
+        self.decider.risk = 4.0
+        for reply in ("No.", "Yes, but wait", "Why?", "Open my calendar", "", "Yes, don't delete it"):
+            with self.subTest(reply=reply):
+                await self.live.act("press", {"keys": "delete"})
+                self.inputs += 1
+                self.text = reply
+                result, _ = await self.live.act("press", {"keys": "delete", "confirmed": True})
+                self.assertFalse(result["ok"])
+        self.assertNotIn(("key", "delete"), self.driver.posted)
+
+    async def test_a_confirmed_press_cannot_add_repeats_or_switch_apps(self) -> None:
+        self.decider.risk = 4.0
+        await self.live.act("press", {"keys": "delete"})
+        self.inputs, self.text = 2, "Yes."
+        changed, _ = await self.live.act("press", {"keys": "delete", "repeat": 3, "confirmed": True})
+        self.assertFalse(changed["ok"])
+        await self.live.act("press", {"keys": "delete"})
+        self.inputs += 1
+        self.driver.front = "com.apple.Mail"
+        changed, _ = await self.live.act("press", {"keys": "delete", "confirmed": True})
+        self.assertFalse(changed["ok"])
+        self.assertNotIn(("key", "delete"), self.driver.posted)
+
+    async def test_exact_retry_uses_the_verified_answer_even_when_the_model_forgets_the_flag(self) -> None:
+        self.driver.front = "com.apple.iCal"
+        first, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(first["needs_confirmation"])
+        self.inputs, self.text = 2, "Yes."
+        done, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(self.driver.posted.count(("key", "backspace")), 1)
+
+    async def test_switching_events_in_calendar_invalidates_a_spoken_yes(self) -> None:
+        self.driver.front = "com.apple.iCal"
+        self.elements.focus = "Random meeting"
+        await self.live.act("press", {"keys": "backspace"})
+        self.inputs, self.text = 2, "Yes."
+        self.elements.focus = "Another meeting"
+        result, _ = await self.live.act("press", {"keys": "backspace", "confirmed": True})
+        self.assertFalse(result["ok"])
+        self.assertIn("selection changed", result["result"])
+        self.assertNotIn(("key", "backspace"), self.driver.posted)
+
+    async def test_a_second_lower_risk_score_cannot_bypass_a_pending_question(self) -> None:
+        self.decider.risk = 4.0
+        await self.live.act("click", {"element": 1})
+        self.decider.risk = 0.0
+        result, _ = await self.live.act("click", {"element": 1, "confirmed": True})
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.clicks(), [])
+
     async def test_a_risky_action_waits_for_the_users_own_yes(self) -> None:
         self.decider.risk = 4.0
         first, _ = await self.live.act("click", {"element": 1})
@@ -382,6 +459,47 @@ DONE = "SUMMARY: The whole request is done."
 
 class RouteTest(LiveTestCase):
     LOOP_SCRIPT = [tool_turn(shot()), text_turn(DONE)]
+
+    async def test_an_already_allowed_handoff_and_the_wait_are_silent(self) -> None:
+        self.approvals.grant(control_scope("drive", None))
+        self.decider.route = "task"
+        assert self.loop_model is not None
+        self.loop_model.script = [tool_turn(shot()), BLOCK]
+        click = act_tools(self.live)[0]
+        handed = await click.handler({"element": 1})
+        self.assertTrue(handed.result["escalated"])
+        self.assertEqual(handed.scheduling, "silent")
+        self.assertEqual((await click.handler({"element": 1})).scheduling, "silent")
+
+    async def test_an_allow_click_is_still_announced(self) -> None:
+        self.decider.route = "task"
+        outcome = await act_tools(self.live)[0].handler({"element": 1})
+        self.assertIn("click Allow", outcome.result["result"])
+        self.assertNotEqual(outcome.scheduling, "silent")
+
+    async def test_calendar_deletion_stays_live_and_an_answer_never_becomes_the_job(self) -> None:
+        self.driver.front = "com.apple.iCal"
+        self.text = "Can you delete the random meeting?"
+        self.elements.elements = [Element("AXRow", "Random meeting", 100, 100, 120, 30)]
+        selected, _ = await self.live.act("click", {"target": "Random meeting"})
+        self.assertTrue(selected["ok"])
+        self.inputs, self.text = 2, "Yes."
+        self.decider.choice = "none of these"
+        missing, _ = await self.live.act("click", {"target": "Delete"})
+        self.assertFalse(missing.get("escalated"))
+        self.assertIn("backspace", missing["result"])
+        self.decider.risk = 4.0
+        pending, _ = await self.live.act("press", {"keys": "backspace"})
+        self.assertTrue(pending["needs_confirmation"])
+        self.inputs, self.text = 3, "Yes."
+        self.decider.route = "task"
+        refused = await self.run_task("Yes.")
+        self.assertTrue(refused.result["refused"])
+        done, _ = await self.live.act("press", {"keys": "BackSpace", "confirmed": True})
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(self.driver.posted.count(("key", "backspace")), 1)
+        self.assertEqual(self.live.escalations, {})
+
 
     async def handed(self, result: dict[str, Any]) -> str:
         self.assertTrue(result.get("escalated"), result)
@@ -458,6 +576,25 @@ class RouteTest(LiveTestCase):
         self.assertIn("Jarvis does not send, delete, pay or enter credentials in a control job", refused["content"])
 
 
+    async def test_the_full_worker_checks_the_actual_button_and_rechecks_after_the_click(self) -> None:
+        questions = []
+
+        async def confirm(note: str, front: str | None) -> bool:
+            questions.append(note)
+            self.elements.under = [("AXButton", "Buy")]
+            return True
+
+        gate = loop_gate(decide.LocalDecider(), confirm=confirm, elements=self.elements)
+        refusal = await gate("left_click", {}, "click at 118, 97", "com.apple.Mail", 42, SEND.centre)
+        self.assertIn("Send", questions[0])
+        self.assertIn("target changed", refusal or "")
+
+    async def test_missing_transcript_never_hands_over_a_placeholder_goal(self) -> None:
+        self.decider.route, self.text = "task", ""
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertFalse(result.get("escalated"))
+        self.assertTrue(result["ok"])
+
     async def test_a_failed_risk_check_is_told_as_jarviss_own_fault(self) -> None:
         self.decider.malformed = True
         with self.assertLogs("jarvis.control.live", "WARNING"):
@@ -498,7 +635,7 @@ class StepLimitTest(LiveTestCase):
             result, _ = await self.live.act("click", {"element": 1})
             self.assertTrue(result["ok"])
         result, _ = await self.live.act("click", {"element": 1})
-        self.assertEqual(result["result"].split(" (")[0], "Handed to a full control job")
+        self.assertTrue(result["escalated"])
         self.assertEqual(self.live.escalations, {"the request needed more than 2 quick steps": 1})
         self.assertEqual(len(self.clicks()), 2)
 
@@ -759,11 +896,16 @@ class InstructionsTest(unittest.TestCase):
         text = voice_instructions(look_closely=True, tasks=True, control=True, control_live=True, screenshot=True)
         for sentence in (
             "You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app.",
-            "Before an action that sends, deletes, pays or enters a password, Jarvis stops it and you must ask the user;",
+            "Ask for confirmation only when the tool requests it.",
+            "A plain yes suffices.",
             "Never claim an action worked unless its result says ok.",
         ):
             self.assertIn(sentence, text)
         self.assertNotIn('access "control"', text)
+        escalates = voice_instructions(look_closely=True, tasks=True, control=True, control_live=True, control_escalates=True)
+        self.assertIn('wait silently for the "[task" result', escalates)
+        for filler in ("One moment.", "On it", "full control job"):
+            self.assertNotIn(filler, escalates)
         background = voice_instructions(look_closely=True, tasks=True, control=True, control_background=True, control_live=True)
         self.assertIn("choose it with open_app, by its name.", background)
         with self.assertRaises(ValueError):
@@ -777,6 +919,68 @@ if __name__ == "__main__":
 class SessionFlowTest(LiveCase):
     """The voice tool-call flow through the session: the voice calls click, the user allows the live job once,
     the step runs, the frame reaches the voice before the result, and the idle end is not announced."""
+
+    async def test_auto_runs_a_requested_delete_once_without_a_card_or_spoken_approval(self) -> None:
+        driver = PidDriver()
+        driver.front = "com.apple.iCal"
+        control = ControlWorker(LiveModel(), driver, AuditLog(temporary_folder(self)), limits=ControlLimits(min_action_interval_s=0.0))
+        policy = ApprovalPolicy(control_mode="drive", automatic=("control",))
+        self.make_session(script=[READY], worker=FakeWorker(), options={"control": control, "approvals": policy})
+        link = await self.attach()
+        backend = await self.start_live(link)
+        self.said()
+        press = next(tool for tool in backend.config.tools if tool["name"] == "press")
+        self.assertNotIn("confirmed", press["parameters"]["properties"])
+        backend._emit(Transcript("user", "Delete the random meeting", True, recv_t_us=now_us()))
+        self.call("delete", "press", {"keys": "backspace"})
+        self.assertTrue((await self.result("delete"))[2]["ok"])
+        self.assertEqual(link.messages("confirm.request"), [])
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
+        await self.text(link, {"type": "approval.revoke", "access": "control"})
+        await until(lambda: not self.session._jobs.control_running)
+        self.said()
+        self.call("again", "press", {"keys": "backspace"})
+        request = await link.wait_for(is_type("confirm.request"))
+        await self.text(link, {"type": "confirm.reply", "confirm_id": request["confirm_id"], "yes": False, "via": "click"})
+        self.assertFalse((await self.result("again"))[2]["ok"])
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
+
+    async def test_auto_cannot_post_to_a_denied_app(self) -> None:
+        driver = PidDriver()
+        driver.front = "com.apple.Terminal"
+        control = ControlWorker(LiveModel(), driver, AuditLog(temporary_folder(self)))
+        policy = ApprovalPolicy(control_mode="drive", automatic=("control",))
+        self.make_session(script=[READY], worker=FakeWorker(), options={"control": control, "approvals": policy})
+        link = await self.attach()
+        await self.start_live(link)
+        self.said()
+        self.call("key", "press", {"keys": "return"})
+        self.assertFalse((await self.result("key"))[2]["ok"])
+        self.assertEqual(link.messages("confirm.request"), [])
+        self.assertNotIn(("key", "return"), driver.posted)
+
+    async def test_confirmation_waits_for_the_matching_final_even_if_the_tool_call_arrives_first(self) -> None:
+        driver = PidDriver()
+        driver.front = "com.apple.iCal"
+        control = ControlWorker(LiveModel(), driver, AuditLog(temporary_folder(self)), limits=ControlLimits(min_action_interval_s=0.0))
+        self.make_session(script=[READY], worker=FakeWorker(), options={"control": control, "decider": decide.LocalDecider()})
+        link = await self.attach()
+        backend = await self.start_live(link)
+        backend._emit(SpeechStopped(item_id="request", recv_t_us=now_us()))
+        backend._emit(Transcript("user", "Delete the random meeting", True, item_id="request", recv_t_us=now_us()))
+        self.call("proposal", "press", {"keys": "backspace"})
+        request = await link.wait_for(is_type("confirm.request"))
+        await self.text(link, {"type": "confirm.reply", "confirm_id": request["confirm_id"], "yes": True, "via": "click"})
+        self.assertTrue((await self.result("proposal"))[2]["needs_confirmation"])
+        backend._emit(SpeechStopped(item_id="answer", recv_t_us=now_us()))
+        self.call("repeat", "press", {"keys": "backspace", "confirmed": True})
+        backend._emit(Transcript("user", "Yes.", True, item_id="old", recv_t_us=now_us()))
+        await link.wait_for(lambda m: m.get("type") == "transcript" and m["text"] == "Yes.")
+        self.assertFalse(any(r[0] == "repeat" for r in backend.tool_results))
+        self.assertNotIn(("key", "backspace"), driver.posted)
+        backend._emit(Transcript("user", "Yes.", True, item_id="answer", recv_t_us=now_us()))
+        self.assertTrue((await self.result("repeat"))[2]["ok"])
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
 
     async def test_the_voice_clicks_itself_and_run_task_offers_no_control(self) -> None:
         driver = PidDriver()

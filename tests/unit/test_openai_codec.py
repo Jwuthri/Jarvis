@@ -239,6 +239,14 @@ class EncoderTest(unittest.TestCase):
 
 
 class RecordedTurnTest(unittest.TestCase):
+    def test_a_final_utterance_cannot_be_replayed_by_duplicate_or_late_events(self) -> None:
+        decoder = codec.Decoder()
+        done = {"type": "conversation.item.input_audio_transcription.completed", "item_id": "a", "transcript": "Can you"}
+        self.assertEqual(decoder.decode(done, 1), [Transcript("user", "Can you", True, item_id="a", recv_t_us=1)])
+        self.assertEqual(decoder.decode(done, 2), [])
+        self.assertEqual(decoder.decode({"type": "conversation.item.input_audio_transcription.delta", "item_id": "a", "delta": "Can"}, 3), [])
+        self.assertEqual(decoder.decode({**done, "item_id": "b"}, 4)[0].item_id, "b")
+
     def test_plain_turn(self) -> None:
         events = load_recording("plain_turn")
         decoder = codec.Decoder()

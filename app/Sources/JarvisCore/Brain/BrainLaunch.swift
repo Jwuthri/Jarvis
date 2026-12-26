@@ -54,7 +54,8 @@ public enum BrainLaunch {
     public static func arguments(_ settings: BrainSettings) -> [String] {
         var arguments = ["-m", "jarvis", "serve", "--backend", settings.backend, "--port", "0"]
         arguments += localVoiceArguments(settings)
-        arguments += settings.control.arguments(ask: settings.ask)
+        arguments += ["--permission-mode", settings.permissionMode.rawValue]
+        arguments += settings.control.arguments(ask: settings.permissionMode == .safe ? settings.ask : nil)
         if settings.control == .background || settings.control == .drive { arguments += ["--control-route", settings.route.rawValue] }
         arguments += settings.echo.arguments
         if !settings.memory { arguments.append("--no-memory") }
@@ -146,6 +147,7 @@ public struct BrainSettings: Sendable, Equatable {
     public static let extraArgumentsKey = "JarvisBrainArguments"
     public static let controlKey = "JarvisControl"
     public static let echoKey = "JarvisEchoGuard"
+    public static let permissionModeKey = "JarvisPermissionMode"
     public static let askKey = "JarvisControlApproval"
     /// How a request in an app is carried out (--control-route).
     public static let routeKey = "JarvisControlRoute"
@@ -165,7 +167,8 @@ public struct BrainSettings: Sendable, Equatable {
     public var extraArguments: [String]
     public var control: ControlChoice
     public var echo: EchoChoice
-    /// How often a background control job asks.
+    public var permissionMode: PermissionMode = .defaultMode
+    /// How often a control job asks in Safe mode.
     public var ask: AskChoice
     /// Quick steps by the voice, a full control job, or the decision model's choice.
     public var route: RouteChoice = .auto
@@ -216,6 +219,9 @@ public struct BrainSettings: Sendable, Equatable {
         )
         settings.localSpeech = defaults[localSpeechKey] as? String ?? settings.localSpeech
         settings.offlineChosen = defaults[offlineKey] is Bool
+        if let storedMode = defaults[permissionModeKey] {
+            settings.permissionMode = (storedMode as? String).flatMap(PermissionMode.init(rawValue:)) ?? .safe
+        }
         settings.route = (defaults[routeKey] as? String).flatMap(RouteChoice.init(rawValue:)) ?? .auto
         return settings
     }
@@ -250,10 +256,9 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
     case off
     /// Control jobs see the screen and say what they would do; nothing is clicked or typed.
     case dryRun = "dry-run"
-    /// One app at a time with Jarvis's own cursor; the user's mouse and keyboard stay free. The first job
-    /// in each app asks, with "For this session" on the card.
+    /// One app at a time with Jarvis’s own cursor. The user keeps their mouse and keyboard.
     case background
-    /// The real mouse and keyboard, while the user watches. Every job asks.
+    /// The real mouse and keyboard, while the user watches.
     case drive
 
     public var id: String { rawValue }
@@ -288,18 +293,33 @@ public enum ControlChoice: String, Sendable, CaseIterable, Identifiable {
         }
     }
 
-    /// The start flags. `ask` applies to background and real-mouse jobs; a dry run asks every time.
-    public func arguments(ask: AskChoice) -> [String] {
+    /// Auto has its own flag. Only Safe needs the per-job choice.
+    public func arguments(ask: AskChoice?) -> [String] {
         switch self {
         case .off: ["--no-control"]
         case .dryRun: ["--allow-control", "--control-mode", "dry-run"]
-        case .background: ["--allow-control", "--control-mode", "background", "--control-approval", ask.rawValue]
-        case .drive: ["--allow-control", "--control-mode", "drive", "--control-approval", ask.rawValue]
+        case .background, .drive:
+            ["--allow-control", "--control-mode", rawValue] + (ask.map { ["--control-approval", $0.rawValue] } ?? [])
         }
     }
 }
 
-/// How often a background control job asks for a click.
+/// Applies to the access already enabled for Jarvis.
+public enum PermissionMode: String, Sendable, CaseIterable, Identifiable {
+    case safe, auto
+    public static let defaultMode: PermissionMode = .auto
+
+    public var id: String { rawValue }
+    public var title: String { self == .safe ? "Safe" : "Auto" }
+    public var help: String {
+        switch self {
+        case .safe: "Jarvis asks before using apps or changing files and checks again before risky app actions."
+        case .auto: "With enabled access, Jarvis can send, delete, edit files and run commands without asking, even if it mishears you. STOP still works."
+        }
+    }
+}
+
+/// How often a control job asks for a click in Safe mode.
 public enum AskChoice: String, Sendable, CaseIterable, Identifiable {
     case session
     case each

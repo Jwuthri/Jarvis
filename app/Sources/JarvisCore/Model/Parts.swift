@@ -129,15 +129,16 @@ public struct ConfirmCard: Identifiable, Equatable, Sendable {
     public let offersSession: Bool
     public var answer: Answer?
 
-    public var isControl: Bool { action == "worker.control" }
+    public var isControl: Bool { action == "worker.control" || action == "worker.control.step" }
     public var title: String? {
         guard isControl else { return nil }
+        if action == "worker.control.step" { return "Allow this action?" }
         if dryRun { return "Look at your screen? Dry run: nothing is clicked." }
         return app.map { "Work in \($0) with my own pointer?" } ?? "Use your mouse and keyboard?"
     }
     /// The label of the button that allows this job only.
     public var allowLabel: String {
-        if offersSession { return "Allow once" }
+        if offersSession || action == "worker.control.step" { return "Allow once" }
         guard isControl else { return "Allow" }
         return dryRun ? "Allow dry run" : "Allow control"
     }

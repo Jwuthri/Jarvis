@@ -47,7 +47,7 @@ from jarvis.providers import catalog
 from jarvis.providers.catalog import MODEL_ID
 from jarvis.providers.local_server import DEFAULT_LOCAL_URL, ServerStatus, cloud_sentence, is_cloud_id, where
 from jarvis.session import STANDBY_AFTER_S
-from jarvis.worker.approval import DEFAULT_APPROVAL, Approval, control_refusal
+from jarvis.worker.approval import DEFAULT_APPROVAL, DEFAULT_PERMISSION_MODE, Approval, control_refusal
 from jarvis.worker.policy import ReadPolicy, WritePolicy, _overlaps, write_protected
 
 SETTINGS_FILE = "settings.json"
@@ -192,6 +192,7 @@ class StartOptions:
     # per session, or never (worker.approval). They need the access they belong to in the settings in force.
     write_approval: Approval = DEFAULT_APPROVAL
     control_approval: Approval = DEFAULT_APPROVAL
+    permission_mode: str = DEFAULT_PERMISSION_MODE
     # --echo-guard: how the mic is kept from passing on Jarvis's own voice while it speaks (lifecycle/echo_guard.py).
     echo_guard: str = DEFAULT_ECHO_GUARD
     # --control-loop: control jobs on the old screenshot loop instead of live control (config.Config.control_loop).
@@ -1016,6 +1017,7 @@ def _runs_helper(values: Mapping[str, Any]) -> bool:
 def widening_lines(
     old: dict[str, Any], new: dict[str, Any], live_prices: Mapping[str, LivePrice] = LIVE_PRICES, *,
     write_approval: Approval = DEFAULT_APPROVAL, control_approval: Approval = DEFAULT_APPROVAL,
+    auto_control: bool = False, auto_write: bool = False,
 ) -> list[str]:
     """The sentences the user must accept before ``new`` replaces ``old``: each widening of access, each new
     company that receives data, each cap raised or removed, each model that leaves the caps. Empty when
@@ -1042,7 +1044,10 @@ def widening_lines(
     old_access, new_access = old["access"], new["access"]
     for path in new_access["write_roots"]:
         if path not in old_access["write_roots"]:
-            lines.append(_WRITE_ROOT_ADDED[write_approval].format(path=short_path(path)))
+            if auto_write:
+                lines.append(f"In Auto mode Jarvis can change files and run commands in {short_path(path)} without asking.")
+            else:
+                lines.append(_WRITE_ROOT_ADDED[write_approval].format(path=short_path(path)))
     for path in new_access["read_roots"]:
         if path not in old_access["read_roots"]:
             read = f"Jarvis can read files in {short_path(path)}."
@@ -1094,7 +1099,9 @@ def widening_lines(
         lines.append(_CONTROL_ON[new_mode].format(company=goes_to(control_company)))
     if wider:
         lines.append(_CONTROL_WIDER[(old_mode, new_mode)])
-    if (turned_on or wider) and (control_approval, new_mode) in _CONTROL_APPROVED:
+    if (turned_on or wider) and auto_control:
+        lines.append("Auto mode skips approval for all enabled app actions.")
+    elif (turned_on or wider) and (control_approval, new_mode) in _CONTROL_APPROVED:
         lines.append(_CONTROL_APPROVED[(control_approval, new_mode)])
     if stays_on and not on_mac(new, "control") and company(old, "control") != control_company:
         lines.append(f"Screenshots of control jobs now go to {goes_to(control_company)} instead of {company(old, 'control')}.")

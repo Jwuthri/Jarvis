@@ -98,15 +98,15 @@ RUN_TASK_DESCRIPTION = (
 _WRITE_DESCRIPTION = (
     "Start a background job on the user's computer. With access \"read\" (the default) it reads files and "
     "code and reports back. With access \"write\" it may also change files and run commands, only inside "
-    "these folders: {roots}; its commands run in a sandbox{network}. A write job starts only once the user "
-    "allows it, by a click on Allow on the screen unless they allowed such jobs earlier. Use it for anything that needs files, code, commands or several steps. "
+    "these folders: {roots}; its commands run in a sandbox{network}. Mention Allow only if the result says "
+    "waiting_for_approval. Use it for anything that needs files, code, commands or several steps. "
     "No job can open an app or see what is inside one, such as Calendar, Mail or Notes. "
     'Returns at once; a line starting with "[task" tells you when the job has ended or was not allowed. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
 _CONTROL_DESCRIPTION = (
-    "Start a background job on the user's computer. {modes} A job with access {consent} starts only once the user "
-    "allows it, by a click on Allow on the screen unless they allowed such jobs earlier. Use it for anything that needs files, code, apps on the screen or several "
+    "Start a background job on the user's computer. {modes} Mention Allow only if the result says "
+    "waiting_for_approval. Use it for anything that needs files, code, apps on the screen or several "
     'steps. Returns at once; a line starting with "[task" tells you when the job has ended or was not allowed. '
     "Never call it to ask about a job that is already running: task_status does that."
 )
@@ -212,14 +212,13 @@ def run_task_description(scope: WriteScope | None, control: bool = False, dry_ru
     if not control:
         return RUN_TASK_DESCRIPTION if scope is None else _WRITE_DESCRIPTION.format(roots=roots, network=network)
     modes = access_modes(scope, control)
-    consent = " or ".join(f'"{mode}"' for mode in modes if mode in CONSENT_ACCESS)
     mode_texts = dict(_MODE_TEXT)
     if dry_run:
         mode_texts["control"] = _DRY_RUN_MODE_TEXT
     if background:
         mode_texts["control"] = _BACKGROUND_MODE_TEXT
     texts = " ".join(mode_texts[mode].format(roots=roots, network=network) for mode in modes)
-    return _CONTROL_DESCRIPTION.format(modes=texts, consent=consent)
+    return _CONTROL_DESCRIPTION.format(modes=texts)
 TASK_STATUS_DESCRIPTION = (
     "The state of the current or last background job: waiting (for the user's Allow), running, done, failed or "
     "stopped, with its latest steps, and its result once it is done."

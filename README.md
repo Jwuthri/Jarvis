@@ -52,7 +52,7 @@ The only things that leave the machine are the calls to the model providers you 
 | OpenAI, Google, xAI and OpenRouter for zoom, jobs, control and summaries | Other chat models than Claude | Written from the public documentation. **Never run** against the real services |
 | Write jobs | The worker changes files and runs commands inside folders you allow, in an OS sandbox, after an Allow click (per job, per session or never: you choose), with undo | Sandbox **tested for real on macOS** (113 tests). The job itself: fakes only |
 | Gemini Live, xAI Grok Voice | Other voice providers | Written from the public documentation. **Never run** against the real services |
-| Control jobs | The worker sees the whole screen and, in drive mode, uses mouse and keyboard, after an Allow click. The default is a **dry run**: it only shows what it would do. **Background mode** works in one app with Jarvis's own cursor while you keep your mouse and keyboard | Fakes only. **Never run** on a real screen. Off by default. Which apps accept background input is unknown until you run its self-test |
+| Control jobs | The worker sees the whole screen and, in drive mode, uses mouse and keyboard under the selected permission mode. The default is a **dry run**: it only shows what it would do. **Background mode** works in one app with Jarvis's own cursor while you keep your mouse and keyboard | Fakes only. **Never run** on a real screen. Off by default. Which apps accept background input is unknown until you run its self-test |
 | "Jarvis, stop" | A spoken stop phrase with the effect of the STOP button | Fakes only |
 | Camera | Jarvis gets a still image from your camera now and then | Fakes only |
 | Memory | "Remember that ..." facts and short summaries of past sessions | Fakes only |
@@ -352,10 +352,12 @@ Changes that restart the brain are locked during a job.
 | Settings page | Choice | Launch options and behavior |
 |---|---|---|
 | Using your apps | **Off** (default) | `--no-control` disables app control |
-| | **Dry run** | `--allow-control --control-mode dry-run` describes actions and asks before every job |
+| | **Dry run** | `--allow-control --control-mode dry-run` describes actions without clicking or typing |
 | | **Background** | `--allow-control --control-mode background` works in one app with a separate pointer |
 | | **My mouse** | `--allow-control --control-mode drive` uses your real pointer while you watch |
-| | **Ask before using an app** | Background and My mouse accept `--control-approval session` or `each` |
+| | **Permission mode** | **Auto** (default) skips Jarvis approval prompts for enabled app and file actions. **Safe** asks for access and checks risky app steps |
+| | **Ask before using an app** | In Safe mode, Background and My mouse accept `--control-approval session` or `each` |
+| | **Task routing** | `--control-route auto`, `fast` or `agent` chooses who carries out a request independently of permissions |
 | Voice | **Speakers** (default) | `--echo-guard auto` lets you talk over Jarvis |
 | | **No talk-over** | `--echo-guard half-duplex` lets you interrupt with Space |
 | | **Headset** | `--echo-guard off` passes microphone sound through |
@@ -726,7 +728,7 @@ it: STOP, "Jarvis, stop", or "stop the job".
 |---|---|---|---|
 | Can do | List, read and search files | Also create and edit files and run commands | Dry run (default): see the whole screen and show what it would click and type. Background: see one app's window and click and type there with Jarvis's own cursor. Drive: see the whole screen and really click and type |
 | Where | Folders Jarvis may read (default: your home folder) | Only folders Jarvis may change | The whole Mac; in background mode one app |
-| Your consent | None (reading only) | **One click on Allow** per job by default; [per session or never](#approvals-fewer-allow-clicks) if you choose | **One click on Allow** per job by default. [Once per app and session](#approvals-fewer-allow-clicks) in background mode; never only for a dry run; every job in drive mode |
+| Your consent | None (reading only) | [Safe or Auto](#approvals-fewer-allow-clicks) for enabled write folders | [Safe or Auto](#approvals-fewer-allow-clicks) for the selected control mode |
 | Protection | Hidden folders, credential folders and secret-looking files are refused; secrets in results are masked | Every command runs in an OS sandbox: no network, no access outside the folders. An undo snapshot is taken first | Refused in terminals, password managers and system settings; no typing into password fields; dry-run and drive jobs stop when you move the mouse, a background job with STOP or "Jarvis, stop" |
 | Undo | Nothing to undo | Yes: one button, or `jarvis undo` | **No** |
 | On by default | Yes | No: needs a folder Jarvis may change | No: needs control allowed; real input also needs background or drive mode |
@@ -739,55 +741,33 @@ can answer it. No answer within 60 seconds means no.
 
 ### Approvals: fewer Allow clicks
 
-By default every write job and every control job waits for your click on Allow. You can ask less
-often, for each access level on its own:
+On Mac, open **Settings → Using your apps → Permission mode**, pick **Safe** or **Auto**,
+then choose **Save and restart**. The app remembers the choice. **Task routing** only decides
+whether the voice or a separate worker handles the request.
 
-| Setting | Start option | What happens |
-|---|---|---|
-| Each job (default) | `--write-approval each`, `--control-approval each` | Every job shows the Allow card |
-| Once per session | `--write-approval session`, `--control-approval session` | The card has two buttons: **Allow once** and **Allow for this session**. After the second, jobs of the same kind start without a card until the brain stops or **Apply** restarts it. Control jobs: dry run and background mode only |
-| Never | `--write-approval never`, `--control-approval never` | No card. Control jobs: **dry run only** |
+- **Safe** asks the first time you need access. Choose **Allow once** or **For this session**
+  when offered. **My mouse** can cover the whole session. **Background** asks separately for
+  each app. You can also choose **Every job**. Write jobs ask each time by default.
+- Safe checks risky app steps such as sending a message or deleting an event even after
+  session approval. Answer a spoken question with “yes” for that specific step. A longer
+  job can pause for a single **Allow once** click. Declining or letting the card expire
+  cancels the step. **New chat**, **STOP** and a restart clear session approvals.
+- **Auto** skips Jarvis approval prompts for enabled app actions, file changes and commands,
+  including sending and deleting. A misheard request or misleading text on screen could cause
+  unwanted changes. App actions have no built-in undo. **Take back** restores per-job prompts
+  for that access until the brain restarts. To keep asking after a restart, switch to **Safe**.
 
-These are start options only: the settings screen does not show them and `settings.json` does not
-keep them. Each needs the access it belongs to in the settings in force: `--write-approval` a folder
-Jarvis may change, `--control-approval` control jobs in a mode that accepts it. **Apply** refuses
-settings that do not fit them (for example drive mode with `--control-approval session`), names the
-option, and saves nothing; a start that does not fit them stops with an error that names both.
+Neither mode grants macOS permissions, enables app control, adds write folders or turns a dry
+run into real input. The app deny list, command sandbox, spending limits, **STOP** and “Jarvis,
+stop” still apply. Starting a job requires recent user input. App control also requires the
+client, microphone and live connection to be available.
 
-**Why the click matters.** The Allow click is today the only step of a job that no model can take.
-The voice model hears what you say, but it also hears sentences it gets wrong, and it sees the text
-on a window you share. A web page, an email or a document on that window can contain words written
-to make it start a job. The click is what stops a job that you never asked for. Every setting other
-than "each job" removes that protection for the jobs it covers, so choose the narrowest one that
-stops the annoyance.
-
-What a permission for this session covers, and why:
-
-- **Write jobs:** the write folders and the network setting you started the brain with. A job in
-  other folders would ask again, and an Apply in the settings ends the permission.
-- **Control jobs:** the control mode, and in background mode **the one app** the job works in. A
-  permission for Notes does not cover Mail: a job in another app asks again. This keeps a misheard
-  or planted request from reaching an app you never allowed.
-- **Not the goal.** The goal is written by the voice model, so a permission tied to it would not
-  protect anything.
-- A permission ends when the brain stops, when **Apply** restarts it with new settings, when you
-  press **STOP** or say "Jarvis, stop", and when you click **Take back** under the task panel. Take
-  back also turns "never" and "once per session" into "each job" until the brain stops: an
-  **Apply** does not turn them on again.
-- **Drive mode always asks**, for every job: there a job uses the real mouse and keyboard of the
-  whole Mac, without a sandbox and without undo, and one permission would cover every later goal in
-  every app. A job you did not ask for could do anything you can do.
-- **Background mode** asks at least once per app: a job there is held to one app, but inside it it
-  can still send, buy or delete. So "never" is refused there; "once per session" is the lightest.
-- **A dry run** posts nothing, so "never" is allowed for it.
-
-While a permission or a "never" setting holds, the page shows it under the task panel ("Allowed for
-this session: work in Notes in the background with its own cursor"), with a **Take back** button.
-
-What stays the same whatever the setting: only a user who spoke or typed in the last 30 seconds can
-start a job; the app deny list; the sandbox and undo of write jobs; the limits of control jobs; the
-stop phrase and STOP. A control job that starts without a click still needs every way to stop it:
-with the mic muted, the page closed or the voice connection down it does not start.
+For a command-line launch use `--permission-mode auto` (default) or `--permission-mode safe`.
+In Safe mode `--control-approval session` and `--write-approval session` offer session approval
+for the corresponding scope. Safe asks for each job by default. If you supply an older
+approval flag without a permission mode, Jarvis respects that flag, including `never` for
+writes and dry runs. These options do
+not change `settings.json`.
 
 ### Write jobs
 
@@ -836,7 +816,7 @@ A control job has three modes. The safe one is the default.
 | Clicks and types | **Never.** The dry-run driver has no access to the code that posts mouse and keyboard events | Yes, with your real pointer and keyboard | Yes, inside that one app, with **Jarvis's own cursor**: your pointer and keyboard stay yours |
 | What you see | Steps such as "would click at 512, 300" and "would type 12 characters", and a result that ends "(dry run: nothing was clicked or typed)" | The real actions | The app changing in the background, and a line saying where Jarvis acts |
 | macOS permission | Screen Recording | Screen Recording and Accessibility | Screen Recording and Accessibility |
-| Your consent | One click on **Allow dry run** | One click on **Allow control** | One click on **Allow**, naming the app |
+| First access in Safe mode | **Allow dry run** | **Allow control** or a session grant | **Allow** for the named app or a session grant |
 | How to stop | Move the mouse, say "Jarvis, stop", or click STOP | The same | Say "Jarvis, stop" or click STOP (moving the mouse is yours now; while Jarvis speaks, use STOP) |
 
 The mode is also a choice in **Settings > Access and limits**: Dry run, Background or Drive. A change
@@ -1149,7 +1129,7 @@ else the default shown.
 | | `--port` | 8791 | Port on 127.0.0.1 |
 | | `--model`, `--voice` | Settings, else per provider | Voice model and voice. With `local`: the speech-to-text engine (`whisper-server`, `mlx-whisper`, `parakeet-mlx`, `apple-speech`) and `default` or a voice that `say -v ?` lists |
 | | `--language` | Settings, else `en-US` | Language tag |
-| Turn taking | `--turn-detection` | `server_vad` | OpenAI: `server_vad` or `semantic_vad` |
+| Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. Setting a silence duration or threshold selects `server_vad` instead. |
 | | `--vad-silence-ms` | provider's; 700 for `local` | Silence that ends your turn (OpenAI, Gemini, `local`: 200 to 3000) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |
 | | `--transcription-model` | per provider | Model that writes down what you say |
@@ -1176,8 +1156,9 @@ else the default shown.
 | | `--control-mode` | `dry-run` | `dry-run` shows what Jarvis would do; `background` works in one app with its own cursor; `drive` uses the mouse and keyboard |
 | | `--no-control` | Settings, else off | No control jobs, whatever the settings say; not with `--allow-control` or `--control-mode`. The folders still come from the settings |
 | | `--control-provider`, `--control-model` | Settings, else `anthropic`, `claude-sonnet-5-5` | Provider and model of control jobs |
-| Approvals | `--write-approval` | `each` | `each`, `session` or `never`: when write jobs ask for Allow. A start option only, not a setting |
-| | `--control-approval` | `each` | `each`, `session` (dry run, background) or `never` (dry run only): when control jobs ask. A start option only, not a setting |
+| Approvals | `--permission-mode` | `auto` | `auto` skips task and action approval for enabled access, including sending and deleting |
+| | `--write-approval` | `each` | `each`, `session` or `never`: when write jobs ask for Allow. A start option only, not a setting |
+| | `--control-approval` | `each` | `each`, `session` or `never` (dry run only): when control jobs ask. A start option only, not a setting |
 | | `--control-allow-app` | none | Take one app off the deny list |
 | Memory | `--no-memory` | Settings, else memory on | No memory at all |
 | | `--summary-provider`, `--summary-model` | Settings, else `anthropic`, `claude-haiku-5-5` | Provider and model that write session summaries |

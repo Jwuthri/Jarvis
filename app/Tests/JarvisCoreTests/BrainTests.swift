@@ -39,7 +39,7 @@ import Testing
         let settings = BrainSettings(repository: nil, backend: "fake", extraArguments: ["--write-root", "/work/x"])
         // Control off and the echo guard for speakers by default; the user's extra options come last.
         #expect(BrainLaunch.arguments(settings) == [
-            "-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--no-control", "--echo-guard", "auto", "--write-root", "/work/x",
+            "-m", "jarvis", "serve", "--backend", "fake", "--port", "0", "--permission-mode", "auto", "--no-control", "--echo-guard", "auto", "--write-root", "/work/x",
         ])
         let env = BrainLaunch.environment(inherited: ["PATH": "/usr/bin", "PYTHONPATH": "/extra"], repository: repo)
         #expect(env["PYTHONPATH"] == "/work/Jarvis/brain:/extra")
@@ -51,11 +51,13 @@ import Testing
     @Test func controlChoiceArguments() {
         func arguments(_ control: String) -> [String] {
             let settings = BrainSettings.load(defaults: ["JarvisBackend": "fake", "JarvisControl": control], infoPlist: [:])
-            return Array(BrainLaunch.arguments(settings).dropFirst(7).dropLast(2))
+            let args = BrainLaunch.arguments(settings).dropFirst(7)
+            #expect(Array(args.prefix(2)) == ["--permission-mode", "auto"])
+            return Array(args.dropFirst(2).dropLast(2))
         }
         #expect(arguments("off") == ["--no-control"])
         #expect(arguments("dry-run") == ["--allow-control", "--control-mode", "dry-run"])
-        #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-approval", "session", "--control-route", "auto"])
+        #expect(arguments("background") == ["--allow-control", "--control-mode", "background", "--control-route", "auto"])
         #expect(arguments("drive").prefix(3) == ["--allow-control", "--control-mode", "drive"])
         #expect(arguments("everything") == ["--no-control"], "a value this version does not know turns control off")
     }
@@ -64,15 +66,33 @@ import Testing
         func arguments(_ defaults: [String: Any]) -> [String] {
             BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7).filter { $0 != "--voice-from-app" }
         }
-        #expect(arguments([:]) == ["--no-control", "--echo-guard", "auto"], "memory and the cap stay with the brain's settings")
-        #expect(arguments(["JarvisControl": "background", "JarvisControlApproval": "each"]).prefix(5) == ["--allow-control", "--control-mode", "background", "--control-approval", "each"])
-        #expect(arguments(["JarvisControl": "drive", "JarvisControlApproval": "session"]).prefix(5) == ["--allow-control", "--control-mode", "drive", "--control-approval", "session"], "the real mouse can ask once per session")
+        #expect(arguments([:]) == ["--permission-mode", "auto", "--no-control", "--echo-guard", "auto"], "memory and the cap stay with the brain's settings")
+        #expect(arguments(["JarvisControl": "background", "JarvisPermissionMode": "safe", "JarvisControlApproval": "each"]).prefix(7) == ["--permission-mode", "safe", "--allow-control", "--control-mode", "background", "--control-approval", "each"])
+        #expect(arguments(["JarvisControl": "drive", "JarvisPermissionMode": "safe", "JarvisControlApproval": "session"]).prefix(7) == ["--permission-mode", "safe", "--allow-control", "--control-mode", "drive", "--control-approval", "session"], "the real mouse can ask once per session")
         #expect(arguments(["JarvisMemory": false]).suffix(1) == ["--no-memory"])
         #expect(arguments(["JarvisDayCap": 5.0]).suffix(2) == ["--cap-day-usd", "5"])
         #expect(arguments(["JarvisDayCap": 0.0]).suffix(2) == ["--cap-day-usd", "0"], "0 is no cap")
-        #expect(arguments(["JarvisDayCap": -1.0]) == ["--no-control", "--echo-guard", "auto"], "a bad cap is left to the brain")
+        #expect(arguments(["JarvisDayCap": -1.0]) == ["--permission-mode", "auto", "--no-control", "--echo-guard", "auto"], "a bad cap is left to the brain")
         #expect(DayCap.words(5) == "$5 a day" && DayCap.words(2.5) == "$2.50 a day" && DayCap.words(0) == nil)
         #expect(VoiceBackend.allCases.map(\.rawValue) == ["openai", "gemini", "xai", "local", "fake"])
+    }
+
+    @Test func permissionModeIsIndependentOfRoutingAndAccess() {
+        let safe = BrainSettings.load(defaults: ["JarvisControl": "drive", "JarvisPermissionMode": "unknown"], infoPlist: [:])
+        #expect(safe.permissionMode == .safe)
+        #expect(BrainLaunch.arguments(safe).joined(separator: " ").contains("--permission-mode safe"))
+        #expect(BrainSettings.load(defaults: [:], infoPlist: [:]).permissionMode == .auto)
+        for choice in ControlChoice.allCases {
+            let settings = BrainSettings.load(defaults: [
+                "JarvisControl": choice.rawValue, "JarvisPermissionMode": "auto", "JarvisControlRoute": "fast"
+            ], infoPlist: [:])
+            let args = BrainLaunch.arguments(settings)
+            #expect(settings.permissionMode == .auto)
+            #expect(args.joined(separator: " ").contains("--permission-mode auto"))
+            #expect(!args.contains("--control-approval"))
+            #expect(args.contains("--no-control") == (choice == .off))
+            #expect(args.contains("fast") == (choice == .drive || choice == .background))
+        }
     }
 
     @Test func routeChoiceBecomesAStartFlagWhereJarvisActs() {

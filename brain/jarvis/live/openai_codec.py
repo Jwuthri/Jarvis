@@ -548,6 +548,7 @@ class Decoder:
         self._active: _Response | None = None
         self._requested = False  # a response.create was sent and its response.created has not arrived
         self._user_text: dict[str, str] = {}
+        self._finished_user_items: set[str] = set()
         self._pending_calls: set[str] = set()
         # interrupt(0, None) came while a response was about to start: the next response.created is
         # discarded. Cleared by new user speech and by any response.create of ours.
@@ -891,22 +892,26 @@ class Decoder:
             if isinstance(item_id, str):
                 self._stale_item = item_id
                 self._muted_user_items.add(item_id)
-        return [SpeechStopped(recv_t_us=t)]
+        return [SpeechStopped(item_id=ev.get("item_id"), recv_t_us=t)]
 
     def _user_transcript_delta(self, ev: dict[str, Any], t: int) -> list[LiveEvent]:
         item_id = ev["item_id"]
-        if item_id in self._muted_user_items:
+        if item_id in self._muted_user_items or item_id in self._finished_user_items:
             return []
         text = self._user_text.get(item_id, "") + ev["delta"]
         self._user_text[item_id] = text
-        return [Transcript("user", text, False, recv_t_us=t)]
+        return [Transcript("user", text, False, item_id=item_id, recv_t_us=t)]
 
     def _user_transcript_done(self, ev: dict[str, Any], t: int) -> list[LiveEvent]:
-        if ev["item_id"] in self._muted_user_items:
-            self._muted_user_items.discard(ev["item_id"])
+        item_id = ev["item_id"]
+        if item_id in self._finished_user_items:
             return []
-        self._user_text.pop(ev["item_id"], None)
-        return [Transcript("user", ev["transcript"], True, recv_t_us=t)]
+        self._finished_user_items.add(item_id)
+        self._user_text.pop(item_id, None)
+        if item_id in self._muted_user_items:
+            self._muted_user_items.discard(item_id)
+            return []
+        return [Transcript("user", ev["transcript"], True, item_id=item_id, recv_t_us=t)]
 
     def _user_transcript_failed(self, ev: dict[str, Any], t: int) -> list[LiveEvent]:
         item_id = ev.get("item_id", "")

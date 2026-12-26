@@ -67,6 +67,10 @@ class ElementReader(Protocol):
         """The actionable elements of ``pid``'s focused window, in reading order. [] when unreadable."""
         ...
 
+    def focus_key(self, pid: int) -> tuple[object, ...] | None:
+        """Local identity of the keyboard target and selection, when exposed by the app."""
+        ...
+
     def leave_jarvis(self) -> bool:
         """Bring the app behind Jarvis's own window to the front, when that window is in front. True when it did."""
 
@@ -150,6 +154,29 @@ class MacElements(Accessibility):
             finally:
                 self.release(window)
             return list(dict.fromkeys(out))
+        finally:
+            self.release(app)
+
+    def focus_key(self, pid: int) -> tuple[object, ...] | None:
+        """Compare keyboard targets across a confirmation. Never read a field value or selected text."""
+        def identity(element: int) -> tuple[object, ...]:
+            return tuple(self.text_attribute(element, key) for key in (ROLE, "AXIdentifier", "AXTitle", "AXDescription"))
+
+        app = self.application(pid)
+        try:
+            focus = self.element_attribute(app, "AXFocusedUIElement")
+            if focus is None:
+                return None
+            try:
+                key = identity(focus)
+                for attribute in ("AXSelectedChildren", "AXSelectedRows"):
+                    with self._value(focus, attribute) as selected:
+                        items = self._cf.items(selected)
+                        if items:
+                            return (*key, attribute, len(items), *(identity(item) for item in items[:10]))
+                return key
+            finally:
+                self.release(focus)
         finally:
             self.release(app)
 

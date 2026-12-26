@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from jarvis.control.live import LiveControl
+from jarvis.control.live import LOOP_BUSY, NOT_CONFIRMED, LiveControl
 from jarvis.tools.registry import SessionView, Tool, ToolFailure, ToolOutcome
 from jarvis.tools.tasks import NO_USER_INPUT_REASON, USER_INPUT_WINDOW_S
 
@@ -40,14 +40,18 @@ def _schema(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[
 def act_tools(live: LiveControl) -> list[Tool]:
     background = live.mode == "background"
     where = {**_WHERE, **({"app": _APP} if background else {})}
-    common = {"expect": _EXPECT, "confirmed": _CONFIRMED}
+    common = {"expect": _EXPECT}
+    if not live.automatic:
+        common["confirmed"] = _CONFIRMED
 
     def handler(kind: str) -> Callable[[dict[str, Any]], Any]:
         async def run(args: dict[str, Any]) -> ToolOutcome:
             _check(kind, args)
             result, text = await live.act(kind, args)
             worked = result.get("ok") or result.get("escalated")
-            return ToolOutcome(result, text, "ok" if worked else "denied")
+            # The session announces the actual result. Starting a second response here narrates the handoff.
+            silent = (result.get("escalated") and not result.get("waiting_for_approval")) or result.get("result") in (LOOP_BUSY, NOT_CONFIRMED)
+            return ToolOutcome(result, text, "ok" if worked else "denied", scheduling="silent" if silent else None)
 
         return run
 

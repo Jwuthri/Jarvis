@@ -75,6 +75,7 @@ export const backgroundBannerText = (app) => `Jarvis is working in ${app} with i
 // The confirm.request action of a control job, whose card looks stronger than a write job's.
 export const CONTROL_ACTION = 'worker.control';
 // The heading and Allow button of a control job's card; a dry run's must not say it controls the Mac.
+const STEP_CARD_TEXT = Object.freeze({ title: 'Allow this action?', allow: 'Allow once' });
 const CONTROL_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to control this Mac', allow: 'Allow control' });
 const DRY_RUN_CARD_TEXT = Object.freeze({ title: 'Jarvis asks to look at your screen (dry run)', allow: 'Allow dry run' });
 // A card whose options hold this one offers a second allow button: later jobs of the same scope start without a card.
@@ -508,8 +509,9 @@ export class ConfirmCards {
       return;
     }
     const now = Date.now();
-    const control = action === CONTROL_ACTION;
-    const controlText = control && this.isDryRun(jobId) ? DRY_RUN_CARD_TEXT : CONTROL_CARD_TEXT;
+    const step = action === 'worker.control.step';
+    const control = step || action === CONTROL_ACTION;
+    const controlText = step ? STEP_CARD_TEXT : control && this.isDryRun(jobId) ? DRY_RUN_CARD_TEXT : CONTROL_CARD_TEXT;
     const element = document.createElement('div');
     element.className = control ? 'confirm-card control' : 'confirm-card';
     element.dataset.confirmId = id;
@@ -522,7 +524,7 @@ export class ConfirmCards {
     // The list is an assertive live region for the question; the countdown changes every second and
     // would interrupt a screen reader each time, so it is not announced.
     status.setAttribute('aria-live', 'off');
-    const session = options.includes(SESSION_OPTION);
+    const session = !step && options.includes(SESSION_OPTION);
     const deny = cardButton('confirm-deny', 'Deny');
     const allow = cardButton('confirm-allow', control ? controlText.allow : session ? 'Allow once' : 'Allow');
     const allowSession = session ? cardButton('confirm-session', SESSION_ALLOW_TEXT) : null;
@@ -2084,6 +2086,7 @@ export class App {
       line = document.createElement('li');
       line.className = `line ${role}`;
       line.dataset.key = key;
+      line.dataset.role = role;
       const who = document.createElement('span');
       who.className = 'who';
       who.textContent = { user: 'you', model: 'jarvis', typed: 'you (typed)', system: 'note' }[role];
@@ -2100,7 +2103,12 @@ export class App {
     }
     const body = line.querySelector('.text');
     const speaking = role === 'model' && !final && !cut;
-    if (cut || speaking) {
+    // Keep the keyed element to reject late transcripts even when nothing was heard.
+    line.hidden = cut && !text.trim();
+    if (line.hidden) {
+      body.replaceChildren();
+      line.dataset.cut = 'true';
+    } else if (cut || speaking) {
       const mark = document.createElement('span');
       mark.className = cut ? 'cut-mark' : 'speaking-mark';
       mark.textContent = cut ? '(interrupted)' : '(speaking)';
@@ -2136,6 +2144,12 @@ export class App {
       for (const stale of pictures.slice(0, -MAX_CHAT_IMAGES)) stale.remove();
     }
     line.dataset.final = String(final);
+    if (role === 'user' && final && /\p{L}$/u.test(text) && /^\S+(?:\s+\S+){1,3}$/u.test(text)) {
+      const visible = [...this.lines.values()].filter((other) => !other.hidden);
+      const previous = visible[visible.indexOf(line) - 1];
+      line.hidden = previous?.dataset.role === 'user' && previous.dataset.final === 'true'
+        && previous.querySelector('.text').textContent === text;
+    }
     line.classList.toggle('partial', !final);
     line.classList.toggle('speaking', speaking);
     if (atBottom) panel.scrollTop = panel.scrollHeight;
@@ -2143,6 +2157,7 @@ export class App {
 
   async copyConversation() {
     const conversation = [...this.lines.values()].map((line) => {
+      if (line.hidden) return '';
       const who = line.querySelector('.who').textContent;
       const text = line.querySelector('.text').textContent;
       if (!text) return '';

@@ -70,7 +70,7 @@ import unicodedata
 import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from jarvis.control.driver import BackgroundDriver, Button, Driver, DriverError, Screenshot, WindowArea
 from jarvis.control.dry_run import DRY_RUN_MARK, ControlMode, DryRunDriver
@@ -174,8 +174,16 @@ VIA_RESULT = {
     "cursor": "OK: only Jarvis's cursor moved; the user's pointer did not, and nothing in the app hovers.",
 }
 OnCursor = Callable[[dict[str, Any]], Awaitable[object]]
-# (member, its arguments, the action's note, the app in front) -> the refusal, or None when the action may run.
-Gate = Callable[[str, dict[str, Any], str, "str | None"], Awaitable["str | None"]]
+
+
+class Gate(Protocol):
+    """Check the planned action and its macOS target before posting any input."""
+
+    async def __call__(
+        self, kind: str, args: dict[str, Any], note: str, front: str | None,
+        pid: int | None = None, point: Point | None = None,
+    ) -> str | None: ...
+
 
 _ROLE = (
     "You are Jarvis's computer-use worker on the user's own Mac. Jarvis is a voice assistant: it gives you one goal "
@@ -643,10 +651,16 @@ class ControlWorker:
         plan = self._plan(kind, args, state, stop)
         if use.about:
             plan = replace(plan, about=use.about)
+        expected_app = use.expected_app
         if self._gate is not None:
-            # The Decider's risk gate (control/live.loop_gate): a risky action is refused before any step is posted.
+            # The user may switch apps while a step waits for confirmation.
             front = state.target.bundle_id if state.target is not None else await run_to_end(self._driver.frontmost_app)
-            refusal = await self._gate(kind, args, plan.note, front)
+            expected_app = front
+            pid = state.target.pid if state.target is not None else getattr(self._driver, "front_pid", None)
+            if state.target is None and app_refusal(front, self._denied) is not None:
+                pid = None  # do not inspect an app the worker cannot use
+            point = Point(*plan.points[0]) if kind in CLICKS and plan.points else None
+            refusal = await self._gate(kind, args, plan.note, front, pid, point)
             if refusal is not None:
                 raise _Refused(refusal, "denied", "refused by the risk gate")
         if state.last_action_at is not None:
@@ -655,6 +669,8 @@ class ControlWorker:
         via: str | None = None
         for index, step in enumerate(plan.steps):
             frontmost, refusal = await self._guards(job_id, kind, plan, state, stop, deadline)
+            if refusal is None and state.target is None and expected_app is not None and frontmost != expected_app:
+                refusal = "The app in front changed. Check the target again before acting."
             if refusal is not None:
                 if index:
                     # Part of the action was posted: it counts, and the model is told to look again.

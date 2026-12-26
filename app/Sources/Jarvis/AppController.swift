@@ -256,6 +256,8 @@ final class AppController: SessionEffects, AppCommands {
         }
         // Every job asks first from the next start too ("Before every job").
         if case .preset(let id) = choice, LocalModel.presetApproval(id, in: model.settingsMessage?.raw) == "each" {
+            agreement.permissionMode = .safe
+            UserDefaults.standard.set(PermissionMode.safe.rawValue, forKey: BrainSettings.permissionModeKey)
             agreement.ask = .each
             UserDefaults.standard.set(AskChoice.each.rawValue, forKey: BrainSettings.askKey)
         }

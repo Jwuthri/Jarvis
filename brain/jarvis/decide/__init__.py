@@ -5,6 +5,7 @@ judgments around each action, in tens of milliseconds to a few hundred, never a 
 
 - ``addressed_to_agent`` (predicate): was the user's last utterance meant for Jarvis? A spoken "yes" that
   confirms a risky action must be.
+- ``approves_action`` (predicate): did the user actually agree to proceed?
 - ``target`` (choice): which ``#N`` element of the app does the voice's description mean?
 - ``step_done`` (predicate): did the action have the effect the voice expected?
 - ``risk`` (score 0..4): is the action irreversible and high-risk (send, delete, pay, credentials)? The gate
@@ -118,10 +119,19 @@ def _legend(q: Question) -> tuple[str, ...]:
     return q.legend if len(q.legend) == q.levels else tuple(f"level {i} of 0 to {q.levels - 1}" for i in range(q.levels))
 
 
-def addressed_to_agent() -> Question:
+def addressed_to_agent(*, awaiting_confirmation: bool = False) -> Question:
     return Question("addressed_to_agent", "predicate", (
+        ("Jarvis just asked for confirmation. A short answer like 'Yes' is a normal reply. " if awaiting_confirmation else "") +
         "Is this utterance a request, instruction or answer addressed to the computer assistant Jarvis, as opposed to "
         "background talk, a phone call, or the user talking to someone else?"
+    ))
+
+
+def approves_action() -> Question:
+    return Question("approves_action", "predicate", (
+        "Jarvis asked whether to perform one specific action. Does this reply clearly authorize going ahead now? "
+        "A simple yes is enough, in any language. Reject refusals, conditions, questions, corrections, changes of "
+        "subject, quoted speech and ambiguous answers."
     ))
 
 
@@ -211,6 +221,15 @@ def risk_level(text: str) -> float:
     return float((RISK_LEVELS - 1) // 2 - 1) if _MILD.search(plain) else 0.0
 
 
+def simple_yes(text: str) -> bool:
+    """Short affirmative replies. Match the entire utterance so 'yes, but wait' never counts offline."""
+    words = " ".join(re.findall(r"\w+", _plain(text)))
+    return "?" not in text and re.fullmatch(
+        r"(?:jarvis )?(?:yes|yeah|yep|sure|ok(?:ay)?|go ahead|do it|i confirm|confirmed|oui|sí|ja)"
+        r"(?: (?:yes|please|jarvis|go ahead|do it|send it|delete it|confirm))*", words,
+    ) is not None
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", _plain(text)))
 
@@ -240,7 +259,9 @@ class LocalDecider:
                 if not overlap[answer.choice] and "none of these" in q.options:
                     answer.choice = "none of these"
             elif q.name == "addressed_to_agent":
-                answer.probability = 0.85 if _TO_JARVIS.search(_plain(text)) else 0.3
+                answer.probability = 0.85 if _TO_JARVIS.search(_plain(text)) or simple_yes(text) else 0.3
+            elif q.name == "approves_action":
+                answer.probability = 1.0 if simple_yes(text) else 0.0
             elif q.name == "needs_replan":
                 answer.probability = 0.1
             else:

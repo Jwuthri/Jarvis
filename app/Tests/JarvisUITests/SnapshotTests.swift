@@ -531,8 +531,10 @@ private final class Clock {
         // Native pickers and switches are AppKit views: only a window draws them.
         let status = BrainStatus(try Self.onlineSettings())
         let models = ModelsSection(status: status, downloads: [:], confirm: nil, note: nil, enabled: true) { _ in }
-        for pane in SettingsPane.allCases {
-            try renderInWindow("settings-\(pane.rawValue)", width: 860, height: 680) {
+        for (index, pane) in (SettingsPane.allCases + [.apps]).enumerated() {
+            draft.permissionMode = index == SettingsPane.allCases.count ? .auto : .safe
+            let name = draft.permissionMode == .auto ? "settings-apps-auto" : "settings-\(pane.rawValue)"
+            try renderInWindow(name, width: 860, height: 680) {
                 AgreementView(
                     draft: draft, senses: senses, keys: keys, reportedDayCap: 10, locked: false,
                     status: status, changed: false, speech: nil, speechAction: { _ in },
@@ -728,6 +730,15 @@ extension SnapshotTests {
         let store = defaults()
         #expect(!draft.save(to: store, current: current), "nothing changed, no restart")
         #expect(store.bool(forKey: BrainSettings.agreedKey))
+        #expect(draft.permissionMode == .auto)
+        draft.permissionMode = .safe
+        #expect(draft.save(to: store, current: current))
+        let safe = BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:])
+        draft.reload(safe, defaults: store)
+        #expect(draft.permissionMode == .safe && !draft.differs(from: safe))
+        draft.permissionMode = .auto
+        #expect(draft.save(to: store, current: safe))
+        #expect(BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:]).permissionMode == .auto)
         draft.control = .dryRun
         draft.dayCap = 5
         draft.memory = false

@@ -42,8 +42,8 @@ from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.guards import ControlLimits, deny_list
 from jarvis.control.live import LIVE_LIMITS, LiveModel, TwoPaths, loop_gate
 from jarvis.control.pointer import VisionPointer
-from jarvis.control.loop import ControlWorker
-from jarvis.decide import make_decider
+from jarvis.control.loop import ControlWorker, Gate
+from jarvis.decide import Decider, make_decider
 from jarvis.control.preflight import ControlStatus, preflight
 from jarvis.tools.screenshot import Grabber
 from jarvis.lifecycle.cost import CostMeter, unpriced_warning
@@ -68,7 +68,7 @@ from jarvis.settings import Resolved, StartOptions
 from jarvis.wire import CloseCode
 from jarvis.worker import undo
 from jarvis.worker.agent import WRITE_MAX_TURNS, WRITE_WALL_CLOCK_S, AgentWorker, Limits, WorkerModel, WriteKit
-from jarvis.worker.approval import DEFAULT_APPROVAL, ApprovalPolicy
+from jarvis.worker.approval import DEFAULT_APPROVAL, ApprovalPolicy, ConsentAccess
 from jarvis.worker.audit import AuditLog
 from jarvis.worker.policy import ReadPolicy, WritePolicy, write_protected
 from jarvis.worker.sandbox import prepare_write_access
@@ -474,6 +474,9 @@ def _warn_approvals(config: Config) -> None:
     """A warning for each kind of job that starts without a click while a talk model on this Mac starts jobs."""
     if config.backend != "local" or config.talk_provider != "local":
         return
+    if config.permission_mode == "auto":
+        log.warning("Auto mode lets the local talk model act without asking, including on misheard requests")
+        return
     for access, approval in (("write", config.write_approval), ("control", config.control_approval)):
         if approval != DEFAULT_APPROVAL:
             log.warning(
@@ -577,7 +580,19 @@ class Supervisor:
         worker, worker_entry = await asyncio.to_thread(task_worker, config, self._audit, missing_read, status=status)
         running.append(worker_entry)
         self._decision_entry = None
-        control, control_entry = self._control(config, worker, status)
+        # The callbacks run only once this session is serving a job. Bind them to this build so a
+        # later Apply cannot change the policy of a job still shutting down.
+        async def confirm_step(note: str, front: str | None) -> bool:
+            return await session.confirm_control_step(note, front)
+
+        elements = None
+
+        def gate_for(decider: Decider) -> Gate:
+            nonlocal elements
+            elements = _mac_elements()
+            return loop_gate(decider, automatic=lambda: approvals.automatic("control"), confirm=confirm_step, elements=elements)
+
+        control, control_entry = self._control(config, worker, status, gate_for)
         running.append(control_entry)
         if self._decision_entry is not None:
             running.append(self._decision_entry)
@@ -589,6 +604,7 @@ class Supervisor:
                                 control=control is not None, summary=summary_model is not None)
         grabber = screen_grabber(control, sees=sees)
         live = control is not None and isinstance(control.model, LiveModel)
+        approvals = self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None)
         session = Session(
             backend_factory=new_backend,
             provider=config.backend,
@@ -605,6 +621,7 @@ class Supervisor:
                 spoken_text=config.backend == "local", screenshot=grabber is not None,
                 control_live=control is not None and isinstance(control.model, LiveModel),
                 control_escalates=isinstance(control, TwoPaths) and control.loop is not None,
+                auto_control=approvals.automatic("control"), auto_write=approvals.automatic("write"),
             ),
             client_grace_s=config.client_grace_s,
             vision=vision,
@@ -623,11 +640,11 @@ class Supervisor:
             capped=capped,
             halted=halted,
             voice_unavailable=voice_reason,
-            approvals=self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None),
+            approvals=approvals,
             grabber=grabber,
             denied_apps=deny_list(config.control_allow_apps),
             decider=self._decider if live else None,
-            elements=_mac_elements() if live else None,
+            elements=elements if elements is not None or not live else _mac_elements(),
             pointer=VisionPointer(vision) if live and vision is not None else None,
             control_route=config.control_route,
             fast_steps=config.control_fast_steps,
@@ -685,13 +702,21 @@ class Supervisor:
         access levels taken back before stay taken back until the brain stops. The setting of a start flag
         applies only while its jobs can run here: without them nothing starts, so the policy says each."""
         previous = self._approvals
+        automatic: list[ConsentAccess] = []
+        if config.permission_mode == "auto":
+            if write:
+                automatic.append("write")
+            if control:
+                automatic.append("control")
         self._approvals = ApprovalPolicy(
             config.write_approval if write else DEFAULT_APPROVAL, config.control_approval if control else DEFAULT_APPROVAL,
-            control_mode=config.control_mode, revoked=() if previous is None else previous.revoked,
+            control_mode=config.control_mode, revoked=() if previous is None else previous.revoked, automatic=automatic,
         )
         return self._approvals
 
-    def _control(self, config: Config, worker: AgentWorker | None, server: ServerStatus) -> tuple[Any, dict[str, Any]]:
+    def _control(
+        self, config: Config, worker: AgentWorker | None, server: ServerStatus, gate_for: Callable[[Decider], Gate],
+    ) -> tuple[Any, dict[str, Any]]:
         status = control_status(config, worker=worker is not None)
         log.info(status.log_line())
         provider, model_id = config.control_provider, config.control_model
@@ -709,7 +734,7 @@ class Supervisor:
             loop = None
             if problem is None:
                 try:
-                    loop = control_worker(config, self._audit, registry.control_model(provider, model_id, local=server.server), gate=loop_gate(decider))
+                    loop = control_worker(config, self._audit, registry.control_model(provider, model_id, local=server.server), gate=gate_for(decider))
                 except RoleUnavailable as exc:
                     problem = exc.reason
             full = f"full control jobs on {provider} {model_id}" if loop is not None else f"no full control jobs ({problem})"
@@ -722,7 +747,8 @@ class Supervisor:
             log.warning("control jobs are unavailable: %s", problem)
             return None, _entry("control", "unavailable", provider, model_id, problem)
         model = registry.control_model(provider, model_id, local=server.server)
-        return control_worker(config, self._audit, model), _entry("control", "ready", provider, model_id, note)
+        gate = None if config.control_mode == "dry-run" else gate_for(make_decider(f"{config.decision_provider}:{config.decision_model}"))
+        return control_worker(config, self._audit, model, gate=gate), _entry("control", "ready", provider, model_id, note)
 
     def _memory_parts(self, config: Config, server: ServerStatus) -> tuple[MemoryStore | None, SummaryModel | None, dict[str, Any]]:
         if not config.memory:
@@ -874,6 +900,8 @@ class Supervisor:
             resolved.values, normal, start.live_prices,
             write_approval=DEFAULT_APPROVAL if "write" in revoked else start.write_approval,
             control_approval=DEFAULT_APPROVAL if "control" in revoked else start.control_approval,
+            auto_write=start.permission_mode == "auto" and "write" not in revoked,
+            auto_control=start.permission_mode == "auto" and "control" not in revoked,
         )
         lines = (*widening, *extra_lines)
         digest = _digest(base_revision, values)

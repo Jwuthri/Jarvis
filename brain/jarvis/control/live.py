@@ -6,14 +6,13 @@ ordinary control job whose "model" is the voice: ``LiveModel`` is a ``WorkerMode
 voice's actions, so the job loop of ``control/loop.py`` runs them with every guard it always had (the deny
 list, secure input, the window and front-app checks of background mode, the limits, STOP, esc esc,
 "Jarvis, stop", the audit lines, Jarvis's cursor and the client's job frames), and the job itself waits for
-the user's Allow like any control job (once per session when the user allows that).
+the user's Allow in Safe mode unless a session grant covers it.
 
 Around each action ``LiveControl`` asks the Decider (``jarvis.decide``):
 
 - ``target``: the voice may name an element by description; the Decider picks the ``#N`` element.
-- ``risk``: before posting; a risky action (send, delete, pay, credentials) is not done, and the voice must
-  ask the user. It is done on a repeat call with ``confirmed`` only after the user spoke since, and only if the
-  Decider says that utterance was meant for Jarvis (``addressed_to_agent``): talk in the room never confirms.
+- ``risk``: in Safe mode, wait for the user's answer before posting a risky action. Only the identical
+  action can proceed once the Decider verifies the user's affirmative reply.
 - ``step_done`` and ``needs_replan``: after the action, when the voice said what it expected.
 
 An action on ``#N`` is re-checked right before it is posted (``elements.ElementReader.at``) and refused as
@@ -46,8 +45,10 @@ from jarvis.control.apps import find_installed
 from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementReader, ElementTable
 from jarvis.control.pointer import Pointer
-from jarvis.control.geometry import Frame
+from jarvis.control.geometry import Frame, Point
 from jarvis.control.guards import DENIED_APPS, ControlLimits
+from jarvis.control.keys import KeyRefused, parse_combo
+from jarvis.control.loop import Gate
 from jarvis.control.target import ControlTarget, TargetError
 from jarvis.worker.agent import ModelTurn, OnStep, ToolUse, WorkerResult
 from jarvis.worker.jobs import GOAL_MAX_CHARS, JobBusy, JobManager, JobSnapshot
@@ -87,11 +88,16 @@ NO_PLACE = "Not done: say what to click, with element (#N) or target (a few word
 NOT_STARTED = "The user did not allow Jarvis to act in their apps, so nothing was done."
 STILL_WAITING = "The user has not clicked Allow yet, so nothing was done. Tell them, and call the action again once they did."
 RISKY = (
-    "Not done: this looks irreversible ({why}). Ask the user in a few words whether to do it, and call the same "
-    "action again with confirmed true only after they say yes."
+    "Not done yet ({why}). Ask one brief question naming the action and item. A simple yes is enough. "
+    "After that answer, repeat this exact tool call with confirmed true. Do not use run_task."
 )
 NOT_CONFIRMED = (
-    "Not done: a risky action needs the user's own yes, said after you asked. Ask them, then call again with confirmed true."
+    "Still waiting for the user's own yes. Do not repeat the question or retry until they answer."
+)
+DECLINED = "Nothing was changed. The reply did not clearly approve this action. Stop and follow the user's latest words."
+CALENDAR_DELETE = (
+    "No Delete button found. Check the Calendar selection in the image. Only if the exact requested event is "
+    "selected, call press with keys backspace (Mac Delete). Check the resulting image."
 )
 COVERED = (
     "Not done: something open on top covers {what}. Press escape to close it, or go on in what is open, with the new element list."
@@ -103,11 +109,9 @@ NO_ELEMENT = (
     "to act on; Jarvis finds it in the picture." + GO_ON
 )
 NO_TARGET = "Not done: Jarvis could not find {what} on the screen. Describe it another way, scroll to it, or open what holds it." + GO_ON
-LOOP_BUSY = "Not done: a full control job is doing the user's request. Wait for its result, or stop it with stop_task."
-ESCALATED = (
-    "Handed to a full control job ({reason}): it does the whole request and you get a message when it ends. Tell the "
-    "user so in one short line, and do not act in the app meanwhile."
-)
+LOOP_BUSY = "Already in progress. Wait silently for the result, or use stop_task if the user asks to stop."
+ESCALATED = "In progress. Wait silently for the result. Do not take any more steps."
+ALLOW_REQUIRED = "Ask the user to click Allow on screen. Wait for the result."
 LOOP_RISKY = (
     "Not done: this action looks irreversible (the decision model rated it high-risk). Jarvis does not send, delete, pay or enter credentials in a "
     "control job without the user: stop, and say in your summary what the user should do or confirm."
@@ -138,6 +142,14 @@ NONE_OF_THESE = "none of these"
 
 class LiveEnded(Exception):
     """The live job ended (stopped, failed, not allowed) before the action ran. The message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingAction:
+    signature: tuple[Any, ...]
+    focus: tuple[object, ...] | None
+    inputs: int
+    expires: float
 
 
 @dataclass(slots=True)
@@ -185,8 +197,8 @@ class LiveModel:
         self._queue.put_nowait(_Request(uses, future))
         return future
 
-    def use(self, name: str, args: dict[str, Any], about: str = "") -> ToolUse:
-        return ToolUse(f"live-{next(self._ids)}", name, args, about=about)
+    def use(self, name: str, args: dict[str, Any], about: str = "", *, expected_app: str | None = None) -> ToolUse:
+        return ToolUse(f"live-{next(self._ids)}", name, args, about=about, expected_app=expected_app)
 
     def fail_all(self, reason: str) -> None:
         """The job ended: every action asked for and not answered fails with ``reason``."""
@@ -301,21 +313,71 @@ def risk_text(front: str | None, note: str, element: Element | None, target: str
     return " ".join(parts)
 
 
-def loop_gate(decider: decide.Decider) -> Callable[[str, dict[str, Any], str, str | None], Awaitable[str | None]]:
-    """The risk gate of the control loop (ControlWorker ``gate``): a risky action is refused, since nobody can
-    confirm it inside the job; the job says what the user should do."""
+def _delete_key(front: str | None, kind: str, keys: object) -> bool:
+    """Calendar's Mac Delete key can remove the selected event even with the offline risk scorer."""
+    if kind not in ("press", "key") or front != "com.apple.iCal":
+        return False
+    try:
+        return parse_combo(keys).key in ("backspace", "delete")
+    except KeyRefused:
+        return False
 
-    async def gate(kind: str, args: dict[str, Any], note: str, front: str | None) -> str | None:
-        if kind in ("mouse_move", "scroll"):
+
+async def _focus(reader: ElementReader | None, pid: int | None) -> tuple[object, ...] | None:
+    if reader is None or pid is None:
+        return None
+    try:
+        return await asyncio.to_thread(reader.focus_key, pid)
+    except Exception as exc:
+        log.warning("could not read keyboard focus: %s", type(exc).__name__)
+        return None
+
+
+async def _button(reader: ElementReader | None, pid: int | None, point: Point | None) -> str | None:
+    """Only the actionable label goes to the risk check, never the value of a field at the click."""
+    if reader is None or pid is None or point is None:
+        return None
+    try:
+        chain = await asyncio.to_thread(reader.at, pid, point)
+    except Exception as exc:
+        log.warning("could not read button: %s", type(exc).__name__)
+        return None
+    roles = {"AXButton", "AXMenuItem", "AXMenuButton", "AXLink"}
+    return next((label[:80] for role, label in chain if role in roles and label), None)
+
+
+def loop_gate(
+    decider: decide.Decider, *, automatic: Callable[[], bool] = lambda: False,
+    confirm: Callable[[str, str | None], Awaitable[bool]] | None = None,
+    elements: ElementReader | None = None,
+) -> Gate:
+    """A full job pauses at the proposed step. Only a click for that step can release it in Safe mode."""
+
+    async def gate(
+        kind: str, args: dict[str, Any], note: str, front: str | None,
+        pid: int | None = None, point: Point | None = None,
+    ) -> str | None:
+        if automatic() or kind in ("mouse_move", "scroll"):
             return None
         typed = args.get("text") if kind == "type" and isinstance(args.get("text"), str) else None
+        button = await _button(elements, pid, point)
         try:
-            (answer,) = await decider.decide([decide.risk()], text=risk_text(front, note, None, None, typed))
+            (answer,) = await decider.decide([decide.risk()], text=risk_text(front, note, None, button, typed))
         except decide.MalformedDecision as exc:
             log.warning("loop risk: %s", exc)
             return LOOP_UNJUDGED.format(why=exc)
         log.info("loop risk: %s scored %.1f (%.0f ms)", answer.backend, answer.score or 0, answer.latency_ms)
-        return LOOP_RISKY if decide.risky_score(answer) else None
+        if not decide.risky_score(answer) and not _delete_key(front, kind, args.get("text")) and decide.risk_level(button or "") < 2:
+            return None
+        if confirm is None:
+            return LOOP_RISKY
+        focus = await _focus(elements, pid) if kind in ("key", "type") else None
+        detail = f'{note} (“{button}”)' if button else note
+        if not await confirm(detail, front):
+            return "The user did not approve this action. Stop without trying it again."
+        if (focus is not None and focus != await _focus(elements, pid)) or button != await _button(elements, pid, point):
+            return "The target changed while waiting for approval. Nothing was done. Check the target again."
+        return None
 
     return gate
 
@@ -370,6 +432,7 @@ class LiveControl:
         user_inputs: Callable[[], int],
         last_user_text: Callable[[], str],
         audit: Audit,
+        wait_for_transcript: Callable[[], Awaitable[None]] | None = None,
         run: Callable[..., Any] = subprocess.run,
         installed: Callable[[str], list[ControlTarget]] = find_installed,
         allow_wait_s: float = ALLOW_WAIT_S,
@@ -392,6 +455,7 @@ class LiveControl:
         self._show = show
         self._user_inputs = user_inputs
         self._last_user_text = last_user_text
+        self._wait_for_transcript = wait_for_transcript
         self._audit = audit
         self._run = run
         self._installed = installed
@@ -428,7 +492,7 @@ class LiveControl:
         self._table_new = False  # a table the voice has not been given yet
         self._numbers: dict[tuple[object, ...], int] = {}  # each element's #N, for the whole session
         self._shown: bytes | None = None  # digest of the newest frame the voice got
-        self._risky: tuple[tuple[Any, ...], int] | None = None  # the refused risky action, and the input count then
+        self._pending: _PendingAction | None = None
         model.on_seen = self._seen
         model.on_start = self._looked.clear
         model.in_action = self._lock.locked
@@ -436,6 +500,10 @@ class LiveControl:
     @property
     def decider(self) -> decide.Decider:
         return self._decider
+
+    @property
+    def automatic(self) -> bool:
+        return self._jobs.automatic_control
 
     @property
     def between_actions(self) -> bool:
@@ -454,6 +522,10 @@ class LiveControl:
     async def yield_to_task(self, goal: str) -> str | None:
         """run_task asks for a full control job on ``goal``. The router decides here too: a request judged quick that
         the voice has not tried yet is refused, with what to do instead. Else an idle live job makes room."""
+        if self._pending is not None and (time.monotonic() > self._pending.expires or self._user_inputs() > self._pending.inputs + 1):
+            self._pending = None
+        if self._pending is not None or decide.simple_yes(goal) or decide.simple_yes(self._last_user_text()):
+            return ACT_YOURSELF
         if not self._lock.locked() and self._user_inputs() != self._routed_inputs:
             await self._new_request(goal)
         if self._routed == "quick" and not self._steps and not self._failures:
@@ -463,11 +535,18 @@ class LiveControl:
 
     # The session's hooks.
 
+    def reset_request(self) -> None:
+        """A new conversation must not inherit a pending approval or its routing context."""
+        self._pending = None
+        self._routed_inputs = -1
+        self._request = ""
+
     def job_finished(self, snapshot: JobSnapshot) -> None:
         """Every job end; the live job's fails what still waits on it."""
         if snapshot.job_id != self._job_id:
             return
         self._job_id = None
+        self._pending = None
         self._end_reason = snapshot.reason or snapshot.state
         self._ended.set()
         self._model.fail_all(f"the live job {snapshot.state}: {self._end_reason}")
@@ -480,11 +559,15 @@ class LiveControl:
             try:
                 if self._loop_running():
                     return {"ok": False, "result": LOOP_BUSY}, "A full control job is running"
-                if args.get("confirmed") is not True:
+                if self._pending is not None and self._user_inputs() > self._pending.inputs and not self._last_user_text():
+                    if self._wait_for_transcript is not None:
+                        await self._wait_for_transcript()
+                if self._pending is None and args.get("confirmed") is not True:
                     handed = await self._route()
                     if handed is not None:
                         return handed
                 if kind == "open_app":
+                    self._pending = None
                     return await self._open(args)
                 refusal = await self._ensure_job(args.get("app") if self.mode == "background" else None)
                 if refusal is not None:
@@ -492,6 +575,12 @@ class LiveControl:
                 left = await self._leave_jarvis(args)
                 if left is not None:
                     return left, "The app is in front now"
+                if self._pending is not None:
+                    # Refresh the app and its elements before matching a retry to the original action.
+                    await self._model.request([self._model.use("screenshot", {})])
+                    if self._shot is None:
+                        self._pending = None
+                        return {"ok": False, "result": self._denied_front()}, "App unavailable"
                 out, note = await self._input(kind, args)
                 if out.get("ok") is False:
                     log.warning("live %s refused: %s", kind, note)  # never the text typed
@@ -522,10 +611,11 @@ class LiveControl:
                 return {"ok": False, "result": COVERED.format(what=what), **self._listed()}, "The element is covered"
             element, where = found
         uses, note = self._uses(kind, args, where, _about(kind, args, element))
-        gate = await self._gate(kind, args, note, element)
+        gate = await self._gate(kind, args, note, element, where)
         if gate is not None:
-            self._model.wait_for_answer()
-            return {"ok": False, "needs_confirmation": True, "result": gate}, "Asked the user first"
+            if self._pending is not None:
+                self._model.wait_for_answer()
+            return {"ok": False, "needs_confirmation": self._pending is not None, "result": gate}, "Action not confirmed"
         results = await self._model.request([*uses, self._model.use("screenshot", {})])
         return await self._answer(results, note, args), note
 
@@ -641,7 +731,7 @@ class LiveControl:
             scores = {n: match_score(description, element) for n, (element, _) in table.items.items()}
             best = max(scores.values())
             top = [n for n, score in scores.items() if score == best] if best > 0 else list(scores)
-            number = top[0] if len(top) == 1 else await self._choose(description, top, allow_none=best == 0)
+            number = top[0] if best > 0 and len(top) == 1 else await self._choose(description, top, allow_none=best == 0)
             if number is not None:
                 element, pixel = table.items[number]
                 return pixel, element, number, "element"
@@ -674,6 +764,9 @@ class LiveControl:
     async def _route(self) -> tuple[dict[str, Any], str] | None:
         """A new request (the user spoke or typed since the last one) is routed; a long one hands over."""
         inputs = self._user_inputs()
+        if decide.simple_yes(self._last_user_text()):
+            # Even if the voice asked too soon, "Yes" is never a standalone job description.
+            return None
         if inputs == self._routed_inputs:
             if self._steps >= self._max_fast_steps:
                 return await self._escalate(f"the request needed more than {self._max_fast_steps} quick steps")
@@ -712,13 +805,19 @@ class LiveControl:
         """The rules that hand a request to a full control job after a step, with no model."""
         handed = None
         if out.pop("not_found", False):
+            target = args.get("target")
+            if isinstance(target, str) and decide.risk_level(target) >= 2:
+                # Keep the exact target in context while the voice tries a menu or shortcut.
+                if kind == "click" and self._front == "com.apple.iCal" and re.search(r"\bdelete\b", target, re.I):
+                    out["result"] = CALENDAR_DELETE
+                return out, note
             handed = await self._escalate("Jarvis could not find it in the app's elements or the image")
         elif out.get("ok"):
             self._steps += 1
             self._notes.append(note)
             if out.get("screen_changed_unexpectedly"):
                 handed = await self._escalate("the screen changed in a way the quick steps did not expect")
-        elif not out.get("needs_confirmation"):
+        elif "needs_confirmation" not in out:
             step = (kind, args.get("element"), args.get("target"), args.get("x"), args.get("y"), args.get("keys"), args.get("text"))
             self._failures[step] += 1
             if self._failures[step] >= 2:
@@ -731,8 +830,17 @@ class LiveControl:
 
     async def _escalate(self, reason: str) -> tuple[dict[str, Any], str] | None:
         """Stop the live job and start a full control job on the request and what was done; None when none can run."""
+        if self._pending is not None or decide.simple_yes(self._last_user_text()):
+            return None
         if not self.can_escalate:
             log.info("live: no full control job here, so the voice goes on (%s)", reason)
+            return None
+        # Voice tool calls can arrive ahead of transcription. A worker only sees the goal it is
+        # given, so do not send it an empty request, a stale request or the answer to a question.
+        if not self._request and not self._last_user_text() and self._wait_for_transcript is not None:
+            await self._wait_for_transcript()
+        goal = (self._request or self._last_user_text()).strip()
+        if self._routed_inputs != self._user_inputs() or not goal or decide.simple_yes(goal):
             return None
         if self._job_id is not None:
             await self._jobs.stop(self._job_id)
@@ -743,10 +851,10 @@ class LiveControl:
             except TargetError as exc:
                 log.info("live: no full control job: %s", exc.reason)
                 return None
-        goal = self._request.strip() or "Finish what the user asked in their app."
         if self._notes:
             goal += "\n\nAlready done by Jarvis's voice, in order: " + "; ".join(self._notes[-12:]) + "."
         try:
+            asks = self._jobs.would_ask("control", target)
             job_id = self._jobs.start(goal[:GOAL_MAX_CHARS], "control", target)
         except (JobBusy, ValueError) as exc:
             log.info("live: no full control job: %s", type(exc).__name__)
@@ -754,14 +862,17 @@ class LiveControl:
         self.escalations[reason] += 1
         self._routed, self._steps, self._notes = "task", 0, []
         log.info("live: request handed to full control job %s (%s)", job_id, reason)
-        return {"ok": False, "escalated": True, "job_id": job_id, "result": ESCALATED.format(reason=reason)}, f"Full control job: {reason}"
+        return {
+            "ok": False, "escalated": True, "job_id": job_id, "waiting_for_approval": asks,
+            "result": ALLOW_REQUIRED if asks else ESCALATED,
+        }, "Waiting for Allow" if asks else "Working in your app"
 
     def _uses(self, kind: str, args: dict[str, Any], where: list[int] | None, about: str = "") -> tuple[list[ToolUse], str]:
         """The computer actions of one voice action, and a short note (never the typed text)."""
         at = {} if where is None else {"coordinate": where}
 
         def use(name: str, given: dict[str, Any]) -> ToolUse:
-            return self._model.use(name, given, about)
+            return self._model.use(name, given, about, expected_app=self._front)
 
         if kind == "click":
             member = "right_click" if args.get("button") == "right" else "double_click" if args.get("double") is True else "left_click"
@@ -789,41 +900,81 @@ class LiveControl:
             found = []
         return (element.role, element.name) in found
 
-    async def _gate(self, kind: str, args: dict[str, Any], note: str, element: Element | None) -> str | None:
-        """None when the action may run; else the refusal that makes the voice ask the user first."""
-        if kind == "scroll":
+    async def _gate(
+        self, kind: str, args: dict[str, Any], note: str, element: Element | None, where: list[int] | None,
+    ) -> str | None:
+        """An approval belongs to one concrete action, even if the next risk score would differ."""
+        if self.automatic or kind == "scroll":
+            self._pending = None
             return None
         typed = args.get("text") if kind == "type_text" and isinstance(args.get("text"), str) else None
         target = args.get("target") if isinstance(args.get("target"), str) else None
+        action: Any = note
+        if kind == "press":
+            try:
+                action = parse_combo(args.get("keys"))
+            except KeyRefused:
+                pass  # the worker reports the invalid shortcut
+        signature = (
+            self._job_id, self._front, self._pid, kind, action, args.get("repeat", 1), typed,
+            element, tuple(where or ()), target if element is None else None,
+        )
+        pending = self._pending
+        if pending is not None and pending.signature == signature:
+            if time.monotonic() > pending.expires or self._user_inputs() > pending.inputs + 1:
+                self._pending = None
+                return "The previous question expired. Check the selection and start again if still requested."
+            if self._user_inputs() == pending.inputs:
+                return NOT_CONFIRMED
+            if pending.focus is not None and pending.focus != await _focus(self._elements, self._pid):
+                self._pending = None
+                return "The selection changed. Nothing was done. Verify the intended target again."
+            if not await self._confirmed(pending):
+                self._pending = None
+                return DECLINED
+            # The verified answer and matching proposal are sufficient, even if the model omits the flag.
+            log.info("live: a risky %s confirmed by the user", kind)
+            self._pending = None  # consume before posting, including on error
+            return None
+
+        self._pending = None
+        if pending is not None and (args.get("confirmed") is True or decide.simple_yes(self._last_user_text())):
+            return "The action or app changed. Nothing was done. Check the target before proposing a new action."
         text = risk_text(self._front, note, element, target, typed)
         try:
             (answer,) = await self._decider.decide([decide.risk()], text=text)
-            risky, why = decide.risky_score(answer), "the decision model rated it high-risk"
+            risky, why = decide.risky_score(answer), "this action could be irreversible"
             log.info("live risk: %s scored %.1f (%.0f ms)", answer.backend, answer.score or 0, answer.latency_ms)
         except decide.MalformedDecision as exc:
             risky, why = True, "the risk could not be judged"
             log.warning("live risk: %s", exc)
-        signature = (kind, note, element, args.get("target"), args.get("text"), args.get("keys"))
-        if not risky:
+        if not risky and not _delete_key(self._front, kind, args.get("keys")):
             return None
-        if args.get("confirmed") is True and await self._confirmed(signature):
-            log.info("live: a risky %s confirmed by the user", kind)
-            self._risky = None
-            return None
-        if args.get("confirmed") is True:
-            return NOT_CONFIRMED
-        self._risky = (signature, self._user_inputs())
+        # A premature confirmed=true isn't consent. Still register the proposal so the next yes works.
+        focus = await _focus(self._elements, self._pid) if kind in ("press", "type_text") else None
+        self._pending = _PendingAction(signature, focus, self._user_inputs(), time.monotonic() + ANSWER_IDLE_S)
         return RISKY.format(why=why)
 
-    async def _confirmed(self, signature: tuple[Any, ...]) -> bool:
-        """The same risky action was refused, the user spoke since, and what they said was meant for Jarvis."""
-        if self._risky is None or self._risky[0] != signature or self._user_inputs() <= self._risky[1]:
+    async def _confirmed(self, pending: _PendingAction) -> bool:
+        """Check the user's actual answer. A refusal can be addressed to Jarvis too."""
+        text = self._last_user_text()
+        if not text.strip():
             return False
-        try:
-            (answer,) = await self._decider.decide([decide.addressed_to_agent()], text=self._last_user_text())
-        except decide.MalformedDecision:
-            return False
-        return (answer.probability or 0.0) >= 0.5
+        # A literal yes in the answer slot needs no probabilistic interpretation. Longer replies
+        # must both address Jarvis and approve the step (even "no" can be addressed to Jarvis).
+        if not decide.simple_yes(text):
+            try:
+                addressed, approved = await self._decider.decide(
+                    [decide.addressed_to_agent(awaiting_confirmation=True), decide.approves_action()], text=text,
+                )
+            except decide.MalformedDecision:
+                return False
+            if (addressed.probability or 0.0) < 0.5 or (approved.probability or 0.0) < 0.8:
+                return False
+        return (
+            self._pending is pending and time.monotonic() <= pending.expires
+            and self._user_inputs() == pending.inputs + 1 and self._last_user_text() == text
+        )
 
     async def _answer(self, results: Sequence[dict[str, Any]], note: str, args: dict[str, Any]) -> dict[str, Any]:
         texts: list[str] = []
@@ -903,7 +1054,8 @@ class LiveControl:
     async def _seen(self, job_id: str, shot: Screenshot, frame: Frame, kept: bool, pid: int | None, frontmost: str | None) -> None:
         if job_id != self._job_id:
             return
-        self._front = frontmost
+        # The active app can be unrelated to a background job's target.
+        self._front = self._target.bundle_id if self._target is not None else frontmost
         if not kept:
             self._shot, self._table = None, None  # a denied app is in front: nothing of it is kept or shown
             self._looked.set()

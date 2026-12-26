@@ -12,10 +12,9 @@ the user never asked for. Each setting trades some of that protection for fewer 
   back (``revoke``) or presses STOP (``end_session_grants``).
 - "never": no job of this access level asks.
 
-Control jobs are held tighter (``control_refusal``). In drive mode a job uses the real mouse and keyboard
-of the whole Mac without a sandbox or an undo, so it asks at least once per session ("session" lets one
-click cover the session, at the user's choice; "never" is refused there). "never" is only for dry runs, which post nothing: a background job can
-still send, buy or delete inside its app, so it asks at least once per app and session.
+The legacy "never" flag for control covers dry runs only. Auto mode covers all enabled
+access levels, including live actions and control jobs. It grants no new access. Revoking an access
+level takes it out of Auto as well, including for the next action in a running job.
 
 A revoke holds until the brain stops: the policy of a later session of the same brain run is built
 with the access levels taken back (``revoked``), so an Apply never turns "session" or "never" on again.
@@ -45,13 +44,14 @@ log = logging.getLogger(__name__)
 
 Approval = Literal["each", "session", "never"]
 APPROVALS: tuple[Approval, ...] = ("each", "session", "never")
-DEFAULT_APPROVAL: Approval = "each"
+DEFAULT_APPROVAL: Approval = "each"  # frequency in Safe mode
+DEFAULT_PERMISSION_MODE = "auto"
 # How a job was allowed: by a click on its card, by a permission for this session, or by the setting "never".
 Approved = Literal["click", "session", "setting"]
 APPROVED: tuple[Approved, ...] = ("click", "session", "setting")
 ConsentAccess = Literal["write", "control"]
-DRIVE_ALWAYS_ASKS = "control jobs in drive mode ask at least once per session: the setting never is refused there"
-NEVER_ONLY_DRY_RUN = "control jobs start without asking only as a dry run: the setting never is refused in this mode"
+DRIVE_ALWAYS_ASKS = "use --permission-mode auto to run drive jobs without approval instead of --control-approval never"
+NEVER_ONLY_DRY_RUN = "use --permission-mode auto to run background jobs without approval instead of --control-approval never"
 
 
 def control_refusal(approval: Approval, mode: ControlMode) -> str | None:
@@ -97,7 +97,7 @@ class ApprovalPolicy:
 
     def __init__(
         self, write: Approval = DEFAULT_APPROVAL, control: Approval = DEFAULT_APPROVAL, *, control_mode: ControlMode = DEFAULT_CONTROL_MODE,
-        revoked: Iterable[ConsentAccess] = (),
+        revoked: Iterable[ConsentAccess] = (), automatic: Iterable[ConsentAccess] = (),
     ) -> None:
         """``revoked``: the access levels the user took back earlier in this brain run (``revoked`` of the
         policy before): they ask for every job whatever the setting."""
@@ -108,6 +108,8 @@ class ApprovalPolicy:
         if refusal is not None:
             raise ValueError(refusal)
         self._revoked: set[ConsentAccess] = set(revoked)
+        self._automatic = frozenset(automatic)
+        self._control_mode = control_mode
         self._settings: dict[ConsentAccess, Approval] = {
             access: DEFAULT_APPROVAL if access in self._revoked else setting
             for access, setting in (("write", write), ("control", control))
@@ -121,11 +123,15 @@ class ApprovalPolicy:
 
     def setting(self, access: ConsentAccess) -> Approval:
         """The setting in force now: a revoke turns "session" and "never" into "each" until the brain stops."""
-        return self._settings[access]
+        return "never" if self.automatic(access) else self._settings[access]
+
+    def automatic(self, access: ConsentAccess) -> bool:
+        """Check at use time so Take back applies to the next step, even in an ongoing job."""
+        return access in self._automatic and access not in self._revoked
 
     def decide(self, scope: Scope) -> Approved | None:
         """How a job of ``scope`` is allowed without a click, or None: it must ask."""
-        setting = self._settings[scope.access]
+        setting = self.setting(scope.access)
         if setting == "never":
             return "setting"
         if setting == "session" and scope.key in self._grants[scope.access]:
@@ -134,7 +140,7 @@ class ApprovalPolicy:
 
     def offers_session(self, access: ConsentAccess) -> bool:
         """Whether a card of this access level offers "Allow for this session"."""
-        return self._settings[access] == "session"
+        return self.setting(access) == "session"
 
     def grant(self, scope: Scope) -> None:
         """The user clicked "Allow for this session" on a card of ``scope``."""
@@ -148,7 +154,7 @@ class ApprovalPolicy:
         every job of it asks until the brain stops, also with the setting "never". True if anything changed."""
         changed = False
         for level in (("write", "control") if access is None else (access,)):
-            if self._grants[level] or self._settings[level] != "each":
+            if self._grants[level] or self.setting(level) != "each":
                 changed = True
             self._grants[level] = {}
             self._settings[level] = "each"
@@ -162,14 +168,22 @@ class ApprovalPolicy:
         ended = any(self._grants.values())
         self._grants = {"write": {}, "control": {}}
         if ended:
-            log.info("permissions for this session ended by STOP")
+            log.info("permissions for this session ended")
         return ended
 
     def active(self) -> list[dict[str, Any]]:
         """What the client shows while it holds: the settings "never", then each session permission."""
         entries: list[dict[str, Any]] = []
         for access in ("write", "control"):
-            if self._settings[access] == "never":
+            if self.automatic(access):
+                if access == "write":
+                    text = "Auto · file changes and commands"
+                elif self._control_mode == "dry-run":
+                    text = "Auto · screen previews only (dry run)"
+                else:
+                    text = "Auto · app actions, including sending and deleting"
+                entries.append({"access": access, "until": "setting", "text": text})
+            elif self._settings[access] == "never":
                 entries.append({"access": access, "until": "setting", "text": f"every {access} job starts without asking"})
             for scope in self._grants[access].values():
                 entry: dict[str, Any] = {"access": access, "until": "brain_stop", "text": scope.text}

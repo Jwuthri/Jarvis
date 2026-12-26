@@ -291,6 +291,10 @@ class JobManager:
             return control_scope(self._control.mode, target)
         return None
 
+    @property
+    def automatic_control(self) -> bool:
+        return self._approvals.automatic("control")
+
     def would_ask(self, access: Access, target: ControlTarget | None = None) -> bool:
         """Whether a job of ``access`` (in ``target``) asked for now would wait for the user's click."""
         scope = self.scope(access, target)

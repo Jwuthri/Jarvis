@@ -383,7 +383,8 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, Setup
     parser.add_argument("--barge-trials", type=int, default=DEFAULT_TRIALS)
     parser.add_argument("--skip-barge", action="store_true", help="run no barge-in trials")
     parser.add_argument("--seed", type=int, default=0, help="seeds the barge-in delays")
-    parser.add_argument("--turn-detection", choices=TURN_DETECTION_TYPES, help="default server_vad")
+    # Keep the recorded baseline comparable when the app's turn-taking default changes.
+    parser.add_argument("--turn-detection", choices=TURN_DETECTION_TYPES, default="server_vad", help="default server_vad")
     parser.add_argument("--vad-silence-ms", type=int, help="server_vad silence that ends a turn (default: the provider's)")
     parser.add_argument("--vad-eagerness", choices=EAGERNESS_LEVELS, help="semantic_vad eagerness (default: the provider's)")
     parser.add_argument("--transcription-model", help=f"default {DEFAULT_TRANSCRIPTION_MODEL}")

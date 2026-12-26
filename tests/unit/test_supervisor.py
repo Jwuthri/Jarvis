@@ -235,6 +235,7 @@ class CheckTest(SupervisorCase):
         self.assertEqual(supervisor.check(self.values, 1, confirmed=False, confirm_id=None, extra_lines=()).stale_reason, settings.STALE_FILE)
 
     def test_a_confirmation_is_single_use_bound_to_the_values_and_expires(self) -> None:
+        self.start = dataclasses.replace(self.start, permission_mode="safe")
         supervisor = self.supervisor()
         lines = (f"Jarvis can change files and run commands in {self.site} after you click Allow.", "The current conversation ends. Click Start to talk again.")
         # A yes on the first message still gets the confirmation.
@@ -266,7 +267,9 @@ class CheckTest(SupervisorCase):
                 resolved = Resolved(values=modes[old], file_values=None, revision=0, locks=(), missing=(), access_source=("defaults", "defaults"))
                 supervisor = self.supervisor(resolved)
                 wider = supervisor.check(modes[new], 0, confirmed=False, confirm_id=None, extra_lines=())
-                self.assertEqual(wider.confirm_lines, (settings._CONTROL_WIDER[(old, new)],))
+                self.assertEqual(wider.confirm_lines, (
+                    settings._CONTROL_WIDER[(old, new)], "Auto mode skips approval for all enabled app actions.",
+                ))
                 self.assertIsNone(wider.pending)
                 yes = supervisor.check(modes[new], 0, confirmed=True, confirm_id=wider.confirm_id, extra_lines=())
                 self.assertIsNotNone(yes.pending)
@@ -303,7 +306,7 @@ class CheckTest(SupervisorCase):
         folders = copy.deepcopy(in_force)
         folders["access"]["write_roots"] = [str(self.site)]
         asked = supervisor.check(folders, 1, confirmed=False, confirm_id=None, extra_lines=())
-        self.assertEqual(asked.confirm_lines, (f"Jarvis can change files and run commands in {self.site} after you click Allow.",))
+        self.assertEqual(asked.confirm_lines, (f"In Auto mode Jarvis can change files and run commands in {self.site} without asking.",))
         ready = supervisor.check(folders, 1, confirmed=True, confirm_id=asked.confirm_id, extra_lines=())
         # The file keeps its own control choice: control jobs stay off when Jarvis starts without the flags.
         self.assertEqual(ready.pending.to_save["access"], {**self.values["access"], "write_roots": [str(self.site)]})
@@ -328,7 +331,9 @@ class CheckTest(SupervisorCase):
         control = copy.deepcopy(in_force)
         control["access"].update(control=True, control_mode="drive")
         asked = supervisor.check(control, 1, confirmed=False, confirm_id=None, extra_lines=())
-        self.assertEqual(asked.confirm_lines, (settings._CONTROL_ON["drive"].format(company="Anthropic"),))
+        self.assertEqual(asked.confirm_lines, (
+            settings._CONTROL_ON["drive"].format(company="Anthropic"), "Auto mode skips approval for all enabled app actions.",
+        ))
         ready = supervisor.check(control, 1, confirmed=True, confirm_id=asked.confirm_id, extra_lines=())
         self.assertEqual(ready.pending.to_save["access"], {**self.values["access"], "control": True, "control_mode": "drive"})
         self.assertEqual(ready.pending.changed, ("access.control", "access.control_mode"))
@@ -582,7 +587,7 @@ class ApprovalsTest(SupervisorCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.start = dataclasses.replace(self.start, control_approval="session")
+        self.start = dataclasses.replace(self.start, control_approval="session", permission_mode="safe")
         values = copy.deepcopy(self.values)
         values["access"].update(control=True, control_mode="background")
         self.values = values
@@ -614,6 +619,22 @@ class ApprovalsTest(SupervisorCase):
         self.assertEqual(session._approvals.setting("write"), "each")
         control = next(entry for entry in supervisor._running if entry["role"] == "control")
         self.assertEqual(control["state"], "ready")
+
+    async def test_auto_covers_both_control_paths_and_only_enabled_access(self) -> None:
+        self.start = dataclasses.replace(self.start, permission_mode="auto")
+        supervisor = self.supervisor()
+        session = await supervisor.build(self.resolved)
+        self.addAsyncCleanup(session.close)
+        self.assertTrue(session._jobs.automatic_control)
+        self.assertFalse(session._approvals.automatic("write"))
+        self.assertIn("Auto mode is enabled for app actions", session._instructions)
+        self.assertNotIn("confirmed true", session._instructions)
+        self.assertEqual([a["access"] for a in session._approvals.active()], ["control"])
+        gate = session._jobs._control.loop._gate
+        self.assertIsNone(await gate("key", {"text": "backspace"}, "press backspace", "com.apple.iCal"))
+        session._approvals.revoke("control")
+        self.assertFalse(session._jobs.automatic_control)
+        self.assertTrue(session._jobs.would_ask("control", ControlTarget("com.apple.Notes", "Notes", 501)))
 
     async def test_a_permission_for_this_session_ends_at_an_apply(self) -> None:
         link = await self.serve()

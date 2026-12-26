@@ -299,11 +299,11 @@ class XaiDecoder(oc.Decoder):
 
     def _user_transcript_updated(self, ev: dict[str, Any], t: int) -> list[LiveEvent]:
         item_id = ev["item_id"]
-        if item_id in self._muted_user_items:
+        if item_id in self._muted_user_items or item_id in self._finished_user_items:
             return []
         text = ev["transcript"]
         self._user_text[item_id] = text
-        return [Transcript("user", text, False, recv_t_us=t)]
+        return [Transcript("user", text, False, item_id=item_id, recv_t_us=t)]
 
     def _transcript_so_far(self, ev: dict[str, Any]) -> str:
         resp = self._responses.get(str(ev.get("response_id")))

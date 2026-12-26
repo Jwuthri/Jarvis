@@ -74,10 +74,12 @@ class DefaultsTest(ConfigTestCase):
         self.assertEqual(DEFAULT_PORT, 8791)
         self.assertEqual(config_of(["serve", "--backend", "fake"]).port, 8791)
 
-    def test_openai_defaults_keep_plain_server_vad_and_use_gpt_live_transcribe(self) -> None:
+    def test_openai_defaults_to_semantic_turns_and_uses_gpt_live_transcribe(self) -> None:
         config = config_of(["serve", "--backend", "openai"])
-        self.assertEqual(config.turn_detection, TurnDetection())
-        self.assertEqual(config.turn_detection.to_json(), {"type": "server_vad"})
+        self.assertEqual(config.turn_detection, TurnDetection(type="semantic_vad"))
+        self.assertEqual(config.turn_detection.to_json(), {"type": "semantic_vad"})
+        explicit = config_of(["serve", "--backend", "openai", "--turn-detection", "server_vad"])
+        self.assertEqual(explicit.turn_detection, TurnDetection())
         self.assertEqual(config.transcription_model, "gpt-live-transcribe")
         self.assertEqual(config.noise_reduction, "far_field")
         self.assertEqual(config.echo_guard, "auto")
@@ -215,7 +217,7 @@ class OpenAIOptionsTest(ConfigTestCase):
 
     def test_invalid_combinations_are_usage_errors(self) -> None:
         cases = {
-            "--vad-eagerness needs --turn-detection semantic_vad": ["--vad-eagerness", "low"],
+            "--vad-eagerness needs --turn-detection semantic_vad": ["--turn-detection", "server_vad", "--vad-eagerness", "low"],
             "--vad-silence-ms applies only to --turn-detection server_vad": [
                 "--turn-detection", "semantic_vad", "--vad-silence-ms", "300",
             ],
@@ -570,6 +572,20 @@ class IntegrationFlagsTest(ConfigTestCase):
         )
         self.assertEqual((config.cap_hour_usd, config.cap_day_usd, config.standby_after_s, config.wake_on_voice), (0.0, 25.5, 0.0, False))
 
+    def test_auto_is_the_default_and_independent_of_access_and_routing(self) -> None:
+        base = ["serve", "--backend", "fake"]
+        self.assertEqual(config_of(base).permission_mode, "auto")
+        self.assertEqual(config_of([*base, "--permission-mode", "safe"]).permission_mode, "safe")
+        for approval in ("each", "session"):
+            self.assertEqual(config_of([*base, "--allow-control", "--control-approval", approval]).permission_mode, "safe")
+        auto = config_of([*base, "--permission-mode", "auto"])
+        self.assertFalse(auto.allow_control or auto.write_roots)
+        for mode in ("drive", "background", "dry-run"):
+            config = config_of([*base, "--allow-control", "--control-mode", mode, "--permission-mode", "auto", "--control-route", "agent"])
+            self.assertEqual((config.permission_mode, config.control_route), ("auto", "agent"))
+        self.assertIn("incompatible", self.usage_error([*base, "--permission-mode", "safe", "--write-approval", "never"]))
+        self.assertIn("invalid choice", self.usage_error([*base, "--permission-mode", "unknown"]))
+
     def test_the_approval_settings(self) -> None:
         config = config_of(["serve", "--backend", "fake"])
         self.assertEqual((config.write_approval, config.control_approval), ("each", "each"))
@@ -579,10 +595,10 @@ class IntegrationFlagsTest(ConfigTestCase):
         self.assertEqual((config.control_mode, config.control_approval), ("dry-run", "never"))
         for approval in ("never",):
             # The refusal names --control-mode, the flag that chose drive mode, not the first access flag.
-            self.assertIn("error: --control-mode: control jobs in drive mode ask at least once per session", self.usage_error(
+            self.assertIn("error: --control-mode: use --permission-mode auto to run drive jobs without approval", self.usage_error(
                 ["serve", "--backend", "fake", "--allow-control", "--control-mode", "drive", "--control-approval", approval]
             ))
-        self.assertIn("error: --control-mode: control jobs start without asking only as a dry run", self.usage_error(
+        self.assertIn("error: --control-mode: use --permission-mode auto to run background jobs without approval", self.usage_error(
             ["serve", "--backend", "fake", "--allow-control", "--control-mode", "background", "--control-approval", "never"]
         ))
         self.assertIn("access.control: control jobs must be allowed: Jarvis was started with --control-approval session", self.usage_error(
@@ -600,7 +616,7 @@ class IntegrationFlagsTest(ConfigTestCase):
             Config(**{**fields, "control_approval": "session"})
         with self.assertRaisesRegex(ValueError, "write_approval never applies only with a write root"):
             Config(**{**fields, "write_approval": "never"})
-        with self.assertRaisesRegex(ValueError, "control jobs in drive mode ask at least once per session"):
+        with self.assertRaisesRegex(ValueError, "use --permission-mode auto to run drive jobs without approval"):
             Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "never"})
         Config(**{**fields, "allow_control": True, "control_mode": "drive", "control_approval": "session"})
 

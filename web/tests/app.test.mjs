@@ -481,15 +481,16 @@ test('a cut reply shows the heard words with an interrupted mark, and the late f
   assert.deepEqual(line(app, 'model', 6), { text: 'Sure.', mark: null, partial: false });
 });
 
-test('a cut reply of which nothing was heard shows only the mark, even when the full text came first', () => {
+test('replies cut before their first word are hidden, even when the full text came first', () => {
   const app = makeApp({ live: true });
   app.onJson({ type: 'transcript', role: 'model', text: 'Here is a long answer.', final: true, turn: 2 });
   app.onJson({ type: 'transcript', role: 'model', text: '', final: true, turn: 2, cut: true });
-  assert.deepEqual(line(app, 'model', 2), { text: '(interrupted)', mark: '(interrupted)', partial: false });
+  assert.equal(app.ui.transcript.children[0].hidden, true);
   assert.equal(app.ui.transcript.children.length, 1);
 
   app.onJson({ type: 'transcript', role: 'model', text: '', final: true, turn: 3, cut: true });
-  assert.deepEqual(line(app, 'model', 3), { text: '(interrupted)', mark: '(interrupted)', partial: false });
+  assert.equal(app.ui.transcript.children[1].hidden, true);
+  assert.equal(line(app, 'model', 3).text, '');
 });
 
 /** Whether the rendered line shows as being spoken, and its mark. */
@@ -839,10 +840,12 @@ test('copy uses only the visible transcript, including interruptions and the lat
   });
   try {
     app.showTranscript('a', 'typed', 'hello', { final: true });
+    for (const id of ['f1', 'f2', 'f3', 'f4']) app.showTranscript(id, 'user', 'Can you', { final: true });
+    app.showTranscript('empty', 'model', '', { final: true, cut: true });
     app.showTranscript('b', 'model', 'draft', { final: false });
     app.showTranscript('b', 'model', 'hi', { final: true, cut: true });
     await app.copyConversation();
-    assert.equal(copied, 'You: hello\n\nJarvis: hi (interrupted)');
+    assert.equal(copied, 'You: hello\n\nYou: Can you\n\nJarvis: hi (interrupted)');
     assert.equal(app.ui.copyTranscript.textContent, 'Copied');
     mock.timers.tick(1600);
     assert.equal(app.ui.copyTranscript.textContent, 'Copy conversation');
@@ -2104,6 +2107,17 @@ function controlCard(app, index = 0) {
   const card = app.ui.confirmList.children[index];
   return { title: card.querySelector('.confirm-title').textContent, allow: button(app, 'allow', index).textContent, className: card.className };
 }
+
+test('a risky action during a running task has a one-time confirmation', () => {
+  const app = confirmApp({ live: true });
+  app.onJson(task('started', 'delete the event', { jobId: 'job-4', access: CONTROL_ACCESS }));
+  app.onJson({ ...confirmRequest('c-30'), action: 'worker.control.step', question: 'Delete this event?' });
+  assert.deepEqual(controlCard(app), { title: 'Allow this action?', allow: 'Allow once', className: 'confirm-card control' });
+  assert.equal(button(app, 'session'), null);
+  mock.timers.tick(CONFIRM_ARM_MS);
+  button(app, 'allow').click({ detail: 1 });
+  assert.deepEqual(replies(app).map(checkMessage), [{ type: 'confirm.reply', confirm_id: 'c-30', yes: true, via: 'click' }]);
+});
 
 test('the card of a dry-run control job never says it controls the Mac; a drive job card still does', () => {
   const app = confirmApp({ live: true });

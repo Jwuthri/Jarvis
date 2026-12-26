@@ -190,6 +190,7 @@ CONTROL_BUSY_DRY_RUN = "a control job is looking at the screen (a dry run: nothi
 CONFIRM_TIMEOUT_S = 60.0
 CONFIRM_ACTION = "worker.write"
 CONTROL_CONFIRM_ACTION = "worker.control"
+STEP_CONFIRM_ACTION = "worker.control.step"
 # {provider}: the company of the control model's provider.
 CONTROL_QUESTION = (
     "Allow Jarvis to see your whole screen and use the mouse and keyboard of this Mac? This is not sandboxed and "
@@ -457,7 +458,7 @@ class _Confirm:
 
     confirm_id: str
     job_id: str
-    action: str  # CONFIRM_ACTION or CONTROL_CONFIRM_ACTION
+    action: str  # write job, control job, or one risky step
     question: str
     detail: str
     deadline: float  # on the session clock
@@ -710,14 +711,18 @@ class Session:
         # Finished user utterances and typed texts, for the brain process: task_status reads it to tell
         # a status the user asked for from one the voice model polls by itself.
         self._user_inputs = 0
-        self._last_user_text = ""  # the newest finished utterance or typed text, for live control's confirmations
+        self._answer_ready = asyncio.Event()
+        self._answer_item: str | None = None
+        self._last_user_text = ""
         # Live control: the voice model acts in apps itself; control jobs are its steps, not run_task's.
+        self._elements = elements
         self._act: LiveControl | None = None
         if control is not None and self._jobs is not None and isinstance(getattr(control, "model", None), LiveModel):
             self._act = LiveControl(
                 self._jobs, control.model, LocalDecider() if decider is None else decider,  # type: ignore[attr-defined]
                 mode=control.mode, denied=denied_apps, elements=elements, show=self._show_live_frame,
                 user_inputs=lambda: self._user_inputs, last_user_text=lambda: self._last_user_text,
+                wait_for_transcript=self._wait_for_transcript,
                 audit=control.audit_action,  # type: ignore[attr-defined]
                 pointer=pointer, route=control_route, max_fast_steps=fast_steps,
                 mark_live=getattr(control, "mark_live", lambda job_id: None),
@@ -889,7 +894,9 @@ class Session:
         if kind in NOT_IMPLEMENTED:
             await self._send_error("not_implemented", f"{kind} is not implemented in this brain yet")
             return
-        if kind in CONTROL_BLOCKED and self._control_acting:
+        # A full job paused inside the gate cannot post any input. Only this one card can be answered.
+        step_reply = kind == "confirm.reply" and self._confirm is not None and self._confirm.action == STEP_CONFIRM_ACTION
+        if kind in CONTROL_BLOCKED and self._control_acting and not step_reply:
             log.warning("%s ignored: a control job is running and could have sent it", kind)
             await self._send_error("control_running", f"{kind} ignored: {self._control_busy()}")
             return
@@ -902,7 +909,7 @@ class Session:
         moment after), so the user can type to Jarvis and share their screen between the voice's steps."""
         if self._jobs is None or not self._jobs.control_running:
             return False
-        return self._act is None or not self._act.between_actions
+        return self._act is None or not self._act.active or not self._act.between_actions
 
     def _control_busy(self) -> str:
         """Why a message is refused while a control job runs, true to the job's mode."""
@@ -1253,7 +1260,13 @@ class Session:
             return
         self._temporary = message.get("temporary", False)
         self._fresh_chat = self._temporary or message.get("fresh", False)
-        self._chat_id = None if self._temporary else message.get("chat")
+        chat = None if self._temporary else message.get("chat")
+        if (self._fresh_chat or chat != self._chat_id) and self._approvals.end_session_grants():
+            await self._send_approvals()
+        self._chat_id = chat
+        self._clear_answer()
+        if self._act is not None:
+            self._act.reset_request()
         self._run_voice = message.get("voice", self._voice)
         self._run_language = message.get("language", self._language)
         self._chat_shot = None
@@ -1328,6 +1341,25 @@ class Session:
             return
         await self._start_wake(message.get("reason", "the client asked"))
 
+    def _clear_answer(self, item_id: str | None = None) -> None:
+        self._answer_item = item_id
+        self._last_user_text = ""
+        self._answer_ready.clear()
+
+    async def _wait_for_transcript(self) -> None:
+        # Realtime can issue a tool call after speech_stopped but before the transcript of that turn.
+        try:
+            await asyncio.wait_for(self._answer_ready.wait(), timeout=2.0)
+        except TimeoutError:
+            pass  # no final words, no approval
+
+    def _typed_input(self, text: str) -> None:
+        self._last_user_input = self._clock()
+        self._user_inputs += 1
+        self._answer_item = None
+        self._last_user_text = text
+        self._answer_ready.set()
+
     async def _on_text(self, message: dict[str, Any]) -> None:
         image = None
         if "image" in message:
@@ -1348,8 +1380,7 @@ class Session:
             if self._halted:
                 await self._send_error("halted", "text ignored: the session is halted")
                 return
-            self._last_user_input = self._clock()
-            self._user_inputs += 1
+            self._typed_input(message["text"])
             if self._wake is not None:
                 self._wake.texts.append((message["text"], image))  # answered once the wake has connected
             else:
@@ -1364,9 +1395,7 @@ class Session:
         if self._halted:
             await self._send_error("halted", "text ignored: the session is halted")
             return
-        self._last_user_input = self._clock()
-        self._user_inputs += 1
-        self._last_user_text = message["text"]
+        self._typed_input(message["text"])
         # Typed input is a new user turn: it replaces what the client is still playing, even when the
         # provider already finished generating that response and so sends no Interrupted for it.
         interruption = self._begin_interruption("typed text", wait_for_client=True)
@@ -1478,7 +1507,10 @@ class Session:
 
     async def _on_approval_revoke(self, message: dict[str, Any]) -> None:
         """The user took back the permissions of one access level (or both): every such job asks again."""
-        if self._approvals.revoke(message.get("access")):
+        access = message.get("access")
+        if self._approvals.revoke(access):
+            if access in (None, "control"):
+                self._stop_control_job("the user took back app access")
             await self._send_approvals()
 
     async def _send_approvals(self) -> None:
@@ -1518,6 +1550,8 @@ class Session:
             return
         self._halted = True
         self._halts += 1
+        if self._act is not None:
+            self._act.reset_request()
         self._chat_shot = None
         log.info("halted (%s)", message.get("reason", "no reason given"))
         # Before the job is stopped below, so a waiting job ends as not allowed by the halt.
@@ -1680,6 +1714,7 @@ class Session:
                 self._live = "listening"
                 await self._send_state()
             case SpeechStarted():
+                self._clear_answer()
                 self._pacer.speech_started()
                 self._note_own_voice_suspect()
                 self._begin_interruption("user speech started", wait_for_client=True)
@@ -1692,6 +1727,7 @@ class Session:
                     await self._interrupt_backend(self._backend, None, 0)
             case SpeechStopped():
                 self._pacer.speech_stopped()
+                self._clear_answer(event.item_id)
                 self._last_user_input = self._clock()
                 self._user_inputs += 1
                 self._live = "thinking"
@@ -2428,6 +2464,7 @@ class Session:
 
     async def _end_session(self, why: str) -> None:
         self._close_confirm("no", "session_end")
+        self._approvals.end_session_grants()
         await self._stop_backend()
         # The cap outlives the protocol session, but its live run ended here: a Resume from the next
         # client lifts the cap without connecting.
@@ -2525,7 +2562,10 @@ class Session:
             log.info("model transcript dropped while halted (a response without audio)")
             return
         if event.role == "user" and event.final:
-            self._last_user_text = event.text
+            # A late final from an earlier item must never count as consent for this turn.
+            if event.item_id == self._answer_item:
+                self._last_user_text = event.text
+                self._answer_ready.set()
             suspect, self._own_voice_suspect = self._own_voice_suspect, None
             self._user_turn_waiting = False
             if suspect is not None and not is_stop_phrase(event.text):
@@ -2671,11 +2711,12 @@ class Session:
 
     async def _send_transcript(self, event: Transcript) -> None:
         """A user transcript, or the transcript of a model response without audio, which is final at once."""
-        turn = self._turns.get(event.role)
+        key = f"user:{event.item_id}" if event.role == "user" and event.item_id is not None else event.role
+        turn = self._turns.get(key)
         if turn is None:
-            turn = self._turns[event.role] = self._new_turn()
+            turn = self._turns[key] = self._new_turn()
         if event.final:
-            del self._turns[event.role]
+            del self._turns[key]
         await self._send({"type": "transcript", "role": event.role, "text": event.text, "final": event.final, "turn": turn})
 
     def _new_turn(self) -> int:
@@ -2954,6 +2995,30 @@ class Session:
                 return None
             log.info("job %s allowed without a click (%s): %s", snapshot.job_id, approved, covers.text)
             return approved
+        return await self._confirm_click(snapshot, action, question, goal, offer_session=self._approvals.offers_session(covers.access))
+
+    async def confirm_control_step(self, note: str, front: str | None) -> bool:
+        """Pause the running worker for one proposed action. A session grant never answers this card."""
+        jobs = self._jobs
+        if jobs is None or not jobs.control_running or self._halted or self._session_id is None:
+            return False
+        snapshot = jobs.snapshot()
+        if snapshot is None or self._overtaken(snapshot, self._halts, self._session_id):
+            return False
+        goal = quotable(snapshot.goal)
+        app = quotable(snapshot.target.name if snapshot.target else front or "the current app")
+        question = f"Allow Jarvis to {quotable(note)} in {app}? This could be irreversible. Goal: {goal}"
+        approved = await self._confirm_click(snapshot, STEP_CONFIRM_ACTION, question, goal, offer_session=False)
+        if not approved:
+            self._stop_control_job("the proposed step was not approved")
+            return False
+        if jobs.control_mode == "drive" and self._elements is not None:
+            await asyncio.to_thread(self._elements.leave_jarvis)
+        return True
+
+    async def _confirm_click(
+        self, snapshot: JobSnapshot, action: str, question: str, goal: str, *, offer_session: bool,
+    ) -> Approved | None:
         if self._confirm is not None:
             # The job manager runs one job at a time, so a second confirmation means a bug; refuse it.
             log.error("job %s not allowed: confirmation %s is still open", snapshot.job_id, self._confirm.confirm_id)
@@ -2962,7 +3027,7 @@ class Session:
         confirm = _Confirm(
             confirm_id=f"c-{self._confirms}", job_id=snapshot.job_id, action=action, question=question, detail=goal,
             deadline=self._clock() + CONFIRM_TIMEOUT_S, answer=asyncio.get_running_loop().create_future(),
-            options=("once", "session") if self._approvals.offers_session(covers.access) else (),
+            options=("once", "session") if offer_session else (),
         )
         self._confirm = confirm
         halts, session_id = self._halts, self._session_id
@@ -2990,7 +3055,9 @@ class Session:
         if outcome != "yes":
             return None
         if confirm.remember:
-            self._approvals.grant(covers)
+            if snapshot.scope is None or not self._approvals.offers_session(snapshot.scope.access):
+                return None
+            self._approvals.grant(snapshot.scope)
             # Not awaited: a halt handled during an await here would find the job still waiting and not stop it.
             self._spawn(self._send_approvals())
         return "click"

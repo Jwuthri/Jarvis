@@ -111,6 +111,7 @@ class Transcript(_Event):
     final: bool
     response: int | None = None  # set for model transcripts of a response that has audio
     cut: bool = False
+    item_id: str | None = None  # user speech item when the provider identifies the utterance
 
     def __post_init__(self) -> None:
         if self.cut and (self.role != "model" or not self.final or self.response is None):
@@ -124,7 +125,7 @@ class SpeechStarted(_Event):
 
 @dataclass(frozen=True, slots=True)
 class SpeechStopped(_Event):
-    pass
+    item_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

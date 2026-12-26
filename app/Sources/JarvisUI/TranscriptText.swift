@@ -80,7 +80,17 @@ final class TranscriptTextView: NSTextView, NSTextViewDelegate {
     }
 
     /// Shows ``new``, replacing only from the first line that changed, so a selection above it stays.
-    @discardableResult func show(_ new: [TranscriptLine]) -> Bool {
+    @discardableResult func show(_ incoming: [TranscriptLine]) -> Bool {
+        // Keep the actual turns in the model. A reply cut before its first word has nothing to display
+        // or copy. An unfinished spoken fragment sometimes arrives as several consecutive final turns.
+        var new: [TranscriptLine] = []
+        for line in incoming {
+            if line.cut && line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            if line.role == .user, line.final, let last = new.last, last.role == .user, last.final,
+               line.text == last.text, line.text.last?.isLetter == true,
+               (2...4).contains(line.text.split(whereSeparator: \.isWhitespace).count) { continue }
+            new.append(line)
+        }
         guard new != lines, let storage else { return false }
         let same = zip(lines, new).prefix { $0 == $1 }.count
         // The rolling transcript can drop old lines. Follow a selection with its turn, never onto
@@ -206,7 +216,7 @@ final class TranscriptTextView: NSTextView, NSTextViewDelegate {
             look[.kern] = -0.15
             look[.foregroundColor] = NSColor(Palette.text).withAlphaComponent(line.speaking ? 0.8 : 1)
             add(said)
-            if line.cut { add(said.isEmpty ? "(interrupted)" : " (interrupted)", [.foregroundColor: secondary]) }
+            if line.cut { add(" (interrupted)", [.foregroundColor: secondary]) }
         case .system:
             look[.font] = NSFont.systemFont(ofSize: 13)
             look[.foregroundColor] = secondary

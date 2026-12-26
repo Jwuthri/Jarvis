@@ -23,6 +23,19 @@ import Testing
         #expect(view.copied(part) == "is open")
     }
 
+    @Test func unheardRepliesAndRepeatedFragmentsDoNotClutterTheConversation() {
+        let view = TranscriptTextView.make()
+        let start = Self.line("a", .user, "Can you")
+        view.show([start, Self.line("b", .model, "Unheard words")])
+        view.show([
+            start, Self.line("b", .model, "", cut: true), Self.line("c", .user, "Can you"),
+            Self.line("d", .user, "Can you"), Self.line("e", .user, "Open my calendar."),
+            Self.line("f", .model, "I see", cut: true), Self.line("g", .user, "Yes."), Self.line("h", .user, "Yes."),
+        ])
+        view.selectAll(nil)
+        #expect(view.copied(view.selectedRange()) == "You: Can you\n\nYou: Open my calendar.\n\nJarvis: I see (interrupted)\n\nYou: Yes.\n\nYou: Yes.")
+    }
+
     @Test func aSelectionFollowsItsTurnUntilItRollsOutOfTheTranscript() {
         let view = TranscriptTextView.make()
         let turns = [Self.line("a", .user, "One"), Self.line("b", .model, "Two"), Self.line("c", .user, "Three")]

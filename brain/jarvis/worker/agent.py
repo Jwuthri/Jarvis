@@ -125,6 +125,7 @@ class ToolUse:
     name: str
     input: Any
     about: str = ""  # live control: what the step acts on, for the client; no model sends it
+    expected_app: str | None = None  # live control: the app checked when this input was proposed
 
 
 @dataclass(frozen=True, slots=True)

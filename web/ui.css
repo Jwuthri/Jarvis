@@ -381,6 +381,8 @@ button.resume {
   margin: 0 0 1.25rem;
 }
 
+.line[hidden] { display: none; }
+
 .line .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -10,6 +10,7 @@ public final class AgreementDraft {
     public var backend: VoiceBackend = .openai
     public var echo: EchoChoice = .speakers
     public var control: ControlChoice = .off
+    public var permissionMode: PermissionMode = .defaultMode
     public var ask: AskChoice = .session
     public var route: RouteChoice = .auto
     public var memory = true
@@ -29,6 +30,7 @@ public final class AgreementDraft {
         backend = VoiceBackend(rawValue: settings.backend) ?? .openai
         echo = settings.echo
         control = settings.control
+        permissionMode = settings.permissionMode
         ask = settings.ask
         route = settings.route
         memory = settings.memory
@@ -43,6 +45,7 @@ public final class AgreementDraft {
         defaults.set(backend.rawValue, forKey: BrainSettings.backendKey)
         defaults.set(echo.rawValue, forKey: BrainSettings.echoKey)
         defaults.set(control.rawValue, forKey: BrainSettings.controlKey)
+        defaults.set(permissionMode.rawValue, forKey: BrainSettings.permissionModeKey)
         defaults.set(ask.rawValue, forKey: BrainSettings.askKey)
         defaults.set(route.rawValue, forKey: BrainSettings.routeKey)
         defaults.set(memory, forKey: BrainSettings.memoryKey)
@@ -56,7 +59,8 @@ public final class AgreementDraft {
 
     public func differs(from settings: BrainSettings) -> Bool {
         backend.rawValue != settings.backend || echo != settings.echo || control != settings.control
-            || ask != settings.ask || route != settings.route || memory != settings.memory || dayCap != settings.dayCap || offline != settings.offline
+            || permissionMode != settings.permissionMode || ask != settings.ask || route != settings.route
+            || memory != settings.memory || dayCap != settings.dayCap || offline != settings.offline
     }
 }
 
@@ -380,7 +384,13 @@ public struct AgreementView: View {
 
     @ViewBuilder private var appsPage: some View {
         @Bindable var draft = draft
-        SettingsSection("Mouse and keyboard") {
+        SettingsSection("Permissions") {
+            SettingsRow("Permission mode", help: draft.permissionMode.help) {
+                Picker("Permission mode", selection: $draft.permissionMode) {
+                    ForEach(PermissionMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
             SettingsRow("Jarvis can use your apps", help: draft.control.help) {
                 Picker("Jarvis can use your apps", selection: $draft.control) {
                     ForEach(ControlChoice.allCases) { Text($0.title).tag($0) }
@@ -391,23 +401,27 @@ public struct AgreementView: View {
             case .off:
                 EmptyView()
             case .background, .drive:
-                SettingsRow("Ask before using an app", help: draft.control == .drive
-                    ? "Once per session: one Allow covers every job until Jarvis restarts or you press STOP."
-                    : "Jarvis shows a card and waits for your OK.") {
-                    Picker("Ask before using an app", selection: $draft.ask) {
-                        ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
+                if draft.permissionMode == .safe {
+                    SettingsRow("Ask before using an app", help: draft.ask == .each
+                        ? "Each new job needs your OK."
+                        : "Choose “For this session” on the first request. A new chat or STOP clears it.") {
+                        Picker("Ask before using an app", selection: $draft.ask) {
+                            ForEach(AskChoice.allCases) { Text(Self.askTitle($0, control: draft.control)).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
-                SettingsRow("How I do it", help: draft.route.help) {
-                    Picker("How I do it", selection: $draft.route) {
+                SettingsRow("Task routing", help: draft.route.help) {
+                    Picker("Task routing", selection: $draft.route) {
                         ForEach(RouteChoice.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
             case .dryRun:
-                SettingsRow("Ask before using an app", help: "In this mode Jarvis always asks first.") {
-                    Text("Before every job").font(Typeface.body).foregroundStyle(Palette.secondary)
+                if draft.permissionMode == .safe {
+                    SettingsRow("Ask before using an app", help: "Dry runs only preview actions.") {
+                        Text("Before every job").font(Typeface.body).foregroundStyle(Palette.secondary)
+                    }
                 }
             }
         }

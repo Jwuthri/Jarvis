@@ -205,7 +205,7 @@ class WriteToolsTest(unittest.IsolatedAsyncioTestCase):
         description = declaration["description"]
         self.assertIn("only inside these folders: /Users/me/code/a, /Users/me/code/b", description)
         self.assertIn("its commands run in a sandbox without network", description)
-        self.assertIn("A write job starts only once the user allows it, by a click on Allow on the screen unless they allowed such jobs earlier.", description)
+        self.assertIn("Mention Allow only if the result says waiting_for_approval.", description)
         self.assertNotIn("cannot change files", description)
         networked = self.make(WriteScope(("/w",), True))["run_task"].declaration()["description"]
         self.assertIn("in a sandbox with network access", networked)
@@ -364,7 +364,7 @@ class ControlToolsTest(unittest.IsolatedAsyncioTestCase):
         description = declaration["description"]
         self.assertIn("only inside these folders: /w", description)
         self.assertIn("uses the mouse and keyboard of this Mac", description)
-        self.assertIn('A job with access "write" or "control" starts only once the user allows it', description)
+        self.assertIn('Mention Allow only if the result says waiting_for_approval.', description)
         read_and_control = self.make(None)["run_task"].declaration()
         self.assertEqual(read_and_control["parameters"]["properties"]["access"]["enum"], ["read", "control"])
         self.assertNotIn("these folders", read_and_control["description"])

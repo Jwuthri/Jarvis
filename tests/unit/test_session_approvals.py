@@ -8,9 +8,12 @@ from typing import Any
 
 from jarvis.control.dry_run import DryRunDriver
 from jarvis.control.loop import ControlWorker
+from jarvis.control.live import loop_gate
+from jarvis.decide import LocalDecider
 from jarvis.session import CONTROL_BACKGROUND_QUESTION
 from jarvis.tools.tasks import ALLOWED_NOTE, RUN_TASK_STARTED_SCHEDULING, TASK_RESULT_SCHEDULING, WAITING_NOTE
-from jarvis.worker.approval import ApprovalPolicy
+from jarvis.worker.agent import WriteScope
+from jarvis.worker.approval import ApprovalPolicy, control_scope
 from jarvis.worker.audit import AuditLog
 
 from tests.unit.test_control_background_loop import NOTES, FakeBackground
@@ -49,7 +52,82 @@ class ApprovalCase(LiveCase):
         return next(m for m in link.messages("task") if m["job_id"] == job_id and m["phase"] == "started")
 
 
+class FullJobPermissionsTest(ApprovalCase):
+    async def deletion(self, *, automatic: bool = False) -> tuple[MemoryLink, FakeDriver]:
+        driver = FakeDriver()
+        driver.front = "com.apple.iCal"
+        policy = ApprovalPolicy(control="session", control_mode="drive", automatic=("control",) if automatic else ())
+        if not automatic:
+            policy.grant(control_scope("drive", None))
+        model = ScriptedModel([tool_turn(shot()), tool_turn(("key", {"text": "backspace"})), text_turn(SUMMARY)])
+
+        async def confirm(note: str, front: str | None) -> bool:
+            return await self.session.confirm_control_step(note, front)
+
+        gate = loop_gate(LocalDecider(), automatic=lambda: policy.automatic("control"), confirm=confirm)
+        control = ControlWorker(model, driver, AuditLog(temporary_folder(self)), gate=gate)
+        self.make_session(script=[READY], worker=FakeWorker(), options={"control": control, "approvals": policy})
+        link = await self.attach()
+        await self.start_live(link)
+        await self.ask_job("delete", {"goal": "Delete the random meeting"})
+        return link, driver
+
+    async def test_auto_skips_both_prompts_in_full_jobs(self) -> None:
+        link, driver = await self.deletion(automatic=True)
+        await self.ended(link, "job-1")
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
+        self.assertEqual(link.messages("confirm.request"), [])
+
+    async def test_session_grant_still_asks_for_one_risky_step(self) -> None:
+        link, driver = await self.deletion()
+        request = await link.wait_for(is_type("confirm.request"))
+        self.assertEqual(request["action"], "worker.control.step")
+        self.assertIn("Delete the random meeting", request["question"])
+        self.assertNotIn("options", request)
+        self.assertNotIn(("key", "backspace"), driver.posted)
+        await self.text(link, {"type": "confirm.reply", "confirm_id": request["confirm_id"], "yes": True, "via": "click"})
+        await self.ended(link, "job-1")
+        self.assertEqual(driver.posted.count(("key", "backspace")), 1)
+        self.assertEqual(len(link.messages("confirm.request")), 1)
+
+    async def test_denial_stops_the_paused_job(self) -> None:
+        link, driver = await self.deletion()
+        request = await link.wait_for(is_type("confirm.request"))
+        await self.text(link, {"type": "confirm.reply", "confirm_id": request["confirm_id"], "yes": False, "via": "click"})
+        self.assertEqual((await self.ended(link, "job-1"))["phase"], "stopped")
+        self.assertNotIn(("key", "backspace"), driver.posted)
+
+    async def test_an_allow_cannot_land_in_a_different_app(self) -> None:
+        link, driver = await self.deletion()
+        request = await link.wait_for(is_type("confirm.request"))
+        driver.front = "com.apple.Mail"
+        await self.text(link, {"type": "confirm.reply", "confirm_id": request["confirm_id"], "yes": True, "via": "click"})
+        await self.ended(link, "job-1")
+        self.assertNotIn(("key", "backspace"), driver.posted)
+
+    async def test_auto_write_uses_only_the_enabled_scope(self) -> None:
+        worker = FakeWorker(write_scope=WriteScope((str(temporary_folder(self)),), network=False))
+        policy = ApprovalPolicy(automatic=("write",))
+        self.make_session(script=[READY], worker=worker, options={"approvals": policy})
+        link = await self.attach()
+        await self.start_live(link)
+        await self.ask_job("write", {"access": "write"})
+        await self.ended(link, "job-1")
+        self.assertEqual(worker.accesses, ["write"])
+        self.assertEqual(link.messages("confirm.request"), [])
+        self.assertFalse(policy.automatic("control"))
+
+
 class SessionPermissionTest(ApprovalCase):
+    async def test_fresh_chat_ends_session_grants(self) -> None:
+        policy = ApprovalPolicy(control="session")
+        link = await self.live(policy)
+        policy.grant(control_scope("dry-run", None))
+        await self.text(link, {"type": "live.stop"})
+        await self.text(link, {"type": "live.start", "fresh": True})
+        self.assertEqual(policy.active(), [])
+        self.assertEqual((await link.wait_for(is_type("approvals")))["approvals"], [])
+
     async def test_allow_for_this_session_lets_later_jobs_start_without_a_card(self) -> None:
         link = await self.live(ApprovalPolicy(control="session"))
         self.assertEqual(await self.ask_job("call_1"), ("call_1", "run_task", WAITING, TASK_RESULT_SCHEDULING))
