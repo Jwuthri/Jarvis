@@ -779,16 +779,13 @@ class IntegrationInstructionsTest(unittest.TestCase):
 
 class ScreenshotInstructionsTest(unittest.TestCase):
     def test_the_screenshot_sentence_is_pinned_and_only_there_with_the_tool(self) -> None:
-        # Measured without the tool (2026-12-20): "I can't take a screenshot on demand from here."
-        # Then: "I can't directly capture or save screenshots on your machine."
-        sentence = (
-            " You can take and save screenshots of the user's screen yourself with take_screenshot. When the user asks for a "
-            "screenshot, or what is on their screen or in an app right now, call it: it saves a picture in their Pictures "
-            "folder and posts a preview here. If asked to show, send or repost that picture here, call take_screenshot with "
-            "resend_last=true instead of capturing again. Only say the user can see it in chat when posted_in_chat is true. "
-            "This does not send the picture to anyone else."
-        )
-        self.assertIn(sentence, voice_instructions(look_closely=True, tasks=True, control=True, screenshot=True))
+        for live in (True, False):
+            prompt = voice_instructions(look_closely=True, tasks=True, control=True, screenshot=True, control_live=live)
+            self.assertIn("call look_at_screen silently", prompt)
+            self.assertIn("Never ask the user to select or share a window", prompt)
+            self.assertIn("use take_screenshot to save it", prompt)
+            self.assertIn("resend_last=true", prompt)
+        self.assertNotIn("look_at_screen", voice_instructions(look_closely=True, tasks=True, control=True))
         self.assertNotIn("take_screenshot", voice_instructions(look_closely=True, tasks=True, control=True))
 
     def test_the_voice_can_act_at_any_time_and_keeps_the_injection_rule_to_itself(self) -> None:

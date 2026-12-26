@@ -27,6 +27,9 @@ struct VoiceStage: View {
         if model.orbStarts && model.freshChat {
             return expanded ? "Start a session without loading saved memories." : "Start to share recent text with your voice model."
         }
+        if expanded && model.welcome?.caps.onDemand == true && (model.orbStarts || model.capsule == .listening) {
+            return model.orbStarts ? "Start talking. Jarvis can look at the current app when you ask." : "Ask about the app in front. No need to share a window."
+        }
         if model.orbStarts { return expanded ? "Start a session to talk or send a message." : "Start a new session to continue." }
         if model.halted { return "Sharing is paused. Stopped jobs won’t restart." }
         if model.brainLive == "thinking" { return "" }

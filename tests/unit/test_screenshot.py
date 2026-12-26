@@ -22,15 +22,16 @@ SHOT = Screenshot(b"\xff\xd8JPEG", ImageSize(1280, 800))
 class FakeGrabber:
     def __init__(self, front: ControlTarget | None = GMAIL) -> None:
         self.front = front
-        self.grabs: list[tuple[Path, int | None]] = []
+        self.grabs: list[tuple[Path | None, int | None]] = []
         self.fails: str | None = None
 
     def front_app(self) -> ControlTarget | None:
         return self.front
 
-    def grab(self, path: Path, *, pid: int | None, long_edge: int) -> Screenshot:
+    def grab(self, path: Path | None, *, pid: int | None, long_edge: int) -> Screenshot:
         self.grabs.append((path, pid))
-        path.write_bytes(b"\x89PNG")
+        if path is not None:
+            path.write_bytes(b"\x89PNG")
         if self.fails is not None:
             raise DriverError(self.fails)
         return SHOT

@@ -212,9 +212,11 @@ _WITH_MEMORY = (
 # One sentence when take_screenshot is offered. Without a tool the model said "I can't take a screenshot on
 # demand from here", and later "I can't directly capture or save screenshots on your machine" (2026-12-20).
 _WITH_SCREENSHOT = (
-    " You can take and save screenshots of the user's screen yourself with take_screenshot. When the user asks for a "
-    "screenshot, or what is on their screen or in an app right now, call it: it saves a picture in their Pictures "
-    "folder and posts a preview here. If asked to show, send or repost that picture here, call take_screenshot with "
+    " For questions about what is visible now, call look_at_screen silently when no window is shared. "
+    "Never ask the user to select or share a window. Look at the front app by default. Use whole_screen=true "
+    "only when explicitly asked for the entire display. For app actions use the action tools directly when available. "
+    "Only when the user requests a picture, use take_screenshot to save it in Pictures and post a preview here. "
+    "If asked to show, send or repost that picture here, call take_screenshot with "
     "resend_last=true instead of capturing again. Only say the user can see it in chat when posted_in_chat is true. "
     "This does not send the picture to anyone else."
 )

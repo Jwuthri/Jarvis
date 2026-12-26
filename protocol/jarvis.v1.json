@@ -629,6 +629,7 @@
           "properties": {
             "video": {"enum": ["frames", "images", "none"]},
             "history": {"type": "boolean"},
+            "on_demand": {"type": "boolean"},
             "max_fps": {"type": "number", "minimum": 0, "maximum": 30}
           },
           "required": ["video", "max_fps"]

@@ -48,6 +48,8 @@ public enum Display {
     }
 
     static let toolRunningText = [
+        "look_at_screen": "Looking at the current app…",
+        "take_screenshot": "Getting the screenshot…",
         "look_closely": "Looking closely...",
         "run_task": "Starting a job...",
         "task_status": "Checking the job...",

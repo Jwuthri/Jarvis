@@ -450,8 +450,8 @@ class MacFrontScreen(MacScreen):
                 return front if found is None else self._info(found.group(0) + ":")
         return front
 
-    def grab(self, path: Path, *, pid: int | None, long_edge: int) -> Screenshot:
-        """Save a full-size PNG at ``path`` of the front window of process ``pid``, or of the main display when
+    def grab(self, path: Path | None, *, pid: int | None, long_edge: int) -> Screenshot:
+        """With a path, save a full-size PNG at ``path`` of the front window of process ``pid``, or of the main display when
         ``pid`` is None, and return a copy shrunk for the model. Raises DriverError."""
         if pid is None:
             return Screenshot(*self._capture(["-m"], long_edge, keep=path))

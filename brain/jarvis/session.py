@@ -641,6 +641,7 @@ class Session:
         self._guard_numbers = itertools.count(1)
         self._memory = memory
         self._history = history
+        self._on_demand = grabber is not None
         self._saving: asyncio.Task[None] | None = None
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
@@ -729,6 +730,7 @@ class Session:
             voice_tools(
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
                 capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered, job_views=self._job_views,
+                inspect_screen=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot, inspect_only=True),
                 screenshot=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot, post=self._post_screenshot),
                 act=self._act,
             ),
@@ -826,7 +828,8 @@ class Session:
                 "model": self._model,
                 "voice": self._voice,
                 "audio": {"in_rate": caps.audio_in_rate, "out_rate": caps.audio_out_rate, "echo_cancel": aec.available()},
-                "caps": {"video": caps.video, "max_fps": caps.max_fps, **({"history": True} if self._history else {})},
+                "caps": {"video": caps.video, "max_fps": caps.max_fps,
+                         **({"history": True} if self._history else {}), **({"on_demand": True} if self._on_demand else {})},
                 "sync": {
                     "confirms": [] if self._confirm is None else [self._confirm.pending(self._clock())],
                     "questions": [], "jobs": self._sync_jobs(), "halted": self._halted, "pace": self._pace.to_json(),

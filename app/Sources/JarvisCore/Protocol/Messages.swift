@@ -135,9 +135,10 @@ public struct VideoCaps: Codable, Sendable, Equatable {
     public var video: String
     public var maxFps: Double
     public var history: Bool?
+    public var onDemand: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case video, maxFps = "max_fps", history
+        case video, maxFps = "max_fps", history, onDemand = "on_demand"
     }
 }
 

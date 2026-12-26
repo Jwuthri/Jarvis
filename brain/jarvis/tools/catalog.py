@@ -26,6 +26,7 @@ def voice_tools(
     on_remembered: OnAdded | None = None,
     job_views: JobViews = lambda: None,
     screenshot: Tool | None = None,
+    inspect_screen: Tool | None = None,
     act: LiveControl | None = None,
 ) -> ToolRegistry:
     """The registry of every tool the voice model may call.
@@ -42,7 +43,7 @@ def voice_tools(
     """
     tools: list[Tool] = []
     if vision is not None:
-        tools.append(look_closely_tool(snapshots, vision, job_views))
+        tools.append(look_closely_tool(snapshots, vision, job_views, on_demand=inspect_screen is not None))
     if jobs is not None:
         tools.extend(task_tools(
             jobs, user_inputs, capped, control=act is None or act.can_escalate,
@@ -54,6 +55,8 @@ def voice_tools(
         if on_remembered is None:
             raise ValueError("the remember tool needs on_remembered")
         tools.append(remember_tool(memory, on_remembered))
+    if inspect_screen is not None:
+        tools.append(inspect_screen)
     if screenshot is not None:
         tools.append(screenshot)
     return ToolRegistry(tools)

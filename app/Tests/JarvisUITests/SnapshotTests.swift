@@ -74,7 +74,7 @@ private struct Sample {
         func receive(_ json: String) { model.receive(try! MessageCoding.decode(json)) }
         let welcome = """
         {"type":"welcome","v":1,"session_id":"s-1","resumed":false,"provider":"openai","model":"gpt-realtime","voice":"marin",
-         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1,"history":true},
+         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1,"history":true,"on_demand":true},
          "sync":{"confirms":[],"questions":[],"jobs":[],"halted":false,"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
         """
         guard case .welcome(let w) = try! MessageCoding.decode(welcome) else { fatalError("bad welcome") }

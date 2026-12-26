@@ -233,11 +233,13 @@ def cap_answer(text: str, limit: int = ANSWER_MAX_CHARS) -> str:
     return head.rstrip() + "…"
 
 
-def look_closely_tool(snapshots: SnapshotBroker, vision: VisionClient, job_views: JobViews = lambda: None) -> Tool:
+def look_closely_tool(snapshots: SnapshotBroker, vision: VisionClient, job_views: JobViews = lambda: None, *, on_demand: bool = False) -> Tool:
     """``job_views``: the last control job's screenshot while no window is shared, read instead of a snapshot."""
 
     def needs_screen(view: SessionView) -> str | None:
-        return None if view.screen_on or job_views() is not None else NOT_SHARING_REASON
+        if view.screen_on or job_views() is not None:
+            return None
+        return "Use look_at_screen now for the current app. No window selection is needed." if on_demand else NOT_SHARING_REASON
 
     async def handler(args: dict[str, Any]) -> ToolOutcome:
         question = args.get("question")

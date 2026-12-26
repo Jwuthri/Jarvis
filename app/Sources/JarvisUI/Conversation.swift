@@ -442,11 +442,11 @@ struct ShareChip: View {
                     Button(choice.title) { Task { await model.startSharing(choice.target) } }
                 }
             } label: {
-                chip("Share", on: false)
+                chip(model.welcome?.caps.onDemand == true ? "Share live" : "Share", on: false)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().focusable(false)
             .disabled(!model.canStartSource)
-            .help(model.canStartSource ? "Let Jarvis see your whole screen or one window" : "Not while a job uses your apps or no session runs")
+            .help(model.canStartSource ? "Keep sending a window or display while you work" : "Not while a job uses your apps or no session runs")
         }
     }
 

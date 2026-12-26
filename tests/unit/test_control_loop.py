@@ -176,6 +176,20 @@ class ControlFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class RunTest(ControlFixture):
+    async def test_client_sees_the_frame_before_the_provider_waits_for_vision(self) -> None:
+        order = []
+
+        class WatchingModel(ScriptedModel):
+            async def seen(self, *args: Any) -> None:
+                order.append("provider")
+
+        async def display(message: dict[str, Any]) -> None:
+            order.append(message["type"])
+
+        worker = self.worker(WatchingModel([tool_turn(shot()), text_turn(SUMMARY)]))
+        await worker.run("job-1", "read", self.on_step, stop=self.stop, on_cursor=display)
+        self.assertEqual(order[:2], ["job.frame", "provider"])
+
     async def test_a_normal_job(self) -> None:
         model = ScriptedModel([
             tool_turn(shot()),

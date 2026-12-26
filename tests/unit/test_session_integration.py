@@ -83,6 +83,26 @@ class LiveCase(SessionTestCase):
 class ScreenshotTest(LiveCase):
     """take_screenshot through the session: the saved picture's copy reaches the voice after its label line."""
 
+    async def test_glance_without_selecting_a_window_is_ephemeral_and_requires_user_input(self) -> None:
+        grabber = FakeGrabber()
+        self.make_session(script=[READY], options={"grabber": grabber})
+        link = await self.attach()
+        self.assertTrue(link.messages("welcome")[0]["caps"]["on_demand"])
+        await self.start_live(link)
+        self.call("ambient", "look_at_screen", {})
+        await self.result("ambient")
+        self.assertFalse(grabber.grabs)
+        self.said()
+        with mock.patch("tests.unit.test_screenshot.SHOT", Screenshot(IMAGE, ImageSize(16, 16))):
+            self.call("look", "look_at_screen", {})
+            result = (await self.result("look"))[2]
+        self.assertEqual(result["shows"], "the Google Chrome window")
+        self.assertEqual(grabber.grabs, [(None, 4242)])
+        self.assertTrue(self.backend.image_sizes)
+        self.assertIsNone(self.session._chat_shot)
+        self.assertFalse(link.messages("transcript"))
+        self.assertFalse(link.messages("snapshot.request"))
+
     async def test_the_screenshot_reaches_the_voice_model_before_the_result(self) -> None:
         grabber = FakeGrabber()
         grabber.grab = lambda path, pid, long_edge: Screenshot(IMAGE, ImageSize(16, 16))  # type: ignore[method-assign]

@@ -583,14 +583,15 @@ class ControlWorker:
         # one of the whole display is kept only while the app in front is known and not on the deny list.
         keep = self._background is not None or app_refusal(frontmost, self._denied) is None
         self._last_view = (job_id, shot) if keep else None
-        # ponytail: only the live model (control/live.py) watches the job's screenshots; a hook, not a protocol.
+        # Let the user see the result before accessibility enumeration and provider rate limits.
+        data = base64.b64encode(shot.data).decode("ascii")
+        if keep:
+            await self._frame(job_id, state, shot.media_type, data, origin, screen)
+        # Only the live model (control/live.py) watches the job's screenshots; a hook, not a protocol.
         seen = getattr(self.model, "seen", None)
         if seen is not None:
             pid = state.target.pid if state.target is not None else getattr(self._driver, "front_pid", None)
             await seen(job_id, shot, state.frame, keep, pid, frontmost)
-        data = base64.b64encode(shot.data).decode("ascii")
-        if keep:
-            await self._frame(job_id, state, shot.media_type, data, origin, screen)
         image = {"type": "image", "source": {"type": "base64", "media_type": shot.media_type, "data": data}}
         return _result(use.id, [image])
 
