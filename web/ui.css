@@ -1100,3 +1100,42 @@ button.settings-preset[aria-pressed="true"] {
   .settings-head { flex-wrap: wrap; }
   .settings-section, .settings-panel { min-width: 0; }
 }
+
+#history-dialog {
+  width: min(38rem, 94vw);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  padding: 1.25rem;
+}
+#history-dialog::backdrop { background: #03040acc; }
+#history-dialog form, #history-dialog footer, #history-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+}
+#history-dialog h2 { margin: 0; font-size: 1.15rem; }
+#history-search {
+  margin: 1rem 0 .5rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: .6rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  width: 100%;
+}
+#history-list { margin: 0; padding: 0; max-height: 47vh; overflow: auto; }
+#history-list li { border-bottom: 1px solid var(--line); padding: .65rem 0; flex-wrap: wrap; }
+#history-list button:first-child { flex: 1 1 12rem; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#history-list button:last-child { color: #ffa794; }
+#history-list small, #history-dialog footer small, #history-status {
+  display: block;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 400;
+}
+#history-more, #history-dialog footer { margin-top: 1rem; }
+#history-dialog footer button { flex-shrink: 0; }

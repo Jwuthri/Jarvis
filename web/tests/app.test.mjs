@@ -27,6 +27,7 @@ const WELCOME = {
   sync: { confirms: [], questions: [], jobs: [], halted: false, pace: { screen_fps: 0, camera_fps: 0, heartbeat_s: 30 } },
 };
 const UI_KEYS = [
+  'historyButton', 'historyDialog', 'historySearch', 'historyStatus', 'historyList', 'historyMore', 'historyTemporary',
   'newChat', 'attachPicture', 'imageFile', 'pictureDraft', 'pictureThumb', 'pictureLabel', 'removePicture',
   'pictureDialog', 'picturePreview', 'savePicture',
   'sessionHeading', 'sessionHint', 'copyTranscript', 'browserBanner', 'notice', 'badge', 'micLight', 'startButton', 'shareButton', 'sharingChip', 'haltButton',
@@ -199,6 +200,10 @@ function makeApp({ live = false, share = null, open = true } = {}) {
   ui.taskNotes = new FakeNode();
   ui.confirmList = new FakeNode();
   ui.memoryList = new FakeNode();
+  ui.historyList = new FakeNode();
+  ui.historySearch = new FakeNode();
+  ui.historySearch.value = '';
+  ui.historyDialog = new FakeNode();
   for (const key of SETTINGS_NODE_KEYS) ui[key] = new FakeNode();
   ui.approvalList = new FakeNode();
   ui.transcriptPanel = { scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
@@ -2469,4 +2474,39 @@ test('the cursor line shows the action begun and its app, replaces itself, and c
   assert.equal(cursorLine(app), 'Jarvis: would click at 640, 415');
   app.onJson(task('stopped', 'Stopped: you moved the mouse.', { jobId: 'job-2' }));
   assert.equal(cursorLine(app), null);
+});
+
+test('history ignores stale searches, restores a complete chat with its preview and keeps temporary chats out', async () => {
+  const app = makeApp();
+  app.conn.welcome = { ...WELCOME, caps: { ...WELCOME.caps, history: true } };
+  app.conn.newSession = () => {};
+  app.history.list();
+  const stale = app.history.pending.request;
+  app.ui.historySearch.value = 'notes';
+  app.history.list();
+  const request = app.history.pending.request;
+  app.onJson({ type: 'history.result', request: stale, action: 'error', error: 'Late' });
+  assert.equal(app.history.pending.request, request);
+  app.onJson({ type: 'history.result', request, action: 'list', items: [
+    { id: 'saved', title: '<b>Notes</b>', count: 1, updated: 1, pictures: true },
+  ] });
+  const open = app.ui.historyList.firstElementChild.firstElementChild;
+  assert.ok(open.textContent.startsWith('<b>Notes</b>'));
+  open.click();
+  const reply = { type: 'history.result', request: app.history.pending.request, chat: 'saved' };
+  app.onJson({ ...reply, action: 'line', line: { id: '7', role: 'typed', text: 'Notes', cut: false, image: '/9j/2Q==' } });
+  assert.equal(app.lines.size, 0);
+  const old = globalThis.window;
+  try {
+    globalThis.window = { confirm: () => true };
+    app.onJson({ ...reply, action: 'open' });
+    assert.ok(app.lines.get('archive:7').querySelector('.chat-image'));
+    app.sendLiveStart();
+    assert.deepEqual(app.conn.sent.at(-1), { type: 'live.start', chat: 'saved', fresh: true });
+    await app.newChat({ temporary: true });
+    app.sendLiveStart();
+    assert.deepEqual(app.conn.sent.at(-1), { type: 'live.start', fresh: true, temporary: true });
+  } finally {
+    globalThis.window = old;
+  }
 });

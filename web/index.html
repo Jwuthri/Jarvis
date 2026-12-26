@@ -23,6 +23,7 @@
       <path d="M2 11v5M7 6v14M12 2v22M17 8v10M22 5v16" stroke="currentColor" fill="none" stroke-width="2.5" stroke-linecap="round"/>
     </svg>Jarvis</h1>
     <button id="new-chat" type="button" disabled>New chat</button>
+    <button id="history-button" type="button" aria-haspopup="dialog" hidden>History</button>
     <span id="state-badge" class="badge" data-state="off" aria-live="polite">off</span>
     <span id="sharing-chip" class="sharing-chip" role="status" title="This window is shared with Jarvis" hidden></span>
     <span id="camera-chip" class="sharing-chip" role="status" title="Jarvis sees the camera" hidden>CAMERA ON</span>
@@ -137,6 +138,17 @@
       </div>
     </div>
 
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <form method="dialog"><h2 id="history-title">Chat history</h2><button>Close</button></form>
+      <input id="history-search" type="search" placeholder="Search chats and messages" aria-label="Search chats and messages" maxlength="200">
+      <div id="history-status" role="status"></div>
+      <ol id="history-list"></ol>
+      <button id="history-more" type="button" hidden>Show more</button>
+      <footer>
+        <button id="history-temporary" type="button">Temporary chat</button>
+        <small>Saved on this Mac · Up to 300 messages and 12 picture previews per chat. Temporary chats skip history and memory.</small>
+      </footer>
+    </dialog>
     <dialog id="picture-dialog" aria-label="Image preview">
       <img id="picture-preview" alt="Chat image">
       <form method="dialog">

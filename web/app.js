@@ -2,6 +2,7 @@
 // transcript, tool status, confirmation cards, the background job panel, the memory panel, the settings
 // panel and the roles line, the cost meter, standby and wake, typed text, STOP. The client holds no
 // policy: it captures, plays, shows and forwards. All decisions are the brain's.
+import { ChatHistory } from './history.js';
 import { Camera, CameraRefused } from './camera.js';
 import { ScreenShare, ShareRefused, SnapshotFailed } from './capture.js';
 import { Kind, U16_MAX, responseNewer } from './framing.js';
@@ -895,6 +896,9 @@ export class App {
     this.picture = null;
     this.loadingPicture = null;
     this.freshChat = false;
+    this.temporary = false;
+    this.chatId = crypto.randomUUID();
+    this.history = new ChatHistory(ui, this);
     this.previousJob = null;
     // Voice tool calls in progress: call_id -> name. They drive the status line under the transcript.
     this.runningTools = new Map();
@@ -1073,6 +1077,7 @@ export class App {
     this.renderMicLight(false);
     // The answer to a task.undo may have been lost with the socket; the next welcome says whether undo is still offered.
     this.tasks.stopUndoing();
+    this.history.close();
     this.memory.onSocketLost();
     this.settings.onSocketLost();
     this.approvals.onSocketLost();
@@ -1090,6 +1095,9 @@ export class App {
 
   onJson(message) {
     switch (message.type) {
+      case 'history.result':
+        this.history.receive(message);
+        return;
       case 'state':
         // A halt the brain made itself (the spoken stop phrase) pauses frames as STOP does.
         if (message.halted && !this.brain.halted) {
@@ -1650,12 +1658,21 @@ export class App {
   }
 
   sendLiveStart() {
-    this.conn.sendJson(this.freshChat ? { type: 'live.start', fresh: true } : { type: 'live.start' });
+    const message = { type: 'live.start' };
+    if (this.freshChat || this.temporary) message.fresh = true;
+    if (this.temporary) message.temporary = true;
+    else if (this.conn.welcome?.caps.history) message.chat = this.chatId;
+    this.conn.sendJson(message);
   }
 
-  async newChat() {
+  async newChat({ chat = null, lines = [], temporary = false } = {}) {
     if (this.link !== 'open' || this.starting || LIVE_JOB_STATES.has(this.tasks.job?.state)) return;
-    if (!window.confirm('End this session and clear messages, images and drafts? The next session skips saved memories. Files, memories and settings are kept.')) return;
+    const change = temporary ? 'Start a temporary chat without history or memory?' : chat ? 'Open this saved chat?' : 'Start a new chat without loading saved memories?';
+    const warning = this.temporary ? 'The current temporary chat will be lost.' : 'This ends the session and clears drafts. Saved chats and files are kept.';
+    if (!window.confirm(change + ' ' + warning)) return;
+    this.history.close();
+    this.chatId = chat ?? crypto.randomUUID();
+    this.temporary = temporary;
     // Retire permissions granted for this session, even when the voice has already ended.
     this.conn.sendJson({ type: 'halt', reason: 'new chat' });
     const stopped = this.stop();
@@ -1677,6 +1694,9 @@ export class App {
     this.clearPicture();
     this.clearNotice();
     this.conn.newSession();
+    for (const line of lines) {
+      this.showTranscript('archive:' + line.id, line.role, line.text, { final: true, cut: line.cut, image: line.image });
+    }
     await stopped;
   }
 
@@ -1937,15 +1957,22 @@ export class App {
       : label === 'capped' ? 'Spending limit reached' : label === 'off' ? 'Getting ready…'
       : label.charAt(0).toUpperCase() + label.slice(1);
     setText(this.ui.sessionHeading, title);
-    const hint = this.freshChat ? 'Start a session without loading saved memories.' : 'Start a session to talk or send a message.';
+    const onDemand = this.conn.welcome?.caps.on_demand;
+    const hint = this.temporary ? 'This chat skips history and saved memories.'
+      : this.freshChat ? (this.lines.size ? 'Start to share recent text with your voice model.' : 'Start a session without loading saved memories.')
+      : onDemand ? 'Ask about the current app without selecting a window.' : 'Start a session to talk or send a message.';
     setText(this.ui.sessionHint, ready ? hint
       : this.halted ? 'Resume when you’re ready.' : label === 'listening' ? 'Speak or type a message below.' : '');
     this.ui.startButton.dataset.live = String(this.liveRequested);
     this.ui.startButton.textContent = this.liveRequested ? 'End session' : this.starting ? 'Starting...' : 'Start session';
     this.ui.startButton.disabled = this.starting || (!this.liveRequested && (!connected || this.brain.live === 'capped'));
     this.ui.newChat.disabled = !connected || this.starting || LIVE_JOB_STATES.has(this.tasks.job?.state);
+    this.ui.historyButton.hidden = !this.conn.welcome?.caps.history;
+    this.ui.historyButton.disabled = this.ui.newChat.disabled;
+    this.ui.historyButton.textContent = this.temporary ? 'History · Temporary' : 'History';
+    if (this.ui.historyButton.disabled && this.ui.historyDialog.open) this.history.close();
     this.ui.newChat.title = LIVE_JOB_STATES.has(this.tasks.job?.state) ? 'Finish or stop the current job first' : 'Start a new conversation';
-    this.ui.shareButton.textContent = this.share !== null ? 'Stop sharing' : this.shareStarting ? 'Choosing...' : 'Share window';
+    this.ui.shareButton.textContent = this.share !== null ? 'Stop sharing' : this.shareStarting ? 'Choosing...' : onDemand ? 'Share live' : 'Share window';
     // A control job could click this page, and the user allowed it the screen, mouse and keyboard, not a
     // shared window or the camera: neither can be turned on while one runs (the brain refuses it too).
     const canStartSource = connected && this.liveRequested && !this.tasks.controlRunning();

@@ -289,6 +289,27 @@ drafts. Finish or stop any active job first. Click **Start session** when ready.
 loading saved memories, including after wake. It keeps your files, settings, saved memories and spending
 limits. Your usual memory settings still govern saving new facts and summaries.
 
+**History** (⇧⌘H on Mac) lets you search titles and messages, reopen a chat, rename it or delete
+it. The Mac and browser clients share the archive when they use the same state directory. Opening
+a chat loads it locally. Starting a session in that chat sends up to ten recent text turns (up to
+1,000 characters each) to your configured voice model for context. Images stay local unless you
+attach them again. New chat leaves previous saved chats in History.
+
+Jarvis stores up to 300 messages and the 12 most recent image previews per chat in
+`~/.jarvis/chats/history.sqlite3`. The database uses owner-only file permissions and has no separate
+encryption. Choose **History → Temporary chat** to skip the archive, saved memories and summaries.
+Deleting a chat removes its messages and previews. Files you saved, facts, summaries, job audit
+records and provider retention are separate.
+
+**Looking at the front app.** When Screen shows **On request**, start a voice session and ask
+“What does this error mean?” Jarvis can take one look at the front window without a window picker.
+If Jarvis is in front, it looks for the app behind it. Only ask for the entire display if you want
+the whole screen included. The image goes to your voice model. This leaves no picture in chat or
+Pictures. **Share live** is for continuous updates. This feature requires an image-capable voice,
+Screen Recording permission and enabled drive or dry-run control. The app deny list still applies.
+While Jarvis acts, **Live activity** shows its latest view and actions. Click a step to see where the
+input went or expand the latest view to follow along. Stop job ends just that job.
+
 **Pictures in chat.** Use the paperclip, paste an image or drop one onto the message field. Add a
 question or send the picture by itself to ask what it shows. A voice with image support receives one
 resized JPEG per message. You can remove the picture before sending. When you ask Jarvis to take a
@@ -298,8 +319,7 @@ Chat keeps the latest 12 previews. To share an older screenshot, attach it from 
 
 **Find and copy.** Press ⌘F to search the displayed conversation. Return or ⌘G moves to the next
 match, ⇧⌘G moves back, and Esc closes search. Select any passage to copy it, or use **Copy conversation**
-in the header for the whole transcript. The Mac app keeps up to 300 lines in memory. Search runs locally
-and creates no history file. Copy places text on the system clipboard. The optional memory feature is separate.
+in the header for the whole transcript. Search runs locally on the displayed messages. Copy places text on the system clipboard. The optional memory feature is separate.
 
 **Session details** shows the model and voice in use, microphone and sharing status, today's usage
 and shortcuts. The waveform button opens **Diagnostics** for round trip, playback buffer, underruns,
@@ -1080,8 +1100,10 @@ limits waking to click, Space and text.
 |---|---|---|
 | Microphone audio | The live voice provider, while Jarvis is awake | No |
 | Images of the shared window, camera images | The live voice provider | No |
-| Images attached to a message | The live voice provider when you send | No extra copy unless you save the preview |
-| Screenshots you ask Jarvis to take | A smaller copy goes to the chat and the live voice provider when supported | The original PNG in `~/Pictures/Jarvis` |
+| On-demand look at the front app | The live voice provider | Only temporary capture files |
+| Images attached to a message | The live voice provider when you send | A preview in chat history except in temporary chats |
+| Saved chats | Recent text when you continue a conversation | Messages and previews in `~/.jarvis/chats/history.sqlite3` |
+| Screenshots you ask Jarvis to take | A smaller copy goes to the chat and the live voice provider when supported | The original PNG in `~/Pictures/Jarvis` and a preview in saved chats |
 | Zoom snapshot | The Zoom provider (one call) | No |
 | File content read by a job | The Jobs provider | No |
 | Screenshots of a control job (dry run and drive) | The Control provider | No (a temporary file exists for a moment and is removed) |

@@ -2,6 +2,13 @@
 import { App } from './app.js';
 
 const ui = {
+  historyButton: document.getElementById('history-button'),
+  historyDialog: document.getElementById('history-dialog'),
+  historySearch: document.getElementById('history-search'),
+  historyStatus: document.getElementById('history-status'),
+  historyList: document.getElementById('history-list'),
+  historyMore: document.getElementById('history-more'),
+  historyTemporary: document.getElementById('history-temporary'),
   browserBanner: document.getElementById('browser-banner'),
   notice: document.getElementById('notice'),
   badge: document.getElementById('state-badge'),
