@@ -480,5 +480,22 @@ mod tests {
             ),
             args(&["--echo-guard-extra", "--echo-guard", "off", "--no-control"])
         );
+        // --control-model picks the control role's model: it is not a control option.
+        assert_eq!(
+            brain_args(
+                args(&["--control-model", "gpt-6.1-terra"]),
+                EchoChoice::Off,
+                ControlChoice::Drive
+            ),
+            args(&[
+                "--control-model",
+                "gpt-6.1-terra",
+                "--echo-guard",
+                "off",
+                "--allow-control",
+                "--control-mode",
+                "drive"
+            ])
+        );
     }
 }

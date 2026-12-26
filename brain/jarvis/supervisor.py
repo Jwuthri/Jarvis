@@ -341,6 +341,7 @@ class Supervisor:
         try:
             vision = registry.vision_client(config.look_provider, config.look_model, on_usage=on_look_usage)
             running.append(_entry("vision", "ready", config.look_provider, config.look_model))
+            log.info("look_closely: %s model %s", config.look_provider, config.look_model)
         except RoleUnavailable as exc:
             log.warning("look_closely is unavailable: %s; the voice model is not offered the tool", exc.reason)
             running.append(_entry("vision", "unavailable", config.look_provider, config.look_model, exc.reason))
