@@ -11,6 +11,7 @@ public struct BoardView: View {
     let now: Double
     let start: () -> Void
     @State private var confirmNewChat = false
+    @State private var temporary = false
 
     public static let minimumWidth: CGFloat = 930
     public static let defaultSize = CGSize(width: 1180, height: 820)
@@ -59,18 +60,30 @@ public struct BoardView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(Palette.hairline).frame(width: 1)
-            SessionDetails(model: model, commands: commands, ui: ui, now: now)
+            if ui.historyOpen {
+                HistorySidebar(model: model, ui: ui) {
+                    temporary = true
+                    confirmNewChat = true
+                }
+            } else {
+                SessionDetails(model: model, commands: commands, ui: ui, now: now)
+            }
         }
         .frame(minWidth: Self.minimumWidth, maxWidth: .infinity, minHeight: Self.minimumHeight, maxHeight: .infinity)
         .background(Palette.background)
         .foregroundStyle(Palette.text)
         .tint(Palette.accent)
         .sheet(item: ui.binding(\.preview)) { ChatPictureSheet(picture: $0) }
-        .alert("Start a new chat?", isPresented: $confirmNewChat) {
+        .onChange(of: model.job?.isLive) {
+            if model.job?.isLive == true { ui.historyOpen = false; model.history.cancel() }
+        }
+        .alert(temporary ? "Start a temporary chat?" : "Start a new chat?", isPresented: $confirmNewChat) {
             Button("Cancel", role: .cancel) {}
-            Button("New chat", role: .destructive) { commands.newChat() }
+            Button(temporary ? "Temporary chat" : "New chat") { commands.newChat(temporary: temporary) }
         } message: {
-            Text("This ends the session and clears messages, images and drafts. The next session skips saved memories. Your memories, files and settings stay on this Mac.")
+            Text((model.temporaryChat ? "This temporary chat will disappear. " : "This ends the current session and clears drafts. ") +
+                 (temporary ? "Temporary chats skip history and memory. Files you save, including screenshots, stay on this Mac." :
+                    "The next session skips saved memories. Saved chats stay in History."))
         }
         .confirmationDialog(Display.capQuestion(model.usage), isPresented: ui.binding(\.askCap)) {
             Button("Resume and allow more") { model.resume() }
@@ -84,21 +97,33 @@ public struct BoardView: View {
                 .foregroundStyle(LinearGradient(colors: [Palette.orbHighlight, Palette.role("vision")], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .accessibilityHidden(true)
             Text("Jarvis").font(.system(size: 21, weight: .semibold)).tracking(-0.4)
-            Button { confirmNewChat = true } label: {
+            Button { temporary = false; confirmNewChat = true } label: {
                 Label("New chat", systemImage: "square.and.pencil")
             }
             .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true))
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canSwitchChat)
             .help(model.job?.isLive == true ? "Finish or stop the current job first" : "Start a new conversation (⌘N)")
+            if model.hasHistory {
+                Button {
+                    ui.historyOpen.toggle()
+                    if ui.historyOpen { model.listChats() } else { model.history.cancel() }
+                } label: { Label("History", systemImage: "clock.arrow.circlepath") }
+                .buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true))
+                .foregroundStyle(ui.historyOpen ? Palette.accent : Palette.secondary)
+                .disabled(!model.connected || model.job?.isLive == true)
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .help("Search saved chats (⇧⌘H)")
+            }
             Spacer()
             if !model.transcript.isEmpty {
                 TranscriptTools(finder: ui.finder)
                 Rectangle().fill(Palette.boundary).frame(width: 1, height: 16).padding(.horizontal, 4)
             }
             HStack(spacing: 7) {
-                Circle().fill(model.connected ? Palette.done : Palette.role("control")).frame(width: 7, height: 7)
-                Text(model.connected ? "Connected" : model.stateLabel.capitalized)
+                if model.temporaryChat { Image(systemName: "lock").foregroundStyle(Palette.accent) }
+                else { Circle().fill(model.connected ? Palette.done : Palette.role("control")).frame(width: 7, height: 7) }
+                Text(model.connected ? (model.temporaryChat ? "Temporary" : "Connected") : model.stateLabel.capitalized)
                     .font(Typeface.body).foregroundStyle(Palette.secondary)
             }
             .accessibilityElement(children: .combine)

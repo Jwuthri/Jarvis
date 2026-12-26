@@ -209,6 +209,14 @@ final class AppController: SessionEffects, AppCommands {
             agreement.offline = settings.status.offline ?? agreement.offline
         }
         model.receive(message)
+        if case .historyResult = message, let saved = model.history.selection {
+            model.history.cancel()
+            if model.canSwitchChat && !restarting {
+                switchChat(restoring: saved)
+            } else {
+                model.showNotice("Finish the current action before switching chats.")
+            }
+        }
         if case .error(let error) = message, error.code == "voice_unavailable", model.liveRequested {
             // The brain rejected live.start. Release the mic and make Start available for a retry.
             model.showNotice(error.message)
@@ -321,7 +329,9 @@ final class AppController: SessionEffects, AppCommands {
 
     // MARK: - AppCommands
 
-    func newChat() {
+    func newChat(temporary: Bool) { switchChat(temporary: temporary) }
+
+    private func switchChat(restoring chat: SavedChat? = nil, temporary: Bool = false) {
         guard !restarting, model.canSwitchChat else { return }
         restarting = true
         panels.closeConsole(because: "new chat")
@@ -330,7 +340,7 @@ final class AppController: SessionEffects, AppCommands {
         ui.clearChat()
         Task {
             await model.stop()
-            model.clearChat()
+            model.clearChat(restoring: chat, temporary: temporary)
             await brain.stop()
             brain.start(manual: true)
             restarting = false

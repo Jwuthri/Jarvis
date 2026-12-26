@@ -41,7 +41,7 @@ private final class QuietEffects: SessionEffects {
 
 @MainActor
 private final class QuietCommands: AppCommands {
-    func newChat() {}
+    func newChat(temporary: Bool) {}
     func restartBrain() {}
     func reconnect() {}
     func showSettings() {}
@@ -74,7 +74,7 @@ private struct Sample {
         func receive(_ json: String) { model.receive(try! MessageCoding.decode(json)) }
         let welcome = """
         {"type":"welcome","v":1,"session_id":"s-1","resumed":false,"provider":"openai","model":"gpt-realtime","voice":"marin",
-         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1},
+         "audio":{"in_rate":24000,"out_rate":24000},"caps":{"video":"images","max_fps":1,"history":true},
          "sync":{"confirms":[],"questions":[],"jobs":[],"halted":false,"pace":{"screen_fps":1,"camera_fps":0,"heartbeat_s":30}}}
         """
         guard case .welcome(let w) = try! MessageCoding.decode(welcome) else { fatalError("bad welcome") }
@@ -369,6 +369,16 @@ private final class Clock {
             let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
             #expect(view.visibleRect.intersects(bounds), "result \(bounds) outside \(view.visibleRect)")
         }
+    }
+
+    @Test func chatHistory() async throws {
+        let sample = await Sample(session: false)
+        sample.ui.historyOpen = true
+        sample.model.listChats()
+        let token = try #require(sample.model.history.pending?.request)
+        sample.model.receive(try MessageCoding.decode(#"{"type":"history.result","action":"list","request":"\#(token)","items":[{"id":"c1","title":"Review the launch checklist","updated":1780000000,"pictures":true,"count":7},{"id":"c2","title":"Plan my Friday in Paris","updated":1779900000,"pictures":false,"count":12}],"more":false}"#))
+        try board("board-history", sample)
+        try board("board-history-narrow", sample, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
     }
 
     /// The main window: just after launch, and while a job works in an app, at its default, smallest and

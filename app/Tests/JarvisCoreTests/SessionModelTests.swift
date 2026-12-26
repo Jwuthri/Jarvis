@@ -94,6 +94,37 @@ private final class Harness {
 
 @MainActor
 @Suite struct SessionModelTests {
+    @Test func historyWaitsForCompleteChatAndRejectsStaleResults() async throws {
+        let h = Harness()
+        var w = welcome()
+        w.caps.history = true
+        h.open(w)
+        h.m.listChats()
+        let stale = try #require(h.m.history.pending?.request)
+        h.m.listChats("notes")
+        let query = try #require(h.m.history.pending?.request)
+        h.receive(#"{"type":"history.result","action":"error","request":"\#(stale)","error":"Stale"}"#)
+        #expect(h.m.history.error == nil)
+        h.receive(#"{"type":"history.result","action":"list","request":"\#(query)","items":[{"id":"saved","title":"Notes","updated":1,"count":1,"pictures":true}],"more":false}"#)
+        #expect(h.m.history.items.first?.title == "Notes")
+        h.m.openChat("saved")
+        let request = try #require(h.m.history.pending?.request)
+        h.receive(#"{"type":"history.result","action":"line","request":"\#(request)","chat":"saved","line":{"id":"1","role":"typed","text":"hello","cut":false,"image":"/9j/2Q=="}}"#)
+        #expect(h.m.history.selection == nil && h.m.transcript.isEmpty)
+        h.receive(#"{"type":"history.result","action":"open","request":"\#(request)","chat":"saved"}"#)
+        let selection = try #require(h.m.history.selection)
+        h.m.clearChat(restoring: selection)
+        #expect(h.m.transcript.first?.image == Data([0xff, 0xd8, 0xff, 0xd9]))
+        h.open(w)
+        await h.m.start()
+        #expect(h.effects.sent.last == .liveStart(LiveStart(fresh: true, chat: "saved")))
+        await h.m.stop()
+        h.m.clearChat(temporary: true)
+        h.open(w)
+        await h.m.start()
+        #expect(h.effects.sent.last == .liveStart(LiveStart(fresh: true, temporary: true)))
+    }
+
     @Test func chatPicturesTravelWithTheirQuestionAndClearWithTheSession() async throws {
         let h = Harness()
         await h.live()

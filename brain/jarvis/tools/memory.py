@@ -50,6 +50,8 @@ OnAdded = Callable[[MemoryFact], Awaitable[None]]
 
 
 def _user_asked_recently(view: SessionView) -> str | None:
+    if view.temporary:
+        return "Temporary chats cannot save memories."
     age = view.user_input_age_s
     if age is None or age > USER_INPUT_WINDOW_S:
         return NO_USER_INPUT_REASON

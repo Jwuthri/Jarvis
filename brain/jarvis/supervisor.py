@@ -57,6 +57,7 @@ from jarvis.live.local_voice.turn import turn_models
 from jarvis.live.local_voice.vad import VadSettings
 from jarvis.live.openai_realtime import ProviderConnectError
 from jarvis.memory import MemoryStore, SummaryModel
+from jarvis.history import ChatStore
 from jarvis.providers import catalog, local_server, registry
 from jarvis.providers.local_chat import LOCAL_CONTROL_TIMEOUT_S, LOCAL_WORKER_TIMEOUT_S
 from jarvis.providers.local_server import ServerStatus, model_problem, where
@@ -613,6 +614,7 @@ class Supervisor:
             wake_on_voice=config.wake_on_voice,
             echo_guard=config.echo_guard,
             memory=memory,
+            history=ChatStore(config.state_dir),
             summary_model=summary_model,
             meter=self._meter,
             settings=self,

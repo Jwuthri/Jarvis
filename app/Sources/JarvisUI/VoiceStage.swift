@@ -13,7 +13,7 @@ struct VoiceStage: View {
     private var heading: ConsoleHeading { ConsoleHeading.of(model) }
     private var title: String {
         if model.starting && !model.halted { return "Starting…" }
-        if model.orbStarts { return expanded ? "How can I help?" : "Session ended" }
+        if model.orbStarts { return expanded ? "How can I help?" : model.freshChat ? "Continue this chat" : "Session ended" }
         if model.halted { return "Stopped" }
         if model.brainLive == "capped" { return "Spending limit reached" }
         if !model.connected { return model.stateLabel.capitalized }
@@ -23,7 +23,10 @@ struct VoiceStage: View {
 
     private var caption: String {
         if model.starting && !model.halted { return "Waiting for the microphone." }
-        if model.orbStarts && model.freshChat { return "Start a session without loading saved memories." }
+        if model.orbStarts && model.temporaryChat { return "No chat history, saved memories or summaries." }
+        if model.orbStarts && model.freshChat {
+            return expanded ? "Start a session without loading saved memories." : "Start to share recent text with your voice model."
+        }
         if model.orbStarts { return expanded ? "Start a session to talk or send a message." : "Start a new session to continue." }
         if model.halted { return "Sharing is paused. Stopped jobs won’t restart." }
         if model.brainLive == "thinking" { return "" }

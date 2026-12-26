@@ -81,6 +81,7 @@ class SessionView:
     screen_on: bool
     # Seconds since the user last finished speaking or typed text, None if they have not yet.
     user_input_age_s: float | None = None
+    temporary: bool = False
 
 
 Handler = Callable[[dict[str, Any]], Awaitable[ToolOutcome]]

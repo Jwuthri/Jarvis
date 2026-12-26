@@ -68,7 +68,15 @@ public final class SessionModel {
     public private(set) var brainHalted = false
     public private(set) var liveRequested = false
     public private(set) var freshChat = false
-    private var liveStart: ClientMessage { .liveStart(LiveStart(fresh: freshChat ? true : nil)) }
+    public let history = ChatHistory()
+    public private(set) var chatID = UUID().uuidString
+    public private(set) var temporaryChat = false
+    public var hasHistory: Bool { welcome?.caps.history == true }
+    private var liveStart: ClientMessage {
+        .liveStart(LiveStart(fresh: freshChat || temporaryChat ? true : nil,
+                             chat: hasHistory && !temporaryChat ? chatID : nil,
+                             temporary: temporaryChat ? true : nil))
+    }
     public private(set) var starting = false
     public private(set) var stopping = false
     public var canSwitchChat: Bool { !starting && !stopping && job?.isLive != true && job?.undoing != true }
@@ -244,6 +252,7 @@ public final class SessionModel {
 
     /// The socket closed (it may come back).
     public func socketLost() {
+        if history.pending != nil { history.fail("Disconnected. Reopen History to try again.") }
         // The rest of a response cannot arrive on a dead socket; the player keeps its account, so a
         // resumed session's audio.flush gets the right played_ms.
         effects?.silenceVoice()
@@ -319,6 +328,8 @@ public final class SessionModel {
             memory.loading = false
             memory.deleting = []
             memory.refusal = nil
+        case .historyResult(let result):
+            if history.receive(result) { listChats(history.query) }
         case .memoryAdded(let added):
             showSystemLine("remembered: \(added.text)")
             if memory.open { refreshMemory() }
@@ -694,14 +705,47 @@ public final class SessionModel {
         await effects?.stopAudio()
     }
 
+    public func listChats(_ query: String = "", more: Bool = false) {
+        requestHistory(HistoryRequest(action: "list", query: String(query.unicodeScalars.prefix(200)),
+                                      offset: more ? history.items.count : nil))
+    }
+
+    public func openChat(_ id: String) {
+        guard canSwitchChat, id != chatID else { return }
+        requestHistory(HistoryRequest(action: "open", chat: id))
+    }
+
+    public func renameChat(_ id: String, title: String) {
+        let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        requestHistory(HistoryRequest(action: "rename", chat: id, title: String(text.unicodeScalars.prefix(100))))
+    }
+
+    public func deleteChat(_ id: String) {
+        guard id != chatID else { return }
+        requestHistory(HistoryRequest(action: "delete", chat: id))
+    }
+
+    private func requestHistory(_ request: HistoryRequest) {
+        guard !history.busy else { return }
+        guard hasHistory, connected, !controlRunning, effects?.send(.historyRequest(request)) == true else {
+            history.fail(controlRunning ? "Finish app control first." : "History is unavailable. Check the connection.")
+            return
+        }
+        history.begin(request)
+    }
+
     /// The controller closes the old link before clearing the UI and starting a fresh brain.
-    public func clearChat() {
+    public func clearChat(restoring chat: SavedChat? = nil, temporary: Bool = false) {
         guard !liveRequested, canSwitchChat else { return }
         linkChanged(.connecting)
         socketLost()
+        history.clear()
+        temporaryChat = temporary
+        chatID = chat?.id ?? UUID().uuidString
         freshChat = true
         usage = nil
-        transcript = []
+        transcript = chat?.lines ?? []
         localLines = 0
         job = nil
         jobHistory = []

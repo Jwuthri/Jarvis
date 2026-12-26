@@ -67,6 +67,7 @@ from jarvis.lifecycle.cost import (
     LivePrice,
     cap_warning_text,
 )
+from jarvis.history import ChatStore, STORAGE_ERRORS
 from jarvis.lifecycle.frames import (
     MAX_FRAME_BYTES,
     PAUSED,
@@ -573,6 +574,7 @@ class Session:
         wake_on_voice: bool = True,
         echo_guard: str = DEFAULT_ECHO_GUARD,
         memory: MemoryStore | None = None,
+        history: ChatStore | None = None,
         summary_model: SummaryModel | None = None,
         meter: CostMeter | None = None,
         settings: SettingsPort | None = None,
@@ -638,6 +640,8 @@ class Session:
         self._echo_guard = EchoGuard(echo_guard, rate=self._backend.caps.audio_out_rate, clock=clock)
         self._guard_numbers = itertools.count(1)
         self._memory = memory
+        self._history = history
+        self._saving: asyncio.Task[None] | None = None
         self._summary_model = summary_model
         self._summary_tasks: set[asyncio.Task[None]] = set()
         self._meter = meter
@@ -822,7 +826,7 @@ class Session:
                 "model": self._model,
                 "voice": self._voice,
                 "audio": {"in_rate": caps.audio_in_rate, "out_rate": caps.audio_out_rate, "echo_cancel": aec.available()},
-                "caps": {"video": caps.video, "max_fps": caps.max_fps},
+                "caps": {"video": caps.video, "max_fps": caps.max_fps, **({"history": True} if self._history else {})},
                 "sync": {
                     "confirms": [] if self._confirm is None else [self._confirm.pending(self._clock())],
                     "questions": [], "jobs": self._sync_jobs(), "halted": self._halted, "pace": self._pace.to_json(),
@@ -1093,6 +1097,7 @@ class Session:
         if self._usage_timer is not None:
             self._usage_timer.cancel()
         await self._tools.close()
+        await self._flush_history()
         if self._summary_tasks:
             _, pending = await asyncio.wait(self._summary_tasks, timeout=SUMMARY_SHUTDOWN_WAIT_S)
             if pending:
@@ -1158,6 +1163,50 @@ class Session:
         """The user's Cancel click on a download."""
         await provider_catalog.cancel_download(message["id"], self._send)
 
+    async def _flush_history(self) -> None:
+        if self._saving is not None:
+            await asyncio.shield(self._saving)
+
+    def _archive(self, turn: str, role: str, text: str, cut: bool = False, image: str | None = None) -> None:
+        """Serial writes off the event loop. Capture ids before yielding, including before a new chat."""
+        store, chat, session, previous = self._history, self._chat_id, self._session_id, self._saving
+        if store is None or not chat or not session:
+            return
+
+        async def save() -> None:
+            if previous is not None:
+                await previous
+            try:
+                await asyncio.to_thread(store.save, chat, f"{session}:{turn}", role, text, cut, image)
+            except STORAGE_ERRORS:
+                if session == self._session_id:
+                    await self._send_error("history_failed", "A message could not be saved to local history. Check available disk space.")
+
+        self._saving = self._spawn(save())
+
+    async def _on_history_request(self, message: dict[str, Any]) -> None:
+        link = self._link
+        error = None
+        store = self._history
+        if store is None:
+            error = "Chat history is unavailable."
+        elif self._jobs is not None and self._jobs.control_running:
+            error = "Stop app control before viewing or changing history."
+        elif message["action"] == "delete" and message.get("chat") == self._chat_id:
+            error = "Start a new chat before deleting this one."
+        else:
+            try:
+                await self._flush_history()
+                results = await asyncio.to_thread(store.query, message)
+            except STORAGE_ERRORS:
+                error = "Could not access the local chat archive."
+        if error:
+            results = [{"action": "error", "error": error}]
+        for result in results:
+            if self._link is not link:
+                break
+            await self._send({"type": "history.result", "request": message["request"], **result})
+
     async def _on_memory_list(self, message: dict[str, Any]) -> None:
         if self._memory is None:
             await self._send_error("memory_off", "memory.list ignored: the brain was started with --no-memory")
@@ -1199,12 +1248,27 @@ class Session:
         if self._backend_task is not None:
             await self._send_error("already_live", "live.start ignored: the live session is already running")
             return
-        self._fresh_chat = message.get("fresh", False)
+        self._temporary = message.get("temporary", False)
+        self._fresh_chat = self._temporary or message.get("fresh", False)
+        self._chat_id = None if self._temporary else message.get("chat")
         self._run_voice = message.get("voice", self._voice)
         self._run_language = message.get("language", self._language)
         self._chat_shot = None
         self._turn_log = TurnLog()  # a new live run; the last one's turns went to on_run_end
         self._replay_due = False
+        if self._chat_id and self._history:
+            link = self._link
+            try:
+                await self._flush_history()
+                turns = await asyncio.to_thread(self._history.recent, self._chat_id)
+                if self._closing or self._link is not link:
+                    return
+                self._turn_log.restore(turns)
+                self._replay_due = bool(turns)
+            except STORAGE_ERRORS:
+                await self._send_error("history_failed", "Local history is unavailable. Previous messages could not be loaded.")
+            if self._closing or self._link is not link:
+                return
         # A new live run is a new provider conversation: it does not resume the last run's.
         self._resume_token = None
         await self._connect()
@@ -1217,12 +1281,16 @@ class Session:
         block = "" if self._fresh_chat or self._memory is None else self._memory.instructions_block()
         if block:
             instructions = f"{instructions}\n\n{block}"
+        tools = self._tools.declarations()
+        if self._temporary:
+            instructions += "\nThis chat is temporary. Do not attempt to save facts or use the remember tool."
+            tools = [tool for tool in tools if tool["name"] != "remember"]
         cfg = SessionConfig(
             model=self._model,
             instructions=instructions,
             voice=self._run_voice,
             language=self._run_language,
-            tools=self._tools.declarations(),
+            tools=tools,
             resume_token=self._resume_token,
         )
         # Every backend numbers its responses from 1. The new connection's numbers continue after the
@@ -1334,7 +1402,10 @@ class Session:
             log.exception("live backend rejected typed text")
             await self._send_error("backend_failed", f"text not delivered: {type(exc).__name__}: {exc}")
             return
-        self._turn_log.add("user", text)
+        if backend is self._backend:
+            self._typed_turn += 1
+            self._archive(f"typed:{self._typed_turn}", "typed", text, image=base64.b64encode(image).decode("ascii") if image else None)
+            self._turn_log.add("user", text)
 
     async def _on_playback(self, message: dict[str, Any]) -> None:
         stream = message["response"]
@@ -2097,7 +2168,7 @@ class Session:
     def _report_heard(self) -> None:
         """A provider connection of the run closed: summarise its heard turns into memory, in a task."""
         turns = self._turn_log.take_segment()
-        if self._summary_model is None or not turns:
+        if self._temporary or self._summary_model is None or not turns:
             return
         if self._meter is not None and "day" in self._meter.capped:
             log.info("no session summary: today's spending cap holds")
@@ -2371,6 +2442,9 @@ class Session:
         log.info("live run ended (%s); usage %s", why, json.dumps(self.run_usage.summary()))
 
     def _reset_session_state(self) -> None:
+        self._temporary = False
+        self._chat_id: str | None = None
+        self._typed_turn = 0
         self._fresh_chat = False
         self._chat_shot: tuple[bytes, str] | None = None
         self._job_view = None
@@ -2618,7 +2692,8 @@ class Session:
 
     def _tool_view(self) -> SessionView:
         age = None if self._last_user_input is None else self._clock() - self._last_user_input
-        return SessionView(live=self._connected, halted=self._halted, screen_on=self._feeds["screen"].on, user_input_age_s=age)
+        return SessionView(live=self._connected, halted=self._halted, screen_on=self._feeds["screen"].on,
+                           user_input_age_s=age, temporary=self._temporary)
 
     async def _deliver_tool_result(
         self, call_id: str, name: str, result: dict[str, Any], scheduling: ToolScheduling
@@ -2980,6 +3055,8 @@ class Session:
     async def _send(self, message: dict[str, Any]) -> bool:
         """Send ``message`` to the client; False if no client received it. Nothing but the welcome goes
         to a client that has not had its welcome yet."""
+        if message["type"] == "transcript" and message["final"]:
+            self._archive(str(message["turn"]), message["role"], message["text"], message.get("cut", False), message.get("image"))
         if self._link is None:
             return False
         if not self._welcomed and message["type"] != "welcome":

@@ -5,7 +5,7 @@ import Observation
 /// What the views ask of the app beyond the session model: the brain process, the windows.
 @MainActor
 public protocol AppCommands: AnyObject {
-    func newChat()
+    func newChat(temporary: Bool)
     func restartBrain()
     func reconnect()
     func showSettings()
@@ -65,11 +65,13 @@ public final class UIState {
     var loadingPicture: UUID?
     var preview: ChatPreview?
     public var typed = ""
+    var historyOpen = false
 
     public func clearChat() {
         FrameImages.cache.removeAllObjects()
         finder.close()
         finder.view = nil
+        historyOpen = false
         loadingPicture = nil
         picture = nil
         preview = nil

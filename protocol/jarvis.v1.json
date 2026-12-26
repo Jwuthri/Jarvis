@@ -48,6 +48,7 @@
         {"$ref": "#/$defs/task.undo"},
         {"$ref": "#/$defs/approval.revoke"},
         {"$ref": "#/$defs/memory.list"},
+        {"$ref": "#/$defs/history.request"},
         {"$ref": "#/$defs/memory.delete"},
         {"$ref": "#/$defs/interrupt"},
         {"$ref": "#/$defs/halt"},
@@ -85,6 +86,7 @@
         {"$ref": "#/$defs/question.closed"},
         {"$ref": "#/$defs/memory.added"},
         {"$ref": "#/$defs/memory.items"},
+        {"$ref": "#/$defs/history.result"},
         {"$ref": "#/$defs/usage"},
         {"$ref": "#/$defs/error"},
         {"$ref": "#/$defs/pong"},
@@ -306,6 +308,8 @@
       "type": "object",
       "properties": {
         "type": {"const": "live.start"},
+        "chat": {"$ref": "#/$defs/id"},
+        "temporary": {"type": "boolean", "description": "Skip the local archive, memory recall, remember tool and summaries. Takes precedence over chat."},
         "fresh": {"type": "boolean", "description": "Skip loading saved memories for this live run, including wakes and reconnects. Does not delete them or change memory settings."},
         "voice": {"type": "string", "minLength": 1, "maxLength": 64},
         "language": {"type": "string", "description": "BCP-47 tag.", "minLength": 2, "maxLength": 35}
@@ -464,6 +468,37 @@
       "required": ["type", "id"],
       "examples": [{"type": "model.download", "id": "qwen3-asr-0.6b"}]
     },
+    "history.request": {
+      "title": "Local chat history",
+      "type": "object",
+      "properties": {
+        "type": {"const": "history.request"}, "request": {"$ref": "#/$defs/id"},
+        "action": {"enum": ["list", "open", "rename", "delete"]}, "chat": {"$ref": "#/$defs/id"},
+        "query": {"type": "string", "maxLength": 200}, "offset": {"type": "integer", "minimum": 0, "maximum": 10000000},
+        "title": {"type": "string", "minLength": 1, "maxLength": 100}
+      },
+      "required": ["type", "request", "action"],
+      "examples": [{"type": "history.request", "request": "1", "action": "list"}]
+    },
+    "history.result": {
+      "title": "Local history results. An open request streams one message per line and ends with open.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "history.result"}, "request": {"$ref": "#/$defs/id"},
+        "action": {"enum": ["list", "line", "open", "rename", "delete", "error"]}, "chat": {"$ref": "#/$defs/id"},
+        "error": {"type": "string"}, "more": {"type": "boolean"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+          "id": {"$ref": "#/$defs/id"}, "title": {"type": "string"}, "updated": {"type": "number"},
+          "count": {"type": "integer"}, "pictures": {"type": "boolean"}
+        }, "required": ["id", "title", "updated", "count", "pictures"]}},
+        "line": {"type": "object", "properties": {
+          "id": {"$ref": "#/$defs/id"}, "role": {"enum": ["typed", "user", "model"]}, "text": {"type": "string"},
+          "cut": {"type": "boolean"}, "image": {"type": "string", "maxLength": 2796204}
+        }, "required": ["id", "role", "text", "cut"]}
+      },
+      "required": ["type", "request", "action"],
+      "examples": [{"type": "history.result", "request": "1", "action": "list", "items": [], "more": false}]
+    },
     "memory.list": {
       "title": "memory.list (client to brain)",
       "description": "Ask for memory.items. Refused with error 'memory_off' when the brain was started with --no-memory.",
@@ -593,6 +628,7 @@
           "type": "object",
           "properties": {
             "video": {"enum": ["frames", "images", "none"]},
+            "history": {"type": "boolean"},
             "max_fps": {"type": "number", "minimum": 0, "maximum": 30}
           },
           "required": ["video", "max_fps"]

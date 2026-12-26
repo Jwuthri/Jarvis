@@ -57,6 +57,10 @@ class TurnLog:
         """The newest turns, oldest first."""
         return tuple(self._recent)
 
+    def restore(self, turns: list[HeardTurn]) -> None:
+        """Seed a resumed chat without summarizing old turns again."""
+        self._recent.extend(turns)
+
     def take_segment(self) -> tuple[HeardTurn, ...]:
         """The turns since the last call, oldest first; the next call starts empty. The recent turns stay."""
         turns = tuple(self._segment)

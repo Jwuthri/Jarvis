@@ -134,9 +134,10 @@ public struct AudioRates: Codable, Sendable, Equatable {
 public struct VideoCaps: Codable, Sendable, Equatable {
     public var video: String
     public var maxFps: Double
+    public var history: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case video, maxFps = "max_fps"
+        case video, maxFps = "max_fps", history
     }
 }
 
@@ -184,11 +185,15 @@ public struct LiveStart: Codable, Sendable, Equatable {
     public var voice: String?
     public var language: String?
     public var fresh: Bool?
+    public var chat: String?
+    public var temporary: Bool?
 
-    public init(voice: String? = nil, language: String? = nil, fresh: Bool? = nil) {
+    public init(voice: String? = nil, language: String? = nil, fresh: Bool? = nil, chat: String? = nil, temporary: Bool? = nil) {
         self.voice = voice
         self.language = language
         self.fresh = fresh
+        self.chat = chat
+        self.temporary = temporary
     }
 }
 
@@ -410,6 +415,7 @@ public enum ClientMessage: Sendable, Equatable {
     case interrupt
     case approvalRevoke(ApprovalRevoke)
     case memoryList
+    case historyRequest(HistoryRequest)
     case memoryDelete(MemoryRef)
     case halt(Reason)
     case resume(Reason)
@@ -425,6 +431,7 @@ public enum ClientMessage: Sendable, Equatable {
     case settingsApply(JSONValue)
 
     public static let allTypes: Set<String> = [
+        "history.request",
         "hello", "live.start", "live.stop", "text", "media.state", "playback", "confirm.reply", "question.reply",
         "task.steer", "task.stop", "task.undo", "interrupt", "approval.revoke", "memory.list", "memory.delete", "halt",
         "resume", "wake", "ping", "client.result", "snapshot.failed", "model.download", "model.cancel", "settings.apply",
@@ -449,6 +456,7 @@ public enum ClientMessage: Sendable, Equatable {
         case .interrupt: "interrupt"
         case .approvalRevoke: "approval.revoke"
         case .memoryList: "memory.list"
+        case .historyRequest: "history.request"
         case .memoryDelete: "memory.delete"
         case .halt: "halt"
         case .resume: "resume"
@@ -712,6 +720,7 @@ public enum BrainMessage: Sendable, Equatable {
     case questionClosed(QuestionClosed)
     case memoryAdded(MemoryAdded)
     case memoryItems(MemoryItems)
+    case historyResult(HistoryResult)
     case usage(Usage)
     case error(BrainError)
     case pong(Clock)
@@ -723,6 +732,7 @@ public enum BrainMessage: Sendable, Equatable {
     case unknown(type: String)
 
     public static let allTypes: Set<String> = [
+        "history.result",
         "welcome", "state", "transcript", "audio.begin", "audio.flush", "audio.end", "capture.pace",
         "snapshot.request", "snapshot.cancel", "tool", "task", "confirm.request", "confirm.closed", "approvals",
         "cursor", "job.frame", "question", "question.closed", "memory.added", "memory.items", "usage", "error", "pong", "client.call",
@@ -770,6 +780,7 @@ extension ClientMessage: Codable {
         case "interrupt": self = .interrupt
         case "approval.revoke": self = .approvalRevoke(try ApprovalRevoke(from: decoder))
         case "memory.list": self = .memoryList
+        case "history.request": self = .historyRequest(try HistoryRequest(from: decoder))
         case "memory.delete": self = .memoryDelete(try MemoryRef(from: decoder))
         case "halt": self = .halt(try Reason(from: decoder))
         case "resume": self = .resume(try Reason(from: decoder))
@@ -801,6 +812,7 @@ extension ClientMessage: Codable {
         case .taskStop(let m), .taskUndo(let m): m
         case .approvalRevoke(let m): m
         case .memoryDelete(let m): m
+        case .historyRequest(let m): m
         case .halt(let m), .resume(let m), .wake(let m): m
         case .ping(let m): m
         case .clientResult(let m): m
@@ -837,6 +849,7 @@ extension BrainMessage: Codable {
         case "question.closed": self = .questionClosed(try QuestionClosed(from: decoder))
         case "memory.added": self = .memoryAdded(try MemoryAdded(from: decoder))
         case "memory.items": self = .memoryItems(try MemoryItems(from: decoder))
+        case "history.result": self = .historyResult(try HistoryResult(from: decoder))
         case "usage": self = .usage(try Usage(from: decoder))
         case "error": self = .error(try BrainError(from: decoder))
         case "pong": self = .pong(try Clock(from: decoder))
@@ -876,6 +889,7 @@ extension BrainMessage: Codable {
         case .questionClosed(let m): ("question.closed", m)
         case .memoryAdded(let m): ("memory.added", m)
         case .memoryItems(let m): ("memory.items", m)
+        case .historyResult(let m): ("history.result", m)
         case .usage(let m): ("usage", m)
         case .error(let m): ("error", m)
         case .pong(let m): ("pong", m)
