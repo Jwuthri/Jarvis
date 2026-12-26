@@ -124,7 +124,7 @@ final class AppController: SessionEffects, AppCommands {
         overlay.hide()
         panels.hide()
         hotKey.unregister()
-        if model.liveRequested { await model.stop() }
+        await model.stop()
         closeLink()
         await brain.stop(quitting: true)
     }
@@ -209,6 +209,11 @@ final class AppController: SessionEffects, AppCommands {
             agreement.offline = settings.status.offline ?? agreement.offline
         }
         model.receive(message)
+        if case .error(let error) = message, error.code == "voice_unavailable", model.liveRequested {
+            // The brain rejected live.start. Release the mic and make Start available for a retry.
+            model.showNotice(error.message)
+            Task { await model.stop() }
+        }
         if case .settings = message, !restarting, let choice = pendingChoice {
             pendingChoice = nil
             choose(choice)
@@ -315,6 +320,19 @@ final class AppController: SessionEffects, AppCommands {
     }
 
     // MARK: - AppCommands
+
+    func newChat() {
+        guard !restarting, !model.starting, model.job?.isLive != true else { return }
+        panels.closeConsole(because: "new chat")
+        model.linkChanged(.connecting)
+        closeLink()
+        ui.clearChat()
+        Task {
+            await model.stop()
+            model.clearChat()
+            restartBrain()
+        }
+    }
 
     func showSettings() {
         panels.closeConsole(because: "Settings opens")

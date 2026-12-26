@@ -95,6 +95,7 @@ const ROLES = [
   { id: 'control', label: 'Control (mouse and keyboard)', short: 'Control' },
   { id: 'summary', label: 'Memory summaries', short: 'Memory' },
   { id: 'talk', label: 'Talk (answers when the voice is on this Mac)', short: 'Talk' },
+  { id: 'decision', label: 'Decision model (quick checks while Jarvis acts in apps)', short: 'Decisions' },
 ];
 const PACKAGES = { anthropic: 'anthropic==2.3.0', openai: 'openai==3.42.1', gemini: 'google-genai==3.9.0', xai: 'openai==3.42.1', openrouter: 'openai==3.42.1' };
 const CREDENTIALS = {
@@ -133,6 +134,7 @@ const CURATED = {
     anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'], openai: ['gpt-6-luna', 'gpt-6.1-terra'], gemini: ['gemini-helium', 'gemini-4-hydrogen'],
     xai: ['grok-4.7'], openrouter: ['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'google/gemini-helium'], local: ['qwen3:4b-instruct-2507', 'qwen3:8b'],
   },
+  decision: { openai: ['gpt-6-luna'], gemini: ['gemini-decision-2'], openrouter: ['typesafe/jev-1.14'], local: ['selfjev-4b-vision'] },
   talk: { anthropic: [], openai: ['gpt-6-luna', 'gpt-6.1-terra'], gemini: [], xai: [], openrouter: [], local: ['qwen3:4b-instruct-2507'] },
 };
 const LABELS = { 'claude-haiku-5-5': 'Haiku 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2' };
@@ -152,6 +154,7 @@ const PRESETS = [
     id: 'recommended', label: 'Recommended',
     note: 'Claude has no live voice in Jarvis, so the voice is OpenAI; Claude does the rest. This mix needs two keys. Tested on real models: voice, zoom and read jobs. Pick All OpenAI for one key (not tested yet).',
     roles: {
+      decision: role('openai', 'gpt-6-luna'),
       voice: { provider: 'openai', model: 'gpt-realtime-2.1', voice: 'marin' }, vision: role('anthropic', 'claude-haiku-5-5'),
       worker: role('anthropic', 'claude-sonnet-5-5'), control: role('anthropic', 'claude-sonnet-5-5'), summary: role('anthropic', 'claude-haiku-5-5'),
     },
@@ -160,6 +163,7 @@ const PRESETS = [
   {
     id: 'all_openai', label: 'All OpenAI', note: 'Everything on OpenAI: one key. Not tested yet.',
     roles: {
+      decision: role('openai', 'gpt-6-luna'),
       voice: { provider: 'openai', model: 'gpt-realtime-2.1', voice: 'marin' }, vision: role('openai', 'gpt-6.1-terra'),
       worker: role('openai', 'gpt-6.2-sol'), control: role('openai', 'gpt-6.1-terra'), summary: role('openai', 'gpt-6-luna'),
     },
@@ -168,6 +172,7 @@ const PRESETS = [
   {
     id: 'all_google', label: 'All Google', note: 'Everything on Google Gemini: one key. Not tested yet.',
     roles: {
+      decision: role('gemini', 'gemini-decision-2'),
       voice: { provider: 'gemini', model: 'gemini-live-1', voice: 'Zephyr' }, vision: role('gemini', 'gemini-4-hydrogen'),
       worker: role('gemini', 'gemini-4-neon'), control: role('gemini', 'gemini-4-hydrogen'), summary: role('gemini', 'gemini-helium'),
     },
@@ -185,6 +190,7 @@ const PRESETS = [
     id: 'openrouter', label: 'OpenRouter',
     note: 'The voice stays on OpenAI (OpenRouter has no live voice in Jarvis); one OpenRouter key for everything but the voice. OpenRouter passes your data on to the company that runs each model. Not tested yet.',
     roles: {
+      decision: role('openrouter', 'typesafe/jev-1.14'),
       voice: { provider: 'openai', model: 'gpt-realtime-2.1', voice: 'marin' }, vision: role('openrouter', 'anthropic/claude-haiku-5.5'),
       worker: role('openrouter', 'anthropic/claude-sonnet-5.5'), control: role('openrouter', 'anthropic/claude-sonnet-5.5'),
       summary: role('openrouter', 'anthropic/claude-haiku-5.5'),
@@ -196,6 +202,7 @@ const PRESETS = [
     note: "Every model runs on this Mac through Ollama or LM Studio, speech through a whisper server or the Mac app's Apple speech, and Jarvis "
       + 'refuses other connections. The models take about 11 GB of disk; 16 GB of memory or more is likely needed (not measured). Not tested yet.',
     roles: {
+      decision: role('local', 'selfjev-4b-vision'),
       voice: { provider: 'local', model: 'whisper-server', voice: 'default' }, talk: role('local', 'qwen3:4b-instruct-2507'),
       vision: role('local', 'qwen3-vl:4b-instruct'), worker: role('local', 'qwen3:8b'), control: role('local', 'qwen3-vl:4b-instruct'),
       summary: role('local', 'qwen3:4b-instruct-2507'),
@@ -467,7 +474,7 @@ test('fieldId turns a field path into an element id, list entries included', () 
 test('the roles line names what each role runs, in catalogue order', () => {
   assert.equal(
     rolesLine(makeSettings()),
-    'Voice: OpenAI gpt-realtime-2.1 | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: Claude Haiku 5.5',
+    'Voice: OpenAI gpt-realtime-2.1 | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: Claude Haiku 5.5 | Decisions: OpenAI gpt-6-luna',
   );
   const fake = makeSettings();
   fake.running[0] = { role: 'voice', state: 'ready', provider: 'fake', model: 'parrot' };
@@ -490,7 +497,7 @@ test('the roles line appends each problem once: keys, packages, an unavailable v
   });
   assert.equal(
     rolesLine(settings),
-    'Voice: unavailable | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: unavailable'
+    'Voice: unavailable | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: unavailable | Decisions: OpenAI gpt-6-luna'
       + ' · key not found: Anthropic (Claude) · key not found: xAI (Grok) · package missing: Google (Gemini) · Voice unavailable · 2 folders missing',
   );
   const one = makeSettings({ values: withAccess({ write_roots: ['/Users/you/a'] }), missing: ['access.write_roots[0]'] });
@@ -528,9 +535,9 @@ test('a role row has one chip: unavailable first, then not tested, then tested',
 
   const { ui } = openPanel(makeSettings({ missingKeys: ['anthropic'], missingPackages: ['openai'] }));
   const rows = nodes(ui).filter((node) => node.className === 'settings-role');
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   for (const row of rows) assert.equal([...row.walk()].filter((node) => node.className === 'chip').length, 1);
-  assert.deepEqual(texts(ui, 'chip'), ['tested', 'tested', 'tested: read jobs only', 'not tested yet', 'not tested yet']);
+  assert.deepEqual(texts(ui, 'chip'), ['tested', 'tested', 'tested: read jobs only', 'not tested yet', 'not tested yet', 'not tested yet']);
 });
 
 test('the keys block has one line per provider the draft uses, with the worst state of its choices', () => {
@@ -560,11 +567,11 @@ test('the keys block has one line per provider the draft uses, with the worst st
   // The xAI voice needs no package, the xAI chat roles do: the line reports the chat roles' missing package.
   const xai = applyPreset(RECOMMENDED, PRESETS[3], []).values;
   assert.deepEqual(providerStatus(makeSettings({ missingPackages: ['xai'] }), xai).map(({ text }) => text), [
-    'xAI (Grok): package missing (pip install openai==3.42.1)',
+    'OpenAI: ready', 'xAI (Grok): package missing (pip install openai==3.42.1)',
   ]);
   const voiceOnly = withRoles({ voice: xai.roles.voice });
   assert.deepEqual(providerStatus(makeSettings({ missingPackages: ['xai'] }), voiceOnly).map(({ text }) => text), [
-    'Anthropic (Claude): ready', 'xAI (Grok): ready',
+    'Anthropic (Claude): ready', 'OpenAI: ready', 'xAI (Grok): ready',
   ]);
 });
 
@@ -1045,6 +1052,15 @@ test('a settings message keeps a dirty draft of the same revision and replaces i
   assert.equal(panel.draft.language, 'en-US');
 });
 
+test('the fake voice opens on the conversation with optional key warnings visible', () => {
+  const { panel, ui } = makePanel();
+  const settings = makeSettings({ missingKeys: ['anthropic'] });
+  settings.running[0] = { role: 'voice', state: 'ready', provider: 'fake', model: 'parrot' };
+  panel.onSettings(settings);
+  assert.equal(ui.settingsPanel.hidden, true);
+  assert.match(rolesLine(settings), /key not found: Anthropic/);
+});
+
 test('the panel opens by itself once per problem, with the focus on its heading', () => {
   const { panel, ui } = makePanel();
   panel.onSettings(makeSettings());
@@ -1124,12 +1140,13 @@ const ON_THIS_MAC = PRESETS.find((preset) => preset.id === 'on_this_mac');
 const ALL_LOCAL = { ...applyPreset(RECOMMENDED, ON_THIS_MAC, []).values };
 
 test('the talk row, its roles-line entry and its keys line appear only with the voice on this Mac', () => {
-  const { panel, ui } = openPanel(makeSettings({ missingKeys: ['openai'] }));
+  // Keep decisions local so only the talk model needs OpenAI after switching voices.
+  const { panel, ui } = openPanel(makeSettings({ values: withRoles({ decision: ON_THIS_MAC.roles.decision }), missingKeys: ['openai'] }));
   assert.equal(byId(ui, 'set-roles-talk-provider'), null);
-  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 5);
+  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 6);
   change(byId(ui, 'set-roles-voice-provider'), 'local');
   assert.deepEqual(panel.draft.roles.voice, LOCAL_VOICE);
-  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 6);
+  assert.equal(nodes(ui).filter((node) => node.className === 'settings-role').length, 7);
   const talk = byId(ui, 'set-roles-talk-provider');
   assert.deepEqual(talk.children.map((o) => [o.value, o.disabled]), [
     ['anthropic', true], ['openai', false], ['gemini', true], ['xai', true], ['openrouter', true], ['local', false],
@@ -1142,12 +1159,12 @@ test('the talk row, its roles-line entry and its keys line appear only with the 
   // Back on a realtime voice, the talk model runs nowhere: no row, and its key is not needed.
   change(byId(ui, 'set-roles-voice-provider'), 'gemini');
   assert.equal(byId(ui, 'set-roles-talk-provider'), null);
-  assert.deepEqual(texts(ui, 'key-line'), ['Anthropic (Claude): ready', 'Google (Gemini): ready']);
+  assert.deepEqual(texts(ui, 'key-line'), ['Anthropic (Claude): ready', 'Google (Gemini): ready', 'On this Mac (Ollama, LM Studio): no key needed']);
 
   const values = withRoles({ voice: LOCAL_VOICE, talk: role('openai', 'gpt-6-luna') });
   assert.equal(
     rolesLine(makeSettings({ values })),
-    'Voice: This Mac whisper-server | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: Claude Haiku 5.5 | Talk: OpenAI gpt-6-luna',
+    'Voice: This Mac whisper-server | Zoom: Claude Haiku 5.5 | Jobs: Claude Sonnet 5.5 | Control: off | Memory: Claude Haiku 5.5 | Talk: OpenAI gpt-6-luna | Decisions: OpenAI gpt-6-luna',
   );
   assert.doesNotMatch(rolesLine(makeSettings()), /Talk/);
 });

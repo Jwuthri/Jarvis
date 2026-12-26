@@ -231,8 +231,17 @@ class LoopTest(WorkerFixture):
     async def retry_pause(self, model: ScriptedModel, limits: Limits = Limits()) -> tuple[asyncio.Future[Any], float]:
         """Run a job whose first model call fails; the pause before the retry, then the job, released."""
         clock = ManualClock()
-        task = asyncio.ensure_future(self.worker(model, limits=limits, clock=lambda: clock.now, sleep=clock.sleep).run("job-1", "g", self.on_step))
-        await until(lambda: len(model.requests) == 1 and clock.waiting())
+        retrying = asyncio.Event()
+
+        async def sleep(seconds: float) -> None:
+            # The call deadline sleeps in a separate task. Advancing that timer before
+            # the worker reaches its own retry sleep can leave the latter waiting forever.
+            if asyncio.current_task() is task:
+                retrying.set()
+            await clock.sleep(seconds)
+
+        task = asyncio.create_task(self.worker(model, limits=limits, clock=lambda: clock.now, sleep=sleep).run("job-1", "g", self.on_step))
+        await asyncio.wait_for(retrying.wait(), timeout=2)
         (pause,) = clock.waiting()
         self.assertEqual(len(model.requests), 1)  # nothing is sent during the pause
         clock.advance(pause)

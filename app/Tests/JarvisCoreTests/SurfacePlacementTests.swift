@@ -4,8 +4,8 @@ import Testing
 @testable import JarvisCore
 
 @Suite struct SurfacePlacementTests {
-    private let gap = 6.0
-    private let margin = 20.0
+    private let gap: CGFloat = 6
+    private let margin: CGFloat = 20
     private let capsuleContent = CGSize(width: 300, height: 44)
     private let consoleContent = CGSize(width: 380, height: 1335)
 

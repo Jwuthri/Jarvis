@@ -5,6 +5,9 @@ const ui = {
   browserBanner: document.getElementById('browser-banner'),
   notice: document.getElementById('notice'),
   badge: document.getElementById('state-badge'),
+  sessionHeading: document.getElementById('session-heading'),
+  sessionHint: document.getElementById('session-hint'),
+  copyTranscript: document.getElementById('copy-transcript'),
   micLight: document.getElementById('mic-light'),
   startButton: document.getElementById('start-button'),
   shareButton: document.getElementById('share-button'),
@@ -58,6 +61,17 @@ const ui = {
   approvalList: document.getElementById('approval-list'),
   approvalRevoke: document.getElementById('approval-revoke'),
   textForm: document.getElementById('text-form'),
+  newChat: document.getElementById('new-chat'),
+  attachPicture: document.getElementById('attach-picture'),
+  imageFile: document.getElementById('image-file'),
+  pictureDraft: document.getElementById('picture-draft'),
+  pictureThumb: document.getElementById('picture-thumb'),
+  pictureLabel: document.getElementById('picture-label'),
+  removePicture: document.getElementById('remove-picture'),
+  pictureDialog: document.getElementById('picture-dialog'),
+  picturePreview: document.getElementById('picture-preview'),
+  savePicture: document.getElementById('save-picture'),
+  starters: document.getElementById('starters'),
   textInput: document.getElementById('text-input'),
   textSend: document.getElementById('text-send'),
   stats: document.getElementById('stats'),
@@ -68,7 +82,31 @@ function isChromeDesktop() {
   return data !== undefined && !data.mobile && data.brands.some((entry) => entry.brand === 'Google Chrome');
 }
 
+// The same contour lines as VoiceStage, behind a still of the Mac client's Metal shader.
+function drawWaves(canvas) {
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const { width, height } = canvas;
+  const ink = context.createLinearGradient(0, 0, width, 0);
+  ['transparent', '#7ec9ff', '#9dbaff', '#bd9cff', 'transparent'].forEach((color, i) => ink.addColorStop(i / 4, color));
+  context.strokeStyle = ink;
+  context.lineWidth = 1.6;
+  for (let line = 0; line <= 28; line++) {
+    const t = line / 28;
+    context.globalAlpha = 0.1 + 0.27 * Math.sin(Math.PI * t) ** 4;
+    context.beginPath();
+    for (let point = 0; point <= 180; point++) {
+      const x = point / 180;
+      const bend = Math.sin(13 * x + 2.3 * t) * 0.12 + Math.sin(22 * x - 1.6 * t) * 0.07;
+      const y = 0.5 + (bend + (t - 0.5) * 0.22) * Math.sin(Math.PI * x);
+      context.lineTo(x * width, y * height);
+    }
+    context.stroke();
+  }
+}
+
 function main() {
+  drawWaves(document.getElementById('waves'));
   if (!isChromeDesktop()) ui.browserBanner.hidden = false;
   const token = new URLSearchParams(location.hash.slice(1)).get('t');
   if (token === null || token === '') {

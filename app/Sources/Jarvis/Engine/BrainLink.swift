@@ -302,8 +302,10 @@ final class BrainLink: NSObject, URLSessionWebSocketDelegate, @unchecked Sendabl
     }
 
     private func onMain(_ body: @escaping @MainActor (Handlers) -> Void) {
-        let handlers = handlers
-        DispatchQueue.main.async { MainActor.assumeIsolated { body(handlers) } }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.state.with({ $0.closed }) else { return }
+            MainActor.assumeIsolated { body(self.handlers) }
+        }
     }
 
     /// This process's monotonic clock in microseconds, for pings and frame headers.

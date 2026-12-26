@@ -22,15 +22,17 @@ public enum AppUpdate {
 
     /// Pull what ``check`` found and build the app. The running app is replaced only when the build worked.
     /// - Returns: the new app.
-    public static func install(repository: URL, built: String?) throws -> URL {
+    public static func install(repository: URL, built: String?, currentApp: URL = Bundle.main.bundleURL) throws -> URL {
         // Never merges or drops local work: git refuses when the folder has changes of its own in the way.
         let from = base(repository, built)
         _ = try run("git", ["merge", "--quiet", "--ff-only", "origin/main"], in: repository)
         if try !run("git", ["diff", "--name-only", from, "HEAD", "--", "requirements.txt"], in: repository).isEmpty {
             _ = try run(".venv/bin/python", ["-m", "pip", "install", "--quiet", "-r", "requirements.txt"], in: repository)
         }
-        _ = try run("app/scripts/build-app.sh", [], in: repository)
-        return repository.appending(path: "app/build/Jarvis.app")
+        // Keep an installed copy in Applications across updates, including the subsequent relaunch.
+        let installed = currentApp.standardizedFileURL.path == "/Applications/Jarvis.app"
+        _ = try run("app/scripts/build-app.sh", [installed ? "--install" : "--local"], in: repository)
+        return installed ? currentApp : repository.appending(path: "app/build/Jarvis.app")
     }
 
     /// The commit to compare with: the one the app was built from, or the folder's when that is unknown.

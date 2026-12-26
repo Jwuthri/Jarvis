@@ -534,21 +534,21 @@ final class MicConverter {
     }
 
     func convert(_ samples: [Float]) -> [Data] {
-        guard let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count)) else { return [] }
+        guard !samples.isEmpty,
+              let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count)) else { return [] }
         input.frameLength = AVAudioFrameCount(samples.count)
         samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         let capacity = AVAudioFrameCount(Double(samples.count) * outputFormat.sampleRate / inputFormat.sampleRate) + 64
         guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return [] }
-        var given = false
+        // The converter can request input more than once. Hand this buffer over exactly once.
+        let pending = Locked<AVAudioPCMBuffer?>(input)
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            if given {
-                inputStatus.pointee = .noDataNow
-                return nil
+            pending.with { buffer in
+                inputStatus.pointee = buffer == nil ? .noDataNow : .haveData
+                defer { buffer = nil }
+                return buffer
             }
-            given = true
-            inputStatus.pointee = .haveData
-            return input
         }
         guard status != .error, let channel = output.floatChannelData?[0] else { return [] }
         let converted = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))

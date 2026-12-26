@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import base64
 import copy
 import dataclasses
 import json
@@ -308,6 +309,33 @@ class AudioPathTest(SessionTestCase):
         await self.text(link, {"type": "playback", "response": 1, "played_ms": 10, "state": "done", "underruns": 0})
         await self.text(link, {"type": "playback", "response": 2, "played_ms": 10, "state": "done", "underruns": 0})
         self.assertEqual(link.states()[-1], "speaking")
+
+    async def test_picture_is_delivered_with_its_question_and_not_replayed_as_text(self) -> None:
+        self.make_session(ttfa_ms=0, pace=20.0)
+        link = await self.attach()
+        backend = await self.start_live(link)
+        jpeg = b"\xff\xd8\xffimage\xff\xd9"
+        await self.text(link, {"type": "text", "text": "What is this?", "image": base64.b64encode(jpeg).decode()})
+        await until(lambda: ("What is this?", "user") in backend.texts)
+        self.assertEqual(backend.image_sizes, [len(jpeg)])
+        self.assertNotIn(base64.b64encode(jpeg).decode(), str(backend.texts))
+
+    async def test_bad_pictures_do_not_send_an_orphan_question(self) -> None:
+        self.make_session()
+        link = await self.attach()
+        backend = await self.start_live(link)
+        for image in ["!!!!", "YWJjZA==", "/9j/AAAA"]:
+            await self.text(link, {"type": "text", "text": "What?", "image": image})
+        self.assertEqual(link.errors(), ["bad_message"] * 3)
+        self.assertEqual((backend.image_sizes, backend.texts), ([], []))
+
+    async def test_a_voice_without_images_rejects_the_entire_message(self) -> None:
+        self.make_session(max_fps=0)
+        link = await self.attach()
+        backend = await self.start_live(link)
+        await self.text(link, {"type": "text", "text": "What?", "image": "/9j/2Q=="})
+        self.assertEqual(link.errors(), ["no_vision"])
+        self.assertEqual((backend.image_sizes, backend.texts), ([], []))
 
     async def test_text_goes_to_backend_as_user_text(self) -> None:
         self.make_session(ttfa_ms=0, pace=20.0)

@@ -27,8 +27,10 @@ const WELCOME = {
   sync: { confirms: [], questions: [], jobs: [], halted: false, pace: { screen_fps: 0, camera_fps: 0, heartbeat_s: 30 } },
 };
 const UI_KEYS = [
-  'browserBanner', 'notice', 'badge', 'micLight', 'startButton', 'shareButton', 'sharingChip', 'haltButton',
-  'resumeButton', 'transcriptPanel', 'transcript', 'toolStatus', 'textForm', 'textInput', 'textSend', 'stats',
+  'newChat', 'attachPicture', 'imageFile', 'pictureDraft', 'pictureThumb', 'pictureLabel', 'removePicture',
+  'pictureDialog', 'picturePreview', 'savePicture',
+  'sessionHeading', 'sessionHint', 'copyTranscript', 'browserBanner', 'notice', 'badge', 'micLight', 'startButton', 'shareButton', 'sharingChip', 'haltButton',
+  'resumeButton', 'transcriptPanel', 'transcript', 'toolStatus', 'starters', 'textForm', 'textInput', 'textSend', 'stats',
   'taskPanel', 'taskState', 'taskGoal', 'taskMeta', 'taskStop', 'taskNotes', 'taskResult',
   'confirmList', 'taskAccess', 'taskUndo', 'taskUndone',
   'cameraButton', 'cameraChip', 'cameraPreview', 'costMeter', 'controlBanner', 'wakeButton',
@@ -154,6 +156,7 @@ globalThis.document = { createElement: () => new FakeNode() };
 
 function fakeElement() {
   return {
+    removeAttribute(name) { delete this[name]; },
     textContent: '', hidden: false, disabled: false, dataset: {}, classList: { toggle() {}, remove() {} }, addEventListener() {},
     set innerHTML(value) {
       throw new Error('the page must set text with textContent, never innerHTML');
@@ -190,6 +193,9 @@ function fakeShare({ snapshot = async () => ({ type: 'image/png', bytes: PNG, wi
 function makeApp({ live = false, share = null, open = true } = {}) {
   const ui = Object.fromEntries(UI_KEYS.map((key) => [key, fakeElement()]));
   ui.transcript = new FakeNode();
+  ui.rolesLine = new FakeNode();
+  ui.textInput = new FakeNode();
+  ui.textInput.value = '';
   ui.taskNotes = new FakeNode();
   ui.confirmList = new FakeNode();
   ui.memoryList = new FakeNode();
@@ -654,6 +660,20 @@ async function clickStart(app) {
   }
 }
 
+test('STOP while the microphone prompt is open cancels Start, even after a late grant', async () => {
+  const app = makeApp();
+  const pending = clickStart(app);
+  assert.equal(app.starting, true);
+  app.halt('stop button');
+  await pending;
+  assert.deepEqual(app.conn.sent.map((m) => m.type), ['halt']);
+  assert.equal(app.halted, true);
+  assert.equal(app.starting, false);
+  assert.equal(app.liveRequested, false);
+  assert.equal(app.stream, null);
+  assert.equal(app.engine, null);
+});
+
 test('Start lifts a STOP pressed before the live run: resume goes out before live.start', async () => {
   const app = makeApp();
   app.halt('stop button');
@@ -692,8 +712,99 @@ test('Start without a STOP before it sends no resume', async () => {
   assert.ok(!app.conn.sent.some((m) => m.type === 'resume'));
 });
 
+test('a failed audio context leaves Start available for another attempt', async () => {
+  const app = makeApp();
+  const original = globalThis.AudioContext;
+  globalThis.AudioContext = class { constructor() { throw new Error('audio not available'); } };
+  try {
+    await app.start();
+    assert.equal(app.starting, false);
+    assert.equal(app.ui.startButton.disabled, false);
+    assert.match(app.ui.notice.textContent, /audio not available/);
+    assert.equal(app.conn.sent.length, 0);
+  } finally {
+    globalThis.AudioContext = original;
+  }
+});
+
+test('a local draft survives startup and is sent only after the session is ready', () => {
+  const app = makeApp();
+  app.insertDraft('plan my day');
+  app.insertDraft('another idea');
+  assert.equal(app.ui.starters.disabled, true);
+  app.sendText();
+  app.liveRequested = true;
+  app.onJson({ type: 'state', live: 'connecting', worker: 'idle', halted: false });
+  app.sendText();
+  assert.equal(app.ui.textInput.value, 'plan my day');
+  assert.equal(app.ui.textSend.disabled, true);
+  assert.equal(app.conn.sent.length, 0);
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  assert.equal(app.ui.textSend.disabled, false);
+  assert.equal(app.conn.sent.length, 0);
+  app.sendText();
+  assert.deepEqual(app.conn.sent, [{ type: 'text', text: 'plan my day' }]);
+  assert.equal(app.ui.textSend.disabled, true);
+});
+
+test('a picture joins its question and a draft is kept for a voice without images', () => {
+  const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
+  app.picture = '/9j/2Q==';
+  app.conn.welcome = { ...WELCOME, caps: { video: 'none', max_fps: 0 } };
+  app.sendText();
+  assert.equal(app.conn.sent.length, 0);
+  app.conn.welcome = WELCOME;
+  app.renderComposer();
+  assert.equal(app.ui.textSend.disabled, false);
+  app.sendText();
+  assert.deepEqual(app.conn.sent, [{ type: 'text', text: 'What’s in this image?', image: '/9j/2Q==' }]);
+  assert.equal(app.picture, null);
+  assert.equal(app.ui.transcript.querySelector('.chat-image').firstElementChild.src, 'data:image/jpeg;base64,/9j/2Q==');
+});
+
+test('only completed screenshot messages can show pictures, with a bounded history', () => {
+  const app = makeApp();
+  const msg = { type: 'transcript', text: 'Capture', role: 'model', final: true, image: '/9j/2Q==' };
+  app.onJson({ ...msg, turn: 1, final: false });
+  app.onJson({ ...msg, turn: 2, cut: true });
+  app.onJson({ ...msg, turn: 3, image: 'https://example.org/private.jpg' });
+  assert.equal(app.ui.transcript.querySelector('.chat-image'), null);
+  for (let turn = 4; turn < 20; turn++) app.onJson({ ...msg, turn });
+  assert.equal(app.lines.size, 19);
+  assert.equal(app.ui.transcript.children.filter((line) => line.querySelector('.chat-image')).length, 12);
+});
+
+test('New chat requires confirmation, clears local data and skips memory in the next live run', async () => {
+  const app = makeApp({ live: true });
+  app.showTranscript('k', 'typed', 'first message', { final: true });
+  app.picture = '/9j/2Q==';
+  app.ui.textInput.value = 'unsent';
+  let reset = false;
+  app.conn.newSession = () => { reset = true; };
+  const old = globalThis.window;
+  try {
+    globalThis.window = { confirm: () => false };
+    await app.newChat();
+    assert.equal(app.lines.size, 1);
+    globalThis.window.confirm = () => true;
+    await app.newChat();
+    assert.equal(reset, true);
+    assert.equal(app.ui.transcript.children.length, 0);
+    assert.equal(app.lines.size, 0);
+    assert.equal(app.picture, null);
+    assert.equal(app.ui.textInput.value, '');
+    assert.equal(app.liveRequested, false);
+    app.sendLiveStart();
+    assert.deepEqual(app.conn.sent.at(-1), { type: 'live.start', fresh: true });
+  } finally {
+    globalThis.window = old;
+  }
+});
+
 test('typed text while stopped is not sent, stays in the field, and the notice names Resume', () => {
   const app = makeApp({ live: true });
+  app.onJson({ type: 'state', live: 'listening', worker: 'idle', halted: false });
   app.halt('stop button');
   app.ui.textInput.value = 'what do you see';
   app.sendText();
@@ -704,6 +815,27 @@ test('typed text while stopped is not sent, stays in the field, and the notice n
   assert.equal(app.ui.notice.hidden, true);
   app.sendText();
   assert.deepEqual(app.conn.sent.filter((m) => m.type === 'text'), [{ type: 'text', text: 'what do you see' }]);
+});
+
+test('copy uses only the visible transcript, including interruptions and the latest partial', async () => {
+  const app = makeApp({ live: true });
+  mock.timers.enable({ apis: ['setTimeout'] });
+  let copied;
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true, value: { writeText: async (text) => { copied = text; } },
+  });
+  try {
+    app.showTranscript('a', 'typed', 'hello', { final: true });
+    app.showTranscript('b', 'model', 'draft', { final: false });
+    app.showTranscript('b', 'model', 'hi', { final: true, cut: true });
+    await app.copyConversation();
+    assert.equal(copied, 'You: hello\n\nJarvis: hi (interrupted)');
+    assert.equal(app.ui.copyTranscript.textContent, 'Copied');
+    mock.timers.tick(1600);
+    assert.equal(app.ui.copyTranscript.textContent, 'Copy conversation');
+  } finally {
+    delete globalThis.navigator.clipboard;
+  }
 });
 
 test('a finished user line without words shows "(no words heard)"; a partial empty one and a worded one do not', () => {
@@ -2068,7 +2200,7 @@ test('a settings message draws the roles line; an Apply restart ends the live se
   app.onJson({ type: 'settings.result', status: 'restarting', revision: 3 });
   assert.equal(app.liveRequested, false);
   assert.ok(app.conn.sent.some((m) => m.type === 'live.stop'));
-  assert.equal(app.ui.startButton.textContent, 'Start');
+  assert.equal(app.ui.startButton.textContent, 'Start session');
 
   app.onSocketLost();
   app.onLinkStatus('reconnecting', { inMs: 500, code: CLOSE_SERVICE_RESTART });

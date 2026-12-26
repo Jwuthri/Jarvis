@@ -183,15 +183,18 @@ public struct Hello: Codable, Sendable, Equatable {
 public struct LiveStart: Codable, Sendable, Equatable {
     public var voice: String?
     public var language: String?
+    public var fresh: Bool?
 
-    public init(voice: String? = nil, language: String? = nil) {
+    public init(voice: String? = nil, language: String? = nil, fresh: Bool? = nil) {
         self.voice = voice
         self.language = language
+        self.fresh = fresh
     }
 }
 
 public struct TextInput: Codable, Sendable, Equatable {
     public var text: String
+    public var image: Data? = nil
 }
 
 public struct MediaState: Codable, Sendable, Equatable {
@@ -490,6 +493,7 @@ public struct Transcript: Codable, Sendable, Equatable {
     public var final: Bool
     public var turn: Int
     public var cut: Bool?
+    public var image: Data? = nil
 }
 
 public struct ResponseRef: Codable, Sendable, Equatable {

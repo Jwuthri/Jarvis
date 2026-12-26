@@ -135,7 +135,10 @@ class AllowedTest(MacOSSandboxFixture):
     def test_the_environment_is_minimal(self) -> None:
         os.environ["JARVIS_TEST_FAKE_TOKEN"] = "fake-value-for-the-test"
         self.addCleanup(os.environ.pop, "JARVIS_TEST_FAKE_TOKEN")
-        names = {line.split("=", 1)[0] for line in self.assertWorks("env").output.splitlines() if "=" in line}
+        env = dict(line.split("=", 1) for line in self.assertWorks("env").output.splitlines() if "=" in line)
+        if Path("/Library/Developer/CommandLineTools/usr/bin").is_dir():
+            self.assertEqual(env.pop("DEVELOPER_DIR"), "/Library/Developer/CommandLineTools")
+        names = set(env)
         self.assertNotIn("JARVIS_TEST_FAKE_TOKEN", names)
         # sh adds PWD, SHLVL and _, and macOS adds its text encoding variable.
         self.assertLessEqual(names, {"PATH", "HOME", "TMPDIR", "LANG", "PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"})

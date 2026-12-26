@@ -23,6 +23,17 @@ import Testing
         #expect(view.copied(part) == "is open")
     }
 
+    @Test func aSelectionFollowsItsTurnUntilItRollsOutOfTheTranscript() {
+        let view = TranscriptTextView.make()
+        let turns = [Self.line("a", .user, "One"), Self.line("b", .model, "Two"), Self.line("c", .user, "Three")]
+        view.show(turns)
+        view.setSelectedRange((view.string as NSString).range(of: "Two"))
+        view.show(Array(turns.dropFirst()))
+        #expect(view.copied(view.selectedRange()) == "Two")
+        view.show(Array(turns.dropFirst(2)))
+        #expect(view.selectedRange().length == 0)
+    }
+
     @Test func aSelectionStaysWhileJarvisSpeaks() {
         let view = TranscriptTextView.make()
         var lines = [Self.line("a", .user, "Hello there"), Self.line("b", .model, "Hi")]
@@ -33,10 +44,58 @@ import Testing
         lines.append(Self.line("c", .user, "Fine"))
         view.show(lines)
         #expect(view.selectedRange() == picked)
-        #expect(view.string == "—\tHello there\nHi, how are you?\n—\tFine")
-        let tops = view.height(width: 400) > 0 ? view.tops() : [:]
-        #expect(tops["a"] == 0 && tops["b"]! > 20 && tops["c"]! > tops["b"]!)
+        #expect(view.copied(NSRange(location: 0, length: view.string.utf16.count)) == "You: Hello there\n\nJarvis: Hi, how are you?\n\nYou: Fine")
+        #expect(view.height(width: 400) > 0)
         view.show([])
         #expect(view.string.isEmpty)
+    }
+}
+
+@MainActor @Suite struct TranscriptFinderTests {
+    @Test func searchIgnoresDecorationsAndKeepsSelectionAndClipboardText() throws {
+        let view = TranscriptTextView.make()
+        let finder = TranscriptFinder()
+        finder.view = view
+        view.show([
+            TranscriptTextTests.line("q", .typed, "☕️ café?"),
+            TranscriptTextTests.line("a", .model, "CAFÉ\ncafe"),
+        ])
+        let selection = (view.string as NSString).range(of: "☕️")
+        view.setSelectedRange(selection)
+        finder.query = "Jarvis"
+        #expect(finder.matches.isEmpty)
+        finder.query = "typed"
+        #expect(finder.matches.isEmpty)
+        finder.query = " cafe "
+        #expect(finder.matches.count == 3)
+        #expect(finder.matches.first == (view.string as NSString).range(of: "café"))
+        finder.advance(-1)
+        #expect(finder.index == 2)
+        finder.advance(1)
+        #expect(finder.index == 0)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        #expect(finder.copy(to: pasteboard))
+        #expect(pasteboard.string(forType: .string) == "You: ☕️ café?\n\nJarvis: CAFÉ\ncafe")
+        #expect(view.selectedRange() == selection)
+        finder.close()
+        #expect(finder.matches.isEmpty && finder.query.isEmpty)
+    }
+
+    @Test func partialReplacementsClampTheActiveResult() {
+        let view = TranscriptTextView.make()
+        let finder = TranscriptFinder()
+        finder.view = view
+        view.show([TranscriptTextTests.line("a", .model, "one one")])
+        finder.query = "one"
+        finder.advance(1)
+        #expect(finder.index == 1)
+        view.show([TranscriptTextTests.line("a", .model, "one", cut: true)])
+        finder.refresh()
+        #expect(finder.matches.count == 1 && finder.index == 0)
+        view.show([])
+        finder.refresh()
+        finder.advance(1)
+        #expect(finder.matches.isEmpty)
     }
 }

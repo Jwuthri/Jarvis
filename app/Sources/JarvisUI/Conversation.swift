@@ -1,10 +1,7 @@
 import AVFoundation
 import JarvisCore
 import SwiftUI
-
-// The main window's conversation and its parts: your words small, Jarvis's words large, what it did as
-// notes in the margin beside the sentence that started it, the cards, memory and the line to type, and
-// the bar along the bottom.
+import UniformTypeIdentifiers
 
 struct NoticeLine: View {
     let text: String
@@ -32,14 +29,12 @@ struct QuietLine: View {
     }
 }
 
-/// The approvals in force, as a note in the margin. The brain takes them back per access level, so each
-/// level has one button.
-private struct ApprovalsNote: View {
+/// One button per access level to revoke the approvals in force.
+struct ApprovalsNote: View {
     let model: SessionModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Rectangle().fill(Palette.hairline).frame(height: 1)
             Text("Allowed without asking").font(Typeface.smallStrong)
             ForEach(ApprovalGroup.groups(model.approvals)) { group in
                 VStack(alignment: .leading, spacing: 6) {
@@ -60,56 +55,32 @@ private struct ApprovalsNote: View {
 struct Conversation: View {
     let model: SessionModel
     let ui: UIState
-    let now: Double
-    @State private var tops: [String: CGFloat] = [:]
     @State private var selecting = false
 
     var body: some View {
-        let blocks = TranscriptBlock.blocks(model.transcript, jobs: model.feedJobs, anchors: model.jobAnchors)
-        // The margin for job notes only takes room when there is a note to put in it.
-        let margin = !model.approvals.isEmpty || blocks.contains { !$0.jobs.isEmpty }
+        if ui.finder.open { FindBar(finder: ui.finder) }
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if !model.approvals.isEmpty {
-                        HStack(alignment: .top, spacing: 40) {
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                            ApprovalsNote(model: model).frame(width: 220, alignment: .leading)
-                        }
-                    }
-                    if blocks.isEmpty {
-                        Text("What you say and what I answer shows here.").font(Typeface.body).foregroundStyle(Palette.secondary)
-                    }
-                    HStack(alignment: .top, spacing: 40) {
-                        TranscriptText(lines: model.transcript, tops: $tops, selecting: $selecting).frame(maxWidth: .infinity, alignment: .leading)
-                        if margin {
-                            let notes = blocks.filter { !$0.jobs.isEmpty }
-                            MarginNotes(tops: notes.map { $0.line.flatMap { tops[$0.id] } ?? 0 }) {
-                                ForEach(notes) { block in
-                                    VStack(alignment: .leading, spacing: 14) {
-                                        ForEach(block.jobs, id: \.id) { job in JobNote(job: job, model: model, ui: ui, now: now) }
-                                    }
-                                }
-                            }
-                            .frame(width: 220, alignment: .leading)
-                        }
-                    }
-                    Color.clear.frame(height: 1).id("end")
+                VStack(alignment: .leading, spacing: 0) {
+                    TranscriptText(lines: model.transcript, finder: ui.finder, selecting: $selecting, preview: { ui.preview = $0 })
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear.frame(height: 18).id("end")
                 }
-                .padding(.vertical, 20)
+                .padding(.top, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: model.transcript.last) {
-                // Never under a selection: the text would move away from the mouse.
-                if !selecting { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.transcript.last, initial: true) {
+                if !selecting && !ui.finder.open { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: ui.finder.open) {
+                if !ui.finder.open && !selecting { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
     }
 }
 
-/// A job as a margin note: the live one with its steps and its stop button, an ended one with its
-/// result and time.
-private struct JobNote: View {
+/// Live steps and results remain available while searching the conversation.
+struct JobNote: View {
     let job: JobView
     let model: SessionModel
     let ui: UIState
@@ -118,7 +89,6 @@ private struct JobNote: View {
     var body: some View {
         let current = model.job?.id == job.id
         VStack(alignment: .leading, spacing: 10) {
-            Rectangle().fill(Palette.hairline).frame(height: 1)
             HStack(spacing: 8) {
                 marker
                 Text(job.state == .running || job.state == .waiting ? job.stateText : job.goal)
@@ -161,6 +131,8 @@ private struct JobNote: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Job: \(job.stateText)")
+        .padding(14).card(radius: Radius.insetCard)
+        .help(model.transcript.first(where: { $0.id == model.jobAnchors[job.id] })?.text ?? job.goal)
     }
 
     @ViewBuilder private var marker: some View {
@@ -276,102 +248,170 @@ struct MemoryPanel: View {
 struct TypeLine: View {
     let model: SessionModel
     let ui: UIState
+    let suggestions: Bool
+    @FocusState private var focused: Bool
+
+    private var placeholder: String {
+        if ui.picture != nil { return "Ask about this image (optional)" }
+        if model.canType { return "Message Jarvis" }
+        if model.showsResume { return "Resume to send a message" }
+        if model.liveRequested || model.starting { return "Waiting for the session…" }
+        return "Draft a message"
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            TextField("Type to Jarvis", text: ui.binding(\.typed)).textFieldStyle(.plain).font(Typeface.body)
-                .padding(.horizontal, 14).frame(height: Metrics.buttonHeight)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
-                .onSubmit(send).disabled(!model.canType)
-            Button("Send", action: send).buttonStyle(JarvisButtonStyle(.secondary))
-                .disabled(!model.canType || ui.typed.trimmingCharacters(in: .whitespaces).isEmpty)
+        VStack(spacing: 16) {
+            if let picture = ui.picture {
+                PictureDraft(ui: ui, data: picture)
+            } else if suggestions && ui.loadingPicture == nil {
+                HStack(spacing: 10) {
+                    suggestion("Plan my day", "calendar", "Help me plan my day. Ask me about my priorities first.")
+                    suggestion("Brainstorm", "lightbulb", "Help me brainstorm ideas for ")
+                    suggestion("Draft an email", "envelope", "Help me draft an email about ")
+                }
+                .disabled(!ui.typed.isEmpty)
+            }
+            HStack(spacing: 10) {
+                if ui.loadingPicture != nil {
+                    ProgressView().controlSize(.small).frame(width: 20)
+                    IconAction("Cancel attachment", symbol: "xmark") { ui.loadingPicture = nil }
+                } else {
+                    IconAction("Attach an image", symbol: "paperclip") { choosePicture() }
+                        .disabled(model.controlRunning)
+                }
+                TextField(placeholder, text: ui.binding(\.typed))
+                    .textFieldStyle(.plain).font(.system(size: 15))
+                    .focused($focused).onSubmit(send)
+                    .accessibilityLabel("Message Jarvis")
+                if (!ui.typed.isEmpty || ui.picture != nil) && !model.canType {
+                    Text(model.showsResume ? "Resume to send" : model.liveRequested || model.starting ? "Waiting…" : "Start to send")
+                        .font(Typeface.small).foregroundStyle(Palette.secondary)
+                }
+                let enabled = model.canType && ui.loadingPicture == nil && (ui.picture != nil || !ui.typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                RoundIconButton(label: "Send message", size: 34, fill: enabled ? Palette.accent : Palette.raised, action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(enabled ? Palette.background : Palette.secondary)
+                }
+                .disabled(!enabled)
+            }
+            .padding(.horizontal, 10).frame(height: 56)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .strokeBorder(focused ? Palette.accent.opacity(0.8) : Palette.boundary, lineWidth: 1))
         }
-        .padding(.top, 6)
+        .onDrop(of: [.image], isTargeted: nil) { loadPicture($0) }
+        .onPasteCommand(of: [.image]) { _ = loadPicture($0) }
+    }
+
+    private func choosePicture() {
+        guard !model.controlRunning else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let ticket = UUID()
+        ui.loadingPicture = ticket
+        prepare(ticket) { ChatPictures.read(url) }
+    }
+
+    private func loadPicture(_ providers: [NSItemProvider]) -> Bool {
+        guard !model.controlRunning, let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) else { return false }
+        let ticket = UUID()
+        ui.loadingPicture = ticket
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+            Task { @MainActor in prepare(ticket) { data } }
+        }
+        return true
+    }
+
+    private func prepare(_ ticket: UUID, read: @escaping @Sendable () -> Data?) {
+        guard ui.loadingPicture == ticket else { return }
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { read().flatMap(ChatPictures.prepare) }.value
+            guard ticket == ui.loadingPicture else { return }
+            ui.loadingPicture = nil
+            guard let data else {
+                model.showNotice("Could not open that picture. Choose an image under 32 MB.")
+                return
+            }
+            ui.picture = data
+            focused = true
+        }
+    }
+
+    private func suggestion(_ title: String, _ symbol: String, _ text: String) -> some View {
+        Button {
+            guard ui.typed.isEmpty else { return }
+            ui.typed = text
+            focused = true
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).foregroundStyle(Palette.accent)
+                Text(title)
+            }
+        }
+        .buttonStyle(JarvisButtonStyle(.secondary, height: 32, compact: true))
+        .help("Insert a draft without sending it")
     }
 
     private func send() {
-        if model.sendText(ui.typed) { ui.typed = "" }
+        guard ui.loadingPicture == nil else { return }
+        if model.sendText(ui.typed, image: ui.picture) {
+            ui.typed = ""
+            ui.picture = nil
+        }
     }
 }
 
-// MARK: - Bottom
-
-/// The main window's bar: the microphone, the shared window, More (camera, memory, diagnostics) on the
-/// left; what Jarvis can be asked now, Interrupt, Settings and STOP on the right.
 struct BoardBar: View {
     let model: SessionModel
-    let commands: AppCommands
     let ui: UIState
 
     var body: some View {
-        VStack(spacing: 0) {
-            Hairline()
-            HStack(spacing: 10) {
-                RoundIconButton(
-                    label: model.liveRequested ? "End the session" : "Start listening", size: Metrics.buttonHeight,
-                    fill: model.liveRequested ? Palette.text : Palette.chip,
-                    action: { Task { model.liveRequested ? await model.stop() : await model.start() } }
-                ) {
-                    MicGlyph().stroke(model.liveRequested ? Palette.background : Palette.text, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                        .frame(width: 12, height: 16)
-                }
-                .disabled(model.starting || (!model.liveRequested && !model.connected))
-                ShareChip(model: model)
-                Menu {
-                    Button(cameraTitle) { Task { model.camera.isOn ? model.stopCamera() : await model.startCamera() } }
-                        .disabled(model.camera == .starting || (!model.camera.isOn && !model.canStartSource))
-                    Button(model.memory.open ? "Hide memory" : "Memory") { model.toggleMemory() }
-                    Divider()
-                    Button("Diagnostics") { commands.showDiagnostics() }
-                } label: {
-                    Text("More").font(Typeface.smallStrong).foregroundStyle(Palette.secondary)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More: camera, memory, diagnostics")
-                Spacer(minLength: 12)
-                // The keycap hints go first when the bar runs out of room.
-                ViewThatFits(in: .horizontal) {
-                    controls(hints: true)
-                    controls(hints: false)
-                }
+        HStack(spacing: 8) {
+            ShareChip(model: model)
+            Button { Task { model.camera.isOn ? model.stopCamera() : await model.startCamera() } } label: {
+                Image(systemName: model.camera.isOn ? "video.fill" : "video")
+                    .foregroundStyle(model.camera.isOn ? Palette.done : Palette.text)
             }
-            .padding(.top, 14)
+            .buttonStyle(JarvisButtonStyle(.secondary, compact: true))
+            .disabled(model.camera == .starting || (!model.camera.isOn && !model.canStartSource))
+            .help(cameraTitle).accessibilityLabel(cameraTitle)
+            Button { model.toggleMemory() } label: { Image(systemName: "brain.head.profile") }
+                .buttonStyle(JarvisButtonStyle(.secondary, compact: true)).help("Memory").accessibilityLabel("Memory")
+                .popover(isPresented: Binding(get: { model.memory.open }, set: { if $0 != model.memory.open { model.toggleMemory() } }), arrowEdge: .top) {
+                    ScrollView { MemoryPanel(model: model, ui: ui) }.frame(width: 440, height: 300).background(Palette.surface)
+                }
+            Spacer(minLength: 4)
+            if model.liveRequested {
+                Button("End session") { Task { await model.stop() } }
+                    .buttonStyle(JarvisButtonStyle(.secondary, compact: true))
+                    .help("Close the microphone, camera and screen share")
+            }
+            ViewThatFits(in: .horizontal) {
+                stop(hint: true)
+                stop(hint: false)
+            }
         }
     }
 
-    private func controls(hints: Bool) -> some View {
-        HStack(spacing: 10) {
-            if model.showsWake { Button("Wake") { model.wake(reason: "click") }.buttonStyle(JarvisButtonStyle(.secondary)) }
-            if case .stopped = model.brainProcess {
-                Button("Restart brain") { commands.restartBrain() }.buttonStyle(JarvisButtonStyle(.secondary))
-            } else if case .failed = model.link {
-                Button("Reconnect") { commands.reconnect() }.buttonStyle(JarvisButtonStyle(.secondary))
-            }
-            if model.showsResume {
-                Button("Resume") { if model.brainLive == "capped" { ui.askCap = true } else { model.resume() } }
-                    .buttonStyle(JarvisButtonStyle(.primary))
-            }
-            Button { model.interrupt() } label: { HStack(spacing: 8) { Text("Interrupt"); if hints { Keycap("space") } } }
-                .buttonStyle(PillButtonStyle(trailing: hints ? 7 : 14))
-                .disabled(!model.canInterrupt)
-                .help("Cuts what Jarvis is saying, as talking over it does. Also Space.")
-            Button("Settings") { commands.showSettings() }.buttonStyle(JarvisButtonStyle(.quiet, height: 30, compact: true)).focusable(false)
-            // Red only while there is something to stop; once stopped, Resume is the way on.
-            Button { model.halt(reason: "stop button") } label: { StopLabel(hint: hints && !model.halted) }
-                .buttonStyle(JarvisButtonStyle(model.halted ? .secondary : .stop))
-                .disabled(model.halted)
-                .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")
-                .help(model.halted ? "Stopped. Resume to go on." : "Stops speech, tools and jobs. Also Esc twice.")
-        }
+    private func stop(hint: Bool) -> some View {
+        Button { model.halt(reason: "stop button") } label: { StopLabel(hint: hint && !model.halted) }
+            .buttonStyle(JarvisButtonStyle(model.halted || !hasWork ? .secondary : .stop, compact: true))
+            .foregroundStyle(hasWork ? Palette.text : Palette.warning)
+            .disabled(model.halted)
+            .accessibilityLabel(model.halted ? "Stopped" : "Stop everything")
+            .help(model.halted ? "Stopped. Resume to go on." : "Stop speech, tools and jobs (Esc twice)")
     }
+
+    private var hasWork: Bool { model.starting || model.liveRequested || model.job?.isLive == true || !model.confirms.isEmpty }
 
     private var cameraTitle: String {
         switch model.camera {
         case .on: "Stop camera"
         case .starting: "Opening camera…"
-        case .off: "Camera"
+        case .off: "Start camera"
         }
     }
 }
@@ -425,51 +465,10 @@ struct ShareChip: View {
             Text(text).font(Typeface.smallStrong).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(on ? Palette.background : Palette.text)
-        // ponytail: hugs the window's name; a very long app name widens the chip, truncate if one shows up.
-        .fixedSize()
+        .frame(maxWidth: on ? 150 : nil)
         .padding(.horizontal, 13).frame(height: Metrics.buttonHeight)
-        .background(on ? Palette.text : Palette.chip, in: Capsule())
-        .contentShape(Capsule())
-    }
-}
-
-/// A capsule-shaped button with a hairline ring, for Interrupt.
-private struct PillButtonStyle: ButtonStyle {
-    var trailing: CGFloat = 7
-
-    func makeBody(configuration: Configuration) -> some View {
-        PillButton(configuration: configuration, trailing: trailing)
-    }
-
-    private struct PillButton: View {
-        let configuration: Configuration
-        let trailing: CGFloat
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .font(Typeface.bodyStrong).foregroundStyle(Palette.text).lineLimit(1).fixedSize()
-                .padding(.leading, 14).padding(.trailing, trailing)
-                .frame(height: 34)
-                .background(Palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
-                .contentShape(Capsule())
-                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-        }
-    }
-}
-
-/// A microphone, drawn in strokes.
-private struct MicGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let w = rect.width, h = rect.height
-        path.addRoundedRect(in: CGRect(x: rect.minX + w * 0.28, y: rect.minY, width: w * 0.44, height: h * 0.6), cornerSize: CGSize(width: w * 0.22, height: w * 0.22))
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY + h * 0.42))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + h * 0.42), control: CGPoint(x: rect.midX, y: rect.minY + h * 1.08))
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY + h * 0.78))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-        return path
+        .background(on ? Palette.accent : Palette.chip, in: RoundedRectangle(cornerRadius: Radius.button))
+        .contentShape(RoundedRectangle(cornerRadius: Radius.button))
     }
 }
 

@@ -107,13 +107,13 @@ function runningText(settings, run) {
   return `${short}${model}${mode}`;
 }
 
-/** The line under the controls that says what runs now, then what needs fixing. */
-export function rolesLine(settings) {
+/** The active models and anything that needs fixing, in catalogue order. */
+export function roleDetails(settings) {
   const parts = [];
   for (const role of settings.catalog.roles) {
     if (!roleShown(settings.values, role.id)) continue;
     const run = settings.running.find((entry) => entry.role === role.id);
-    if (run !== undefined) parts.push(`${role.short}: ${runningText(settings, run)}`);
+    if (run !== undefined) parts.push([role.short, runningText(settings, run)]);
   }
   // One problem per provider, the worst one (a missing package before a key not found), as in the keys block.
   const issues = readiness(settings.catalog, runningPairs(settings));
@@ -124,7 +124,12 @@ export function rolesLine(settings) {
   if (settings.running.some((run) => run.role === 'voice' && run.state === 'unavailable')) problems.push('Voice unavailable');
   const missing = settings.missing.length;
   if (missing > 0) problems.push(`${missing} ${missing === 1 ? 'folder' : 'folders'} missing`);
-  return [parts.join(' | '), ...new Set(problems)].join(' · ');
+  return { parts, problems: [...new Set(problems)] };
+}
+
+export function rolesLine(settings) {
+  const { parts, problems } = roleDetails(settings);
+  return [parts.map((pair) => pair.join(': ')).join(' | '), ...problems].join(' · ');
 }
 
 /** Why the role in force cannot run, or what it runs without, from settings.running; null when nothing is said. */
@@ -442,7 +447,9 @@ export class SettingsPanel {
     this.draw();
     if (applied) this.ui.settingsButton.focus();
     const key = problemKey(message);
-    if (key !== '' && !this.autoOpened.has(key)) {
+    // The test voice needs no account. Keep optional provider warnings in Session details.
+    const practice = message.running.some((run) => run.role === 'voice' && run.provider === 'fake' && run.state === 'ready');
+    if ((!practice || message.missing.length) && key !== '' && !this.autoOpened.has(key)) {
       this.autoOpened.add(key);
       this.open = true;
       this.render();

@@ -45,6 +45,8 @@ public struct SnapshotTicket: Equatable, Sendable {
 @Observable
 public final class SessionModel {
     public static let transcriptMaxLines = 300
+    public nonisolated static let chatImageLimit = 512 * 1024
+    public static let chatImagesKept = 12
     public static let taskNotesMax = 200
     public static let jobHistoryMax = 20
     public static let toolNoticeSeconds = 4.0
@@ -65,6 +67,8 @@ public final class SessionModel {
     public private(set) var brainLive = "off"
     public private(set) var brainHalted = false
     public private(set) var liveRequested = false
+    public private(set) var freshChat = false
+    private var liveStart: ClientMessage { .liveStart(LiveStart(fresh: freshChat ? true : nil)) }
     public private(set) var starting = false
     public private(set) var haltRequested = false
     public private(set) var pace = CapturePace.paused
@@ -123,6 +127,8 @@ public final class SessionModel {
     @ObservationIgnored public private(set) var linkEpoch = 0
     /// Counts shares, so a snapshot of a window no longer shared is not sent.
     @ObservationIgnored private var shareEpoch = 0
+    // Keep starting true until the microphone request settles. A late grant must never undo STOP.
+    @ObservationIgnored private var startCancelled = false
     @ObservationIgnored private var lastGate = LiveGate()
 
     public init(effects: SessionEffects?, now: @escaping @MainActor () -> Double = { Date().timeIntervalSince1970 }) {
@@ -148,7 +154,9 @@ public final class SessionModel {
 
     public var controlRunning: Bool { job.map { $0.isControl && $0.state == .running } ?? false }
     public var canStartSource: Bool { connected && liveRequested && !controlRunning }
-    public var canType: Bool { connected && liveRequested }
+    public var canType: Bool {
+        connected && liveRequested && !halted && Self.uploadStates.contains(brainLive) && brainLive != "connecting"
+    }
     public var showsResume: Bool { halted || (connected && brainLive == "capped") }
     public var showsWake: Bool { stateLabel == "standby" }
     /// Jarvis is speaking a reply that Interrupt (or Space) can cut.
@@ -189,6 +197,7 @@ public final class SessionModel {
 
     public func linkChanged(_ status: LinkStatus, welcome newWelcome: Welcome? = nil) {
         link = status
+        if status != .open { startCancelled = true }
         if status == .open, let newWelcome { onWelcome(newWelcome) }
         if case .failed(let message) = status {
             // Nothing could receive the window or the camera any more.
@@ -228,7 +237,7 @@ public final class SessionModel {
         // A new brain session knows nothing of the mic, window and camera; states sent while the socket
         // was down were lost.
         sendMediaState()
-        if liveRequested && !welcome.resumed { _ = effects?.send(.liveStart(LiveStart())) }
+        if liveRequested && !welcome.resumed { _ = effects?.send(liveStart) }
     }
 
     /// The socket closed (it may come back).
@@ -257,6 +266,7 @@ public final class SessionModel {
         case .state(let state):
             // A halt the brain made itself (the spoken stop phrase) pauses frames as STOP does.
             if state.halted && !brainHalted {
+                startCancelled = true
                 effects?.dropFrames(.screen)
                 effects?.dropFrames(.camera)
             }
@@ -338,18 +348,25 @@ public final class SessionModel {
         let cut = message.cut == true
         // A cut line holds what the user heard; the full text may still arrive and must not replace it.
         if !cut, transcript.last(where: { $0.id == key })?.cut == true { return }
-        upsertLine(key, role: role, text: message.text, final: message.final, cut: cut)
+        let picture = role == .model && message.final && !cut ? message.image : nil
+        upsertLine(key, role: role, text: message.text, final: message.final, cut: cut, image: picture)
     }
 
-    private func upsertLine(_ key: String, role: TranscriptLine.Role, text: String, final: Bool, cut: Bool) {
+    private func upsertLine(_ key: String, role: TranscriptLine.Role, text: String, final: Bool, cut: Bool, image: Data? = nil) {
+        let picture = image.flatMap { $0.count <= 2 * 1024 * 1024 && $0.starts(with: [0xff, 0xd8, 0xff]) ? $0 : nil }
         if let index = transcript.lastIndex(where: { $0.id == key }) {
             transcript[index].text = text
             transcript[index].final = final
             transcript[index].cut = cut
-            return
+            transcript[index].image = picture
+        } else {
+            transcript.append(TranscriptLine(id: key, role: role, text: text, final: final, cut: cut, image: picture))
+            if transcript.count > Self.transcriptMaxLines { transcript.removeFirst(transcript.count - Self.transcriptMaxLines) }
         }
-        transcript.append(TranscriptLine(id: key, role: role, text: text, final: final, cut: cut))
-        if transcript.count > Self.transcriptMaxLines { transcript.removeFirst(transcript.count - Self.transcriptMaxLines) }
+        if picture != nil {
+            let pictures = transcript.indices.filter { transcript[$0].image != nil }
+            for index in pictures.dropLast(Self.chatImagesKept) { transcript[index].image = nil }
+        }
     }
 
     public func showSystemLine(_ text: String) {
@@ -627,28 +644,35 @@ public final class SessionModel {
 
     /// Start: the audio engine (which asks for the microphone), then live.start.
     public func start() async {
-        guard !starting, !liveRequested, connected, let effects else { return }
+        guard canStart, brainLive != "capped", let effects else { return }
         starting = true
+        startCancelled = false
+        defer { starting = false }
         do {
             try await effects.startAudio()
         } catch {
-            starting = false
+            guard !startCancelled else { return }
             showNotice("Could not start audio: \(error.localizedDescription)")
             return
         }
-        starting = false
+        guard !startCancelled, connected, brainLive != "capped" else {
+            await effects.stopAudio()
+            return
+        }
         liveRequested = true
         clearNotice()
         // Start is the user's own go-ahead, so it lifts a STOP pressed before this live run.
         if halted { resume() }
         sendMediaState()
-        _ = effects.send(.liveStart(LiveStart()))
+        _ = effects.send(liveStart)
         updateGate()
     }
 
     public func stop() async {
-        guard liveRequested || starting else { return }
+        startCancelled = true
+        guard liveRequested else { return }
         liveRequested = false
+        freshChat = false
         releaseShare()
         releaseCamera()
         // live.stop first: screen or camera "off" during a live run would make the model start a reply.
@@ -659,7 +683,33 @@ public final class SessionModel {
         await effects?.stopAudio()
     }
 
+    /// The controller closes the old link before clearing the UI and starting a fresh brain.
+    public func clearChat() {
+        guard !liveRequested, !starting, job?.isLive != true else { return }
+        linkChanged(.connecting)
+        socketLost()
+        freshChat = true
+        usage = nil
+        transcript = []
+        localLines = 0
+        job = nil
+        jobHistory = []
+        jobAnchors = [:]
+        scopeSteps = []
+        scopeFrames = []
+        confirms = []
+        questions = []
+        approvals = []
+        toolNotice = nil
+        memory.open = false
+        brainLive = "off"
+        brainHalted = false
+        haltRequested = false
+        clearNotice()
+    }
+
     public func halt(reason: String) {
+        startCancelled = true
         let sent = effects?.send(.halt(Reason(reason: reason))) ?? false
         haltRequested = true
         // The gate first, so no newer response can begin between the silence and the gate.
@@ -697,8 +747,19 @@ public final class SessionModel {
     }
 
     /// Typed text; returns whether it was sent (the view keeps the text otherwise).
-    public func sendText(_ raw: String) -> Bool {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    public func sendText(_ raw: String, image: Data? = nil) -> Bool {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let image {
+            guard welcome?.caps.video != "none", let fps = welcome?.caps.maxFps, fps > 0 else {
+                showNotice("Choose a voice with image support to send a picture.")
+                return false
+            }
+            guard !controlRunning, image.count <= Self.chatImageLimit, image.starts(with: [0xff, 0xd8, 0xff]) else {
+                showNotice(controlRunning ? "Wait for app control to finish before sending a picture." : "Could not send this picture.")
+                return false
+            }
+            if text.isEmpty { text = "What’s in this image?" }
+        }
         guard !text.isEmpty else { return false }
         guard text.unicodeScalars.count <= Self.textMaxCharacters else {
             showNotice("The text is too long: at most \(Self.textMaxCharacters) characters.")
@@ -708,9 +769,10 @@ public final class SessionModel {
             showNotice("Jarvis is stopped: it does not listen, watch or read. Press Resume, then send again.")
             return false
         }
-        guard send(.text(TextInput(text: text)), failure: "the text was not sent") else { return false }
+        guard canType else { return false }
+        guard send(.text(TextInput(text: text, image: image)), failure: "the message was not sent") else { return false }
         localLines += 1
-        upsertLine("typed:\(localLines)", role: .typed, text: text, final: true, cut: false)
+        upsertLine("typed:\(localLines)", role: .typed, text: text, final: true, cut: false, image: image)
         return true
     }
 

@@ -92,7 +92,7 @@ struct AgreementScreen: View {
                 status: model.brainStatus, changed: controller.agreement.differs(from: current),
                 speech: controller.speechSetup.setup,
                 speechAction: { controller.speechSetup.perform($0, language: language) },
-                openSense: { NSWorkspace.shared.open($0.settingsURL) },
+                openSense: { Senses.request($0) },
                 manageKeys: { controller.ui.showKeys = true },
                 addKey: { controller.ui.keyEntry = KeyEntry(provider: $0) },
                 agree: {
@@ -149,6 +149,15 @@ struct AgreementScreen: View {
 
 /// The macOS permissions of Jarvis's three senses. Reading them never asks the user.
 enum Senses {
+    private static let screenRecording = page("Privacy_ScreenCapture")
+
+    /// Only an explicit click on Allow can prompt. Ask from this running app so macOS
+    /// registers the correct signature, even when a previous build had the same name.
+    @MainActor static func request(_ sense: Sense) {
+        if sense.settingsURL == screenRecording, CGRequestScreenCaptureAccess() { return }
+        NSWorkspace.shared.open(sense.settingsURL)
+    }
+
     static func current() -> [Sense] {
         let hear: Sense.State = switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: .allowed
@@ -157,7 +166,7 @@ enum Senses {
         }
         return [
             Sense(title: "Hear", permission: "Microphone", state: hear, settingsURL: page("Privacy_Microphone")),
-            Sense(title: "See", permission: "Screen Recording", state: CGPreflightScreenCaptureAccess() ? .allowed : .off, settingsURL: page("Privacy_ScreenCapture")),
+            Sense(title: "See", permission: "Screen Recording", state: CGPreflightScreenCaptureAccess() ? .allowed : .off, settingsURL: screenRecording),
             Sense(title: "Act", permission: "Accessibility", state: AXIsProcessTrusted() ? .allowed : .off, settingsURL: page("Privacy_Accessibility")),
         ]
     }

@@ -52,6 +52,21 @@ export class Connection {
     this._open();
   }
 
+  /** Retire the socket and its callbacks before requesting a new protocol session. */
+  newSession() {
+    const old = this._ws;
+    this._ws = null;
+    clearInterval(this._pingTimer);
+    clearTimeout(this._retryTimer);
+    this.welcome = null;
+    this.sessionId = null;
+    this._deadline = null;
+    this._attempt = 0;
+    old?.close();
+    this.handlers.onSocketLost(true);
+    this.start();
+  }
+
   /** Send one JSON message. Returns false when there is no welcomed socket to send it on. */
   sendJson(message) {
     const ws = this.socket;
@@ -65,6 +80,7 @@ export class Connection {
     ws.binaryType = 'arraybuffer';
     this._ws = ws;
     ws.onopen = () => {
+      if (ws !== this._ws) return;
       const hello = {
         type: 'hello',
         v: PROTOCOL_VERSION,

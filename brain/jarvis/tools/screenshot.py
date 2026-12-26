@@ -33,12 +33,14 @@ DESCRIPTION = (
     "Take a screenshot of the user's screen now: save it as a picture file on their Mac and show it to you, "
     "so you can describe what is on the screen right now. Use it when the user asks for a screenshot, or "
     "asks what is on their screen or in an app now. It takes the window in front unless the user asks for "
-    "the whole screen."
+    "the whole screen. It also posts the picture in this chat. To show the same picture again, "
+    "set resend_last to true. That only reposts the last screenshot without capturing a new one."
 )
 PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {
         "whole_screen": {"type": "boolean", "description": "True for the whole screen; false (the default) for the window in front."},
+        "resend_last": {"type": "boolean", "description": "Repost this session's last screenshot in chat without taking another."},
     },
     "additionalProperties": False,
 }
@@ -49,6 +51,7 @@ SHOWN_NOTE = "The image of it is in the conversation now, after a [screenshot] l
 NOT_SHOWN_NOTE = "You could not be shown the image; tell the user where it was saved."
 
 Show = Callable[[Screenshot, str], Awaitable[bool]]  # (the shrunk copy, what it shows) -> whether the voice got it
+Post = Callable[[Screenshot | None, str], Awaitable[bool]]  # None requests the last capture, never a disk lookup
 
 
 class Grabber(Protocol):
@@ -80,12 +83,20 @@ def spoken_path(path: Path) -> str:
 
 
 def take_screenshot_tool(
-    grabber: Grabber, denied: frozenset[str], show: Show, *, folder: Path | None = None, now: Callable[[], datetime] = datetime.now
+    grabber: Grabber, denied: frozenset[str], show: Show, *, post: Post | None = None,
+    folder: Path | None = None, now: Callable[[], datetime] = datetime.now
 ) -> Tool:
     """``denied``: the bundle ids of the control deny list in force (``guards.deny_list``); ``folder``: FOLDER,
     read at each call, when None."""
 
     async def handler(args: dict[str, Any]) -> ToolOutcome:
+        if args.get("resend_last") is True:
+            if post is not None and await post(None, ""):
+                return ToolOutcome({"posted_in_chat": True, "note": "The previous screenshot is in chat again."}, "Sent screenshot again")
+            return ToolOutcome(
+                {"posted_in_chat": False, "error": "No screenshot available to resend in this session. Ask before taking a new one."},
+                "No screenshot to resend", phase="denied",
+            )
         whole = args.get("whole_screen") is True
         front = await asyncio.to_thread(grabber.front_app)
         if front is None:
@@ -107,12 +118,13 @@ def take_screenshot_tool(
             log.warning("take_screenshot failed: %s", exc.reason)
             path.unlink(missing_ok=True)  # a PNG whose copy failed is not kept: a failure leaves no file
             raise ToolFailure(exc.reason) from None
+        posted = await post(shot, path.name) if post is not None else False
         shown = await show(shot, what)
         log.info("take_screenshot: %s saved (%d bytes for the voice, %s)", path.name, len(shot.data), "shown" if shown else "not shown")
-        return ToolOutcome(
-            {"saved_to": spoken_path(path), "shows": what, "note": SHOWN_NOTE if shown else NOT_SHOWN_NOTE},
-            f"Saved {path.name}",
-        )
+        result: dict[str, Any] = {"saved_to": spoken_path(path), "shows": what, "note": SHOWN_NOTE if shown else NOT_SHOWN_NOTE}
+        if post is not None:
+            result["posted_in_chat"] = posted
+        return ToolOutcome(result, "Screenshot sent in chat" if posted else f"Saved {path.name}")
 
     return Tool(
         name=NAME,

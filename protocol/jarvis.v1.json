@@ -306,6 +306,7 @@
       "type": "object",
       "properties": {
         "type": {"const": "live.start"},
+        "fresh": {"type": "boolean", "description": "Skip loading saved memories for this live run, including wakes and reconnects. Does not delete them or change memory settings."},
         "voice": {"type": "string", "minLength": 1, "maxLength": 64},
         "language": {"type": "string", "description": "BCP-47 tag.", "minLength": 2, "maxLength": 35}
       },
@@ -322,11 +323,12 @@
     },
     "text": {
       "title": "text (client to brain)",
-      "description": "Typed user input.",
+      "description": "Typed user input. An optional JPEG travels in the same turn as its question.",
       "type": "object",
       "properties": {
         "type": {"const": "text"},
-        "text": {"type": "string", "minLength": 1, "maxLength": 4000}
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "image": {"type": "string", "minLength": 4, "maxLength": 699052, "description": "Base64 JPEG, at most 512 KiB decoded. Only for voices that accept images."}
       },
       "required": ["type", "text"],
       "examples": [{"type": "text", "text": "What time is it in Tokyo?"}]
@@ -645,6 +647,7 @@
         "type": {"const": "transcript"},
         "role": {"enum": ["user", "model"]},
         "text": {"type": "string"},
+        "image": {"type": "string", "minLength": 4, "maxLength": 2796204, "description": "Base64 JPEG preview of a screenshot on a separate final model turn, at most 2 MiB decoded. Text holds the saved PNG basename."},
         "final": {"type": "boolean"},
         "turn": {"type": "integer", "minimum": 0},
         "cut": {"type": "boolean"}

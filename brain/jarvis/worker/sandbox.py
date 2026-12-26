@@ -72,8 +72,9 @@ READS_PER_PUMP = 16  # 64 KB reads between two checks of the timeout and the sto
 STOP_ALL_WAIT_S = KILL_GRACE_S + DRAIN_S + 2.0
 
 # What a command may read and execute, besides the tool folders.
+MACOS_COMMAND_LINE_TOOLS = "/Library/Developer/CommandLineTools"
 MACOS_READ_TREES = (
-    "/usr", "/bin", "/sbin", "/System", "/Library/Developer/CommandLineTools", "/opt/homebrew",
+    "/usr", "/bin", "/sbin", "/System", MACOS_COMMAND_LINE_TOOLS, "/opt/homebrew",
     "/private/etc", "/private/var/db/timezone",
     "/private/var/select",  # /bin/sh reads which shell it is from here
 )
@@ -691,7 +692,12 @@ class Sandbox:
                     entries.append(os.path.join(tool, "bin"))
         entries += [path for path in default if os.path.isdir(path)]
         lang = "en_US.UTF-8" if self.mechanism.name == MECHANISM_MACOS else "C.UTF-8"
-        return {"PATH": ":".join(dict.fromkeys(entries)), "HOME": home, "TMPDIR": home, "LANG": lang}
+        env = {"PATH": ":".join(dict.fromkeys(entries)), "HOME": home, "TMPDIR": home, "LANG": lang}
+        # With full Xcode selected, the /usr/bin shims probe files outside Contents/Developer.
+        # Prefer the already readable standalone tools instead of granting access to the rest of Xcode.
+        if self.mechanism.name == MECHANISM_MACOS and os.path.isdir(MACOS_COMMAND_LINE_TOOLS + "/usr/bin"):
+            env["DEVELOPER_DIR"] = MACOS_COMMAND_LINE_TOOLS
+        return env
 
     def job(self, *, locked: Sequence[str] = (), guarded: Sequence[str] = ()) -> SandboxJob:
         """A new job with its own private home folder; close it (or use it as a context manager) when

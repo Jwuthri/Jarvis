@@ -6,7 +6,7 @@ import { Camera, CameraRefused } from './camera.js';
 import { ScreenShare, ShareRefused, SnapshotFailed } from './capture.js';
 import { Kind, U16_MAX, responseNewer } from './framing.js';
 import { Sender } from './sender.js';
-import { SettingsPanel, rolesLine } from './settings.js';
+import { SettingsPanel, roleDetails } from './settings.js';
 import { Connection } from './ws.js';
 
 const CLIENT_VERSION = '0.1.0';
@@ -14,6 +14,31 @@ const MIC_RATES = [16000, 24000];
 const ESC_WINDOW_MS = 1000;
 const MIC_LIGHT_HOLD_MS = 200;
 const TRANSCRIPT_MAX_LINES = 300;
+const MAX_CHAT_IMAGES = 12;
+const JPEG_PREFIX = 'data:image/jpeg;base64,';
+
+// Only a rasterized copy travels with the question. Keep the whole message below the socket limit.
+async function preparePicture(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 32 * 1024 * 1024) return null;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    for (const [side, quality] of [[1600, 0.82], [1280, 0.72], [960, 0.6], [720, 0.5]]) {
+      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d', { alpha: false });
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL('image/jpeg', quality);
+      if (data.startsWith(JPEG_PREFIX) && data.length - JPEG_PREFIX.length <= 699048) return data.slice(JPEG_PREFIX.length);
+    }
+    return null;
+  } finally {
+    bitmap.close();
+  }
+}
 // How long a tool error or refusal stays in the status line.
 export const TOOL_NOTICE_MS = 4000;
 const TOOL_RUNNING_TEXT = {
@@ -830,6 +855,7 @@ export class App {
     this.engine = null;
     this.stream = null;
     this.starting = false;
+    this.startCancelled = false;
     this.liveRequested = false;
     this.haltRequested = false;
     this.needsAudioRestart = false;
@@ -864,6 +890,10 @@ export class App {
     this.transcriptSession = '';
     this.lines = new Map();
     this.localLines = 0;
+    this.picture = null;
+    this.loadingPicture = null;
+    this.freshChat = false;
+    this.previousJob = null;
     // Voice tool calls in progress: call_id -> name. They drive the status line under the transcript.
     this.runningTools = new Map();
     this.toolNoticeTimer = null;
@@ -920,6 +950,7 @@ export class App {
     this.ui.interruptButton.addEventListener('click', () => this.interrupt());
     this.ui.resumeButton.addEventListener('click', () => this.onResumeClick());
     this.ui.wakeButton.addEventListener('click', () => this.wake('click'));
+    this.ui.copyTranscript.addEventListener('click', () => this.copyConversation());
     this.ui.memoryButton.addEventListener('click', () => this.memory.toggle());
     this.ui.settingsButton.addEventListener('click', () => this.settings.toggle());
     this.ui.settingsCancel.addEventListener('click', () => this.settings.cancel());
@@ -927,6 +958,33 @@ export class App {
     this.ui.taskStop.addEventListener('click', () => this.stopJob());
     this.ui.taskUndo.addEventListener('click', () => this.undoJob());
     this.ui.approvalRevoke.addEventListener('click', () => this.approvals.revoke());
+    this.ui.starters.addEventListener('click', (event) => {
+      if (event.target.dataset.draft) this.insertDraft(event.target.dataset.draft);
+    });
+    this.ui.textInput.addEventListener('input', () => this.renderComposer());
+    this.ui.newChat.addEventListener('click', () => this.newChat());
+    this.ui.attachPicture.addEventListener('click', () => this.ui.imageFile.click());
+    this.ui.imageFile.addEventListener('change', () => {
+      this.attachPicture(this.ui.imageFile.files[0]);
+      this.ui.imageFile.value = '';
+    });
+    this.ui.removePicture.addEventListener('click', () => this.clearPicture());
+    this.ui.pictureDialog.addEventListener('close', () => {
+      this.ui.picturePreview.removeAttribute('src');
+      this.ui.savePicture.removeAttribute('href');
+    });
+    this.ui.textForm.addEventListener('dragover', (event) => {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+    });
+    for (const type of ['paste', 'drop']) {
+      this.ui.textForm.addEventListener(type, (event) => {
+        const files = (event.clipboardData ?? event.dataTransfer).files;
+        if (!files.length) return;
+        event.preventDefault();
+        if (files.length > 1) this.showNotice('Attach one image per message.');
+        else this.attachPicture(files[0]);
+      });
+    }
     this.ui.textForm.addEventListener('submit', (event) => {
       event.preventDefault();
       this.sendText();
@@ -947,6 +1005,7 @@ export class App {
 
   onLinkStatus(status, detail) {
     this.link = status;
+    if (status !== 'open') this.startCancelled = true;
     this.closeCode = status === 'reconnecting' ? detail?.code ?? null : null;
     if (status === 'open') this.onWelcome(detail);
     else if (status === 'failed') {
@@ -979,7 +1038,7 @@ export class App {
     if (this.engine !== null) this.engine.configure(welcome.audio);
     this.setPace(welcome.sync.pace);
     // A job outlives the voice session and the socket, so the panel is redrawn from the brain's state.
-    this.tasks.sync(welcome.sync.jobs);
+    this.tasks.sync(welcome.sync.jobs.filter((job) => job.job_id !== this.previousJob || LIVE_JOB_STATES.has(job.state)));
     // A page stopped with STOP shows no card: a confirmation the brain still holds then times out as not allowed.
     this.confirms.sync(this.halted ? [] : welcome.sync.confirms);
     this.approvals.onApprovals(welcome.sync.approvals ?? []);
@@ -994,7 +1053,7 @@ export class App {
     // Media states sent while the socket was down were lost, and a new brain session knows nothing of
     // this page's mic, screen and camera, so the brain is told on every welcome, before going live.
     this.sendMediaState();
-    if (this.liveRequested && !welcome.resumed && !this.halted) this.conn.sendJson({ type: 'live.start' });
+    if (this.liveRequested && !welcome.resumed && !this.halted) this.sendLiveStart();
   }
 
   onSocketLost() {
@@ -1032,6 +1091,7 @@ export class App {
       case 'state':
         // A halt the brain made itself (the spoken stop phrase) pauses frames as STOP does.
         if (message.halted && !this.brain.halted) {
+          this.startCancelled = true;
           this.sender.dropFrames(Kind.SCREEN);
           this.sender.dropFrames(Kind.CAMERA);
         }
@@ -1546,20 +1606,33 @@ export class App {
 
   async start() {
     const welcome = this.conn.welcome;
-    if (this.starting || this.liveRequested || welcome === null) return;
+    if (this.starting || this.liveRequested || welcome === null || this.brain.live === 'capped') return;
+    this.startCancelled = false;
     this.starting = true;
     this.render();
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    let ctx;
     try {
+      ctx = new AudioContext({ latencyHint: 'interactive' });
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
-      this.engine = await this.createEngine(ctx);
+      // Permission and audio worklets can both take time. A STOP in either wait wins over Start.
+      if (!this.startCancelled) this.engine = await this.createEngine(ctx);
+      if (this.startCancelled || this.brain.live === 'capped') {
+        this.releaseMic();
+        if (this.engine) await this.engine.close();
+        else await ctx.close();
+        this.engine = null;
+        this.starting = false;
+        this.render();
+        return;
+      }
     } catch (err) {
-      await ctx.close();
       this.releaseMic();
+      this.engine = null;
+      if (ctx && ctx.state !== 'closed') await ctx.close().catch(() => {});
       this.starting = false;
-      this.showNotice(`Could not start audio: ${err.message}`);
+      if (!this.startCancelled) this.showNotice(`Could not start audio: ${err.message}`);
       this.render();
       return;
     }
@@ -1570,8 +1643,39 @@ export class App {
     // run begins stopped and the mic, typed text and screen are ignored without an obvious reason.
     if (this.halted) this.resume();
     this.sendMediaState();
-    this.conn.sendJson({ type: 'live.start' });
+    this.sendLiveStart();
     this.render();
+  }
+
+  sendLiveStart() {
+    this.conn.sendJson(this.freshChat ? { type: 'live.start', fresh: true } : { type: 'live.start' });
+  }
+
+  async newChat() {
+    if (this.link !== 'open' || this.starting || LIVE_JOB_STATES.has(this.tasks.job?.state)) return;
+    if (!window.confirm('End this session and clear messages, images and drafts? The next session skips saved memories. Files, memories and settings are kept.')) return;
+    // Retire permissions granted for this session, even when the voice has already ended.
+    this.conn.sendJson({ type: 'halt', reason: 'new chat' });
+    const stopped = this.stop();
+    this.previousJob = this.tasks.job?.id ?? this.previousJob;
+    this.tasks.clear();
+    this.confirms.sync([]);
+    this.approvals.onApprovals([]);
+    if (this.memory.open) this.memory.toggle();
+    this.brain = { live: 'off', halted: false };
+    this.haltRequested = false;
+    this.freshChat = true;
+    this.lines.clear();
+    this.ui.transcript.replaceChildren();
+    this.localLines = 0;
+    this.lastEscAt = -Infinity;
+    this.usage = null;
+    this.ui.copyTranscript.hidden = true;
+    this.ui.textInput.value = '';
+    this.clearPicture();
+    this.clearNotice();
+    this.conn.newSession();
+    await stopped;
   }
 
   async createEngine(ctx) {
@@ -1586,6 +1690,8 @@ export class App {
   }
 
   async stop() {
+    this.startCancelled = true;
+    if (this.liveRequested) this.freshChat = false;
     this.liveRequested = false;
     this.releaseShare();
     this.releaseCamera();
@@ -1610,6 +1716,7 @@ export class App {
   }
 
   halt(reason) {
+    this.startCancelled = true;
     const sent = this.conn.sendJson({ type: 'halt', reason });
     this.haltRequested = true;
     this.flushLocally();
@@ -1666,21 +1773,86 @@ export class App {
     if (!this.conn.sendJson({ type: 'interrupt' })) this.showNotice('Not connected to the brain: Jarvis was not interrupted.');
   }
 
+  canSendText() {
+    return this.link === 'open' && this.liveRequested && !this.halted && !this.tasks.controlRunning()
+      && this.brain.live !== 'connecting' && UPLOAD_STATES.has(this.brain.live);
+  }
+
+  insertDraft(text) {
+    if (this.ui.textInput.disabled || this.ui.textInput.value !== '') return;
+    this.ui.textInput.value = text;
+    this.ui.textInput.focus();
+    this.renderComposer();
+  }
+
+  canAttachPicture() {
+    const caps = this.conn.welcome?.caps;
+    return this.link === 'open' && !this.tasks.controlRunning() && caps?.video !== 'none' && caps?.max_fps > 0;
+  }
+
+  clearPicture() {
+    this.picture = null;
+    this.loadingPicture = null;
+    this.ui.pictureThumb.removeAttribute('src');
+    this.renderComposer();
+  }
+
+  async attachPicture(file) {
+    if (!file) return;
+    if (!this.canAttachPicture()) {
+      this.showNotice('Images require a connected voice with image support and no active app control.');
+      return;
+    }
+    const ticket = Symbol();
+    this.loadingPicture = ticket;
+    this.picture = null;
+    this.renderComposer();
+    const image = await preparePicture(file).catch(() => null);
+    if (this.loadingPicture !== ticket) return;
+    this.loadingPicture = null;
+    if (image === null) {
+      this.showNotice('Choose a PNG, JPEG or WebP image up to 32 MB.');
+      this.clearPicture();
+      return;
+    }
+    this.picture = image;
+    this.ui.pictureThumb.src = JPEG_PREFIX + image;
+    this.renderComposer();
+    this.ui.textInput.focus();
+  }
+
+  renderComposer() {
+    const input = this.ui.textInput;
+    input.disabled = this.link !== 'open';
+    input.placeholder = this.halted ? 'Resume to send a message' : this.picture ? 'Ask about this image' : this.liveRequested ? 'Message Jarvis' : 'Draft a message';
+    this.ui.starters.disabled = input.disabled || input.value !== '';
+    this.ui.attachPicture.disabled = !this.canAttachPicture();
+    this.ui.attachPicture.title = this.conn.welcome?.caps.video === 'none' ? 'This voice cannot see images' : 'Attach an image';
+    this.ui.pictureDraft.hidden = !this.picture && !this.loadingPicture;
+    this.ui.pictureThumb.hidden = !this.picture;
+    setText(this.ui.pictureLabel, this.loadingPicture ? 'Preparing image…' : 'Image attached');
+    this.ui.textSend.disabled = !this.canSendText() || !!this.loadingPicture || (this.picture ? !this.canAttachPicture() : input.value.trim() === '');
+  }
+
   sendText() {
-    const text = this.ui.textInput.value.trim();
+    const image = this.picture;
+    if (this.loadingPicture || (image && !this.canAttachPicture())) return;
+    const text = this.ui.textInput.value.trim() || (image ? 'What’s in this image?' : '');
     if (text === '') return;
     if (this.halted) {
       // The brain would refuse it; the text stays in the field for after Resume.
       this.showNotice('Jarvis is stopped: it does not listen, watch or read. Press Resume, then send again.');
       return;
     }
-    if (!this.conn.sendJson({ type: 'text', text })) {
+    if (!this.canSendText()) return;
+    if (!this.conn.sendJson({ type: 'text', text, ...(image ? { image } : {}) })) {
       this.showNotice('Not connected to the brain: the text was not sent.');
       return;
     }
     this.localLines += 1;
-    this.showTranscript(`typed:${this.localLines}`, 'typed', text, { final: true });
+    this.showTranscript(`typed:${this.localLines}`, 'typed', text, { final: true, image });
     this.ui.textInput.value = '';
+    this.clearPicture();
   }
 
   onKey(event) {
@@ -1756,10 +1928,21 @@ export class App {
     const connected = this.link === 'open';
     const restarting = this.link === 'reconnecting' && this.closeCode === CLOSE_SERVICE_RESTART;
     const label = connected ? (this.halted ? 'halted' : this.brain.live) : this.link === 'failed' ? 'offline' : restarting ? 'restarting' : this.link;
-    this.ui.badge.textContent = BADGE_TEXT[label] ?? label;
+    setText(this.ui.badge, BADGE_TEXT[label] ?? label);
     this.ui.badge.dataset.state = label;
-    this.ui.startButton.textContent = this.liveRequested ? 'End session' : this.starting ? 'Starting...' : 'Start';
-    this.ui.startButton.disabled = this.starting || (!this.liveRequested && !connected);
+    const ready = connected && !this.halted && !this.starting && !this.liveRequested && label !== 'capped';
+    const title = ready ? (this.lines.size ? 'Session ended' : 'How can I help?') : this.halted ? 'Stopped' : this.starting ? 'Starting…'
+      : label === 'capped' ? 'Spending limit reached' : label === 'off' ? 'Getting ready…'
+      : label.charAt(0).toUpperCase() + label.slice(1);
+    setText(this.ui.sessionHeading, title);
+    const hint = this.freshChat ? 'Start a session without loading saved memories.' : 'Start a session to talk or send a message.';
+    setText(this.ui.sessionHint, ready ? hint
+      : this.halted ? 'Resume when you’re ready.' : label === 'listening' ? 'Speak or type a message below.' : '');
+    this.ui.startButton.dataset.live = String(this.liveRequested);
+    this.ui.startButton.textContent = this.liveRequested ? 'End session' : this.starting ? 'Starting...' : 'Start session';
+    this.ui.startButton.disabled = this.starting || (!this.liveRequested && (!connected || this.brain.live === 'capped'));
+    this.ui.newChat.disabled = !connected || this.starting || LIVE_JOB_STATES.has(this.tasks.job?.state);
+    this.ui.newChat.title = LIVE_JOB_STATES.has(this.tasks.job?.state) ? 'Finish or stop the current job first' : 'Start a new conversation';
     this.ui.shareButton.textContent = this.share !== null ? 'Stop sharing' : this.shareStarting ? 'Choosing...' : 'Share window';
     // A control job could click this page, and the user allowed it the screen, mouse and keyboard, not a
     // shared window or the camera: neither can be turned on while one runs (the brain refuses it too).
@@ -1774,15 +1957,32 @@ export class App {
     this.ui.wakeButton.hidden = label !== 'standby';
     this.ui.interruptButton.hidden = label !== 'speaking';
     this.ui.resumeButton.hidden = !(this.halted || (connected && this.brain.live === 'capped'));
-    const canType = connected && this.liveRequested;
-    this.ui.textInput.disabled = !canType;
-    this.ui.textSend.disabled = !canType;
+    this.renderComposer();
     this.tasks.render();
     this.confirms.render();
     this.memory.render();
     this.settings.render();
     const settings = this.settings.current;
-    setText(this.ui.rolesLine, settings === null ? '' : rolesLine(settings));
+    if (settings !== this.renderedSettings) {
+      this.renderedSettings = settings;
+      const { parts, problems } = settings === null ? { parts: [], problems: [] } : roleDetails(settings);
+      const rows = parts.map(([label, value]) => {
+        const row = document.createElement('span');
+        const name = document.createElement('strong');
+        name.textContent = label + ': ';
+        const detail = document.createElement('span');
+        detail.textContent = value;
+        row.append(name, detail);
+        return row;
+      });
+      for (const problem of problems) {
+        const warning = document.createElement('span');
+        warning.className = 'role-warning';
+        warning.textContent = problem;
+        rows.push(warning);
+      }
+      this.ui.rolesLine.replaceChildren(...rows);
+    }
     this.approvals.render();
     this.renderCost();
     this.renderStats();
@@ -1831,13 +2031,13 @@ export class App {
    * line marked cut holds what the user heard of an interrupted reply; the full generated text may still
    * arrive afterwards for the same turn and must not replace it.
    */
-  onTranscript({ role, text, final, turn, cut = false }) {
+  onTranscript({ role, text, final, turn, cut = false, image = null }) {
     const key = `${this.transcriptSession}:${role}:${turn}`;
     if (!cut && this.lines.get(key)?.dataset.cut === 'true') {
       console.info(`ignoring a ${final ? 'final' : 'partial'} ${role} transcript for turn ${turn}: the line was cut`);
       return;
     }
-    this.showTranscript(key, role, text, { final, cut });
+    this.showTranscript(key, role, text, { final, cut, image: role === 'model' ? image : null });
   }
 
   /**
@@ -1845,7 +2045,10 @@ export class App {
    * model line that is not final is dimmer and ends in a "(speaking)" mark; a finished user line
    * without words shows a dim "(no words heard)" mark.
    */
-  showTranscript(key, role, text, { final, cut = false }) {
+  showTranscript(key, role, text, { final, cut = false, image = null }) {
+    const panel = this.ui.transcriptPanel;
+    const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 40;
+    this.ui.copyTranscript.hidden = false;
     let line = this.lines.get(key);
     if (line === undefined) {
       line = document.createElement('li');
@@ -1865,8 +2068,6 @@ export class App {
         oldest.remove();
       }
     }
-    const panel = this.ui.transcriptPanel;
-    const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 40;
     const body = line.querySelector('.text');
     const speaking = role === 'model' && !final && !cut;
     if (cut || speaking) {
@@ -1885,9 +2086,46 @@ export class App {
     } else {
       body.textContent = text;
     }
+    line.querySelector('.chat-image')?.remove();
+    if (final && !cut && typeof image === 'string' && image.startsWith('/9j/') && image.length <= 2796204) {
+      const button = cardButton('chat-image', '');
+      const img = document.createElement('img');
+      img.alt = 'Open image preview';
+      img.addEventListener('load', () => {
+        if (atBottom && line === this.ui.transcript.lastElementChild) panel.scrollTop = panel.scrollHeight;
+      });
+      img.src = JPEG_PREFIX + image;
+      button.append(img);
+      button.addEventListener('click', () => {
+        this.ui.picturePreview.src = img.src;
+        this.ui.savePicture.href = img.src;
+        this.ui.pictureDialog.showModal();
+      });
+      line.append(button);
+      const pictures = [...this.lines.values()].map((entry) => entry.querySelector('.chat-image')).filter(Boolean);
+      for (const stale of pictures.slice(0, -MAX_CHAT_IMAGES)) stale.remove();
+    }
     line.classList.toggle('partial', !final);
     line.classList.toggle('speaking', speaking);
     if (atBottom) panel.scrollTop = panel.scrollHeight;
+  }
+
+  async copyConversation() {
+    const conversation = [...this.lines.values()].map((line) => {
+      const who = line.querySelector('.who').textContent;
+      const text = line.querySelector('.text').textContent;
+      if (!text) return '';
+      return who === 'note' ? text : (who === 'jarvis' ? 'Jarvis: ' : 'You: ') + text;
+    }).filter(Boolean).join('\n\n');
+    if (!conversation) return;
+    try {
+      await navigator.clipboard.writeText(conversation);
+      setText(this.ui.copyTranscript, 'Copied');
+      clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => setText(this.ui.copyTranscript, 'Copy conversation'), 1600);
+    } catch {
+      this.showNotice('Could not copy the conversation. Select the messages and copy them manually.');
+    }
   }
 
   showSystemLine(text) {

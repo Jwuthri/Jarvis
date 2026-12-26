@@ -13,6 +13,7 @@ final class RecordingEffects: SessionEffects {
     var snapshotRequests: [(UInt16, SnapshotTicket)] = []
     var shareResult: ShareInfo? = ShareInfo(label: "Notes", width: 1512, height: 982)
     var audioError: Error?
+    var duringStart: (() -> Void)?
 
     func send(_ message: ClientMessage) -> Bool {
         guard connected else { return false }
@@ -38,6 +39,7 @@ final class RecordingEffects: SessionEffects {
     func startAudio() async throws {
         if let audioError { throw audioError }
         calls.append("startAudio")
+        duringStart?()
     }
     func stopAudio() async { calls.append("stopAudio") }
     var displays: [ShareDisplay] = []
@@ -91,6 +93,36 @@ private final class Harness {
 
 @MainActor
 @Suite struct SessionModelTests {
+    @Test func chatPicturesTravelWithTheirQuestionAndClearWithTheSession() async throws {
+        let h = Harness()
+        await h.live()
+        let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        #expect(h.m.sendText("  ", image: jpeg))
+        let message = try #require(h.effects.sent.last)
+        let json = try MessageCoding.encode(message)
+        #expect(json.contains(jpeg.base64EncodedString()))
+        #expect(h.m.transcript.last?.image == jpeg)
+        #expect(h.m.transcript.last?.text == "What’s in this image?")
+        for index in 0...SessionModel.chatImagesKept {
+            h.receive(#"{"type":"transcript","role":"model","text":"picture","image":"/9j/2Q==","turn":\#(index),"final":true}"#)
+        }
+        #expect(h.m.transcript.last?.image == jpeg)
+        #expect(h.m.transcript.compactMap(\.image).count == SessionModel.chatImagesKept)
+        #expect(h.m.transcript.first?.image == nil)
+        await h.m.stop()
+        h.m.clearChat()
+        #expect(h.m.transcript.isEmpty && !h.m.liveRequested && !h.m.connected)
+        #expect(h.m.brainLive == "off")
+        h.open(welcome(session: "fresh", video: "none"))
+        await h.m.start()
+        #expect(h.effects.sent.last == .liveStart(LiveStart(fresh: true)))
+        h.receive(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#)
+        #expect(!h.m.sendText("read it", image: jpeg))
+        #expect(h.m.transcript.isEmpty)
+        await h.m.stop()
+        #expect(!h.m.freshChat)
+    }
+
     @Test func welcomeTellsTheBrainTheMediaState() {
         let h = Harness()
         h.open()
@@ -113,6 +145,33 @@ private final class Harness {
         #expect(h.effects.calls.contains("startAudio"))
         #expect(h.effects.sentTypes().suffix(2) == ["media.state", "live.start"])
         #expect(h.effects.gates.last == LiveGate(upload: true, frames: true, halted: false))
+    }
+
+    @Test func stopDuringMicPermissionWinsEvenIfPermissionIsGranted() async {
+        let h = Harness()
+        h.open()
+        h.effects.duringStart = { [unowned h] in h.m.halt(reason: "stop button") }
+        await h.m.start()
+        #expect(h.m.halted && !h.m.starting && !h.m.liveRequested)
+        #expect(h.effects.sentTypes() == ["media.state", "halt"])
+        #expect(h.effects.calls.last == "stopAudio")
+        h.effects.duringStart = nil
+        await h.m.start()
+        #expect(!h.m.halted && h.m.liveRequested)
+        #expect(h.effects.sentTypes().suffix(3) == ["resume", "media.state", "live.start"])
+    }
+
+    @Test func aDraftIsNotSentUntilVoiceIsReady() async {
+        let h = Harness()
+        h.open()
+        await h.m.start()
+        for live in ["off", "connecting", "capped"] {
+            h.receive(#"{"type":"state","live":"\#(live)","worker":"idle","halted":false}"#)
+            #expect(!h.m.canType && !h.m.sendText("Hold on"))
+        }
+        #expect(h.m.transcript.isEmpty)
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        #expect(h.m.canType && h.m.sendText("Wake up"))
     }
 
     @Test func audioFailureIsShown() async {

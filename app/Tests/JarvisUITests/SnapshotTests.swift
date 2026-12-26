@@ -41,6 +41,7 @@ private final class QuietEffects: SessionEffects {
 
 @MainActor
 private final class QuietCommands: AppCommands {
+    func newChat() {}
     func restartBrain() {}
     func reconnect() {}
     func showSettings() {}
@@ -337,10 +338,37 @@ private final class Clock {
         func texts(_ view: NSView) -> [TranscriptTextView] { (view as? TranscriptTextView).map { [$0] } ?? view.subviews.flatMap(texts) }
         let text = try #require(texts(host).first)
         try await Task.sleep(for: .seconds(1))
-        let before = text.told
+        let before = text.layoutCount
         try await Task.sleep(for: .seconds(1))
-        #expect(before > 0 && text.told - before < 5, "\(before), then \(text.told)")
+        #expect(before > 0 && text.layoutCount - before < 5, "\(before), then \(text.layoutCount)")
         window.close()
+    }
+
+    @Test func searchScrollsToDistantMatches() async throws {
+        let sample = await Sample(controlRunning: false)
+        for n in 10...50 {
+            sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"user","text":"Message number \#(n)","final":true,"turn":\#(n)}"#))
+        }
+        let finder = sample.ui.finder
+        finder.open = true
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: BoardView.defaultSize), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: BoardView(model: sample.model, levels: sample.levels, commands: sample.commands, ui: sample.ui, now: sample.now, start: {}).environment(\.jarvisAnimates, false))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        let view = try #require(finder.view)
+        let layout = try #require(view.layoutManager)
+        let container = try #require(view.textContainer)
+        #expect(view.visibleRect.height < view.bounds.height)
+        for term in ["number 50", "calendar"] {
+            finder.query = term
+            let match = try #require(finder.matches.first)
+            try await Task.sleep(for: .milliseconds(250))
+            let glyphs = layout.glyphRange(forCharacterRange: match, actualCharacterRange: nil)
+            let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            #expect(view.visibleRect.intersects(bounds), "result \(bounds) outside \(view.visibleRect)")
+        }
     }
 
     /// The main window: just after launch, and while a job works in an app, at its default, smallest and
@@ -349,11 +377,58 @@ private final class Clock {
         let off = await Sample(session: false)
         #expect(off.model.usage == nil && off.model.job == nil && !off.model.liveRequested)
         try board("board-off", off)
+        off.ui.typed = "Help me plan my day."
+        try board("board-draft", off, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
+        off.model.showNotice(String(repeating: "The provider is unavailable. Check your settings and try again. ", count: 10))
+        try board("board-notice", off, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
+        let search = await Sample(controlRunning: false)
+        search.ui.finder.open = true
+        search.ui.finder.query = "Friday"
+        try board("board-search", search)
         let working = await Sample()
         #expect(working.model.controlRunning && working.model.usage?.usdTodayByRole?.count == 4)
         try board("board-working", working)
         try board("board-narrow", working, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
         try board("board-wide", working, size: CGSize(width: 1600, height: 960))
+    }
+
+    /// Both sides of the conversation can have pictures. Clearing the chat also clears the draft.
+    @Test func picturesInChat() async throws {
+        let sample = await Sample(session: false)
+        await sample.model.start()
+        sample.model.receive(try MessageCoding.decode(#"{"type":"state","live":"listening","worker":"idle","halted":false}"#))
+        let encoded = Sample.frame(typing: true)
+        let data = try #require(Data(base64Encoded: encoded))
+        let jpeg = try #require(ChatPictures.prepare(data))
+        #expect(jpeg.count <= SessionModel.chatImageLimit)
+        #expect(ChatPictures.prepare(Data("bad data".utf8)) == nil)
+        sample.ui.picture = jpeg
+        try board("board-picture-draft", sample, size: CGSize(width: BoardView.minimumWidth, height: BoardView.minimumHeight))
+        sample.ui.picture = nil
+        sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"user","text":"Can you send the screenshot here?","turn":1,"final":true}"#))
+        sample.model.receive(try MessageCoding.decode(#"{"type":"transcript","role":"model","text":"Screenshot 2026-12-22 at 13.24.59.png","turn":2,"image":"\#(encoded)","final":true}"#))
+        try board("board-pictures", sample)
+        let view = TranscriptTextView.make()
+        view.show(sample.model.transcript)
+        let range = (view.string as NSString).range(of: "View image")
+        try #require(range.location != NSNotFound)
+        view.preview = { sample.ui.preview = $0 }
+        #expect(view.textView(view, clickedOnLink: "jarvis:picture", at: range.location))
+        #expect(sample.ui.preview?.data == data)
+        #expect(sample.ui.preview?.original?.lastPathComponent == sample.model.transcript.last?.text)
+        #expect(ChatPreview(data: jpeg, screenshot: "../file.png").original == nil)
+        #expect(!view.copied(NSRange(location: 0, length: view.string.utf16.count)).contains("\u{fffc}"))
+        sample.ui.typed = "unsent"
+        sample.ui.picture = jpeg
+        sample.ui.loadingPicture = UUID()
+        sample.ui.finder.open = true
+        sample.ui.finder.query = "screenshot"
+        sample.ui.clearChat()
+        #expect(sample.ui.typed.isEmpty && sample.ui.picture == nil && sample.ui.preview == nil && !sample.ui.finder.open)
+        #expect(sample.ui.loadingPicture == nil && sample.ui.finder.query.isEmpty)
+        await sample.model.stop()
+        sample.model.clearChat()
+        try #require(sample.model.freshChat)
     }
 
     /// The smallest window, stopped: STOP is grey, Resume leads, nothing clips.

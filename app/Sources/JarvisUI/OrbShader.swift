@@ -4,12 +4,8 @@ import simd
 /// The orb's Metal shader, compiled from source when the app runs: the app is built with SwiftPM, which
 /// does not turn `.metal` files into a library. A unit test compiles it on machines with a Metal device.
 ///
-/// The orb is a sphere whose disc fills 84 % of the view, with a soft glow around it. A strong soft light
-/// comes from the top left and a dark rim closes the lower right. One bright cloud band drifts through
-/// the middle with finer wisps around it, and a fine grain sits over it all. The moods differ in one
-/// still frame: standby is calm and darker; listening is brighter with a wider glow that follows the
-/// microphone; working sends a wave through the band; speaking makes the rim ripple with the voice;
-/// asking holds still with a larger bright core.
+/// Translucent sphere lit by two flowing ribbons. Surface coordinates bend the filaments
+/// around the glass. Mood and audio level control the waves, rim, glow and exposure.
 public enum OrbShader {
     public static let vertexFunction = "orb_vertex"
     public static let fragmentFunction = "orb_fragment"
@@ -104,51 +100,49 @@ public enum OrbShader {
             float z = sqrt(max(0.0, 1.0 - dot(q2, q2)));
             float3 normal = normalize(float3(q2, z));
 
-            float3 top = float3(0.424, 0.596, 1.000);
-            float3 deep = float3(0.157, 0.322, 0.961);
-            float3 shadow = float3(0.055, 0.090, 0.416);
-            float3 abyss = float3(0.016, 0.027, 0.165);
-            float3 highlight = float3(0.494, 0.788, 1.000);
-            float3 mist = float3(0.847, 0.933, 1.000);
-            float y = (q2.y + 1.0) * 0.5;
-            color = mix(mix(top, deep, saturate(y / 0.5)), mix(deep, shadow, saturate((y - 0.5) / 0.5)), step(0.5, y));
+            float3 ice = float3(0.44, 0.92, 1.0);
+            float3 blue = float3(0.15, 0.42, 1.0);
+            float3 violet = float3(0.63, 0.36, 1.0);
+            float x = q2.x;
+            float y = q2.y;
+            float3 drift = float3(t * 0.26, -t * 0.12, 0.15 * t);
+            float haze = layered(normal * 2.0 + drift);
+            float swirl = layered(normal * 2.6 + haze + drift);
+            float3 ink = mix(ice, violet, smoothstep(-0.65, 0.55, x));
+            float intensity = 0.8 + 0.45 * u.level;
 
-            // One bright band through the middle, tilted, bent by noise, and by a wave while working.
-            float3 drift = float3(t * 0.35, -t * 0.20, t * 0.15);
-            float tilt = 0.35;
-            float across = q2.y * cos(tilt) - q2.x * sin(tilt);
-            float centre = 0.06 * sin(t * 0.8) - 0.04
-                + u.wave * 0.17 * sin(q2.x * 5.5 - u.time * 3.5)
-                + 0.12 * (layered(normal * 1.3 + drift) - 0.5);
-            float band = exp(-pow((across - centre) / 0.19, 2.0));
-            float3 q = normal * 1.7 + drift;
-            float warp = layered(q + float3(0.0, 0.0, t * 0.3));
-            float wisps = smoothstep(0.5, 0.86, layered(q * 1.5 + warp * 1.8)) * (0.35 + 0.65 * band);
-            color = mix(color, mix(highlight, mist, wisps * 0.6), saturate(band * 0.8 + wisps * 0.35));
+            // Deep, translucent glass with a reflected sky and a smaller pool of violet light.
+            color = float3(0.026, 0.045, 0.17) + blue * haze * 0.33;
+            float2 spot = q2 - float2(-0.42, -0.61);
+            color += ice * exp(-dot(spot, spot) * 5.8) * (0.42 + 0.64 * swirl);
+            spot = q2 - float2(0.58, 0.42);
+            color += violet * exp(-dot(spot, spot) * 6.0) * (0.44 + 0.42 * swirl);
+            color += blue * (0.12 + haze) * smoothstep(0.18, 0.95, r) * 0.45;
 
-            // A strong soft light from the top left, and the shading it gives.
-            float3 light = normalize(float3(-0.55, -0.65, 0.55));
-            float diffuse = saturate(dot(normal, light));
-            color *= (0.35 + 0.8 * diffuse) * mix(0.7, 1.0, z);
-            float2 spot = q2 - float2(-0.36, -0.42);
-            color += exp(-dot(spot, spot) * 5.5) * 0.55 * mist;
+            // A pair of luminous folds, each resolved into fine lines when there are enough pixels.
+            float bend = (swirl - 0.5) * 0.18 + 0.055 * sin(t * 0.9);
+            float motion = (0.12 * u.wave + 0.07 * u.level) * sin(x * 5.5 - u.time * 3.5);
+            float surface = x * (1.0 + 0.36 * (1.0 - z));
+            float a = y - bend - motion - 0.29 * sin(3.2 * surface - 0.25 + 0.53 * sin(t));
+            float b = y + bend + motion + 0.23 * sin(4.3 * surface + 0.8 * cos(t)) - 0.09;
+            float spread = 0.12 + 0.19 * (0.5 + 0.5 * cos(4.8 * x + t));
+            float filament = abs(a / spread);
+            float detail = smoothstep(90.0, 340.0, u.size.x);
+            float threads = pow(0.5 + 0.5 * cos(filament * 42.0), 4.0);
+            float light = exp(-filament * 1.7) * (0.68 + detail * threads * 0.5);
+            light += exp(-abs(a) * 60.0) * 0.7;
+            light += exp(-abs(b) * 10.0) * (0.45 + 0.24 * cos(b * 114.0) * detail);
+            color += ink * light * intensity * (0.5 + 0.6 * z);
+            color += blue * exp(-abs(a) * 2.6) * (0.38 + 0.6 * haze);
+            color += ice * exp(-abs(b) * 120.0) * 0.54;
+            color += exp(-dot(q2, q2) * 3.0) * u.core * 0.64 * ice;
 
-            // While asking, a larger bright core.
-            color += exp(-dot(q2, q2) * 2.6) * u.core * 0.55 * mist;
-
-            // The dark lower-right rim.
-            float rim = smoothstep(0.45, 1.0, r) * smoothstep(-0.3, 0.9, dot(q2, normalize(float2(0.6, 0.8))));
-            color = mix(color, abyss, rim * 0.92);
-
-            // The upper rim catches the glow.
-            float fresnel = pow(1.0 - z, 3.0) * (1.0 - rim);
-            color += fresnel * glowStrength * highlight * 0.6;
-
-            // Keep the blue rich after the shading.
-            float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
-            color = max(float3(0.0), mix(float3(luma), color, 1.3));
+            // Fresnel reflection and two fine highlights along the curved edge.
+            float edgeLight = 0.45 + 0.55 * abs(sin(angle + 0.65 + 0.22 * sin(t)));
+            color += ink * edgeLight * (0.42 * pow(r, 7.0) + 1.22 * pow(r, 75.0));
+            color += ice * exp(-abs(r - 0.938) * 115.0) * max(0.0, -y) * 0.42;
             color *= u.exposure;
-            color += (hash31(float3(in.uv * u.size, floor(u.time * 24.0))) - 0.5) * 0.035;
+            color += (hash31(float3(in.uv * u.size, floor(u.time * 16.0))) - 0.5) * 0.023;
             color = saturate(color);
         }
         float alpha = inside + halo * (1.0 - inside);
@@ -172,7 +166,7 @@ public enum OrbShader {
     /// How each mood moves and lights the orb.
     public static func style(_ mood: OrbMood) -> Uniforms {
         switch mood {
-        case .standby: Uniforms(speed: 0.25, exposure: 0.78, glow: 0.25, wave: 0, ripple: 0, core: 0)
+        case .standby: Uniforms(speed: 0.25, exposure: 0.94, glow: 0.48, wave: 0, ripple: 0, core: 0)
         case .listening: Uniforms(speed: 0.45, exposure: 1.1, glow: 1.0, wave: 0, ripple: 0, core: 0.15)
         case .working: Uniforms(speed: 1.1, exposure: 0.95, glow: 0.45, wave: 1, ripple: 0, core: 0)
         case .speaking: Uniforms(speed: 0.6, exposure: 1.0, glow: 0.55, wave: 0, ripple: 1, core: 0.1)

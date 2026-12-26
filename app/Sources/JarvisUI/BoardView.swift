@@ -1,27 +1,19 @@
 import JarvisCore
 import SwiftUI
 
-/// The main window's content, and Jarvis's only window besides Settings: what is live, nothing to set.
-/// On the left the orb with its state, the conversation under it filling the room, and the line to type
-/// to Jarvis; on the right the cost meter and the scope. The bar across the bottom holds the microphone,
-/// the shared window, More, Interrupt, Settings and STOP.
+/// The voice stage contracts above the first message. The composer, STOP and session controls
+/// stay put while the transcript and the details on the right scroll independently.
 public struct BoardView: View {
     let model: SessionModel
     let levels: LiveLevels
     let commands: AppCommands
     let ui: UIState
-    /// Drives the elapsed times and countdowns of jobs and cards.
     let now: Double
-    /// Starts a session; the orb calls it when none runs.
     let start: () -> Void
+    @State private var confirmNewChat = false
 
-    /// The narrowest the conversation column gets.
-    static let conversationMinimum: CGFloat = 500
-    /// The narrowest the window gets: the conversation, the gap, the cards and the margins.
-    public static let minimumWidth = conversationMinimum + Metrics.boardColumnGap + Metrics.boardCardColumn + 2 * Metrics.boardPadding
-    /// The window's size when it first opens.
+    public static let minimumWidth: CGFloat = 930
     public static let defaultSize = CGSize(width: 1180, height: 820)
-    /// The shortest the window gets.
     public static let minimumHeight: CGFloat = 620
 
     public init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, now: Double, start: @escaping () -> Void) {
@@ -33,55 +25,132 @@ public struct BoardView: View {
         self.start = start
     }
 
+    private var empty: Bool { model.transcript.isEmpty && model.confirms.isEmpty && model.questions.isEmpty }
+
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: Metrics.boardColumnGap) {
-                VStack(alignment: .leading, spacing: 0) {
-                    OrbBlock(model: model, levels: levels, start: start).padding(.bottom, 8)
-                    Hairline()
-                    if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() }.padding(.top, 12) }
-                    if let status = model.brainStatus, let text = status.keyNotice, let provider = status.keysNeeded.first?.provider {
-                        KeyLine(text: text) { commands.showKey(provider) }.padding(.top, 12)
-                    }
-                    if let banner = model.controlBanner { QuietLine(text: banner).padding(.vertical, 10) }
-                    Conversation(model: model, ui: ui, now: now)
-                    if let status = model.toolStatus(now: now) {
-                        Text(status.text).font(Typeface.small).foregroundStyle(status.isNotice ? Palette.stop : Palette.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
-                    }
-                    if !model.confirms.isEmpty || !model.questions.isEmpty { Cards(model: model, ui: ui, now: now) }
-                    if model.memory.open { MemoryPanel(model: model, ui: ui) }
-                    TypeLine(model: model, ui: ui)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                header
+                notices
+                let stage = VoiceStage(model: model, levels: levels, commands: commands, ui: ui, start: start, expanded: empty)
+                if empty {
+                    stage
+                } else {
+                    stage.padding(.horizontal, Metrics.boardPadding)
+                    Conversation(model: model, ui: ui)
+                        .padding(.horizontal, Metrics.boardPadding)
                 }
-                .frame(minWidth: Self.conversationMinimum, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                VStack(spacing: Metrics.boardGap) {
-                    MeterBlock(model: model)
-                    ScopeBlock(model: model)
-                    // The camera, under Scope in the right column, as wide as the cards.
-                    if model.camera.isOn {
-                        CameraPreview(session: commands.cameraSession)
-                            .frame(width: Metrics.boardCardColumn, height: Metrics.boardCardColumn * 9 / 16)
-                            .clipShape(RoundedRectangle(cornerRadius: Radius.insetCard, style: .continuous))
-                    }
-                    Spacer(minLength: 0)
+                if let status = model.toolStatus(now: now) {
+                    Text(status.text).font(Typeface.small).foregroundStyle(status.isNotice ? Palette.warning : Palette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Metrics.boardPadding).padding(.bottom, 6)
                 }
-                .frame(width: Metrics.boardCardColumn)
+                if !model.confirms.isEmpty || !model.questions.isEmpty {
+                    ViewThatFits(in: .vertical) {
+                        Cards(model: model, ui: ui, now: now).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { Cards(model: model, ui: ui, now: now) }
+                    }
+                    .frame(maxHeight: 220).padding(.horizontal, Metrics.boardPadding)
+                }
+                VStack(spacing: 14) {
+                    TypeLine(model: model, ui: ui, suggestions: empty)
+                    BoardBar(model: model, ui: ui)
+                }
+                .padding(.horizontal, Metrics.boardPadding).padding(.bottom, 22)
             }
-            .frame(maxHeight: .infinity)
-            BoardBar(model: model, commands: commands, ui: ui).padding(.top, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Rectangle().fill(Palette.hairline).frame(width: 1)
+            SessionDetails(model: model, commands: commands, ui: ui, now: now)
         }
-        .padding(.horizontal, Metrics.boardPadding).padding(.top, 28).padding(.bottom, 24)
         .frame(minWidth: Self.minimumWidth, maxWidth: .infinity, minHeight: Self.minimumHeight, maxHeight: .infinity)
         .background(Palette.background)
         .foregroundStyle(Palette.text)
+        .tint(Palette.accent)
+        .sheet(item: ui.binding(\.preview)) { ChatPictureSheet(picture: $0) }
+        .alert("Start a new chat?", isPresented: $confirmNewChat) {
+            Button("Cancel", role: .cancel) {}
+            Button("New chat", role: .destructive) { commands.newChat() }
+        } message: {
+            Text("This ends the session and clears messages, images and drafts. The next session skips saved memories. Your memories, files and settings stay on this Mac.")
+        }
         .confirmationDialog(Display.capQuestion(model.usage), isPresented: ui.binding(\.askCap)) {
             Button("Resume and allow more") { model.resume() }
             Button("Cancel", role: .cancel) {}
         }
     }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "waveform").font(.system(size: 23, weight: .bold))
+                .foregroundStyle(LinearGradient(colors: [Palette.orbHighlight, Palette.role("vision")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .accessibilityHidden(true)
+            Text("Jarvis").font(.system(size: 21, weight: .semibold)).tracking(-0.4)
+            Button { confirmNewChat = true } label: {
+                Label("New chat", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(JarvisButtonStyle(.secondary, height: 30, compact: true))
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(model.starting || model.job?.isLive == true)
+            .help(model.job?.isLive == true ? "Finish or stop the current job first" : "Start a new conversation (⌘N)")
+            Spacer()
+            if !model.transcript.isEmpty {
+                TranscriptTools(finder: ui.finder)
+                Rectangle().fill(Palette.boundary).frame(width: 1, height: 16).padding(.horizontal, 4)
+            }
+            HStack(spacing: 7) {
+                Circle().fill(model.connected ? Palette.done : Palette.role("control")).frame(width: 7, height: 7)
+                Text(model.connected ? "Connected" : model.stateLabel.capitalized)
+                    .font(Typeface.body).foregroundStyle(Palette.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            IconAction("Settings", symbol: "gearshape") { commands.showSettings() }
+        }
+        .padding(.horizontal, Metrics.boardPadding).frame(height: 72)
+    }
+
+    @ViewBuilder private var notices: some View {
+        if model.notice != nil || model.brainStatus?.keyNotice != nil {
+            ViewThatFits(in: .vertical) {
+                messages.fixedSize(horizontal: false, vertical: true)
+                ScrollView { messages }
+            }
+            .frame(maxHeight: 120)
+            .padding(.horizontal, Metrics.boardPadding)
+        }
+        if let banner = model.controlBanner {
+            QuietLine(text: banner).padding(.horizontal, Metrics.boardPadding).padding(.vertical, 8)
+        }
+    }
+
+    private var messages: some View {
+        VStack(spacing: 8) {
+            if let notice = model.notice { NoticeLine(text: notice) { model.clearNotice() } }
+            if let status = model.brainStatus, let text = status.keyNotice, let provider = status.keysNeeded.first?.provider {
+                KeyLine(text: text) { commands.showKey(provider) }
+            }
+        }
+    }
 }
 
-/// The main window: the board filling it, redrawn each second for the times it shows.
+struct IconAction: View {
+    let label: String
+    let symbol: String
+    let action: () -> Void
+
+    init(_ label: String, symbol: String, action: @escaping () -> Void) {
+        self.label = label
+        self.symbol = symbol
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(width: 16)
+        }
+        .buttonStyle(JarvisButtonStyle(.quiet, height: 32, compact: true))
+        .accessibilityLabel(label).help(label)
+    }
+}
+
 public struct BoardWindow: View {
     let model: SessionModel
     let levels: LiveLevels

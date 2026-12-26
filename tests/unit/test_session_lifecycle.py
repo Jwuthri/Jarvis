@@ -478,6 +478,16 @@ class StandbyTest(LifecycleCase):
         await asyncio.sleep(0.02)
         self.assertEqual(self.backends[1].audio_in_bytes, pcm_bytes(base.RATE, 2.0))
 
+    async def test_a_picture_and_its_question_stay_together_across_wake(self) -> None:
+        self.make_session(options=self.options(), ttfa_ms=0)
+        link = await self.attach()
+        await self.start_live(link)
+        await link.wait_state("standby")
+        await self.text(link, {"type": "text", "text": "What is it?", "image": "/9j/2Q=="})
+        await until(lambda: ("What is it?", "user") in self.backends[-1].texts)
+        self.assertEqual(self.backends[0].image_sizes, [])
+        self.assertEqual(self.backends[1].image_sizes, [4])
+
     async def test_typed_text_wakes_it_and_is_answered_after_the_replay(self) -> None:
         self.make_session(
             scripts=[[READY, {"at_ms": 10, "event": "Transcript", "role": "user", "text": "hi", "final": True}], None],

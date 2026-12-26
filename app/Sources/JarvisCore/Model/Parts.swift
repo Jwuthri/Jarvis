@@ -25,6 +25,8 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable {
     public var text: String
     public var final: Bool
     public var cut: Bool
+    /// A bounded JPEG preview. File paths are never accepted from the model.
+    public var image: Data? = nil
 
     /// A model line that is not final is still being spoken: shown dimmer, never as said.
     public var speaking: Bool { role == .model && !final && !cut }

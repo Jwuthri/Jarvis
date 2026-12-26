@@ -784,8 +784,9 @@ class ScreenshotInstructionsTest(unittest.TestCase):
         sentence = (
             " You can take and save screenshots of the user's screen yourself with take_screenshot. When the user asks for a "
             "screenshot, or what is on their screen or in an app right now, call it: it saves a picture in their Pictures "
-            "folder and shows it to you, so describe it and say where it was saved. Never say you cannot capture, take or "
-            "save a screenshot, or see the screen now."
+            "folder and posts a preview here. If asked to show, send or repost that picture here, call take_screenshot with "
+            "resend_last=true instead of capturing again. Only say the user can see it in chat when posted_in_chat is true. "
+            "This does not send the picture to anyone else."
         )
         self.assertIn(sentence, voice_instructions(look_closely=True, tasks=True, control=True, screenshot=True))
         self.assertNotIn("take_screenshot", voice_instructions(look_closely=True, tasks=True, control=True))

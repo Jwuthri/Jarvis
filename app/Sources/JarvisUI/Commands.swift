@@ -5,6 +5,7 @@ import Observation
 /// What the views ask of the app beyond the session model: the brain process, the windows.
 @MainActor
 public protocol AppCommands: AnyObject {
+    func newChat()
     func restartBrain()
     func reconnect()
     func showSettings()
@@ -55,13 +56,29 @@ public final class LiveLevels {
     }
 }
 
-/// What the views keep between redraws: typed text and which dialog is open. An observable object
-/// rather than SwiftUI @State, because @State needs a compiler plugin that only ships with Xcode, and the
-/// app builds with the Command Line Tools alone.
+/// Drafts, search and dialog state shared across views.
 @MainActor
 @Observable
 public final class UIState {
+    let finder = TranscriptFinder()
+    var picture: Data?
+    var loadingPicture: UUID?
+    var preview: ChatPreview?
     public var typed = ""
+
+    public func clearChat() {
+        FrameImages.cache.removeAllObjects()
+        finder.close()
+        finder.view = nil
+        loadingPicture = nil
+        picture = nil
+        preview = nil
+        typed = ""
+        answers = [:]
+        memoryToDelete = nil
+        askUndo = false
+        askCap = false
+    }
     public var answers: [String: String] = [:]
     public var askCap = false
     public var askUndo = false

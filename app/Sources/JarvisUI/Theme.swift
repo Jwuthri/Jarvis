@@ -4,31 +4,34 @@ import SwiftUI
 // the dark appearance for all its windows.
 
 public enum Palette {
-    public static let background = Color(hex: 0x0A0A0B)
-    public static let surface = Color(hex: 0x19191B)
-    public static let inset = Color(hex: 0x111113)
-    public static let raised = Color(hex: 0x2E2E33)
-    public static let chip = Color(hex: 0x232326)
-    public static let hairline = Color.white.opacity(0.07)
-    public static let text = Color(hex: 0xFAFAFA)
-    public static let secondary = Color(hex: 0xA1A1A6)
-    public static let accent = Color(hex: 0x8FB4FF)
+    public static let background = Color(hex: 0x0B0D14)
+    public static let surface = Color(hex: 0x161A25)
+    public static let inset = Color(hex: 0x10131C)
+    public static let raised = Color(hex: 0x303747)
+    public static let chip = Color(hex: 0x232937)
+    public static let hairline = Color.white.opacity(0.09)
+    public static let sidebar = Color(hex: 0x10131C)
+    public static let boundary = Color.white.opacity(0.14)
+    public static let warning = Color(hex: 0xFF8791)
+    public static let text = Color(hex: 0xF3F6FF)
+    public static let secondary = Color(hex: 0xA0AABD)
+    public static let accent = Color(hex: 0x9DBAFF)
     public static let orbDeep = Color(hex: 0x2852F5)
     public static let orbHighlight = Color(hex: 0x7EC9FF)
     public static let orbShadow = Color(hex: 0x0E176A)
     public static let orbAbyss = Color(hex: 0x04072A)
-    public static let stop = Color(hex: 0xD93036)
-    public static let done = Color(hex: 0x3DD68C)
-    public static let meterEmpty = Color(hex: 0x2E2E33)
+    public static let stop = Color(hex: 0xCD3647)
+    public static let done = Color(hex: 0x63DEB3)
+    public static let meterEmpty = Color(hex: 0x303747)
 
     /// A row's colour in the cost meter: the board's four, the orb's highlight for memory, grey for the
     /// rest.
     public static func role(_ name: String) -> Color {
         switch name {
-        case "voice": Color(hex: 0x7A9BFF)
-        case "worker": Color(hex: 0x6FC7B0)
+        case "voice": Color(hex: 0x84A6FF)
+        case "worker": Color(hex: 0x58D6BE)
         case "control": Color(hex: 0xF5B968)
-        case "vision": Color(hex: 0xB79CFF)
+        case "vision": Color(hex: 0xBD9CFF)
         case "summary": orbHighlight
         default: secondary
         }
@@ -40,12 +43,12 @@ public enum Palette {
 }
 
 public enum Radius {
-    public static let card: CGFloat = 22
-    public static let insetCard: CGFloat = 16
+    public static let card: CGFloat = 18
+    public static let insetCard: CGFloat = 13
     public static let permission: CGFloat = 24
     public static let tray: CGFloat = 20
     public static let slot: CGFloat = 14
-    public static let button: CGFloat = 12
+    public static let button: CGFloat = 10
     public static let keycap: CGFloat = 7
 }
 
@@ -56,13 +59,8 @@ public enum Metrics {
     public static let compactLens: CGFloat = 96
     /// The gap between the board's blocks.
     public static let boardGap: CGFloat = 16
-    /// The gap between the board's columns.
-    public static let boardColumnGap: CGFloat = 32
-    /// The board's margin around its columns.
-    public static let boardPadding: CGFloat = 44
-    /// The width of the board's orb column.
-    public static let boardOrbColumn: CGFloat = 400
-    /// The width of the board's column of cards: the meter, the scope and the reach tray.
+    public static let boardPadding: CGFloat = 32
+    public static let sidebarPadding: CGFloat = 22
     public static let boardCardColumn: CGFloat = 340
     public static let meterRing: CGFloat = 72
     public static let miniOrb: CGFloat = 22
@@ -86,8 +84,6 @@ public enum Typeface {
     public static let small = Font.system(size: 12)
     public static let smallStrong = Font.system(size: 12, weight: .semibold)
     public static let keycap = Font.system(size: 11, weight: .semibold)
-    /// Jarvis's words in the transcript.
-    public static let spoken = Font.system(size: 22, weight: .semibold)
 }
 
 extension Color {
@@ -218,6 +214,7 @@ public struct JarvisButtonStyle: ButtonStyle {
         let compact: Bool
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
 
         var body: some View {
             configuration.label
@@ -229,7 +226,10 @@ public struct JarvisButtonStyle: ButtonStyle {
                 .padding(.horizontal, compact ? (kind == .quiet ? 8 : 12) : (kind == .quiet ? 12 : 16))
                 .frame(height: height)
                 .background(background, in: RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.button, style: .continuous)
+                    .fill(.white.opacity(hovering && isEnabled ? 0.08 : 0)).allowsHitTesting(false))
                 .contentShape(RoundedRectangle(cornerRadius: Radius.button, style: .continuous))
+                .onHover { hovering = $0 }
                 .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
         }
 
@@ -243,7 +243,7 @@ public struct JarvisButtonStyle: ButtonStyle {
 
         private var background: Color {
             switch kind {
-            case .primary: Palette.text
+            case .primary: Palette.accent
             case .secondary: Palette.chip
             case .quiet: .clear
             case .stop: Palette.stop

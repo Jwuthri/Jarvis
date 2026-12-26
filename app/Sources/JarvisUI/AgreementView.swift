@@ -119,16 +119,6 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         case .privacy: "lock.fill"
         }
     }
-
-    var tint: Color {
-        switch self {
-        case .general: Color(hex: 0x7C7C82)
-        case .voice: Color(hex: 0xD0694F)
-        case .models: Color(hex: 0x5F86E6)
-        case .apps: Color(hex: 0xD29F42)
-        case .privacy: Color(hex: 0x4FA978)
-        }
-    }
 }
 
 /// Settings, and the first-run welcome: a sidebar of pages, each a plain form in sections. Each row is a
@@ -194,7 +184,7 @@ public struct AgreementView: View {
                     ModelsNotice(section: localModels).frame(maxWidth: 640).padding(EdgeInsets(top: 0, leading: 28, bottom: 14, trailing: 28))
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) { page }
+                    VStack(alignment: .leading, spacing: 19) { page }
                         .frame(maxWidth: 640, alignment: .leading)
                         .padding(EdgeInsets(top: 2, leading: 28, bottom: 28, trailing: 28))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,17 +201,23 @@ public struct AgreementView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform").foregroundStyle(Palette.accent)
+                Text("Jarvis")
+            }
+            .font(.system(size: 19, weight: .semibold))
+            .padding(EdgeInsets(top: 12, leading: 10, bottom: 18, trailing: 0))
             ForEach(SettingsPane.allCases) { item in
                 Button { pane = item } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(item.tint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Image(systemName: item.symbol).font(.system(size: 14, weight: .medium))
+                            .frame(width: 22)
                         Text(item.title).font(.system(size: 13, weight: item == pane ? .semibold : .medium))
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 8).frame(height: 36)
-                    .background(item == pane ? Palette.orbDeep : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .foregroundStyle(item == pane ? Palette.accent : Palette.secondary)
+                    .background(item == pane ? Palette.accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -229,21 +225,21 @@ public struct AgreementView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(8)
-        .frame(width: 188)
+        .padding(14)
+        .frame(width: 200)
         .frame(maxHeight: .infinity)
-        .card(radius: Radius.insetCard)
-        .padding(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 0))
+        .background(Palette.sidebar)
+        .overlay(alignment: .trailing) { Palette.hairline.frame(width: 1) }
     }
 
     /// Saves the choices of every page; the models change on their own, at once.
     private var footer: some View {
         HStack(spacing: 8) {
-            Button("Sounds good", action: agree).buttonStyle(JarvisButtonStyle(.primary)).help("Save these settings.")
-            Button("Try a dry run first", action: dryRunFirst).buttonStyle(JarvisButtonStyle(.quiet))
+            Button(changed ? "Save and restart" : "Done", action: agree).buttonStyle(JarvisButtonStyle(.primary)).help("Save these settings.")
+            Button("Try a dry run", action: dryRunFirst).buttonStyle(JarvisButtonStyle(.quiet))
                 .help("Jarvis looks at your screen and says what it would do; nothing is clicked or typed.")
             Spacer(minLength: 8)
-            Text(locked ? "A job is running. Settings are locked until it ends." : changed ? "Not saved yet. Jarvis restarts to use these." : "")
+            Text(locked ? "A job is running. Settings are locked until it ends." : changed ? "Saving ends the current session." : "")
                 .font(Typeface.small).foregroundStyle(Palette.secondary).lineLimit(2)
         }
         .disabled(locked)
@@ -296,6 +292,9 @@ public struct AgreementView: View {
         }
         .disabled(locked)
         SettingsSection("Shortcuts") {
+            SettingsRow("Find in conversation", help: "Jump between matches with Return or ⌘G.") {
+                HStack(spacing: 4) { Keycap("⌘"); Keycap("F") }
+            }
             SettingsRow("Interrupt and stop", help: "Space cuts Jarvis off. Esc twice stops everything.") {
                 HStack(spacing: 4) { Keycap("space"); Text("·").foregroundStyle(Palette.secondary); Keycap("esc"); Keycap("esc") }
             }

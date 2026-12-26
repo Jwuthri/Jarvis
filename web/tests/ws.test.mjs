@@ -66,6 +66,22 @@ afterEach(() => {
   mock.timers.reset();
 });
 
+test('a new chat forgets the session id and ignores late replies from the previous connection', () => {
+  const { conn, clock } = connect();
+  const old = FakeSocket.made[0];
+  old.open();
+  old.receive(welcome('previous'));
+  conn.newSession();
+  const fresh = FakeSocket.made[1];
+  fresh.open();
+  assert.equal('session_id' in fresh.sent[0], false);
+  fresh.receive(welcome('new'));
+  old.receive(welcome('previous'));
+  advance(clock, 1500);
+  assert.equal(FakeSocket.made.length, 2);
+  assert.equal(conn.sessionId, 'new');
+});
+
 test('a close with 1012 (the brain restarts with new settings) reconnects after 500 ms with the last session id', () => {
   const { conn, clock, statuses } = connect();
   FakeSocket.made[0].open();

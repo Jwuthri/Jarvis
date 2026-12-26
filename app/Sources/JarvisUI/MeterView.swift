@@ -1,9 +1,7 @@
 import JarvisCore
 import SwiftUI
 
-/// The board's meter card: a 72 pt segmented ring with today's share of the day cap, "Today" and its
-/// amount beside it, and an inset card with one row per role (or, from a brain that sends no split, the
-/// Today and This hour rows).
+/// Today's share of the daily limit and the breakdown by role, when available.
 public struct MeterView: View {
     let reading: MeterReading
 
@@ -11,18 +9,24 @@ public struct MeterView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("Today’s usage").sectionLabel()
             HStack(spacing: 16) {
                 ZStack {
                     SegmentRing(lit: Self.ringColors(reading))
-                    Text(reading.percentText).font(reading.today.fraction == nil ? Typeface.label : Font.system(size: 15, weight: .bold))
-                        .monospacedDigit().foregroundStyle(Palette.text)
+                    if reading.today.fraction != nil {
+                        Text(reading.percentText).font(.system(size: 15, weight: .bold))
+                            .monospacedDigit().foregroundStyle(Palette.text)
+                    } else {
+                        Image(systemName: "chart.bar.fill").font(.system(size: 18)).foregroundStyle(Palette.secondary)
+                    }
                 }
                 .frame(width: Metrics.meterRing, height: Metrics.meterRing)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(reading.accessibilityLabel)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Today").font(Typeface.cardTitle).tracking(-0.16).foregroundStyle(Palette.text)
-                    Text(reading.todayText).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
+                    Text((reading.today.estimated ? "est. " : "") + Meter.usd(reading.today.used))
+                        .font(.system(size: 26, weight: .semibold)).monospacedDigit().tracking(-0.5).foregroundStyle(Palette.text)
+                    Text(limit).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.secondary)
                 }
             }
             VStack(spacing: 10) {
@@ -33,11 +37,12 @@ public struct MeterView: View {
                     MeterRowView(row: reading.hour, over: reading.level == .over)
                 }
             }
-            .padding(14)
-            .card(radius: Radius.insetCard, fill: Palette.inset)
         }
-        .padding(Metrics.cardPadding)
-        .card(radius: Radius.card)
+    }
+
+    private var limit: String {
+        guard reading.capKnown else { return "No usage reported yet" }
+        return reading.today.cap > 0 ? "Daily limit " + Meter.usd(reading.today.cap) : "No daily limit"
     }
 
     /// The colour of each lit segment: the rows' runs in order, or one colour without a split; red past
@@ -56,7 +61,7 @@ private struct RoleRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3).fill(Palette.role(role.key)).frame(width: 10, height: 10)
+            RoundedRectangle(cornerRadius: 3).fill(Palette.role(role.key)).frame(width: 8, height: 8)
             Text(role.title).font(Typeface.body).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -65,9 +70,9 @@ private struct RoleRow: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 3))
             }
-            .frame(width: 90, height: 5)
+            .frame(maxWidth: 104).frame(height: 4)
             Text(role.text).font(Typeface.body).monospacedDigit().foregroundStyle(Palette.text).lineLimit(1)
-                .frame(minWidth: 44, alignment: .trailing)
+                .frame(minWidth: 52, alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(role.title): \(role.text) today")
@@ -89,7 +94,7 @@ private struct MeterRowView: View {
                     }
                 }
             }
-            .frame(width: 90, height: 5)
+            .frame(maxWidth: 62).frame(height: 4)
             Text(row.text).font(Typeface.small).monospacedDigit().foregroundStyle(Palette.secondary).lineLimit(1)
                 .frame(minWidth: 112, alignment: .trailing)
         }
@@ -107,8 +112,8 @@ struct SegmentRing: View {
     var body: some View {
         Canvas { context, size in
             let side = min(size.width, size.height)
-            // The board's ring: from 66 % of the radius to the edge.
-            let width = side / 2 * 0.34
+            // The board's ring: from 76 % of the radius to the edge.
+            let width = side / 2 * 0.24
             let radius = side / 2 - width / 2
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let step = 360.0 / Double(Meter.segments)

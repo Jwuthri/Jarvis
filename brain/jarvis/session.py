@@ -41,6 +41,8 @@ and connect, answers "restarting", and the supervisor closes it with 1012 and bu
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import dataclasses
 import itertools
 import json
@@ -495,7 +497,7 @@ class _Wake:
     # A voice wake: the audio from before the wake, then the mic audio that arrives until the new
     # connection has it. None for a wake by click or typed text.
     audio: PcmWindow | None
-    texts: list[str]  # typed texts, answered once the connection is ready
+    texts: list[tuple[str, bytes | None]]  # typed turns kept together until the connection is ready
 
 
 PlaybackPhase = Literal["playing", "stopped", "played"]
@@ -723,7 +725,7 @@ class Session:
             voice_tools(
                 self._snapshots, vision, self._jobs, lambda: self._user_inputs,
                 capped=self._cap_holds, memory=memory, on_remembered=self._on_remembered, job_views=self._job_views,
-                screenshot=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot),
+                screenshot=None if grabber is None else take_screenshot_tool(grabber, denied_apps, self._show_screenshot, post=self._post_screenshot),
                 act=self._act,
             ),
             view=self._tool_view,
@@ -1197,8 +1199,10 @@ class Session:
         if self._backend_task is not None:
             await self._send_error("already_live", "live.start ignored: the live session is already running")
             return
+        self._fresh_chat = message.get("fresh", False)
         self._run_voice = message.get("voice", self._voice)
         self._run_language = message.get("language", self._language)
+        self._chat_shot = None
         self._turn_log = TurnLog()  # a new live run; the last one's turns went to on_run_end
         self._replay_due = False
         # A new live run is a new provider conversation: it does not resume the last run's.
@@ -1210,7 +1214,7 @@ class Session:
         if self._closing:
             return
         instructions = self._instructions
-        block = "" if self._memory is None else self._memory.instructions_block()
+        block = "" if self._fresh_chat or self._memory is None else self._memory.instructions_block()
         if block:
             instructions = f"{instructions}\n\n{block}"
         cfg = SessionConfig(
@@ -1232,6 +1236,7 @@ class Session:
         self._backend_task = asyncio.get_running_loop().create_task(self._run_backend(self._backend, cfg))
 
     async def _on_live_stop(self, message: dict[str, Any]) -> None:
+        self._chat_shot = None
         self._cap_resumes_live = False  # the user ended the run; a Resume after a cap does not start it again
         # The client still reports where playback stopped; with the backend gone nothing cuts the
         # responses, so the interruption closes their lines itself.
@@ -1253,6 +1258,21 @@ class Session:
         await self._start_wake(message.get("reason", "the client asked"))
 
     async def _on_text(self, message: dict[str, Any]) -> None:
+        image = None
+        if "image" in message:
+            if self._backend.caps.video == "none" or self._backend.caps.max_fps <= 0:
+                await self._send_error("no_vision", "This voice cannot see pictures. Choose a voice with image support.")
+                return
+            try:
+                image = base64.b64decode(message["image"], validate=True)
+            except (binascii.Error, ValueError):
+                image = b""
+            if not is_jpeg(image) or not image.endswith(b"\xff\xd9") or len(image) > 512 * 1024:
+                await self._send_error("bad_message", "Attach a JPEG of at most 512 KiB.")
+                return
+            if (self._typed_task is not None and not self._typed_task.done()) or (self._wake and self._wake.texts):
+                await self._send_error("busy", "The previous message is still sending. Please resend the picture.")
+                return
         if self._live == "standby" or self._wake is not None:
             if self._halted:
                 await self._send_error("halted", "text ignored: the session is halted")
@@ -1260,9 +1280,9 @@ class Session:
             self._last_user_input = self._clock()
             self._user_inputs += 1
             if self._wake is not None:
-                self._wake.texts.append(message["text"])  # answered once the wake has connected
+                self._wake.texts.append((message["text"], image))  # answered once the wake has connected
             else:
-                await self._start_wake("typed text", texts=[message["text"]])
+                await self._start_wake("typed text", texts=[(message["text"], image)])
             return
         if self._capped:
             await self._send_error("capped", "text ignored: the spending cap was reached; click Resume to go on")
@@ -1281,10 +1301,10 @@ class Session:
         interruption = self._begin_interruption("typed text", wait_for_client=True)
         await self._send_state()
         before = [task for task in (interruption, self._typed_task) if task is not None]
-        self._typed_task = self._spawn(self._send_typed(self._backend, message["text"], before, self._halts))
+        self._typed_task = self._spawn(self._send_typed(self._backend, message["text"], before, self._halts, image))
 
     async def _send_typed(
-        self, backend: LiveBackend, text: str, before: list[asyncio.Task[Any]], halts: int
+        self, backend: LiveBackend, text: str, before: list[asyncio.Task[Any]], halts: int, image: bytes | None
     ) -> None:
         """Send typed text after the tasks in ``before``: the cut of the response it replaces, and earlier typed text.
 
@@ -1297,6 +1317,15 @@ class Session:
             log.info("typed text dropped: a halt came before it reached the live backend")
             await self._send_error("halted", "text dropped: the session was halted before it was sent")
             return
+        if backend is not self._backend:
+            return
+        if image is not None:
+            accepted = await self._show_image("[attachment] The next image belongs to the user's typed message.", image, "an attachment")
+            if backend is not self._backend or self._halts != halts:
+                return
+            if not accepted:
+                await self._send_error("image_failed", "The voice did not receive your picture. Please resend the message.")
+                return
         try:
             await backend.send_text(text, "user")
         except Exception as exc:
@@ -1415,6 +1444,7 @@ class Session:
             return
         self._halted = True
         self._halts += 1
+        self._chat_shot = None
         log.info("halted (%s)", message.get("reason", "no reason given"))
         # Before the job is stopped below, so a waiting job ends as not allowed by the halt.
         self._close_confirm("halt", "halt")
@@ -2269,7 +2299,7 @@ class Session:
         audio = self._preroll.resized(pcm_bytes(self._backend.caps.audio_in_rate, WAKE_AUDIO_MAX_S))
         await self._start_wake("the user spoke", audio=audio)
 
-    async def _start_wake(self, reason: str, *, audio: PcmWindow | None = None, texts: list[str] | None = None) -> None:
+    async def _start_wake(self, reason: str, *, audio: PcmWindow | None = None, texts: list[tuple[str, bytes | None]] | None = None) -> None:
         """Leave standby: open a new provider connection; its Ready replays the heard turns, then sends ``audio`` and ``texts``."""
         log.info("waking from standby (%s)", reason)
         self._stop_wake_gate()
@@ -2297,12 +2327,12 @@ class Session:
                 sent += len(chunk)
             log.info("wake: %d ms of mic audio kept for the new connection went first", sent * 500 // backend.caps.audio_in_rate)
         self._wake = None
-        for text in wake.texts:
+        for text, image in wake.texts:
             if self._halted:
                 await self._send_error("halted", "text dropped: the session was halted before it was sent")
                 continue
             self._typed_task = self._spawn(
-                self._send_typed(backend, text, [t for t in (self._typed_task,) if t is not None], self._halts)
+                self._send_typed(backend, text, [t for t in (self._typed_task,) if t is not None], self._halts, image)
             )
 
     async def _drop_wake(self, why: str) -> None:
@@ -2341,6 +2371,10 @@ class Session:
         log.info("live run ended (%s); usage %s", why, json.dumps(self.run_usage.summary()))
 
     def _reset_session_state(self) -> None:
+        self._fresh_chat = False
+        self._chat_shot: tuple[bytes, str] | None = None
+        self._job_view = None
+        self._last_user_text = ""
         self._live: LiveState = "off"
         self._run_voice = self._voice  # of the live run, which a wake or a Resume after a cap keeps
         self._run_language = self._language
@@ -2689,7 +2723,7 @@ class Session:
         shot = None if live or self._control is None or snapshot.access != "control" else self._control.take_view(snapshot.job_id)
         if shot is not None:
             self._job_view = (snapshot.job_id, shot, self._clock())
-            await self._show_image(JOB_VIEW_LABEL.format(job=snapshot.job_id), shot, f"the screenshot of {snapshot.job_id}")
+            await self._show_image(JOB_VIEW_LABEL.format(job=snapshot.job_id), shot.data, f"the screenshot of {snapshot.job_id}")
         if not announced(snapshot):
             return
         if not self._connected or self._halted:
@@ -2707,38 +2741,57 @@ class Session:
 
     async def _show_live_frame(self, shot: Screenshot, label: str) -> bool:
         """Live control's frame stream: a frame that changed goes to the voice model after its label line."""
-        return await self._show_image(label, shot, "a live control frame")
+        return await self._show_image(label, shot.data, "a live control frame")
+
+    async def _post_screenshot(self, shot: Screenshot | None, filename: str) -> bool:
+        """Post only deliberate captures to the requesting chat. Never read a path supplied by the model."""
+        if not self._connected or self._halted or self._link is None:
+            return False
+        if shot is not None:
+            self._chat_shot = None
+            if not is_jpeg(shot.data) or len(shot.data) > MAX_FRAME_BYTES:
+                return False
+            self._chat_shot = (shot.data, filename)
+        if self._chat_shot is None:
+            return False
+        data, name = self._chat_shot
+        return await self._send({
+            "type": "transcript", "role": "model", "turn": self._new_turn(), "final": True,
+            "text": name, "image": base64.b64encode(data).decode("ascii"),
+        })
 
     async def _show_screenshot(self, shot: Screenshot, what: str) -> bool:
         """take_screenshot's hand-off: the shrunk copy goes to the voice model after its label line."""
-        return await self._show_image(SCREENSHOT_LABEL.format(what=what), shot, f"the screenshot of {what}")
+        return await self._show_image(SCREENSHOT_LABEL.format(what=what), shot.data, f"the screenshot of {what}")
 
-    async def _show_image(self, label: str, shot: Screenshot, name: str) -> bool:
-        """Add a screenshot (a control job's last one, or take_screenshot's) to the voice model's conversation,
+    async def _show_image(self, label: str, data: bytes, name: str) -> bool:
+        """Add a screenshot or an explicit attachment to the voice model's conversation,
         after its label line; whether the backend took it. ``name`` is for the log.
 
         On the rate gate the shared window and the camera use. Not while the session is not live or halted,
         nor to a voice model that takes no images (look_closely reads a job's there). Priced like every image:
         through the live usage the backend reports.
         """
-        caps = self._backend.caps
-        if not self._connected or self._halted or caps.video == "none" or caps.max_fps <= 0 or not is_jpeg(shot.data):
+        backend, halts = self._backend, self._halts
+        caps = backend.caps
+        if not self._connected or self._halted or caps.video == "none" or caps.max_fps <= 0 or not is_jpeg(data):
             return False
         wait_s = self._frame_gate.wait_s(caps.max_fps)
         if wait_s > 0:
             await self._sleep(wait_s)
-            if not self._connected or self._halted:
+            if not self._connected or backend is not self._backend or halts != self._halts:
                 return False
-        backend = self._backend
         self._frame_gate.passed()
         self._last_image_source = "job"  # the label counts as sent, so the next shared-window image gets its own
         await self._tell(label)
+        if not self._connected or backend is not self._backend or halts != self._halts:
+            return False
         try:
-            accepted = await backend.send_image(shot.data)
+            accepted = await backend.send_image(data)
         except Exception as exc:
             log.warning("live backend rejected %s: %s: %s", name, type(exc).__name__, exc)
             return False
-        log.info("%s (%d bytes) %s the voice model", name, len(shot.data), "handed to" if accepted else "not taken by")
+        log.info("%s (%d bytes) %s the voice model", name, len(data), "handed to" if accepted else "not taken by")
         return bool(accepted)
 
     async def _flush_job_notices(self) -> None:
