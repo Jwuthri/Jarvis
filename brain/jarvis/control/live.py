@@ -59,8 +59,11 @@ LIVE_GOAL = "Act in your apps as you ask, one step at a time"
 # A live job lasts while the user works with Jarvis, so a new Allow is rarely needed: the voice decides each
 # step, so the limits are wider than a model loop's, and the turn timeout is above IDLE_S, so an idle job ends
 # "done", not "failed". The job also ends itself before its wall clock (LIVE_LIMITS.wall_clock_s).
-IDLE_S = 300.0
-LIVE_LIMITS = ControlLimits(max_actions=300, wall_clock_s=1800.0, call_timeout_s=IDLE_S + 30.0)
+# A short request must release the display and composer promptly. Keep a longer window
+# only for an in-flight step or a decision we actually asked the user to make.
+IDLE_S = 12.0
+ANSWER_IDLE_S = 60.0
+LIVE_LIMITS = ControlLimits(max_actions=300, wall_clock_s=1800.0, call_timeout_s=ANSWER_IDLE_S + 30.0)
 STREAM_S = 2.0  # how often the job looks at the screen while it waits for an action
 SLOW_STREAM_S = 10.0  # ... once no action came for SLOW_AFTER_S
 SLOW_AFTER_S = 30.0
@@ -168,9 +171,14 @@ class LiveModel:
         self._queue: asyncio.Queue[_Request] = asyncio.Queue()
         self._waiting: _Request | None = None
         self._last_action = 0.0
+        self._answer_until = 0.0
+        self.in_action: Callable[[], bool] = lambda: False
         self._ids = itertools.count(1)
         self.on_seen: Seen | None = None
         self.on_start: Callable[[], None] | None = None
+
+    def wait_for_answer(self) -> None:
+        self._answer_until = self._clock() + ANSWER_IDLE_S
 
     def request(self, uses: list[ToolUse]) -> asyncio.Future[list[dict[str, Any]]]:
         future: asyncio.Future[list[dict[str, Any]]] = asyncio.get_running_loop().create_future()
@@ -198,6 +206,7 @@ class LiveModel:
     async def turn(self, system: list[dict[str, Any]], messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelTurn:
         if len(messages) == 1:  # a new job
             self._waiting = None
+            self._answer_until = 0.0
             self._last_action = self._job_started = self._clock()
             if self.on_start is not None:
                 self.on_start()
@@ -212,17 +221,23 @@ class LiveModel:
                 result["content"] = "[seen]"  # the image went to the voice already; the job keeps no copy
         while True:
             now = self._clock()
-            remaining = min(self._last_action + self._idle_s, self._job_started + self._max_job_s) - now
+            deadline = max(self._last_action + self._idle_s, self._answer_until)
+            if self.in_action():
+                deadline = max(deadline, now + self._stream_s)
+            remaining = min(deadline, self._job_started + self._max_job_s) - now
             if remaining <= 0:
                 return ModelTurn([{"type": "text", "text": FINISHED}], [FINISHED], [], "end_turn", Usage(cost_usd=0.0), self.model)
             try:
                 every = self._stream_s if now - self._last_action < SLOW_AFTER_S else max(self._stream_s, SLOW_STREAM_S)
                 request = await asyncio.wait_for(self._queue.get(), min(every, remaining))
             except TimeoutError:
+                if remaining <= every:
+                    continue  # check the deadline again without capturing a final idle screenshot
                 return self._turn([self.use("screenshot", {})])
             if request.future.done():
                 continue  # its caller gave up
             self._waiting = request
+            self._answer_until = 0.0
             self._last_action = self._clock()
             return self._turn(request.uses)
 
@@ -416,6 +431,7 @@ class LiveControl:
         self._risky: tuple[tuple[Any, ...], int] | None = None  # the refused risky action, and the input count then
         model.on_seen = self._seen
         model.on_start = self._looked.clear
+        model.in_action = self._lock.locked
 
     @property
     def decider(self) -> decide.Decider:
@@ -508,6 +524,7 @@ class LiveControl:
         uses, note = self._uses(kind, args, where, _about(kind, args, element))
         gate = await self._gate(kind, args, note, element)
         if gate is not None:
+            self._model.wait_for_answer()
             return {"ok": False, "needs_confirmation": True, "result": gate}, "Asked the user first"
         results = await self._model.request([*uses, self._model.use("screenshot", {})])
         return await self._answer(results, note, args), note
@@ -894,17 +911,28 @@ class LiveControl:
         digest = hashlib.sha256(shot.data).digest()
         changed = digest != self._shown
         self._shot, self._frame, self._pid = shot, frame, pid
-        if changed or self._table is None:
-            elements: list[Element] = []
-            if self._elements is not None and pid is not None:
-                reader = self._elements
-                try:
-                    elements = await asyncio.to_thread(reader.list, pid)
-                except Exception as exc:
-                    log.warning("live: the app's elements could not be read: %s", type(exc).__name__)
-            self._table, self._table_new = ElementTable(elements, frame, self._numbers), True
+        async def read_elements() -> list[Element]:
+            if self._elements is None or pid is None:
+                return []
+            try:
+                return await asyncio.to_thread(self._elements.list, pid)
+            except Exception as exc:
+                log.warning("live: the app's elements could not be read: %s", type(exc).__name__)
+                return []
+
+        # The provider's image rate gate and the local accessibility lookup are independent.
+        # Publish the new element numbers only after both have completed.
         if changed:
             what = "the app's window" if self.mode == "background" else "the screen"
-            if await self._show(shot, f"[screen while Jarvis acts] {what} now"):
+            elements, shown = await asyncio.gather(
+                read_elements(), self._show(shot, f"[screen while Jarvis acts] {what} now")
+            )
+            if shown:
                 self._shown = digest
+        elif self._table is None:
+            elements = await read_elements()
+        else:
+            self._looked.set()
+            return
+        self._table, self._table_new = ElementTable(elements, frame, self._numbers), True
         self._looked.set()
