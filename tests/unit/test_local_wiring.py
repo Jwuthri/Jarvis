@@ -207,6 +207,13 @@ class EveryRoleOnThisMacTest(LocalCase):
         with self.assertLogs("jarvis", "INFO"):
             await self.build()
         config = config_from(self.start, self.resolved())
+        with self.assertLogs("jarvis", "WARNING") as logs:
+            sup._warn_approvals(dataclasses.replace(config, permission_mode="auto"))
+        self.assertEqual([record.getMessage() for record in logs.records], [
+            "Auto mode lets the local talk model act without asking, including on misheard requests",
+        ])
+        # A legacy approval flag selects Safe mode unless a mode was supplied explicitly.
+        config = dataclasses.replace(config, permission_mode="safe")
         site = self.top / "site"
         site.mkdir()
         cases = (
