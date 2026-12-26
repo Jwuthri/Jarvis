@@ -26,7 +26,8 @@ public struct CapsuleRoot: View {
                 stopJob: { model.stopJob() },
                 answer: { id, yes, session in model.answerConfirm(id, yes: yes, via: "click", forSession: session) },
                 perform: { perform($0, model: model, commands: commands, ui: ui) },
-                open: { commands.toggleConsole() }
+                open: { commands.toggleConsole() },
+                close: { ui.capsuleClosed = true }
             )
         }
         .animation(animates ? .easeInOut(duration: 0.3) : .easeInOut(duration: 0.2), value: state.kind)
@@ -51,12 +52,14 @@ public struct CapsuleView: View {
     let answer: (_ id: String, _ yes: Bool, _ session: Bool) -> Void
     let perform: (CapsuleAction) -> Void
     let open: () -> Void
+    let close: () -> Void
     @Environment(\.jarvisAnimates) private var animates
 
     public init(
         state: CapsuleState, level: Double, history: LevelHistory, now: Double, connected: Bool,
         stopJob: @escaping () -> Void, answer: @escaping (String, Bool, Bool) -> Void,
-        perform: @escaping (CapsuleAction) -> Void, open: @escaping () -> Void
+        perform: @escaping (CapsuleAction) -> Void, open: @escaping () -> Void,
+        close: @escaping () -> Void = {}
     ) {
         self.state = state
         self.level = level
@@ -67,6 +70,7 @@ public struct CapsuleView: View {
         self.answer = answer
         self.perform = perform
         self.open = open
+        self.close = close
     }
 
     public var body: some View {
@@ -87,9 +91,15 @@ public struct CapsuleView: View {
         HStack(spacing: 12) {
             OrbView(mood: state.mood, level: level, size: Metrics.miniOrb)
             content
+            if !state.needsAnswer {
+                RoundIconButton(label: "Close this bar. The Jarvis menu shows it again.", size: 24, fill: .clear, action: close) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.secondary)
+                }
+                .padding(.leading, -4)
+            }
         }
         .padding(.leading, 11)
-        .padding(.trailing, trailingPadding)
+        .padding(.trailing, state.needsAnswer ? 7 : 9)
         .frame(width: width, height: height, alignment: .leading)
         .floatingSurface(radius: height / 2)
         .contentShape(Capsule())
@@ -138,15 +148,6 @@ public struct CapsuleView: View {
         case .listening: 300
         case .speaking, .working: Metrics.permissionWidth
         default: nil
-        }
-    }
-
-    private var trailingPadding: CGFloat {
-        switch state {
-        case .working: 7
-        case .speaking: 10
-        case .paused(_, let action): action == nil ? 16 : 7
-        default: 16
         }
     }
 }

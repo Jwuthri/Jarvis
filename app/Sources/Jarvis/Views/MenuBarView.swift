@@ -9,6 +9,7 @@ struct MenuBarView: View {
 
     var body: some View {
         Button("Jarvis") { controller.showMainWindow() }
+        Button(controller.ui.capsuleClosed ? "Show Top Bar" : "Hide Top Bar") { controller.ui.capsuleClosed.toggle() }
         Button("Settings…") { controller.showSettings() }
         Button(controller.updater.title) { Task { await controller.updater.look(offline: controller.model.brainStatus?.offline == true) } }
             .disabled(controller.updater.state != .idle)

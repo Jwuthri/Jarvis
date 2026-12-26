@@ -66,6 +66,14 @@ public final class UIState {
     var preview: ChatPreview?
     public var typed = ""
     var historyOpen = false
+    static let capsuleClosedKey = "JarvisCapsuleClosed"
+    /// The user closed the bar under the menu bar; it stays closed, also after a restart, until the menu brings it back.
+    public var capsuleClosed = UserDefaults.standard.bool(forKey: capsuleClosedKey) {
+        didSet { UserDefaults.standard.set(capsuleClosed, forKey: Self.capsuleClosedKey) }
+    }
+
+    /// A closed bar still comes up for a question, which a job waits on.
+    public func showsCapsule(_ state: CapsuleState) -> Bool { !capsuleClosed || state.needsAnswer }
 
     public func clearChat() {
         FrameImages.cache.removeAllObjects()
@@ -107,6 +115,14 @@ public struct KeyEntry: Identifiable, Sendable, Equatable {
 }
 
 extension CapsuleState {
+    /// Something waits for the user's answer.
+    var needsAnswer: Bool {
+        switch self {
+        case .asking, .paused(_, action: .answer): true
+        default: false
+        }
+    }
+
     /// The kind of capsule, the key its morph animates on; each question has its own, so a new one morphs in.
     var kind: String {
         if case .asking(let card) = self { return "\(kindName):\(card.id)" }

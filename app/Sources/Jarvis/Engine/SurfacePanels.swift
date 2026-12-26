@@ -46,12 +46,16 @@ final class SurfacePanels {
     private(set) var consoleIsOpen = false
     private let log = Logger(subsystem: BrainSettings.defaultsDomain, category: "panels")
     private let model: SessionModel
+    private let ui: UIState
+    /// Between launch and quit; the capsule is on screen only then.
+    private var running = false
     private var measureAfterMorph: DispatchWorkItem?
     /// The kind of capsule last logged while it is shown; nil while it is hidden.
     private var shownKind: String?
 
     init(model: SessionModel, levels: LiveLevels, commands: AppCommands, ui: UIState, inCaptures: Bool) {
         self.model = model
+        self.ui = ui
         capsule = SurfacePanel.make(canBecomeKey: false, inCaptures: inCaptures)
         console = SurfacePanel.make(canBecomeKey: true, inCaptures: inCaptures)
         capsuleContent = AnyView(CapsuleRoot(model: model, levels: levels, commands: commands, ui: ui).fixedSize().jarvisRoot())
@@ -88,8 +92,25 @@ final class SurfacePanels {
         return host
     }
 
-    /// Measures the capsule, gives it its frame, then orders it in. It is never ordered in without a frame.
     func show() {
+        running = true
+        followClosed()
+    }
+
+    func hide() {
+        running = false
+        hideCapsule(because: "the panels hide")
+    }
+
+    /// Shows or hides the capsule as the user left it.
+    private func followClosed() {
+        let wanted = running && ui.showsCapsule(model.capsule)
+        guard wanted != capsule.isVisible else { return }
+        if wanted { showCapsule() } else { hideCapsule(because: "the user closed the bar") }
+    }
+
+    /// Measures the capsule, gives it its frame, then orders it in. It is never ordered in without a frame.
+    private func showCapsule() {
         log.notice("capsule show asked")
         switch SurfacePlacement.content(measured: Self.measure(capsuleContent), provisional: Self.provisionalCapsule) {
         case .measured(let size):
@@ -109,8 +130,9 @@ final class SurfacePanels {
         logKind()
     }
 
-    func hide() {
-        closeConsole(because: "the panels hide")
+    private func hideCapsule(because reason: String) {
+        closeConsole(because: reason)
+        shrink?.cancel()
         capsule.orderOut(nil)
         shownKind = nil
         log.notice("capsule hidden")
@@ -251,11 +273,13 @@ final class SurfacePanels {
             _ = model.questions
             _ = model.share
             _ = model.job
+            _ = ui.capsuleClosed
         } onChange: { [weak self] in
             // This is called before the change is made: measure on the next turn of the main loop.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.followClosed()
                     self.logKind()
                     self.measureAgain()
                     self.measureAfterMorph?.cancel()
