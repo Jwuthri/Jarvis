@@ -77,6 +77,8 @@ public final class SessionModel {
                              chat: hasHistory && !temporaryChat ? chatID : nil,
                              temporary: temporaryChat ? true : nil))
     }
+    public var talkShortcutAvailable = false
+    public var stopShortcutAvailable = false
     public private(set) var starting = false
     public private(set) var stopping = false
     public var canSwitchChat: Bool { !starting && !stopping && job?.isLive != true && job?.undoing != true }
@@ -655,6 +657,19 @@ public final class SessionModel {
     }
 
     // MARK: User actions
+
+    /// Unlike an explicit click on Start, neither shortcut nor auto-start can lift a stop or spending cap.
+    public func startOnLaunch() async {
+        guard canStart, !halted, brainLive == "off", !controlRunning else { return }
+        await start()
+    }
+
+    public func talkShortcut() async {
+        guard connected, !halted, brainLive != "capped", !stopping else { return }
+        if canInterrupt { interrupt() }
+        else if showsWake { wake(reason: "shortcut") }
+        else if canStart { await startOnLaunch() }
+    }
 
     /// Start: the audio engine (which asks for the microphone), then live.start.
     public func start() async {

@@ -13,6 +13,8 @@ public final class AgreementDraft {
     public var ask: AskChoice = .session
     public var route: RouteChoice = .auto
     public var memory = true
+    public static let listenOnLaunchKey = "JarvisListenOnLaunch"
+    public var listenOnLaunch = false
     /// nil leaves the cap to the brain's settings file; 0 is no cap.
     public var dayCap: Double?
     /// Offline mode: every model on this Mac, and the brain refuses other connections.
@@ -33,6 +35,7 @@ public final class AgreementDraft {
         dayCap = settings.dayCap
         offline = settings.offline
         shareMode = ShareKind.saved(in: defaults)
+        listenOnLaunch = defaults.bool(forKey: Self.listenOnLaunchKey)
     }
 
     /// Write the choices; true when the brain must restart to use them.
@@ -46,6 +49,7 @@ public final class AgreementDraft {
         if let dayCap { defaults.set(dayCap, forKey: BrainSettings.dayCapKey) } else { defaults.removeObject(forKey: BrainSettings.dayCapKey) }
         defaults.set(offline, forKey: BrainSettings.offlineKey)
         defaults.set(shareMode.rawValue, forKey: ShareKind.defaultsKey)
+        defaults.set(listenOnLaunch, forKey: Self.listenOnLaunchKey)
         defaults.set(true, forKey: BrainSettings.agreedKey)
         return differs(from: current)
     }
@@ -275,6 +279,12 @@ public struct AgreementView: View {
                 }
             }
         }
+        SettingsSection("Voice sessions") {
+            SettingsRow("Start listening on launch", help: "Opens the microphone and connects to your voice provider when Jarvis opens. Usage charges may apply.") {
+                Toggle("Start listening on launch", isOn: $draft.listenOnLaunch).toggleStyle(.switch).labelsHidden()
+            }
+        }
+        .disabled(locked)
         SettingsSection("Spending") {
             SettingsRow("Daily limit", help: "Jarvis stops spending on providers when it reaches this.") {
                 Picker("Daily limit", selection: $draft.dayCap) {
@@ -286,7 +296,7 @@ public struct AgreementView: View {
         }
         .disabled(locked)
         SettingsSection("Memory") {
-            SettingsRow("Remember what you tell me", help: draft.memory ? "Kept on this Mac, between sessions." : "Jarvis forgets everything when a session ends.") {
+            SettingsRow("Remember what you tell me", help: draft.memory ? "Kept on this Mac, between sessions." : "No new memories or summaries. Chat history is separate.") {
                 Toggle("Remember what you tell me", isOn: $draft.memory).toggleStyle(.switch).labelsHidden()
             }
         }
@@ -449,7 +459,7 @@ public struct AgreementView: View {
     static func senseHelp(_ sense: Sense) -> String {
         switch sense.title {
         case "Hear": "So Jarvis can hear you."
-        case "See": "So Jarvis can see the screen or window you share."
+        case "See": "For on-demand looks, app control and live sharing."
         case "Act": "So Jarvis can click and type in your apps."
         default: sense.title
         }

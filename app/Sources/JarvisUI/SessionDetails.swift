@@ -85,6 +85,8 @@ struct SessionDetails: View {
     private var shortcuts: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Shortcuts").sectionLabel()
+            if model.talkShortcutAvailable { shortcut("Talk from any app", "⌃", "⌥", "⌘", "J") }
+            if model.stopShortcutAvailable { shortcut("Stop from any app", "⌃", "⌥", "⌘", ".") }
             shortcut("Interrupt or wake", "space")
             shortcut("Stop everything", "esc", "esc")
             shortcut("New chat", "⌘", "N")

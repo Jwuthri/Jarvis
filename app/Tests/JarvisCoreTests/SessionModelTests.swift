@@ -170,6 +170,28 @@ private final class Harness {
         #expect(h.effects.sentTypes() == ["live.stop", "media.state"])
     }
 
+    @Test func shortcutStartsOnceWakesAndNeverOverridesStopOrCap() async {
+        let h = Harness()
+        h.open()
+        await h.m.talkShortcut()
+        await h.m.talkShortcut()
+        #expect(h.effects.calls.filter { $0 == "startAudio" }.count == 1)
+        h.receive(#"{"type":"state","live":"standby","worker":"idle","halted":false}"#)
+        await h.m.talkShortcut()
+        #expect(h.effects.sent.last == .wake(Reason(reason: "shortcut")))
+        h.receive(#"{"type":"state","live":"speaking","worker":"idle","halted":false}"#)
+        await h.m.talkShortcut()
+        #expect(h.effects.sent.last == .interrupt)
+        await h.m.stop()
+        h.receive(#"{"type":"state","live":"off","worker":"idle","halted":true}"#)
+        await h.m.startOnLaunch()
+        await h.m.talkShortcut()
+        h.receive(#"{"type":"state","live":"capped","worker":"idle","halted":false}"#)
+        await h.m.talkShortcut()
+        #expect(h.effects.calls.filter { $0 == "startAudio" }.count == 1)
+        #expect(!h.m.liveRequested)
+    }
+
     @Test func startSendsLiveStartAndOpensTheGate() async {
         let h = Harness()
         await h.live()

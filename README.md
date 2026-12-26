@@ -301,6 +301,12 @@ encryption. Choose **History → Temporary chat** to skip the archive, saved mem
 Deleting a chat removes its messages and previews. Files you saved, facts, summaries, job audit
 records and provider retention are separate.
 
+**Talk from any app.** With Jarvis running, press ⌃⌥⌘J to start a voice session without switching
+windows. During a session it wakes Jarvis or interrupts its reply. The mic stays open until you end the
+session. ⌃⌥⌘. stops activity, including a job. Available shortcuts appear in Session details. For
+hands-free startup, enable **Settings → General → Start listening on launch**. This is off by default.
+Starting a session connects to the configured voice provider and can incur charges.
+
 **Looking at the front app.** When Screen shows **On request**, start a voice session and ask
 “What does this error mean?” Jarvis can take one look at the front window without a window picker.
 If Jarvis is in front, it looks for the app behind it. Only ask for the entire display if you want

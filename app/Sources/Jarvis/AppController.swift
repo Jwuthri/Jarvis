@@ -33,6 +33,7 @@ final class AppController: SessionEffects, AppCommands {
     private var share: WindowShare!
     private var camera: CameraCapture!
     private var hotKey: StopHotKey!
+    private var launchVoicePending = false
     private let overlay = CursorOverlay()
     private var panels: SurfacePanels!
     private var levelTimer: Timer?
@@ -94,7 +95,13 @@ final class AppController: SessionEffects, AppCommands {
         share.onPaused = { [weak self] app in self?.model.sharePaused(app) }
         camera = CameraCapture(hub: hub)
         camera.onEnded = { [weak self] message in self?.model.cameraFailed(message) }
-        hotKey = StopHotKey { [weak self] in self?.model.halt(reason: "stop shortcut") }
+        hotKey = StopHotKey(
+            stop: { [weak self] in self?.model.halt(reason: "stop shortcut") },
+            talk: { [weak self] in
+                guard let self, !self.restarting else { return }
+                Task { await self.model.talkShortcut() }
+            }
+        )
         model.attach(self)
         model.shareMode = ShareKind.saved(in: .standard)
         panels = SurfacePanels(model: model, levels: levels, commands: self, ui: ui, inCaptures: surfaceOptions.panelsInCaptures)
@@ -110,6 +117,9 @@ final class AppController: SessionEffects, AppCommands {
         panels.show()
         if surfaceOptions.consoleAtLaunch { panels.openConsole(from: "launch (\(SurfaceOptions.consoleAtLaunchKey))") }
         hotKey.register()
+        model.talkShortcutAvailable = hotKey.talkAvailable
+        model.stopShortcutAvailable = hotKey.stopAvailable
+        launchVoicePending = UserDefaults.standard.bool(forKey: AgreementDraft.listenOnLaunchKey) && !practiceAudio
         installKeyMonitor()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.tick() }
@@ -123,6 +133,7 @@ final class AppController: SessionEffects, AppCommands {
         levelTimer?.invalidate()
         overlay.hide()
         panels.hide()
+        launchVoicePending = false
         hotKey.unregister()
         await model.stop()
         closeLink()
@@ -192,7 +203,16 @@ final class AppController: SessionEffects, AppCommands {
     private func connect(to address: BrainAddress, sessionId: String?) {
         closeLink()
         let link = BrainLink(address: address, sessionId: sessionId, voice: hub, handlers: BrainLink.Handlers(
-            status: { [weak self] status, welcome in self?.model.linkChanged(status, welcome: welcome) },
+            status: { [weak self] status, welcome in
+                guard let self else { return }
+                self.model.linkChanged(status, welcome: welcome)
+                // Consume only the first welcome of a launch, never a reconnect or a settings restart.
+                if status == .open, let welcome, self.launchVoicePending {
+                    self.launchVoicePending = false
+                    guard !self.restarting, !welcome.resumed, !self.model.halted else { return }
+                    Task { await self.model.startOnLaunch() }
+                }
+            },
             message: { [weak self] message in self?.receive(message) },
             lost: { [weak self] in self?.model.socketLost() },
             rtt: { [weak self] ms in self?.model.stats.rttMs = ms }
