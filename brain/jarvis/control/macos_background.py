@@ -717,9 +717,22 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
         area = self.window()
         if area is None:
             raise DriverError(f"{self._target().target.name} has no window on screen")
-        self._filters.bind(area)
-        data, size = self._capture(area.window_id, long_edge)
-        return Screenshot(data, size, window=area)
+        bound = self._target()
+        for attempt in range(2):
+            self._filters.bind(area)
+            data, size = self._capture(area.window_id, long_edge)
+            if self._bound is not bound or self.target_refusal() is not None:
+                break
+            current = self.window()
+            if current == area:
+                return Screenshot(data, size, window=area)
+            # A move during capture invalidates these pixels. A replacement
+            # window must never inherit the request, even at identical bounds.
+            if attempt or current is None or current.window_id != area.window_id:
+                break
+            area = current
+        self._filters.bind(None)
+        raise DriverError("the background window changed during capture")
 
     def target_refusal(self) -> str | None:
         """Why the target cannot be used now: it quit, or another process now has its bundle id."""

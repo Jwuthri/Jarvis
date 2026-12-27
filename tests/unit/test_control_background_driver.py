@@ -535,6 +535,19 @@ class TargetTest(DriverFixture):
         self.driver.screenshot(1280)
         self.assertIsNot(sources[1], sources[2])
 
+    def test_recaptures_after_move_but_never_switches_windows(self) -> None:
+        self.bound()
+        moved = WindowArea(WINDOW.window_id, Point(25, 35), WINDOW.size)
+        replacement = WindowArea(7177, moved.origin, moved.size)
+        self.driver.window = Mock(side_effect=[WINDOW, moved, moved, moved, replacement])
+        self.driver._native = Mock(return_value=(jpeg(1280, 910), ImageSize(1280, 910)))
+        self.assertEqual(self.driver.screenshot(1280).window, moved)
+        self.assertEqual(self.driver._native.call_count, 2)
+        with self.assertRaisesRegex(DriverError, "changed during capture"):
+            self.driver.screenshot(1280)
+        self.assertEqual(self.driver._native.call_count, 3)
+        self.assertEqual({c.args[0] for c in self.driver._native.call_args_list}, {WINDOW.window_id})
+
     def test_native_and_fallback_are_bound_to_the_same_window(self) -> None:
         self.bound()
         calls = []

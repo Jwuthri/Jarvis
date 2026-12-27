@@ -149,6 +149,21 @@ class ScreenshotTest(DriverFixture):
             clock.return_value = 5.1
             self.assertIsNot(filters.source(7, lambda wid: object()), first)
 
+    def test_offscreen_capture_keeps_window_id_and_rechecks_permission(self) -> None:
+        def hidden(*args: Any) -> Any:
+            self.assertEqual(args[0], 7)
+            raise native_capture.OffscreenWindow
+
+        self.driver._native = hidden
+        self.driver._capture(7, 1280)
+        self.assertEqual(self.runner.calls[0][:6], [SCREENCAPTURE, "-x", "-o", "-l", "7", "-t"])
+        self.assertIs(self.driver._native, hidden)
+        self.runner.calls.clear()
+        with patch.object(self.quartz, "screen_capture_granted", side_effect=[True, False]):
+            with self.assertRaisesRegex(DriverError, NO_SCREEN_RECORDING):
+                self.driver._capture(7, 1280)
+        self.assertEqual(self.runner.calls, [])
+
     def test_timeout_and_permission_loss_discard_the_window_filter(self) -> None:
         filters = self.driver._filters
         area = WindowArea(7, Point(0, 20), ScreenSize(500, 400))

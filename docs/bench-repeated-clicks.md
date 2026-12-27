@@ -1,72 +1,85 @@
 # Repeated live click benchmark
 
-**Interim result, 385 of 450 matched pairs.** The candidate achieved **96.88% strict accuracy**. That is 7 more strict passes than the baseline in 385 attempts. It did not meet the goal of more than 98%. Even if all 65 remaining candidate attempts succeed, its ceiling is 438/450 (97.33%). The goal requires at least 442/450.
-
-The Mac locked after 770 submissions. Each build ran all 150 commands once, 134 twice and 101 three times. The 65 remaining pairs are 27 Chrome, 13 TextEdit, 13 Safari and 12 Calculator. This means the pooled estimates weight some commands more heavily than others. The first pass is the only complete comparison, and the candidate lost two strict passes in that pass.
+**All 900 trials are complete.** Each of 150 commands ran three times on each frozen build. The candidate passed **428/450 strict trials (95.11%)**, six more than the baseline. Exceeding 98% required 442 passes, leaving a shortfall of 14. The clearest improvement was in completed replies. The candidate delivered 40 more correct actions with accurate acknowledgments, and the median time to finish a correct reply fell by 489 ms.
 
 | Outcome | Baseline | Candidate | Difference |
 |---|---:|---:|---:|
-| Strict action | 366/385 (95.06%) | 373/385 (96.88%) | +1.82 pp |
-| Correct end state | 366/385 (95.06%) | 378/385 (98.18%) | +3.12 pp |
-| Strict action and accurate reply | 332/385 (86.23%) | 368/385 (95.58%) | +9.35 pp |
-| Actual app presses during commands | 420 | 435 | +15 |
+| Strict action | 422/450 (93.78%) | 428/450 (95.11%) | +1.33 pp |
+| Correct end state | 423/450 (94.00%) | 434/450 (96.44%) | +2.44 pp |
+| Strict action and accurate reply | 375/450 (83.33%) | 415/450 (92.22%) | +8.89 pp |
+| Logged app presses during commands | 488 | 500 | +12 |
 
-| Pass | Pairs | Baseline strict | Candidate strict | Baseline strict and reply | Candidate strict and reply |
-|---|---:|---:|---:|---:|---:|
-| 1 | 150 | 144 (96.00%) | 142 (94.67%) | 129 | 140 |
-| 2, partial | 134 | 126 (94.03%) | 132 (98.51%) | 116 | 131 |
-| 3, partial | 101 | 96 (95.05%) | 99 (98.02%) | 87 | 97 |
+| Pass | Baseline strict | Candidate strict | Baseline strict and reply | Candidate strict and reply |
+|---|---:|---:|---:|---:|
+| 1 | 144/150 (96.00%) | 142/150 (94.67%) | 129/150 | 140/150 |
+| 2 | 139/150 (92.67%) | 144/150 (96.00%) | 125/150 | 142/150 |
+| 3 | 139/150 (92.67%) | 142/150 (94.67%) | 121/150 | 133/150 |
 
-Both builds passed 362 pairs and missed 8. The candidate alone passed 11, and the baseline alone passed 4. Two baseline trials lost their end readings during screen lock (Calculator 108 on pass 3 and Safari 128 on pass 2). Both remain failures. Excluding both pairs for a sensitivity check reduces the strict advantage to 5/383, or 1.31 points.
+Both builds passed 412 pairs and missed 12. The candidate alone passed 16, and the baseline alone passed 10. Two baseline attempts lost their end readings when the Mac locked (Calculator 108 on pass 3 and Safari 128 on pass 2). Both remain failures. Excluding those two pairs for a sensitivity check reduces the strict advantage to 4/448, or 0.89 percentage points.
 
-## Latency
+## End-to-end latency
 
 | Stage | Matched pairs | Median baseline | Median candidate | p95 baseline | p95 candidate |
 |---|---:|---:|---:|---:|---:|
-| First screen capture | 380 | 699 ms | 701 ms | 1,048 ms | 993 ms |
-| First tool call | 383 | 953 ms | 1,007 ms | 1,710 ms | 1,641 ms |
-| First tool result | 380 | 3,070 ms | 3,090 ms | 4,398 ms | 4,396 ms |
-| Correct action | 362 | 2,706 ms | 2,683 ms | 4,848 ms | 4,675 ms |
-| Completed correct reply | 327 | 4,354 ms | 3,897 ms | 6,523 ms | 6,111 ms |
-| Start of speech to completed correct reply | 149 | 7,110 ms | 6,539 ms | 9,751 ms | 9,047 ms |
+| First screen capture | 442 | 706 ms | 714.5 ms | 1,505 ms | 1,570 ms |
+| First tool call | 447 | 990 ms | 1,011 ms | 1,716 ms | 1,639 ms |
+| First tool result | 437 | 3,132 ms | 3,126 ms | 6,719 ms | 6,537 ms |
+| Correct action | 412 | 2,754 ms | 2,717 ms | 5,876 ms | 5,607 ms |
+| Completed correct reply | 362 | 4,411.5 ms | 3,922.5 ms | 7,171 ms | 6,698 ms |
+| Start of speech to completed correct reply | 167 | 7,187 ms | 6,634 ms | 10,775 ms | 9,308 ms |
 
-The candidate completed correct replies faster in 236/327 matched successes. The median fell by 457 ms (10.5%). The median time to correct action fell by only 23 ms (0.85%), and just 171/362 actions were faster. Screen capture fell back 865/870 times on the baseline and 848/850 times on the candidate. Capture latency was effectively unchanged.
+The candidate completed correct replies faster in 259/362 matched successes. The median fell 11.1% from submission or the end of speech and 7.7% from the start of speech. Median time to correct action fell by 37 ms (1.34%), with 193/412 individual pairs faster. The baseline used the system capture fallback on 1,037/1,044 attempts, and the candidate on 990/992.
 
-A paired bootstrap sampled command IDs with replacement 2,000 times, keeping all available repetitions together. The approximate 95% intervals were −0.26 to +4.08 points for strict accuracy, +5.73 to +13.54 points for strict plus reply, −2.72% to +2.25% for median action time and −12.97% to −8.60% for median reply time. The evidence is strongest for better, faster replies. These intervals cannot account for missing trials or system load.
+A paired bootstrap sampled command IDs with replacement 2,000 times, keeping all repetitions together. Approximate 95% intervals were −0.89 to +3.78 percentage points for strict accuracy, +5.11 to +12.89 points for strict plus reply, −2.86% to +1.69% for median action time and −13.33% to −8.85% for median reply time. The evidence supports better, faster replies. The smaller strict accuracy and action latency differences remain uncertain. These intervals do not account for changes in system load.
 
-## Where the builds differed
+## The final 130 trials
 
-| Group | Matched pairs | Baseline strict | Candidate strict |
+I retained all 770 records from before the lock and submitted exactly 65 additional commands per build. The resumed portion covered 27 Chrome, 13 Safari, 13 TextEdit and 12 Calculator pairs. It had a different command mix and substantially higher system load than the first portion. Window reads failed intermittently, and several actions exhausted their observation window.
+
+| Resumed portion only | Baseline | Candidate |
+|---|---:|---:|
+| Strict action | 56/65 (86.15%) | 55/65 (84.62%) |
+| Correct end state | 57/65 (87.69%) | 56/65 (86.15%) |
+| Strict action and accurate reply | 43/65 (66.15%) | 47/65 (72.31%) |
+| Median correct action, 50 matched successes | 3,589.5 ms | 3,819.5 ms |
+| Median completed correct reply, 35 matched successes | 5,379 ms | 5,160 ms |
+
+The candidate's strict result fell from 373/385 (96.88%) at the checkpoint to 428/450 (95.11%). Ten of its 22 misses came in these last 65 attempts. The baseline missed nine of its last 65. The CSV records the one-minute load average and start timestamp of each submission. The resumed rows are the last 130 by start timestamp.
+
+## Strict results by group
+
+| Group | Matched pairs | Baseline passes | Candidate passes |
 |---|---:|---:|---:|
-| Calculator | 72 | 68 | 72 |
+| Calculator | 84 | 79 | 81 |
 | Finder | 30 | 30 | 30 |
-| Chrome | 81 | 78 | 78 |
+| Google Chrome | 108 | 102 | 102 |
 | Preview | 60 | 59 | 59 |
-| Safari | 71 | 67 | 68 |
-| TextEdit | 71 | 64 | 66 |
-| First 100 IDs | 280 | 267 | 271 |
-| Next 50 IDs | 105 | 99 | 102 |
-| Speech | 185 | 172 | 179 |
-| Text | 200 | 194 | 194 |
+| Safari | 84 | 77 | 79 |
+| TextEdit | 84 | 75 | 77 |
+| First 100 IDs | 300 | 284 | 287 |
+| Next 50 IDs | 150 | 138 | 141 |
+| Speech | 225 | 205 | 214 |
+| Text | 225 | 217 | 214 |
 
-All seven net strict gains came from spoken requests. For example, the transcript for Chrome command 74 dropped the last letter of “Archived” in every pass. The baseline never pressed the checkbox. The candidate consulted the decision model and succeeded twice. Finder was perfect in both builds in this comparison, so there is no measured Finder gain here.
+Speech gained nine strict passes while text lost three. For example, the spoken Chrome command 74 was transcribed as “Archive” instead of “Archived” on every pass. The baseline never pressed that checkbox. The candidate consulted the decision model and succeeded twice. Finder was perfect for both builds, so this comparison shows no measured Finder gain.
 
-### The 12 candidate strict misses
+## Why the candidate missed the target
 
-- **Five TextEdit repairs** on commands 40 and 115. Turning on strikethrough or underline cleared italic. Jarvis restored italic in each case. All five had the requested end state and an extra press. Preventing the loss on the second press is the largest single opportunity for strict accuracy.
-- **Three Safari trials** on pass 1. The Rows press on command 60 returned after 26.7 seconds. Command 67 lacked a final reading. Command 71 stopped after Urgent when verification failed, leaving Rows unfinished.
-- **Three Chrome trials** on pass 1. Command 74 timed out without a press, 79 had an unexpected active Inspect control and 82 failed the window bounds check.
-- **One Preview trial** on pass 3. The transcript correctly said “Zoom Out” for command 50, but the realtime model requested Zoom In. The baseline zoomed in. The candidate blocked the conflicting click and did not complete the request.
+- **TextEdit** required a third press on commands 40 and 115 in every pass. The second formatting action turned italic off, and Jarvis restored it. All six finished correctly. The extra presses still failed strict scoring. On command 110 in pass 3, Jarvis pressed Align Right but the final reading failed.
+- **Calculator** had three misses in pass 3. Commands 1 and 17 ended without a completed press. On command 20 the first digit took 21 seconds and the second never arrived.
+- **Safari** had three misses in pass 1. The Rows press on command 60 returned after 26.7 seconds, command 67 lacked an end reading, and command 71 stopped after Urgent with Rows unfinished. In pass 2, command 125 timed out. In pass 3, command 131 stopped after Weekly.
+- **Chrome** missed three commands in pass 1. Command 74 timed out, 79 left an additional Inspect toggle active and 82 failed the window bounds check. In pass 2, command 138 suffered a disagreement between the page and Accessibility, 145 failed a bounds check and 146 was blocked when Chrome came to the front.
+- **Preview** heard “Zoom Out” correctly on command 50 in pass 3, but the realtime model requested Zoom In. The baseline zoomed in. The candidate blocked the conflicting click and did not complete the request.
 
-Five other candidate trials passed strict scoring but missed the reply criterion. These were three Finder Group menus, one Calculator foreground change and one Safari state that appeared unconfirmed to Jarvis. The independent verifier observed the correct action in all five.
+The strongest recurring opportunity for strict accuracy is to preserve the first TextEdit setting through the second press. Even a perfect fix for those six cases alone would leave the build below the goal. The next priority is reliable window and control state reads under load. Retrying a click solely because a read failed could reverse a successful toggle. The Chrome page log illustrates that risk.
 
 ## Trial design
 
 I froze the workspace twice, immediately before and after the controller changes. The baseline matches the controller used for the [previous 150-command run](bench-strict-clicks.md). This comparison uses new measurements from both builds. The 50 commands introduced in that earlier test have now been seen by both builds.
 
-The plan called for each build to make three passes over all 150 commands, including 75 text commands and the same 75 WAV files per pass. The manifest, goal order and starting states match [the earlier CSV](strict-click-trials.csv). Each utterance used the original synthetic recording in 20 ms microphone frames, with 200 ms of leading silence. In each app and browser page, I shuffled the IDs using Python's Random with seed 4159 plus the pass number. The two builds ran back to back for each command, alternating which went first. Each app had a separate queue. Different apps could overlap provider waits and screen reads. A shared lock serialized driver presses. Pass numbers refer to the repetition within each app, so they overlap in wall time.
+Each build got three passes over all 150 commands, including 75 text commands and the same 75 WAV files per pass. The manifest, goal order and starting states match [the earlier CSV](strict-click-trials.csv). Each utterance used the original synthetic recording in 20 ms microphone frames, with 200 ms of leading silence. In each app and browser page, I shuffled the IDs using Python's Random with seed 4159 plus the pass number. The two builds ran back to back for each command, alternating which went first. Each app had a separate queue. Different apps could overlap provider waits and screen reads. A shared lock serialized driver presses. Pass numbers refer to the repetition within each app, so they overlap in wall time.
 
-The benchmark used a fresh connected Jarvis session with the click tool, a session grant for one background window and the actual OpenAI realtime and decision providers (`gpt-realtime-2.1-mini` and `gpt-6-luna`). The pointing fallback was configured with Anthropic `claude-haiku-5-5`. The baseline used vision once. The candidate did not need it. The decision model ran 545 times for the baseline and 565 times for the candidate. A local in-memory client supplied the request and consumed the audio stream. The runner had the expected controls. No model saw the answer key. Each command was reserved before input and could be submitted only once per build and pass. A setup failure before submission could be retried. After submission all failures, timeouts and missing end readings count.
+The benchmark used a fresh connected Jarvis session with the click tool, a session grant for one background window and the actual OpenAI realtime and decision providers (`gpt-realtime-2.1-mini` and `gpt-6-luna`). The pointing fallback was configured with Anthropic `claude-haiku-5-5`. The baseline logged 645 decision calls and two trials with vision usage. The candidate logged 652 decision calls and no vision usage. A local in-memory client supplied the request and consumed the audio stream. The runner had the expected controls. No model saw the answer key. Each command was reserved before input and could be submitted only once per build and pass. A setup failure before submission could be retried. After submission all failures, timeouts and missing end readings count.
 
 These were macOS Accessibility activations in live Calculator, Finder, Preview, TextEdit, Safari and Chrome. The driver allowed only benign controls in disposable documents, a test folder and local test pages. The original window, app, foreground status and geometry were checked around actions. The Safari capture was cropped to the test page and Finder to the relevant toolbar controls. A missing background hit could be resolved through a unique enabled control at the same point in the approved window. The runner disabled raw mouse injection. This measures background app control and does not establish accuracy for arbitrary pixel-only clicks, unrelated sites or spontaneous human speech.
 
@@ -89,14 +102,20 @@ Timings start at text submission or the end of the utterance. Correct state ends
 
 Early in the run the Mac was under heavy load, including unrelated work. Capture frequently timed out and used the system fallback. One Safari Rows press returned after the observation deadline, and a separate trial lost the final Accessibility reading. I retained those trials, reduced concurrent work and then paused new submissions during the spike. Later the queues waited between submissions under load and resumed in stages. All timings are real elapsed times, including the impact of contention. The adjacent pairing helps compare builds. This is not an isolated idle-machine latency measurement.
 
-After the first four Chrome submissions, Inspect was still on alongside Compact in one trial. The controller flagged the extra switch. The setup had struggled to clear it. I kept those records, switched to a fresh isolated Chrome profile with background throttling reduced and used the test page's DOM to clear controls only before submission. I also logged page events after the change. Scored clicks still went through Jarvis and macOS. The page log was diagnostic only. Both builds used the same starting checks and independent Accessibility end readings.
+After the first four Chrome submissions, Inspect was still on alongside Compact in one trial. The controller flagged the extra switch. The setup had struggled to clear it. I kept those records, switched to a fresh isolated Chrome profile with background throttling reduced and used the test page's DOM to clear controls only before submission. I also logged page events after the change. Scored clicks still went through Jarvis and macOS. The page log was diagnostic only. It was available for 211 of 216 trials. The first four preceded logging and one later read failed. The trusted click sequence matched the driver log in all 211 available records. This check concerns the presses, independent of the resulting state. Both builds used the same starting checks and independent Accessibility end readings.
+
+After submission 770, macOS locked. The two interrupted baseline attempts remained failures. I checked the saved commands, starting states, recordings and model settings before continuing, with the same frozen builds. The working tree changed during the benchmark. I verified the 99 Python files in each frozen Jarvis package against the saved checkpoint. These results describe the frozen builds. The SHA-256 prefixes for the baseline and candidate were `808cee7fa7ec7048` and `96ae9f9f5ecedb0f` respectively, computed over each sorted package-relative Python path, a null byte, its contents and another null byte. The display size changed during the pause. I restored the Safari test window to 1,280 × 705 points and shifted the crop on screen by the same offset as the window, keeping the same 686 × 377 region relative to the page. The Chrome board reopened in a new isolated profile.
+
+The resumed queues checked window responsiveness before accepting more work during sustained load. The initial readiness check included a screen capture. I replaced it with checks of the app state and window geometry to reduce extra capture work. These checks did not change the controllers, scoring, or in-trial time limits. Some reads still timed out. A Chrome foreground change blocked one candidate command. New Chrome trials waited while Chrome was in front. For the last 29 submissions, I also waited for the foreground app to stay stable before starting setup. The timed portion and scoring stayed unchanged.
+
+In both builds on Chrome command 138 in pass 2, the page recorded a trusted Night click and showed the button active, but the two end readings in Accessibility reported it off. I kept both strict failures, reselected the test window as the main window of its process and confirmed the page and Accessibility agreed on a separate setup toggle. On Calculator command 2 in pass 3, the baseline left 8 on the display, but a window check failed before the driver could log a completed press. This counts toward the observed end state only.
 
 ## Offline audit
 
-The [770 trial records](repeated-click-trials.csv) contain the prompts, transcripts, requested and actual actions, tool results, observed states and latencies. From the repository root, run the following offline.
+The [900 trial records](repeated-click-trials.csv) contain the prompts, transcripts, requested and actual actions, tool results, observed states and latencies. From the repository root, run the following offline.
 
 ```sh
-python3 scripts/report_repeated_clicks.py --partial --intervals
+python3 scripts/report_repeated_clicks.py --intervals
 ```
 
-The default mode requires all six entries for every ID. The partial mode still requires both builds for each submitted pair. It verifies the requests against the original manifest, recomputes the action and end-state outcomes, checks consistency with the recorded acknowledgment judgments and prints the matched latency comparisons. It does not send provider requests or click anything.
+This verifies the six entries for every ID against the original manifest, recomputes the action and end-state outcomes, checks consistency with the recorded acknowledgment judgments and prints the matched latency comparisons. It does not send provider requests or click anything.

@@ -47,9 +47,9 @@ def reversible_match(table: ElementTable, number: int) -> bool:
             and decide.risk_level("click " + element.name) == 0)
 
 
-def inflected_checkboxes(description: str, table: ElementTable) -> list[int]:
+def inflected_checkboxes(description: str, table: ElementTable, proposed: str = "") -> list[int]:
     """Candidates for a second opinion on a spoken checkbox name with a dropped ending."""
-    match = re.fullmatch(r"(?:the )?([a-z]{4,30}) checkbox", description.casefold())
+    match = re.fullmatch(r"(?:the )?([a-z]{4,30}) (checkbox|button|icon)", description.casefold())
     if not match:
         return []
     word = match[1]
@@ -57,5 +57,17 @@ def inflected_checkboxes(description: str, table: ElementTable) -> list[int]:
     if word in names.values() or decide.risk_level("click " + word):
         return []
     endings = {"s", "d" if word.endswith("e") else "ed"}
+    # A longer dictation may have added an ending. Consider it only when the
+    # voice tool independently named the exact switch and no other stem matches.
+    if len(word) >= 7 and word.endswith(("ed", "ing", "s")):
+        stem = [n for n, name in names.items() if name.startswith(word[:6])]
+        if len(stem) == 1 and names[stem[0]] == proposed.strip().casefold() and reversible_match(table, stem[0]):
+            name = names[stem[0]]
+            if (word in {name + "s", name.removesuffix("e") + "ed", name.removesuffix("e") + "ing"}
+                    or (word.endswith("ing") and len(name) >= 8 and word[:-4] == name[:-3]
+                        and name[-3] in "aeiou" and word[-4] in "aeiouy")):
+                return stem
+    if match[2] != "checkbox":
+        return []
     candidates = [n for n, name in names.items() if name in {word + end for end in endings}]
     return candidates if len(candidates) == 1 and reversible_match(table, candidates[0]) else []

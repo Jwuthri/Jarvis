@@ -320,6 +320,10 @@ class MacScreen:
         if keep is None and self._native is not None:
             try:
                 return self._native(window_id, long_edge, JPEG_QUALITY)
+            except native_capture.OffscreenWindow:
+                self._filters.bind(None)
+                if not self._quartz.screen_capture_granted():
+                    raise DriverError(NO_SCREEN_RECORDING) from None
             except Exception as exc:
                 self._filters.bind(None)
                 # A missing framework or stuck callback should not slow down every subsequent step.

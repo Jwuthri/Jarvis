@@ -172,12 +172,45 @@ class MacElements(Accessibility):
             bit = self._cf.integer(value)
             return bool(bit) if bit in (0, 1) else None
 
+    def _menu_state(self, control: int, role: str) -> str | None:
+        # Finder's Group button returns kAXErrorNoValue until the menu opens.
+        # A timeout, unsupported attribute or failed read must stay unknown.
+        children = ctypes.c_void_p()
+        with self._name("AXChildren") as key:
+            error = self._copy(control, key, ctypes.byref(children))
+        if not children.value:
+            return "closed" if error == -25212 and role == "AXMenuButton" else None
+        with self._owned(children.value) as items:
+            if error:
+                return None
+            return "open" if any(self.text_attribute(c, ROLE) == "AXMenu" for c in self._cf.items(items)) else "closed"
+
+    def _menu_owner(self, app: int, pid: int, element: Element) -> int | None:
+        """Read only. An open popup can cover its own button with a menu item."""
+        with self._value(app, "AXMainWindow") as window:
+            if not window or self.pid(window) != pid:
+                return None
+            with self._value(window, "AXChildren") as children:
+                bars = [c for c in self._cf.items(children) if self.text_attribute(c, ROLE) == "AXToolbar"]
+                if len(bars) == 1:
+                    return self._toolbar_menu(bars[0], window, pid, element.centre)
+        return None
+
     def click_state(self, pid: int, element: Element) -> tuple[int, str] | None:
         """Read the hit-tested switch, menu state or Calculator's standard input display."""
         with self._owned(self.application(pid)) as app:
             hit = self.element_at(app, element.centre)
             if hit is None:
                 return None
+            covered = False
+            if element.role in ("AXMenuButton", "AXPopUpButton") and element.group == "toolbar":
+                with self._owned(hit):
+                    if self.pid(hit) != pid:
+                        return None
+                    covered = self.text_attribute(hit, ROLE) in ("AXMenuItem", "AXMenu")
+                    hit = self._menu_owner(app, pid, element) if covered else self._cf.retain(hit)
+                if not hit:
+                    return None
             with self._owned(hit):
                 if self.pid(hit) != pid or self.text_attribute(hit, ROLE) != element.role:
                     return None
@@ -199,10 +232,10 @@ class MacElements(Accessibility):
                     if bit is not None:
                         return window.window_id, "on" if bit else "off"
                 elif element.role in ("AXMenuButton", "AXPopUpButton"):
-                    with self._value(hit, "AXChildren") as children:
-                        if children:
-                            opened = any(self.text_attribute(c, ROLE) == "AXMenu" for c in self._cf.items(children))
-                            return window.window_id, "open" if opened else "closed"
+                    state = self._menu_state(hit, element.role)
+                    if not state or (covered and state != "open"):
+                        return None
+                    return window.window_id, state
                 elif element.role == "AXButton" and element.name.casefold() in ("zoom in", "zoom out"):
                     with self._value(hit, "AXWindow") as owner:
                         width = self._page_width(owner) if owner else None

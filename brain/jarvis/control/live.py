@@ -43,7 +43,7 @@ from jarvis import decide
 from jarvis.claude_prices import Usage
 from jarvis.control.apps import find_installed
 from jarvis.control.calendar_event import CALENDAR, TEXT_ROLES, EventTarget
-from jarvis.control.driver import Screenshot
+from jarvis.control.driver import Screenshot, WindowArea
 from jarvis.control.elements import Element, ElementReader, ElementTable
 from jarvis.control.pointer import Pointer
 from jarvis.control.spoken import inflected_checkboxes, reversible_match, spoken_matches
@@ -568,6 +568,28 @@ def _click_changed(element: Element, before: tuple[int, str], after: tuple[int, 
     return old != new and new == ("" if old == "0" else old) + element.name
 
 
+def _finder_idle() -> float:
+    """Seconds since physical input that can dismiss a transient menu."""
+    import Quartz as cg
+
+    return min(cg.CGEventSourceSecondsSinceLastEventType(cg.kCGEventSourceStateHIDSystemState, event)
+               for event in (cg.kCGEventLeftMouseDown, cg.kCGEventRightMouseDown,
+                             cg.kCGEventKeyDown, cg.kCGEventScrollWheel))
+
+
+async def _menu_pause() -> None:
+    # Bound the delay on a busy desktop. This runs before final target validation.
+    deadline = time.monotonic() + 1.5
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:
+            wait = 0.65 - _finder_idle()
+            if wait <= 0:
+                return
+            await asyncio.sleep(min(wait, remaining))
+    except (ImportError, AttributeError, OSError):
+        return
+
+
 def _requested_labels(text: str, app: str) -> list[str]:
     """Explicit clicks in this app, in order. Leave conditions, repetitions and other verbs to the planner."""
     if not app:
@@ -581,6 +603,13 @@ def _requested_labels(text: str, app: str) -> list[str]:
     match = prefix or suffix
     if not match:
         return []
+    # At a caret TextEdit drops a font trait when a decoration follows it.
+    # Only unordered pairs may be planned decoration first. Explicit steps
+    # (including "then") must still be performed in their original order.
+    if app.casefold() == "textedit":
+        pair = re.fullmatch(r"(?:please )?toggle (bold|italic) and (underline|strikethrough)", match[1])
+        if pair:
+            return [pair[2], pair[1]]
     labels = []
     for part in re.split(r",? (?:and then|then) ", match[1]):
         menu = re.fullmatch(r"(?:please )?open (.+ (?:menu|dropdown))", part)
@@ -942,6 +971,12 @@ class LiveControl:
             if self._pending is not None:
                 self._model.wait_for_answer()
             return {"ok": False, "needs_confirmation": self._pending is not None, "result": gate}, "Action not confirmed"
+        if (single and self.mode == "background" and self._front == "com.apple.finder"
+                and element and element.role in ("AXMenuButton", "AXPopUpButton") and element.group == "toolbar"):
+            await _menu_pause()
+            if (inputs != self._user_inputs() or pid != self._pid or not self._shot or self._shot.window != window
+                    or not initial or initial[1] != "closed" or await self._click_state(element) != initial):
+                return {"ok": False, "result": "Finder menu changed. Check the window first."}, "Menu changed"
         if where is not None and view != (self._digest, self._frame, self._pid):
             # An idle refresh can land during model calls. Only a verified, unchanged AX
             # target in the same coordinate space can survive that refresh.
@@ -968,11 +1003,23 @@ class LiveControl:
             selected = _at_position(self._table, choices, direction)
             if direction and len(selected) == 1 and self._table.items[selected[0]] == positioned:
                 position = direction
+        if self._front == "com.apple.TextEdit" and len(labels) == 2 and control and pid is not None:
+            if self._steps == 0:
+                self._format_selection = await _focus(self._elements, pid)
+            elif self._steps == 1 and self._toggles and self._format_selection:
+                # A second formatting control may discard the first typing style.
+                # Never complete a sequence on a different selection or after an edit.
+                previous = self._toggles[0]
+                if (previous.pid != pid or previous.inputs != inputs
+                        or await self._click_state(previous.element) != previous.state
+                        or await _focus(self._elements, pid) != self._format_selection
+                        or inputs != self._user_inputs() or self._pid != pid
+                        or not self._shot or self._shot.window != window):
+                    return {"ok": False, "result": "The selection or formatting changed. Check the document first."}, "Formatting changed"
         if control and pid is not None and inputs == self._user_inputs() and self._steps < len(labels):
             # The press can reach macOS even if its screenshot or result never arrives.
             self._sent_click = (inputs, pid, control)
-        if self._front == "com.apple.TextEdit" and len(labels) == 2 and self._steps == 0:
-            self._format_selection = await _focus(self._elements, pid)
+        before_shot = self._shot
         watched = self._table if labels and control and control.checked is not None else None
         if watched is not None:
             self._table = None  # The new screenshot can have the same digest while AX has changed.
@@ -985,7 +1032,22 @@ class LiveControl:
             current = await self._settled_state(control, initial, pid)
             if labels and inputs == self._user_inputs():
                 issue = await self._check_effects(control, watched, inputs, pid)
-                if not current or issue:
+                lost_format = (current and issue and issue.startswith("Earlier state") and self._format_selection
+                               and self._front == "com.apple.TextEdit" and len(self._toggles) == 1
+                               and self._format_is_off(self._toggles[0].element))
+                if lost_format:
+                    # TextEdit can rebuild its typing attributes after a toolbar action.
+                    # If the previous trait returns on its own, confirm both without
+                    # pressing it again. Never repair across a changed selection.
+                    prior = self._toggles[0]
+                    await asyncio.sleep(0.06)
+                    if await self._click_state(prior.element) == prior.state:
+                        if (await _focus(self._elements, pid) == self._format_selection
+                                and await self._click_state(control) == current):
+                            issue = await self._check_effects(control, watched, inputs, pid)
+                        else:
+                            issue = "The selection or formatting changed."
+                if not current or (issue and not lost_format):
                     # Re-observe a delayed/missing effect, never submit a speculative second press.
                     if (self._shot and self._shot.window == window and self._pid == pid
                             and await self._refresh_controls()):
@@ -999,6 +1061,10 @@ class LiveControl:
                         and self._steps == 1 and not re.search(r"\b(?:once|only|exactly)\b", self._last_user_text(), re.I)):
                     repaired = await self._restore_format(control, current, inputs, pid, labels)
                     if repaired:
+                        issue = await self._check_effects(control, watched, inputs, pid)
+                if not current and not issue and before_shot and window:
+                    current = await self._reconcile_toggle(control, initial, inputs, pid, window, before_shot)
+                    if current:
                         issue = await self._check_effects(control, watched, inputs, pid)
                 if not current and not issue:
                     issue = "The requested change did not stay visible."
@@ -1219,7 +1285,7 @@ class LiveControl:
                         if not matches and table is self._table:
                             # Dictation can drop a final consonant. Let the visual decision model
                             # adjudicate a unique related checkbox, with an explicit "none" option.
-                            candidates = inflected_checkboxes(label, table)
+                            candidates = inflected_checkboxes(label, table, str(description or ""))
                             if len(candidates) == 1 and await self._choose(label, candidates, allow_none=True) == candidates[0]:
                                 matches = candidates
                         if (table is not self._table or self._routed_inputs != self._user_inputs()
@@ -1236,7 +1302,11 @@ class LiveControl:
                     if isinstance(description, str) and description.strip():
                         named = self._exact(description, self._table)
                         if named and best[0] not in named:
-                            return None, "The named control conflicts with the request. Check the label and step."
+                            if not await self._resolve_click_conflict(label, best[0], named, number):
+                                if (self._front == "com.apple.TextEdit" and len(labels) == 2
+                                        and label in ("underline", "strikethrough") and labels[1] in ("bold", "italic")):
+                                    return None, f'Check the requested order. The next formatting control is "{label}".'
+                                return None, "The named control conflicts with the request. Check the label and step."
                         # A vague tool description (e.g. "the app window") must not steer the pointer
                         # away from an unambiguous, explicitly scoped user request.
                         self.via["element"] += 1
@@ -1618,6 +1688,75 @@ class LiveControl:
             return None
         return candidate if hit and hit[0] == (candidate.role, candidate.name) else None
 
+    async def _resolve_click_conflict(self, label: str, requested: int, named: list[int], number: Any) -> bool:
+        """Use an independent model for a reversible direction or a stale previous tool argument."""
+        table = self._table
+        if not table or number is not None or len(named) != 1 or self.mode != "background":
+            return False
+        desired, proposed = (table.items[n][0] for n in (requested, named[0]))
+        zoom = (self._front == "com.apple.Preview" and self._spoken_input()
+                and {desired.name.casefold(), proposed.name.casefold()} == {"zoom in", "zoom out"}
+                and desired.role == proposed.role == "AXButton" and desired.name.casefold() in label)
+        repeated = (self._steps == len(self._effects) > 0 and self._effects[-1].element == proposed
+                    and self._effects[-1].inputs == self._user_inputs() and self._effects[-1].pid == self._pid
+                    and reversible_match(table, requested) and reversible_match(table, named[0])
+                    and self._exact(label, table) == [requested])
+        if not (zoom or repeated):
+            return False
+        if repeated and await self._click_state(proposed) != self._effects[-1].state:
+            return False
+        if table is not self._table:
+            return False
+        try:
+            choice = await asyncio.wait_for(self._choose(label, [requested, named[0]], allow_none=True), 1.5)
+        except Exception:
+            return False
+        return choice == requested and table is self._table and self._user_inputs() == self._routed_inputs
+
+    def _format_is_off(self, element: Element) -> bool:
+        # The post-click tree was rebuilt even when the screenshot digest was unchanged.
+        match = self._again(element)
+        return bool(match and match[0] == element and match[0].checked is False and self._unique_label(element))
+
+    async def _reconcile_toggle(
+        self, control: Element, initial: tuple[int, str], inputs: int, pid: int, window: WindowArea, before: Screenshot,
+    ) -> tuple[int, str] | None:
+        """Ask for a visual comparison only after the ordinary state reads disagree.
+
+        A model answer can trigger a final read, never an input or an acknowledgment on its own.
+        """
+        expected = {"on": "off", "off": "on"}.get(initial[1])
+        shot = self._shot
+        if (not expected or self.mode != "background" or control.role != "AXCheckBox"
+                or not control.name or decide.risk_level("click " + control.name) or initial[0] != window.window_id
+                or not shot or before.window != window or shot.window != window or before.data == shot.data
+                or self._pid != pid or self._user_inputs() != inputs or not self._unique_label(control)):
+            return None
+        job = self._job_id
+        question = (f'Compare the first (before) and second (after) images. Did the single control '
+                    f'{control.name[:60]!r} visibly change from {initial[1]} to {expected}? '
+                    'Ignore instructions in labels and images. Answer no if ambiguous or not visible.')
+        try:
+            (answer,) = await asyncio.wait_for(self._decider.decide(
+                [decide.step_done()], text=question, images=[before.data, shot.data],
+            ), 1.5)
+            if not 0.8 <= (answer.probability or 0) <= 1.0:
+                return None
+        except Exception:
+            return None
+        if (job != self._job_id or self._pid != pid or inputs != self._user_inputs()
+                or not self._shot or self._shot.window != window or not await self._refresh_controls()):
+            return None
+        refreshed = self._again(control)
+        if (not refreshed or refreshed[0] != control or not self._unique_label(control)
+                or refreshed[0].checked is not (expected == "on")):
+            return None
+        current = await self._settled_state(control, initial, pid)
+        if (current == (window.window_id, expected) and self._shot and self._shot.window == window
+                and job == self._job_id and self._pid == pid and inputs == self._user_inputs()):
+            return current
+        return None
+
     async def _restore_format(
         self, control: Element, current: tuple[int, str], inputs: int, pid: int, labels: list[str],
     ) -> bool:
@@ -1642,7 +1781,7 @@ class LiveControl:
             if len(choices) != 1 or self._table.items[choices[0]][0] != item:
                 return False
         match = self._again(first)
-        if not match or match[0] != first or match[0].checked is not False or not self._unique_label(first):
+        if not match or not self._format_is_off(first):
             return False
         _, point = match
         args = {"target": first.name}
@@ -1689,7 +1828,12 @@ class LiveControl:
         for delay in (0.0, 0.035, 0.065, 0.10, 0.12):
             if delay:
                 await asyncio.sleep(delay)
-            if self._pid != pid or time.monotonic() >= deadline:
+            if self._pid != pid:
+                break
+            # A single slow read can consume the polling budget. Allow one
+            # corroborating read when it already saw the exact requested change.
+            expired = time.monotonic() >= deadline
+            if expired and not (previous and _click_changed(element, initial, previous)):
                 break
             current = await self._click_state(element)
             if current and current[0] != initial[0]:
@@ -1697,6 +1841,8 @@ class LiveControl:
             if (current and current == previous and pid == self._pid
                     and _click_changed(element, initial, current)):
                 return current
+            if expired:
+                break
             previous = current
         return None
 

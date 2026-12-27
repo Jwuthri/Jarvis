@@ -15,6 +15,10 @@ from jarvis.control.driver import WindowArea
 from jarvis.control.geometry import ImageSize, fits_model, jpeg_size
 
 
+class OffscreenWindow(Exception):
+    """Use the bounded system window capture when a target has no onscreen surface."""
+
+
 def _wait(start: Callable[..., None], *args: Any) -> Any:
     result: Future[Any] = Future()
 
@@ -59,13 +63,17 @@ def capture(window_id: int | None, long_edge: int, quality: int, *, filters: Win
     with objc.autorelease_pool():
         # Initialize the window server connection before creating a filter on a worker thread.
         main = cg.CGMainDisplayID()
+        if window_id is not None:
+            # Query only this window. Hidden windows and other Spaces can stall
+            # enumeration or yield a stale surface. Let the existing -l path
+            # capture the exact ID, without waiting on an unrelated display.
+            info = cg.CGWindowListCopyWindowInfo(cg.kCGWindowListOptionIncludingWindow, window_id)
+            if not info or not info[0].get(cg.kCGWindowIsOnscreen, False):
+                raise OffscreenWindow
         enumerate_sources = sc.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_
 
         def window_filter(wid: int) -> Any:
-            # A background app may be on another Space. Enumerate metadata only, then filter by ID.
-            info = cg.CGWindowListCopyWindowInfo(cg.kCGWindowListOptionIncludingWindow, wid)
-            visible = bool(info and info[0].get(cg.kCGWindowIsOnscreen, False))
-            content = _wait(enumerate_sources, True, visible)
+            content = _wait(enumerate_sources, True, True)
             window = next((w for w in content.windows() if w.windowID() == wid), None)
             if window is None:
                 raise LookupError("bound window unavailable")

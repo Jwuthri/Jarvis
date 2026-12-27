@@ -849,8 +849,10 @@ A control job has three modes. The safe one is the default.
 In live control, Jarvis can act on a verified element while the voice model waits for its next image.
 It matches labels, roles, named groups and positions locally, then asks the decision model about ambiguous
 targets. It rejects raw coordinates while the voice image is behind. ScreenCaptureKit makes control JPEGs
-in memory on supported Macs. If unavailable, Jarvis uses the system capture tools with the same display
-or window scope. It can resize the private fallback PNG in memory with ImageIO.
+in memory on supported Macs. For offscreen windows Jarvis goes directly to the system capture tool
+with the approved window ID. It also uses system tools if ScreenCaptureKit is unavailable.
+Jarvis checks the bound process and window again after capture, retries once if the same window
+moved and discards frames from a replaced window.
 Jarvis checks for a stable change in the original window on supported toggles, menus, Calculator
 keys and Preview PDF zoom controls. A verified single click can be acknowledged without another press.
 After submitting the last click of an explicit app-scoped request, Jarvis also blocks an uncertain repeat.
@@ -869,11 +871,20 @@ For a hidden Finder window, Jarvis can distinguish the desktop from a real obstr
 check the menu at the requested point in that window's toolbar.
 
 Jarvis checks earlier toggles during a sequence and watches for other switches turning on.
-If a second TextEdit formatting change undoes the first, it can restore the requested setting
+For a two-step TextEdit request, Jarvis checks the selection and first setting again before step two.
+If the second formatting change undoes the first, it can restore the requested setting
 once after verifying the same window, selection and controls. It skips this repair when the
 request explicitly limits presses. The OpenAI realtime voice can read a short acknowledgment
 built from verified effects without calling another tool.
-See the [three-pass comparison](docs/bench-repeated-clicks.md),
+When pixels change but a toggle remains unconfirmed, the decision model can request another
+Accessibility check. Verification still requires stable readings in the original window.
+For Finder toolbar menus, Jarvis waits briefly for physical input to pause and checks
+the original button even if a menu item now covers it. In TextEdit, an unordered request
+to toggle italic and underline can start with underline to preserve both settings.
+An explicit sequence keeps its requested order and may still need a repair.
+See the [Finder and TextEdit comparison](docs/bench-menu-format.md),
+[reliability comparison](docs/bench-reliability.md),
+[previous three-pass comparison](docs/bench-repeated-clicks.md),
 [150-command strict benchmark](docs/bench-strict-clicks.md),
 [sequential accuracy benchmark](docs/bench-accuracy.md),
 [capture and position comparison](docs/bench-capture-position.md),

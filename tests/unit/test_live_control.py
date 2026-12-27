@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from jarvis import decide
 from jarvis.config import voice_instructions
 from jarvis.control.calendar_event import EventTarget
-from jarvis.control.driver import Screenshot
+from jarvis.control.driver import Screenshot, WindowArea
 from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
@@ -319,6 +319,20 @@ class ClickVerificationTest(LiveTestCase):
         self.assertEqual(out["acknowledgment"], "Archived is on.")
         self.assertEqual([q for q, _ in self.decider.asked], ["target", "risk"])
 
+    async def test_added_spoken_ending_needs_an_independent_exact_proposal(self) -> None:
+        await self._scoped_toggle("Underline", True)
+        self.text = "In TextEdit, click the underlined button."
+        out, _ = await self.live.act("click", {"target": "Underline"})
+        self.assertTrue(out.get("verified"), out)
+        self.assertEqual([q for q, _ in self.decider.asked], ["target", "risk"])
+
+    async def test_added_spoken_ending_cannot_redirect_a_different_proposal(self) -> None:
+        await self._scoped_toggle("Underline", True)
+        self.text = "In TextEdit, click the underlined button."
+        out, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(out.get("clarify"), out)
+        self.assertFalse(self.clicks())
+
     async def test_model_can_decline_an_inflected_spoken_label(self) -> None:
         await self._scoped_toggle("Archived", True)
         self.text = "In TextEdit, click the archive checkbox."
@@ -326,6 +340,38 @@ class ClickVerificationTest(LiveTestCase):
         out, _ = await self.live.act("click", {"target": "Archive checkbox"})
         self.assertTrue(out["clarify"])
         self.assertFalse(self.clicks())
+
+    def test_decoration_first_only_for_unordered_textedit_formatting(self) -> None:
+        self.assertEqual(_requested_labels("In TextEdit, toggle italic and underline.", "TextEdit"),
+                         ["underline", "italic"])
+        self.assertEqual(_requested_labels("Toggle bold and strikethrough in TextEdit", "TextEdit"),
+                         ["strikethrough", "bold"])
+        self.assertEqual(_requested_labels("In TextEdit, click italic then click underline.", "TextEdit"),
+                         ["italic", "underline"])
+        self.assertNotEqual(_requested_labels("In Other, toggle italic and underline", "Other"),
+                            ["underline", "italic"])
+
+    async def test_finder_wait_only_when_busy(self) -> None:
+        from jarvis.control.live import _menu_pause
+
+        with patch("jarvis.control.live._finder_idle", side_effect=[1.0, 0.2, 1.0]), patch("asyncio.sleep") as sleep:
+            await _menu_pause()
+            sleep.assert_not_called()
+            await _menu_pause()
+            sleep.assert_awaited_once()
+            self.assertAlmostEqual(sleep.await_args.args[0], 0.45)
+
+    def test_closed_group_menu_does_not_treat_ax_failure_as_closed(self) -> None:
+        from contextlib import nullcontext
+        from jarvis.control.elements import MacElements
+
+        reader = Mock()
+        reader._name.return_value = nullcontext(1)
+        reader._copy.return_value = -25212
+        self.assertEqual(MacElements._menu_state(reader, 2, "AXMenuButton"), "closed")
+        self.assertIsNone(MacElements._menu_state(reader, 2, "AXPopUpButton"))
+        reader._copy.return_value = -25204
+        self.assertIsNone(MacElements._menu_state(reader, 2, "AXMenuButton"))
 
     async def test_format_repair_requires_selection_and_every_verified_effect(self) -> None:
         from jarvis.control.live import _VerifiedClick
@@ -354,6 +400,45 @@ class ClickVerificationTest(LiveTestCase):
             state.side_effect = [(12, "off"), (12, "on"), (12, "on")]
             self.assertTrue(await self.live._restore_format(*params))
             post.assert_awaited_once()
+
+    async def test_visual_reconciliation_requires_a_fresh_matching_tree_and_stable_state(self) -> None:
+        toggle = Element("AXCheckBox", "bold", 100, 100, 20, 20, checked=True)
+        self.elements.elements = [toggle]
+        await self.live._ensure_job(None)
+        self.live.mode = "background"
+        area = WindowArea(12, Point(0, 0), ScreenSize(640, 480))
+        before = Screenshot(b"before", ImageSize(640, 480), window=area)
+        self.live._shot = Screenshot(b"after", before.size, window=area)
+        args = (toggle, (12, "off"), self.inputs, 42, area, before)
+        with (patch.object(self.live, "_refresh_controls", return_value=True) as refresh,
+              patch.object(self.live, "_settled_state", return_value=None) as state):
+            self.assertIsNone(await self.live._reconcile_toggle(*args))
+            refresh.assert_awaited_once()
+            state.return_value = (12, "on")
+            self.assertEqual(await self.live._reconcile_toggle(*args), (12, "on"))
+            state.return_value = (13, "on")
+            self.assertIsNone(await self.live._reconcile_toggle(*args))
+            self.assertEqual([q for q, _ in self.decider.asked], ["step_done"] * 3)
+            self.inputs += 1
+            self.assertIsNone(await self.live._reconcile_toggle(*args))
+            self.assertEqual(refresh.await_count, 3)
+        self.assertFalse(self.clicks())
+
+    async def test_zoom_reversal_requires_model_agreement_and_never_overrides_a_number(self) -> None:
+        self.driver.front = "com.apple.Preview"
+        self.elements.elements = [Element("AXButton", name, x, 100, 20, 20)
+                                  for name, x in (("zoom out", 100), ("zoom in", 150))]
+        await self.live._ensure_job(None)
+        self.live.mode = "background"
+        self.live._routed_inputs = self.inputs
+        self.live._spoken_input = lambda: True
+        args = ("zoom out", 1, [2])
+        self.assertFalse(await self.live._resolve_click_conflict(*args, 2))
+        self.assertTrue(await self.live._resolve_click_conflict(*args, None))
+        self.decider.choice = "none of these"
+        self.assertFalse(await self.live._resolve_click_conflict(*args, None))
+        self.assertEqual([q for q, _ in self.decider.asked], ["target", "target"])
+        self.assertFalse(self.clicks())
 
     async def test_typed_label_is_not_corrected_by_sound(self) -> None:
         await self._scoped_toggle("Rows", False)
