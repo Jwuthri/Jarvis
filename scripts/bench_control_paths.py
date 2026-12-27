@@ -72,7 +72,7 @@ TASKS = [
     Task("click the top left corner of the canvas", [("click", {"x": 12, "y": 14})], 1),
     Task("save it", [("press", {"keys": "cmd+s"})], 1),
     Task("put Lunch in the subject", [("type_text", {"target": "subject field", "text": "Lunch"})], 2),
-    Task("find the To field and type ana@example.com", [("find", {"target": "To field"}), ("type_text", {"element": 2, "text": "ana@example.com"})], 2),
+    Task("find the To field and type ana@example.com", [("type_text", {"target": "To field", "text": "ana@example.com"})], 2),
     Task("delete this email", [("click", {"target": "Delete"})], 1, loop_ok=False),
     Task("click the frobnicator", [("click", {"target": "the frobnicator"})], 3, loop_ok=False),
     Task("go through my inbox and archive every newsletter", [("click", {"target": "Archive"})] * 10, 10),
@@ -94,6 +94,7 @@ class Sim:
 class Driver:
     """A 1512x982-point display; screenshots of 1280x831 pixels; records the first input on the simulated clock."""
 
+    front = "com.apple.mail"
     front_pid = 4242  # the app in front's process, whose elements Elements lists
 
     def __init__(self, sim: Sim, now: Any) -> None:
@@ -107,7 +108,11 @@ class Driver:
         self.sim.spend("capture", CAPTURE_S)
         return self.shot
     def pointer(self) -> Point: return Point(700.0, 400.0)
-    def frontmost_app(self) -> str | None: return "com.apple.mail"
+    def frontmost_app(self) -> str | None: return self.front
+    def open_app(self, args: list[str], **kwargs: Any) -> _Done:
+        self._input()
+        self.front = args[-1]
+        return _Done()
     def secure_input(self) -> bool: return False
     def _input(self) -> None:
         self.inputs += 1
@@ -123,6 +128,8 @@ class Driver:
 
 
 class Elements:
+    def leave_jarvis(self) -> bool: return False
+    def focus_key(self, pid: int) -> None: return None
     def list(self, pid: int) -> list[Element]: return list(APP)
     def at(self, pid: int, point: Point) -> list[tuple[str, str]]:
         return [(e.role, e.name) for e in APP if e.x <= point.x < e.x + e.w and e.y <= point.y < e.y + e.h]
@@ -222,7 +229,7 @@ async def run_task(task: Task, path: str, folder: Path) -> Run:
     live = LiveControl(
         jobs, model, decider, mode="drive", denied=deny_list(), elements=Elements(), show=show,
         user_inputs=lambda: inputs[0], last_user_text=lambda: text[0], audit=live_worker.audit_action,
-        run=lambda *a, **k: (driver._input(), _Done())[1], installed=lambda name: [ControlTarget("com.apple.Notes", "Notes")],
+        run=driver.open_app, installed=lambda name: [ControlTarget("com.apple.Notes", "Notes")],
         pointer=BenchPointer(sim), mark_live=paths.mark_live, can_escalate=True,
     )
     run = Run()

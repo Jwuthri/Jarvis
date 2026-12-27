@@ -1,8 +1,13 @@
 # Exact pins: the versions measured to work with Jarvis. websockets runs the brain's server; openai
 # serves the OpenAI voice and the OpenAI, xAI and OpenRouter chat models; anthropic serves the Claude
 # models. google-genai==3.9.0 is optional, only for Google (Gemini) choices: pip install google-genai==3.9.0
+# Offline, exact English pronunciations for spoken toggle labels.
+cmudict==1.1.3
 websockets==17.4
 openai==3.42.1
 anthropic==2.3.0
 # WebRTC AEC3 (LiveKit's prebuilt build): the brain cancels Jarvis's echo from the Mac app's mic (brain/jarvis/lifecycle/aec.py).
 livekit==1.4.0
+# In-memory snapshots on macOS 14+ (the system tools remain a fallback).
+pyobjc-framework-ScreenCaptureKit==13.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==13.1; sys_platform == "darwin"

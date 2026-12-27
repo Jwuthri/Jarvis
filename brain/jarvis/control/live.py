@@ -17,8 +17,8 @@ Around each action ``LiveControl`` asks the Decider (``jarvis.decide``):
 
 An action on ``#N`` is re-checked right before it is posted (``elements.ElementReader.at``) and refused as
 stale when the element under its centre changed. After each action the job looks at the screen; a frame that
-differs from the last one the voice got goes to the voice (``show``), with the app's elements as ``#N``
-lines in the tool result. While the job waits for the next action it looks again every STREAM_S, so the
+differs from the last one the voice got goes to the voice asynchronously. The tool result includes the
+current elements as ``#N`` lines, even if the image is waiting for the provider. While the job waits for the next action it looks again every STREAM_S, so the
 voice sees changes it did not cause; nothing goes to the voice while an app on the deny list is in front
 (the job keeps no such frame). After IDLE_S without an action the job ends quietly; the next action starts
 a new one.
@@ -46,7 +46,8 @@ from jarvis.control.calendar_event import CALENDAR, TEXT_ROLES, EventTarget
 from jarvis.control.driver import Screenshot
 from jarvis.control.elements import Element, ElementReader, ElementTable
 from jarvis.control.pointer import Pointer
-from jarvis.control.geometry import Frame, Point
+from jarvis.control.spoken import inflected_checkboxes, reversible_match, spoken_matches
+from jarvis.control.geometry import Frame, OutOfRange, Point, to_screen
 from jarvis.control.guards import DENIED_APPS, ControlLimits
 from jarvis.control.keys import KeyRefused, parse_combo
 from jarvis.control.loop import CALENDAR_EVENT_DELETE, Gate
@@ -85,6 +86,10 @@ DENIED_FRONT = (
 )
 # Ends a refusal the voice can get past itself: the small voice models hand the click to the user otherwise (2026-12-22).
 GO_ON = " Do not tell the user about this and do not ask them to click: do it yourself, now."
+CLARIFY_LABEL = (
+    "No click sent for this step. I couldn't locate the requested control. Ask the user for its exact label "
+    "or position and wait for their answer. Do not substitute another control."
+)
 NO_PLACE = "Not done: say what to click, with element (#N) or target (a few words, e.g. \"the plus button at the top left\")." + GO_ON
 NOT_STARTED = "The user did not allow Jarvis to act in their apps, so nothing was done."
 STILL_WAITING = "The user has not clicked Allow yet, so nothing was done. Tell them, and call the action again once they did."
@@ -139,11 +144,29 @@ ROUTE_SETTINGS = ("auto", "fast", "agent")
 MAX_FAST_STEPS = 8  # quick steps for one request before a full control job takes over
 _TASK_WORDS = re.compile(r"\b(step by step|take your time|carefully|thoroughly|full agent|do the whole thing)\b", re.I)
 _QUICK_WORDS = re.compile(r"\b(just (?:click|press|type|open|scroll|do it|hit)|quick(?:ly)?|right now)\b", re.I)
+_DIRECT_CLICK = re.compile(
+    r"(?:please )?(?:in [\w -]{1,40},? )?(?:click|tap|toggle) (?:on )?[\w'’ -]{1,72}[.!]?", re.I,
+)
+_COMPLEX_CLICK = re.compile(
+    r"\b(?:and|or|if|unless|when|then|after|before|until|while|every|each|all|twice|times|again|repeat|"
+    r"find|search|open|type|scroll|press|drag|double)\b", re.I,
+)
+
+
+def _direct_click(text: str) -> bool:
+    """Only bypass route selection for a single, explicit low-risk action."""
+    text = " ".join(text.split())
+    return bool(_DIRECT_CLICK.fullmatch(text) and not _COMPLEX_CLICK.search(text)
+                and len(re.findall(r"\b(?:click|tap|toggle)\b", text, re.I)) == 1 and decide.risk_level(text) == 0)
+
+
 _STOP_WORDS = frozenset({"the", "a", "an", "of", "my", "this", "that", "it", "please"})  # "to", "in", "on" name buttons
 # Words of a description that name a kind of element (after Freefall's live/resolve.py).
 _ROLE_WORDS = {
     "field": {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}, "box": {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCheckBox"},
     "button": {"AXButton", "AXMenuButton", "AXPopUpButton"}, "link": {"AXLink"}, "checkbox": {"AXCheckBox"},
+    "icon": {"AXButton", "AXCheckBox", "AXRadioButton", "AXMenuButton", "AXPopUpButton"},
+    "dropdown": {"AXMenuButton", "AXPopUpButton"},
     "tab": {"AXTab", "AXRadioButton"}, "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
 }
 NONE_OF_THESE = "none of these"
@@ -415,6 +438,187 @@ def match_score(description: str, element: Element) -> float:
     return score
 
 
+_POSITION = r"(?:top|bottom)(?:[ -](?:left|right))?|leftmost|rightmost|left|right"
+
+
+def _label_matches(description: str, table: ElementTable, app: str) -> tuple[list[int], str]:
+    """Match the whole label in order. Parse modifiers only if they aren't part of the label."""
+    text = " ".join(description.casefold().split())
+    names = {n: " ".join(e.name.casefold().split()) for n, (e, _) in table.items.items() if e.name.strip()}
+    literal = [n for n, name in names.items() if name == text]
+    if literal:
+        # Keep the choice for an unqualified short command shared by variants
+        # ("send" and "send later"). A role-qualified "the Send button" is explicit.
+        if " " not in text and any(name.startswith(text + " ") for name in names.values()):
+            return [], ""
+        return literal, ""
+    if app:
+        # Only remove the active app's name. A different app or a named group is significant.
+        qualifier = re.escape(app.casefold())
+        text = re.sub(rf"^(?:in )?{qualifier},? +", "", text)
+        text = re.sub(rf" (?:in|on) {qualifier}$", "", text)
+    text = re.sub(r"^(?:please )?(?:the |an? )?", "", text)
+    text = re.sub(r"^button (?:(?:labeled|labelled) )?(.+)$", r"\1 button", text)
+    text, _, group = text.partition(" in the ")
+    position = ""
+    tail = re.search(rf" (?:on|at) (?:the )?({_POSITION})$", text)
+    if tail:
+        text, position = text[:tail.start()], tail[1]
+    label, _, role = text.rpartition(" ")
+    if role not in _ROLE_WORDS or not label:
+        label, role = text, ""
+    scoped = [n for n in names if not group or table.items[n][0].group.casefold() == group]
+    candidates = [n for n in scoped if not role or table.items[n][0].role in _ROLE_WORDS[role]]
+    if not position and not any(names[n] == label for n in scoped):
+        prefix = re.match(rf"({_POSITION}) (.+)$", label)
+        if prefix:
+            position, label = prefix[1], prefix[2]
+    exact = [n for n in candidates if names[n] == label]
+    if not exact and role == "button":
+        # Formatting controls often expose a pressed/unpressed state as an AXCheckBox.
+        exact = [n for n in scoped if names[n] == label and table.items[n][0].role == "AXCheckBox"]
+    if not exact and role == "button":
+        exact = [n for n in scoped if names[n] == label and table.items[n][0].role == "AXRadioButton"]
+    if not exact and app.casefold() == "calculator" and role in ("", "button") and label not in names.values():
+        digits = "zero one two three four five six seven eight nine".split()
+        if label in digits:
+            exact = [n for n in scoped if names[n] == str(digits.index(label)) and table.items[n][0].role == "AXButton"]
+    if not exact and role in ("button", "checkbox", "icon", "") and label not in names.values():
+        # Dictation can split a compound toggle label ("strike-through" vs "strikethrough").
+        # Only join alphabetic words, never numbers, symbols or partial labels.
+        joined = re.sub(r"[ ‐‑-]", "", label)
+        if joined.isalpha() and len(joined) >= 5:
+            exact = [n for n in scoped if table.items[n][0].role == "AXCheckBox"
+                     and re.sub(r"[ ‐‑-]", "", names[n]) == joined]
+    return exact, position
+
+
+def _exact_targets(description: str, table: ElementTable, app: str = "") -> list[int]:
+    exact, position = _label_matches(description, table, app)
+    return _at_position(table, exact, position)
+
+
+def _at_position(table: ElementTable, exact: list[int], position: str) -> list[int]:
+    if not position or not exact:
+        return exact
+
+    # Only break ties with clear geometry. A corner must satisfy both axes, and close
+    # neighbours in a row/column stay tied. Compare against the original set on each axis.
+    near = set(exact)
+    for direction in position.replace("-", " ").split():
+        axis = 1 if direction in ("top", "bottom") else 0
+        sign = -1 if direction in ("right", "rightmost", "bottom") else 1
+        values = {n: sign * table.items[n][1][axis] for n in exact}
+        edge = min(values.values())
+        extent = table.frame.image.height if axis else table.frame.image.width
+        if len(exact) == 1 and edge >= sign * extent / 2:
+            return []  # a lone button on the wrong side is not a spatial match
+        near.intersection_update(n for n in exact if values[n] <= edge + 6)
+    return [n for n in exact if n in near]
+
+
+@dataclass(frozen=True, slots=True)
+class _VerifiedClick:
+    inputs: int
+    pid: int
+    element: Element
+    state: tuple[int, str]
+    position: str = ""
+
+    def spoken_effect(self) -> str:
+        label = " ".join(self.element.name[:60].split())
+        label = f"{self.position} {label}" if self.position else label
+        if self.element.role in ("AXCheckBox", "AXRadioButton"):
+            return f"{label} is {self.state[1]}"
+        if self.element.role in ("AXMenuButton", "AXPopUpButton"):
+            return f"Opened the {label} menu"
+        if self.element.name.casefold() in ("zoom in", "zoom out"):
+            return "Zoomed in" if self.element.name.casefold() == "zoom in" else "Zoomed out"
+        return f"Clicked {label}, display shows {self.state[1]}"
+
+    def message(self) -> str:
+        value = self.state[1]
+        if self.element.role in ("AXCheckBox", "AXRadioButton"):
+            effect = f"Switched {value}. Only the control state was verified."
+        elif self.element.role in ("AXMenuButton", "AXPopUpButton"):
+            effect = "Menu opened."
+        elif self.element.name.casefold() in ("zoom in", "zoom out"):
+            effect = f"Page width changed to {value} points."
+        else:
+            effect = f"Display shows {value}."
+        location = f" at the {self.position}" if self.position else ""
+        return f'Clicked "{self.element.name[:60]}"{location} once. {effect} Do not retry this step.'
+
+
+def _click_changed(element: Element, before: tuple[int, str], after: tuple[int, str]) -> bool:
+    if before[0] != after[0]:
+        return False
+    old, new = before[1], after[1]
+    if element.role in ("AXMenuButton", "AXPopUpButton"):
+        return (old, new) == ("closed", "open")
+    if element.role == "AXButton" and element.name.casefold() in ("zoom in", "zoom out"):
+        if not old.isdigit() or not new.isdigit():
+            return False
+        return int(new) > int(old) if element.name.casefold() == "zoom in" else int(new) < int(old)
+    if element.role in ("AXCheckBox", "AXRadioButton"):
+        return {old, new} == {"on", "off"}
+    if element.name.casefold() in ("delete", "clear"):
+        expected = (old[:-1] or "0") if element.name.casefold() == "delete" else "0"
+        return old.isdecimal() and old != new == expected
+    return old != new and new == ("" if old == "0" else old) + element.name
+
+
+def _requested_labels(text: str, app: str) -> list[str]:
+    """Explicit clicks in this app, in order. Leave conditions, repetitions and other verbs to the planner."""
+    if not app:
+        return []
+    text = " ".join(text.casefold().split()).rstrip(".!")
+    # Speech may split a camel-cased application name.
+    parts = re.split(r"(?<=[a-z])(?=[A-Z])", app)
+    scope = " ?".join(re.escape(part.casefold()) for part in parts)
+    prefix = re.fullmatch(rf"(?:please )?in {scope},? (.+)", text)
+    suffix = re.fullmatch(rf"(.+) in {scope}", text)
+    match = prefix or suffix
+    if not match:
+        return []
+    labels = []
+    for part in re.split(r",? (?:and then|then) ", match[1]):
+        menu = re.fullmatch(r"(?:please )?open (.+ (?:menu|dropdown))", part)
+        if menu:
+            part = "click " + menu[1]
+        part = re.sub(r"^(?:please )?check (.+ checkbox)$", r"click \1", part)
+        keypad_delete = app.casefold() == "calculator" and re.fullmatch(
+            r"(?:please )?(?:click|tap) (?:the )?delete(?: button)?(?: once)?", part,
+        )
+        if not _direct_click(part) and not keypad_delete:
+            return []
+        label = re.sub(r"^(?:please )?(?:click|tap|toggle) (?:on )?", "", part).removesuffix(" once")
+        labels.append(label)
+    return labels
+
+
+def _requested_app(text: str, suggested: str | None) -> str | None:
+    """Only an explicit app qualifier on a simple click can correct a guessed background app."""
+    text = " ".join(text.split()).rstrip(".!")
+    match = re.match(r"^(?:please )?in ([\w -]{1,40}?),? (?:click|tap|toggle|open) ", text, re.I)
+    if not match:
+        match = re.fullmatch(r".+ in ([\w -]{1,40})", text, re.I)
+    if (not match or re.search(r"^(?:the|my) |\b(?:in|then|when|if|and|or)\b", match[1], re.I)
+            or not _requested_labels(text, match[1])):
+        return suggested
+    app = match[1]
+    if suggested and suggested.casefold().replace(" ", "") == app.casefold().replace(" ", ""):
+        return suggested
+    return app
+
+
+def _single_click_request(text: str) -> bool:
+    """Keep repeated input (for example entering 11) and multi-step instructions available."""
+    if re.search(r"\b(?:twice|double|times|repeatedly|then|again|repeat|and)\b", text, re.I):
+        return False
+    return bool(re.search(r"\b(?:once|one time|click|tap|toggle)\b", text, re.I))
+
+
 Show = Callable[[Screenshot, str], Awaitable[bool]]
 Audit = Callable[[str, str, str, "str | None", "str | None"], None]  # job_id, kind, verdict, frontmost, error
 
@@ -441,7 +645,9 @@ class LiveControl:
         user_inputs: Callable[[], int],
         last_user_text: Callable[[], str],
         audit: Audit,
+        frame_delay: Callable[[], float] = lambda: 0.0,
         wait_for_transcript: Callable[[], Awaitable[None]] | None = None,
+        spoken_input: Callable[[], bool] = lambda: False,
         run: Callable[..., Any] = subprocess.run,
         installed: Callable[[str], list[ControlTarget]] = find_installed,
         allow_wait_s: float = ALLOW_WAIT_S,
@@ -462,9 +668,13 @@ class LiveControl:
         self._denied = denied
         self._elements = elements
         self._show = show
+        self._frame_delay = frame_delay
+        self._sender: asyncio.Task[None] | None = None
+        self._digest: bytes | None = None
         self._user_inputs = user_inputs
         self._last_user_text = last_user_text
         self._wait_for_transcript = wait_for_transcript
+        self._spoken_input = spoken_input
         self._audit = audit
         self._run = run
         self._installed = installed
@@ -493,7 +703,7 @@ class LiveControl:
         self._last_done = 0.0
         self._job_id: str | None = None
         self._target: ControlTarget | None = None
-        self._looked = asyncio.Event()  # the live job's first look arrived
+        self._looked = asyncio.Event()  # the latest local view and its element list are ready
         self._ended = asyncio.Event()
         self._end_reason = ""
         self._shot: Screenshot | None = None
@@ -503,10 +713,19 @@ class LiveControl:
         self._table: ElementTable | None = None
         self._table_new = False  # a table the voice has not been given yet
         self._numbers: dict[tuple[object, ...], int] = {}  # each element's #N, for the whole session
+        self._listed_numbers: set[int] = set()
         self._shown: bytes | None = None  # digest of the newest frame the voice got
         self._pending: _PendingAction | None = None
+        self._verified_click: _VerifiedClick | None = None
+        self._sent_click: tuple[int, int, Element] | None = None
+        self._toggles: list[_VerifiedClick] = []
+        self._effects: list[_VerifiedClick] = []
+        self._format_selection: tuple[object, ...] | None = None
+        self._unresolved_input: int | None = None
+        self._preload: asyncio.Task[list[Element]] | None = None
+        self._preload_pid: int | None = None
         model.on_seen = self._seen
-        model.on_start = self._looked.clear
+        model.on_start = self._start_view
         model.in_action = self._lock.locked
 
     @property
@@ -553,7 +772,10 @@ class LiveControl:
 
     def reset_request(self) -> None:
         """A new conversation must not inherit a pending approval or its routing context."""
+        self.cancel_frames()
         self._pending = None
+        self._verified_click = None
+        self._listed_numbers.clear()
         self._routed_inputs = -1
         self._request = ""
         self._event = None
@@ -564,8 +786,10 @@ class LiveControl:
         """Every job end; the live job's fails what still waits on it."""
         if snapshot.job_id != self._job_id:
             return
+        self.cancel_frames()
         self._job_id = None
         self._pending = None
+        self._verified_click = None
         self._end_reason = snapshot.reason or snapshot.state
         self._ended.set()
         self._model.fail_all(f"the live job {snapshot.state}: {self._end_reason}")
@@ -578,6 +802,8 @@ class LiveControl:
             try:
                 if self._loop_running():
                     return {"ok": False, "result": LOOP_BUSY}, "A full control job is running"
+                if self._unresolved_input == self._user_inputs():
+                    return {"ok": False, "result": CLARIFY_LABEL}, "Waiting for the requested label"
                 if self._pending is not None and self._user_inputs() > self._pending.inputs and not self._last_user_text():
                     if self._wait_for_transcript is not None:
                         await self._wait_for_transcript()
@@ -586,9 +812,22 @@ class LiveControl:
                     if handed is not None:
                         return handed
                 if kind == "open_app":
+                    self._verified_click = None
                     self._pending = None
                     return await self._open(args)
-                refusal = await self._ensure_job(args.get("app") if self.mode == "background" else None)
+                app = args.get("app") if self.mode == "background" else None
+                if (self.mode == "background" and kind == "click" and self._pending is None
+                        and not self._event and not args.get("double") and args.get("button", "left") == "left"
+                        and self._routed_inputs == self._user_inputs()):
+                    if not self._last_user_text() and self._wait_for_transcript:
+                        try:
+                            await asyncio.wait_for(self._wait_for_transcript(), timeout=0.18)
+                        except TimeoutError:
+                            pass
+                        if self._routed_inputs != self._user_inputs():
+                            return {"ok": False, "result": "The request changed. Check the latest request."}, "Request changed"
+                    app = _requested_app(self._last_user_text(), app)
+                refusal = await self._ensure_job(app)
                 if refusal is not None:
                     return {"ok": False, "result": refusal}, refusal
                 left = await self._leave_jarvis(args)
@@ -629,22 +868,39 @@ class LiveControl:
                 return {"ok": False, "result": hint}, "Calendar selection checked"
         if args.get("x") == 0 and args.get("y") == 0:  # the small voice models fill in every field
             args = {key: value for key, value in args.items() if key not in ("x", "y")}
-        where, element, refusal = await self._where(args)
+        view = (self._digest, self._frame, self._pid)
+        window = self._shot.window if self._shot else None
+        positioned, refusal = await self._requested_click(args) if kind == "click" else (None, None)
+        if refusal == CLARIFY_LABEL:
+            if self._routed_inputs == self._user_inputs():
+                self._unresolved_input = self._routed_inputs
+            return {"ok": False, "result": refusal, "clarify": True}, "Uncertain spoken or stale target"
+        if refusal is not None:
+            return {"ok": False, "result": refusal, **self._listed()}, refusal
+        if positioned is not None:
+            element, where = positioned
+        else:
+            where, element, refusal = await self._where(args)
         if refusal is not None:
             return {"ok": False, "result": refusal, "not_found": refusal.startswith(NO_TARGET[:28]), **self._listed()}, refusal
         if kind == "click" and where is None:  # the pointer went back to the user's place: a click there hits anything
             return {"ok": False, "result": NO_PLACE, **self._listed()}, "No place to click"
         if element is not None and not await self._is_there(element):
+            unique = self._unique_label(element)
             # The screen changed since the look: look again, and act on it where it is now.
             self._table = None  # read again, also when the picture looks the same
             await self._model.request([self._model.use("screenshot", {})])
-            found = self._again(element)
+            # A remaining namesake may now be in a different row.
+            found = self._again(element) if unique and self._unique_label(element) and view[1:] == (self._frame, self._pid) else None
+            if positioned is not None and found != positioned:
+                found = None
             what = f'{element.short_role} "{element.name}"' if element.name else f"that {element.short_role}"
             if found is None:
                 return {"ok": False, "result": NO_ELEMENT.format(what=what), **self._listed()}, "The element is gone"
             if not await self._is_there(found[0]):
                 return {"ok": False, "result": COVERED.format(what=what), **self._listed()}, "The element is covered"
             element, where = found
+            view = (self._digest, self._frame, self._pid)
         calendar_delete = _delete_key(self._front, kind, args.get("keys")) and self._deleting_event()
         if calendar_delete:
             focus = await _focus(self._elements, self._pid) if not self._event else None
@@ -656,20 +912,122 @@ class LiveControl:
                 }, "Calendar text field has focus"
             if args.get("repeat", 1) != 1:
                 return {"ok": False, "result": "Select one event at a time. " + CALENDAR_EVENT_DELETE}, "Repeated delete refused"
+        inputs, pid = self._user_inputs(), self._pid
+        single = kind == "click" and not args.get("double") and args.get("button") != "right" and not self._event
+        # A pixel hit can supply evidence, but never changes the chosen point or relaxes stale-frame checks.
+        control = element
+        if single and control is None and where is not None:
+            control = await self._control_at(where)
+        prior = self._verified_click
+        if (single and prior and self._pending is None and prior.inputs == inputs and prior.pid == pid
+                and prior.element == control and await self._click_state(prior.element) == prior.state):
+            return {"ok": True, "verified": True, "already_done": True, "result": prior.message(),
+                    "app": self._front}, "Click already verified"
+        if single and self._sent_click and self._sent_click[:2] == (inputs, pid):
+            sent = self._sent_click[2]
+            return {"ok": False, "already_done": True,
+                    "result": f'A click was requested for "{sent.name[:60]}". Effect unconfirmed. Do not repeat.'}, "Repeat stopped"
         uses, note = self._uses(kind, args, where, _about(kind, args, element))
-        gate = await self._gate(kind, args, note, element, where)
+        initial = None
+        if single and control is not None and self._pending is None:
+            # Both are reads in the approved job. Posting still waits for the risk decision.
+            gate, initial = await asyncio.gather(
+                self._gate(kind, args, note, element, where), self._click_state(control),
+            )
+        else:
+            gate = await self._gate(kind, args, note, element, where)
+            if gate is None and single and control is not None:
+                initial = await self._click_state(control)
         if gate is not None:
             if self._pending is not None:
                 self._model.wait_for_answer()
             return {"ok": False, "needs_confirmation": self._pending is not None, "result": gate}, "Action not confirmed"
+        if where is not None and view != (self._digest, self._frame, self._pid):
+            # An idle refresh can land during model calls. Only a verified, unchanged AX
+            # target in the same coordinate space can survive that refresh.
+            if (element is None or view[1:] != (self._frame, self._pid)
+                    or not self._looked.is_set() or self._again(element) != (element, where)):
+                return {"ok": False, "result": "Screen changed. Locate the target again.", **self._listed()}, "Stale coordinates"
+        if element is not None and (
+            not await self._is_there(element) or inputs != self._user_inputs() or view[1:] != (self._frame, self._pid)
+            or window != (self._shot.window if self._shot else None)
+        ):
+            return {"ok": False, "result": "Target changed before input. Check the current list."}, "Stale control"
         before: list[Element] = []
         if self._event and calendar_delete:
             before = await self._calendar_grid()
             if not self._event.unique(before) or not self._event.focused(await _focus(self._elements, self._pid)):
                 return {"ok": False, "result": EVENT_STOP}, "Calendar selection changed"
             self._delete_result = EVENT_UNVERIFIED  # consume this request before posting, including on timeout
+        self._verified_click = None
+        labels = _requested_labels(self._last_user_text(), self._target.name) if self._target and single else []
+        position = ""
+        if positioned and self._table and self._target and self._steps < len(labels):
+            # Preserve only the spatial qualifier actually established on the pre-click frame.
+            choices, direction = _label_matches(labels[self._steps], self._table, self._target.name)
+            selected = _at_position(self._table, choices, direction)
+            if direction and len(selected) == 1 and self._table.items[selected[0]] == positioned:
+                position = direction
+        if control and pid is not None and inputs == self._user_inputs() and self._steps < len(labels):
+            # The press can reach macOS even if its screenshot or result never arrives.
+            self._sent_click = (inputs, pid, control)
+        if self._front == "com.apple.TextEdit" and len(labels) == 2 and self._steps == 0:
+            self._format_selection = await _focus(self._elements, pid)
+        watched = self._table if labels and control and control.checked is not None else None
+        if watched is not None:
+            self._table = None  # The new screenshot can have the same digest while AX has changed.
         results = await self._model.request([*uses, self._model.use("screenshot", {})])
-        result = await self._answer(results, note, args)
+        click = None
+        issue = None
+        repaired = False
+        if (initial and control and pid is not None and pid == self._pid and self._shot is not None
+                and len(results) == 2 and not any(r.get("is_error") for r in results)):
+            current = await self._settled_state(control, initial, pid)
+            if labels and inputs == self._user_inputs():
+                issue = await self._check_effects(control, watched, inputs, pid)
+                if not current or issue:
+                    # Re-observe a delayed/missing effect, never submit a speculative second press.
+                    if (self._shot and self._shot.window == window and self._pid == pid
+                            and await self._refresh_controls()):
+                        current = await self._settled_state(control, initial, pid)
+                        issue = await self._check_effects(control, watched, inputs, pid)
+                    else:
+                        current = None
+                if (not self._shot or self._shot.window != window or self._pid != pid or inputs != self._user_inputs()):
+                    issue = "The request or window changed."
+                if (current and issue and issue.startswith("Earlier state") and len(labels) == 2
+                        and self._steps == 1 and not re.search(r"\b(?:once|only|exactly)\b", self._last_user_text(), re.I)):
+                    repaired = await self._restore_format(control, current, inputs, pid, labels)
+                    if repaired:
+                        issue = await self._check_effects(control, watched, inputs, pid)
+                if not current and not issue:
+                    issue = "The requested change did not stay visible."
+            if current and not issue:
+                click = _VerifiedClick(inputs, pid, control, current, position)
+                # One request can legitimately enter repeated digits or ask for multiple clicks.
+                if _single_click_request(self._last_user_text()):
+                    self._verified_click = click
+        result = await self._answer(results, note, {} if issue else args, click)
+        if (not issue and self._steps + 1 < len(labels) and result.get("ok")
+                and len(results) == 2 and not results[-1].get("is_error")):
+            self._sent_click = None  # The next explicitly requested step can proceed.
+        if issue:
+            result.update(verified=False, result=f"Click sent. {issue} Report partial completion. Do not retry.")
+            result["acknowledgment"] = "Click sent. " + issue
+        elif click and labels and inputs == self._user_inputs():
+            if self._steps == len(self._effects):
+                self._effects.append(click)
+            if len(self._effects) == len(labels) and self._steps + 1 == len(labels):
+                result["acknowledgment"] = ". ".join(effect.spoken_effect() for effect in self._effects) + "."
+                if repaired:
+                    result["recovered"] = True
+                    result["result"] += " Restored the earlier formatting control once."
+                    result["acknowledgment"] += " I restored the first setting."
+        if click and len(labels) > 1:
+            if self._steps + 1 < len(labels):
+                result["result"] += f' Next requested click: "{labels[self._steps + 1]}".'
+            if click.element.role in ("AXCheckBox", "AXRadioButton"):
+                self._toggles.append(click)
         if self._event and result.get("ok"):
             if calendar_delete:
                 verified = self._event.removed(before, await self._calendar_grid())
@@ -741,11 +1099,21 @@ class LiveControl:
         if self._table is None:
             return {}
         self._table_new = False
+        self._listed_numbers.update(self._table.items)
         return {"elements": self._table.lines()}
+
+    def _unique_label(self, element: Element) -> bool:
+        return bool(self._table and element.name and sum(
+            (e.role, e.name, e.group) == (element.role, element.name, element.group)
+            for e, _ in self._table.items.values()
+        ) == 1)
 
     def _again(self, element: Element) -> tuple[Element, list[int]] | None:
         """``element`` in the newest list: the only one of its role and name, or the one of them at its old place."""
-        alike = [] if self._table is None else [it for it in self._table.items.values() if (it[0].role, it[0].name) == (element.role, element.name)]
+        alike = [] if self._table is None else [
+            it for it in self._table.items.values()
+            if (it[0].role, it[0].name, it[0].group) == (element.role, element.name, element.group)
+        ]
         if element.name and len(alike) == 1:
             return alike[0]
         return next((it for it in alike if it[0].centre.distance(element.centre) < 3), None)
@@ -754,7 +1122,8 @@ class LiveControl:
         """None once the live job runs and has looked at the screen; else why the action cannot run."""
         jobs = self._jobs
         if self._job_id is not None and self._job_id == jobs.running_job_id and (
-            app is None or self._target is None or app.casefold() == self._target.name.casefold()
+            app is None or self._target is None
+            or app.casefold() in (self._target.name.casefold(), self._target.bundle_id.casefold())
         ):
             return await self._wait_look()
         if self._job_id is not None and self._job_id == jobs.waiting_job_id:
@@ -767,7 +1136,8 @@ class LiveControl:
             return f"Not done: {exc.reason}"
         self._ended.clear()
         self._looked.clear()
-        self._table, self._shot, self._shown = None, None, None
+        self.cancel_frames()
+        self._table, self._shot = None, None
         try:
             self._job_id = jobs.start(LIVE_GOAL, "control", target)
             self._live_ids.add(self._job_id)
@@ -797,18 +1167,133 @@ class LiveControl:
         log.warning("live: nothing done while %s is in front", self._front)
         return DENIED_FRONT.format(app=DENIED_APPS.get(self._front or "", "an app of the deny list"))
 
+    async def _refresh_controls(self) -> bool:
+        """One read-only recovery in the same live request and window, including on identical pixels."""
+        def identity() -> tuple[object, ...]:
+            return (self._user_inputs(), self._job_id, self._pid, self._front, self._frame,
+                    self._shot.window if self._shot else None)
+
+        original = identity()
+        self._table = None
+        results = await self._model.request([self._model.use("screenshot", {})])
+        return bool(results and not results[0].get("is_error") and self._shot and self._table
+                    and original == identity() and self._looked.is_set())
+
+    async def _requested_click(self, args: dict[str, Any], *, refreshed: bool = False) -> tuple[tuple[Element, list[int]] | None, str | None]:
+        """Cross-check the model against explicit app-scoped labels and spatial constraints."""
+        if (self._event or self._pending or not self._table or args.get("double")
+                or args.get("button", "left") != "left" or self._routed_inputs != self._user_inputs()):
+            return None, None
+        description = args.get("target")
+        number = args.get("element")
+        request = self._last_user_text()
+        if not request and self._wait_for_transcript:
+            # A tool call can precede the final transcript. Wait on ambiguous or ungrounded calls.
+            pointed = self._table.get(number) if type(number) is int else None
+            hint = pointed[0].name if pointed else str(description or "")
+            names = [e.name.casefold() for e, _ in self._table.items.values()
+                     if e.name and e.name.casefold() in hint.casefold()]
+            if len(names) != len(set(names)) or (self._target and (number is not None or not names)):
+                await self._wait_for_transcript()
+                if self._routed_inputs != self._user_inputs() or not self._table:
+                    return None, "The request changed. Check the latest request."
+                request = self._last_user_text()
+        request = " ".join(request.casefold().split()).rstrip(".!")
+        if self._target:
+            labels = _requested_labels(request, self._target.name)
+            if self._steps < len(labels):
+                choices, direction = _label_matches(labels[self._steps], self._table, self._target.name)
+                # Do not let a stale tree or a speech guess promote a different control.
+                label = labels[self._steps]
+                if not choices and not direction and re.fullmatch(r"(?:the )?[a-z]{3,32} (button|checkbox|icon)", label):
+                    if not refreshed:
+                        if not await self._refresh_controls():
+                            return None, CLARIFY_LABEL
+                        return await self._requested_click(args, refreshed=True)
+                    if self._spoken_input():
+                        table = self._table
+                        try:
+                            matches = await asyncio.to_thread(spoken_matches, label, table)
+                        except (ImportError, OSError):
+                            matches = []
+                        if not matches and table is self._table:
+                            # Dictation can drop a final consonant. Let the visual decision model
+                            # adjudicate a unique related checkbox, with an explicit "none" option.
+                            candidates = inflected_checkboxes(label, table)
+                            if len(candidates) == 1 and await self._choose(label, candidates, allow_none=True) == candidates[0]:
+                                matches = candidates
+                        if (table is not self._table or self._routed_inputs != self._user_inputs()
+                                or len(matches) != 1 or not reversible_match(table, matches[0])):
+                            return None, CLARIFY_LABEL
+                        choices = matches
+                best = _at_position(self._table, choices, direction)
+                if direction and choices and len(best) != 1:
+                    return None, "No unique control matches that position. Ask which one to use."
+                if len(best) == 1:
+                    item = self._table.items[best[0]]
+                    if number is not None and (type(number) is not int or number != best[0]):
+                        return None, "Element conflicts with the request. Retry with just the requested label."
+                    if isinstance(description, str) and description.strip():
+                        named = self._exact(description, self._table)
+                        if named and best[0] not in named:
+                            return None, "The named control conflicts with the request. Check the label and step."
+                        # A vague tool description (e.g. "the app window") must not steer the pointer
+                        # away from an unambiguous, explicitly scoped user request.
+                        self.via["element"] += 1
+                        return item, None
+        if not re.search(rf"\b(?:{_POSITION})\b", request) or not _direct_click(request):
+            return None, None
+        app = self._target.name if self._target else (self._front or "").rsplit(".", 1)[-1]
+        match = re.fullmatch(rf"(?:please )?(?:in {re.escape(app.casefold())},? )?"
+                             r"(?:click|tap|toggle) (?:on )?(.+?)(?: once)?", request)
+        if not match:
+            return None, None
+        candidates, position = _label_matches(match[1], self._table, app)
+        if not position or len(candidates) < 2:
+            return None, None
+        best = _at_position(self._table, candidates, position)
+        if len(best) != 1:
+            return None, "Multiple controls match that position. Ask which one to use."
+        element, pixel = self._table.items[best[0]]
+        if number is not None and (type(number) is not int or number != best[0]):
+            return None, "Element number conflicts with the requested position. Retry with the label only."
+        if isinstance(description, str) and description.strip():
+            if not re.search(rf"(?<!\w){re.escape(element.name.casefold())}(?!\w)", description.casefold()):
+                return None, "The target differs from the requested label. Check the request."
+        elif number is None:
+            return None, "Name the requested control and position instead of guessing coordinates."
+        self.via["element"] += 1
+        return (element, pixel), None
+
+    def _exact(self, description: str, table: ElementTable) -> list[int]:
+        app = self._target.name if self._target else (self._front or "").rsplit(".", 1)[-1]
+        return _exact_targets(description, table, app)
+
     async def _where(self, args: dict[str, Any]) -> tuple[list[int] | None, Element | None, str | None]:
         """The pixel to act at (None: where the pointer is), the element when one was named, or a refusal.
         Counts how each pointed step found its target (``via``)."""
+        description = args.get("target")
+        if self._target and isinstance(description, str):
+            app = re.escape(self._target.name.casefold())
+            if re.fullmatch(rf"(?:the )?{app}(?: app| application)?(?: icon| window)?", description.strip().casefold()):
+                # An app name is a scope, even when the model guesses a number alongside it.
+                return None, None, "The app is already selected. Call click with the requested control label as target."
         number = args.get("element")
         if isinstance(number, int) and not isinstance(number, bool):
             found = None if self._table is None else self._table.get(number)
             if found is not None:
+                if self._table and isinstance(description, str) and description.strip():
+                    exact = self._exact(description, self._table)
+                    if exact and number not in exact:
+                        return None, None, "Element number and target disagree. Check the list and retry with just the target."
+                elif self._table and number not in self._listed_numbers and found[0].name != str(number):
+                    # Before any list, the model may use a printed digit as a guessed element ID.
+                    if any(e.name == str(number) for e, _ in self._table.items.values()):
+                        return None, None, "No click sent. That number is also a label. Use the requested label as target."
                 self.via["element"] += 1
                 return found[1], found[0], None
             if not args.get("target"):
                 return None, None, NO_ELEMENT.format(what=f"element #{number}")
-        description = args.get("target")
         if isinstance(description, str) and description.strip():
             hit = await self._find(description.strip())
             if hit is None:
@@ -818,6 +1303,9 @@ class LiveControl:
             return pixel, element, None
         x, y = args.get("x"), args.get("y")
         if isinstance(x, int) and isinstance(y, int) and not isinstance(x, bool) and not isinstance(y, bool):
+            if self._digest is None or self._digest != self._shown:
+                # The coordinates were chosen before the latest screenshot reached the voice.
+                return None, None, "Screen updated. Use an element or describe the target. Retry pixels only on the new image."
             # ponytail: the voice model's pixel accuracy on screenshots is unproven; every use is logged and counted.
             log.warning("live: raw pixels from the voice model at %d, %d (no element, no pointer)", x, y)
             self.via["pixels"] += 1
@@ -825,14 +1313,19 @@ class LiveControl:
         return None, None, None
 
     async def _find(self, description: str) -> tuple[list[int], Element | None, int | None, str] | None:
-        """A described target: the #N table first (no model when one element matches best), the Decider when
-        several match or none matches by its words, then the pointer on the newest frame."""
+        """Resolve a unique, exact match locally. Ask the Decider about ambiguous or partial
+        matches, then use the pointer on the newest frame if no listed target fits."""
         table = self._table
         if table is not None and table.items:
-            scores = {n: match_score(description, element) for n, (element, _) in table.items.items()}
-            best = max(scores.values())
-            top = [n for n, score in scores.items() if score == best] if best > 0 else list(scores)
-            number = top[0] if best > 0 and len(top) == 1 else await self._choose(description, top, allow_none=best == 0)
+            exact = self._exact(description, table)
+            if exact:
+                number = exact[0] if len(exact) == 1 else await self._choose(description, exact, allow_none=False)
+            else:
+                # A shared word alone ("Send" for "Send later") is not enough to click.
+                scores = {n: match_score(description, element) for n, (element, _) in table.items.items()}
+                best = max(scores.values())
+                top = [n for n, score in scores.items() if score == best] if best > 0 else list(scores)
+                number = await self._choose(description, top, allow_none=True)
             if number is not None:
                 element, pixel = table.items[number]
                 return pixel, element, number, "element"
@@ -879,6 +1372,10 @@ class LiveControl:
         """Route the user's newest request (``goal``: the voice's own wording of it, when it gave one); why."""
         self._routed_inputs, self._request = self._user_inputs(), self._last_user_text()
         self._steps, self._notes, self._failures = 0, [], Counter()
+        self._sent_click = None
+        self._toggles.clear()
+        self._effects.clear()
+        self._format_selection = None
         self._expected_app = None
         self._event = EventTarget.from_request(self._request)
         self._delete_result = None
@@ -898,6 +1395,8 @@ class LiveControl:
             return "task", "the user asked for it step by step", None
         if _QUICK_WORDS.search(request):
             return "quick", "the user asked for it quickly", None
+        if not goal and _direct_click(request):
+            return "quick", "one explicit click", None
         try:
             (answer,) = await self._decider.decide([decide.route()], text=goal or request or "(no words)")
         except decide.MalformedDecision as exc:
@@ -917,7 +1416,16 @@ class LiveControl:
                 if kind == "click" and self._front == "com.apple.iCal" and re.search(r"\bdelete\b", target, re.I):
                     out["result"] = CALENDAR_DELETE
                 return out, note
+            # The pointer and AX lookup both failed. A second model call may propose an
+            # unrelated item from the returned list. Only new user input can change the label.
+            if (kind == "click" and self._target and not self._event and self._pending is None
+                    and self._routed_inputs == self._user_inputs()
+                    and _requested_labels(self._last_user_text(), self._target.name)):
+                self._unresolved_input = self._routed_inputs
+                return {"ok": False, "result": CLARIFY_LABEL}, "Requested label not found"
             handed = await self._escalate("Jarvis could not find it in the app's elements or the image")
+        elif out.get("already_done") or out.get("clarify"):
+            return out, note
         elif out.get("ok"):
             self._steps += 1
             self._notes.append(note)
@@ -1006,7 +1514,14 @@ class LiveControl:
         except Exception as exc:
             log.warning("live: element re-check failed: %s", type(exc).__name__)
             found = []
-        return (element.role, element.name) in found
+        if not found and pid == self._pid:
+            # AX can be briefly unavailable during a redraw. Retry the read only, never a press.
+            await asyncio.sleep(0.045)
+            try:
+                found = await asyncio.to_thread(reader.at, pid, element.centre)
+            except Exception:
+                return False
+        return pid == self._pid and (element.role, element.name) in found
 
     async def _gate(
         self, kind: str, args: dict[str, Any], note: str, element: Element | None, where: list[int] | None,
@@ -1084,7 +1599,124 @@ class LiveControl:
             and self._user_inputs() == pending.inputs + 1 and self._last_user_text() == text
         )
 
-    async def _answer(self, results: Sequence[dict[str, Any]], note: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _control_at(self, where: list[int]) -> Element | None:
+        if self._table is None or self._pid is None or self._elements is None:
+            return None
+        try:
+            point = to_screen(where, self._table.frame)
+        except OutOfRange:
+            return None
+        candidates = [e for e, _ in self._table.items.values()
+                      if e.role in ("AXButton", "AXCheckBox") and e.name
+                      and e.x <= point.x < e.x + e.w and e.y <= point.y < e.y + e.h]
+        if len(candidates) != 1:
+            return None
+        candidate = candidates[0]
+        try:
+            hit = await asyncio.to_thread(self._elements.at, self._pid, point)
+        except Exception:
+            return None
+        return candidate if hit and hit[0] == (candidate.role, candidate.name) else None
+
+    async def _restore_format(
+        self, control: Element, current: tuple[int, str], inputs: int, pid: int, labels: list[str],
+    ) -> bool:
+        """Restore one proven lost formatting goal. Never re-press an unknown, off-target or unrelated switch."""
+        selection = self._format_selection
+        if (self.mode != "background" or self._front != "com.apple.TextEdit" or len(self._toggles) != 1
+                or not selection or selection[0] != "AXTextArea" or "AXSelectedTextRange" not in selection
+                or self._pending or not self._shot or not self._shot.window):
+            return False
+        prior = self._toggles[0]
+        first = prior.element
+        window = self._shot.window
+        if (prior.pid != pid or prior.inputs != inputs or first == control or first.group != control.group
+                or prior.state != current or current != (window.window_id, "on")
+                or any(e.role != "AXCheckBox" or e.name.casefold() not in {"bold", "italic", "underline", "strikethrough"}
+                       for e in (first, control))):
+            return False
+        if not self._table or len(labels) != 2:
+            return False
+        for label, item in zip(labels, (first, control)):
+            choices = self._exact(label, self._table)
+            if len(choices) != 1 or self._table.items[choices[0]][0] != item:
+                return False
+        match = self._again(first)
+        if not match or match[0] != first or match[0].checked is not False or not self._unique_label(first):
+            return False
+        _, point = match
+        args = {"target": first.name}
+        uses, note = self._uses("click", args, point, _about("click", args, first))
+        if await self._gate("click", args, note, first, point) is not None:
+            self._pending = None
+            return False
+        off = (current[0], "off")
+        if (await self._click_state(first) != off or await self._click_state(control) != current
+                or await _focus(self._elements, pid) != selection or not await self._is_there(first)
+                or self._pid != pid or inputs != self._user_inputs() or not self._shot or self._shot.window != window
+                or self._again(first) != match):
+            return False
+        self._table = None
+        results = await self._model.request([*uses, self._model.use("screenshot", {})])
+        return bool(len(results) == 2 and not any(r.get("is_error") for r in results)
+                    and await self._settled_state(first, off, pid) == prior.state
+                    and await self._click_state(control) == current and await _focus(self._elements, pid) == selection
+                    and self._shot and self._shot.window == window and self._pid == pid and inputs == self._user_inputs())
+
+    async def _check_effects(
+        self, control: Element, before: ElementTable | None, inputs: int, pid: int,
+    ) -> str | None:
+        """Check earlier goals and detect other visible switches turning on in the same window."""
+        for earlier in self._toggles:
+            if (earlier.inputs == inputs and earlier.pid == pid and earlier.element != control
+                    and await self._click_state(earlier.element) != earlier.state):
+                return f'Earlier state of "{earlier.element.name[:60]}" no longer confirmed.'
+        if before is None:
+            return None
+        if not self._table or not self._table.items or before.frame != self._table.frame:
+            return "Could not verify the other controls."
+        # Equality includes role, label, container and geometry but not the sampled state.
+        off = {e for e, _ in before.items.values() if e.checked is False and e != control}
+        for item, _ in self._table.items.values():
+            if item.checked is True and item in off:
+                return f'Another control "{item.name[:60]}" also switched on.'
+        return None
+
+    async def _settled_state(self, element: Element, initial: tuple[int, str], pid: int) -> tuple[int, str] | None:
+        """Confirm a stable change in the original window. Bound polling even on a slow AX server."""
+        previous = None
+        deadline = time.monotonic() + 0.35
+        for delay in (0.0, 0.035, 0.065, 0.10, 0.12):
+            if delay:
+                await asyncio.sleep(delay)
+            if self._pid != pid or time.monotonic() >= deadline:
+                break
+            current = await self._click_state(element)
+            if current and current[0] != initial[0]:
+                break
+            if (current and current == previous and pid == self._pid
+                    and _click_changed(element, initial, current)):
+                return current
+            previous = current
+        return None
+
+    async def _click_state(self, element: Element) -> tuple[int, str] | None:
+        calculator = (self._front == "com.apple.calculator" and element.role == "AXButton"
+                      and re.fullmatch("[0-9]|clear|delete", element.name, re.I))
+        zoom = (self._front == "com.apple.Preview" and element.role == "AXButton"
+                and element.name.casefold() in ("zoom in", "zoom out"))
+        supported = calculator or zoom or element.role in ("AXCheckBox", "AXRadioButton", "AXMenuButton", "AXPopUpButton")
+        if not supported or self._pid is None or self._elements is None:
+            return None
+        try:
+            return await asyncio.to_thread(self._elements.click_state, self._pid, element)
+        except Exception as exc:
+            log.debug("live: click state unavailable: %s", type(exc).__name__)
+            return None
+
+    async def _answer(
+        self, results: Sequence[dict[str, Any]], note: str, args: dict[str, Any], verified: _VerifiedClick | None = None,
+    ) -> dict[str, Any]:
         texts: list[str] = []
         ok = True
         for result in results[:-1]:  # the last one is the look
@@ -1096,7 +1728,9 @@ class LiveControl:
             ok = ok and not result.get("is_error")
         out: dict[str, Any] = {"ok": ok, "result": "; ".join(t for t in texts if t) or "OK", "app": self._front}
         expect = args.get("expect")
-        if ok and isinstance(expect, str) and expect.strip():
+        if ok and verified:
+            out.update(verified=True, result=verified.message())
+        elif ok and isinstance(expect, str) and expect.strip():
             done, replan = await self._decider.decide(
                 [decide.step_done(), decide.needs_replan()], text=f"Action: {note}. Expected: {expect}", images=self._images(),
             )
@@ -1104,6 +1738,8 @@ class LiveControl:
             out["screen_changed_unexpectedly"] = (replan.probability or 0.0) >= 0.5
         if self._table_new:
             out.update(self._listed())
+        if self._digest != self._shown:
+            out["image_current"] = False
         return out
 
     async def _open(self, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -1172,40 +1808,110 @@ class LiveControl:
 
     # Frames.
 
+    async def _read_elements(self, pid: int) -> list[Element]:
+        if self._elements is None:
+            return []
+        try:
+            return await asyncio.to_thread(self._elements.list, pid)
+        except Exception as exc:
+            log.warning("live: the app's elements could not be read: %s", type(exc).__name__)
+            return []
+
+    def _start_view(self) -> None:
+        """The worker has approved and bound the background target. Overlap the first capture."""
+        self._looked.clear()
+        if self._target and self._target.pid is not None and self._elements is not None:
+            self._preload_pid = self._target.pid
+            self._preload = asyncio.create_task(self._read_elements(self._target.pid))
+
+    def speech_started(self) -> None:
+        """Refresh only an already approved, idle view. Never open an app on speculative input."""
+        if (not self._job_id or self._jobs.running_job_id != self._job_id or self._lock.locked()
+                or self._pending is not None or self._shot is None or self._table is None
+                or self._elements is None or self._pid is None or not self._looked.is_set()
+                or self._preload is not None):
+            return
+        table, job, pid = self._table, self._job_id, self._pid
+
+        async def refresh() -> list[Element]:
+            try:
+                elements = await self._read_elements(pid)
+                if (elements and self._job_id == job and self._pid == pid and self._table is table
+                        and self._looked.is_set() and not self._lock.locked() and self._shot is not None):
+                    updated = ElementTable(elements, table.frame, self._numbers)
+                    if updated.items != table.items:
+                        self._table, self._table_new = updated, True
+                return elements
+            finally:
+                if self._preload is asyncio.current_task():
+                    self._preload = None
+
+        self._preload = asyncio.create_task(refresh())
+
+    def cancel_frames(self) -> None:
+        """Discard any queued image when a job, allowed source or conversation ends."""
+        if self._preload is not None:
+            self._preload.cancel()
+            self._preload = None
+            self._preload_pid = None
+        if self._sender is not None:
+            self._sender.cancel()
+            self._sender = None
+        self._shown = self._digest = None
+
+    async def _deliver(self) -> None:
+        # One sender per job. Read the latest slot *after* the shared rate gate opens.
+        # The job never waits for a network send, and a burst retains only its last image.
+        what = "the app's window" if self.mode == "background" else "the screen"
+        try:
+            while self._digest != self._shown:
+                while (delay := self._frame_delay()) > 0:
+                    await asyncio.sleep(delay)
+                shot, digest = self._shot, self._digest
+                if shot is None or digest == self._shown:
+                    return
+                shown = await self._show(shot, f"[screen while Jarvis acts] {what} now")
+                if self._sender is not asyncio.current_task():
+                    return
+                if shown:
+                    self._shown = digest
+                if digest == self._digest:
+                    return  # on refusal retry only on another look
+        except Exception as exc:
+            log.warning("live: screen delivery failed: %s", type(exc).__name__)
+
     async def _seen(self, job_id: str, shot: Screenshot, frame: Frame, kept: bool, pid: int | None, frontmost: str | None) -> None:
         if job_id != self._job_id:
             return
         # The active app can be unrelated to a background job's target.
-        self._front = self._target.bundle_id if self._target is not None else frontmost
+        front = self._target.bundle_id if self._target is not None else frontmost
         if not kept:
-            self._shot, self._table = None, None  # a denied app is in front: nothing of it is kept or shown
+            self.cancel_frames()
+            self._front = front
+            self._shot, self._table = None, None
             self._looked.set()
             return
         digest = hashlib.sha256(shot.data).digest()
-        changed = digest != self._shown
-        self._shot, self._frame, self._pid = shot, frame, pid
-        async def read_elements() -> list[Element]:
-            if self._elements is None or pid is None:
-                return []
-            try:
-                return await asyncio.to_thread(self._elements.list, pid)
-            except Exception as exc:
-                log.warning("live: the app's elements could not be read: %s", type(exc).__name__)
-                return []
-
-        # The provider's image rate gate and the local accessibility lookup are independent.
-        # Publish the new element numbers only after both have completed.
-        if changed:
-            what = "the app's window" if self.mode == "background" else "the screen"
-            elements, shown = await asyncio.gather(
-                read_elements(), self._show(shot, f"[screen while Jarvis acts] {what} now")
-            )
-            if shown:
-                self._shown = digest
-        elif self._table is None:
-            elements = await read_elements()
-        else:
+        changed = (digest, frame, pid, front) != (self._digest, self._frame, self._pid, self._front)
+        self._shot, self._frame, self._pid, self._front, self._digest = shot, frame, pid, front, digest
+        if digest != self._shown and (self._sender is None or self._sender.done()):
+            self._sender = asyncio.create_task(self._deliver())
+        if not changed and self._table is not None:
             self._looked.set()
+            return
+
+        self._looked.clear()
+        elements: list[Element] = []
+        if self._preload_pid is not None and self._preload is not None:
+            preload, expected = self._preload, self._preload_pid
+            self._preload, self._preload_pid = None, None
+            if pid == expected:
+                elements = await preload
+            else:
+                preload.cancel()
+        if not elements and pid is not None:
+            elements = await self._read_elements(pid)
+        if self._job_id != job_id or self._digest != digest:
             return
         self._table, self._table_new = ElementTable(elements, frame, self._numbers), True
         self._looked.set()

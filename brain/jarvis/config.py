@@ -256,15 +256,16 @@ _AUTO_CONTROL = (
     "target before acting. If the request is ambiguous, ask only for the missing detail."
 )
 _ACTS_ITSELF = (
-    " You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app. After "
-    "each action you get an image of the screen and, in the result, the app's elements as #N "
-    "lines: name an element by its number, or describe it with target and Jarvis finds it, also when it is not in the "
-    "list; give x and y only when neither works. You control the real mouse and keyboard: you can move the pointer, "
-    "click, right-click, double-click and type. Never say you cannot, and never tell the user to click something "
-    "themselves. Check the screen after each step. If a target is missing, try a menu or keyboard shortcut. "
+    " You act in the user's apps yourself, right away, with click, type_text, press, scroll and open_app. "
+    "Call the tool directly. Use target for the control label, or element for a number from the latest list. "
+    "Use x,y only as a last resort on a current image. If image_current is false, use the list or target. "
+    "Check each result. A click with ok and verified true confirms the reported state even on an older image. "
+    "Never retry it. When a click result includes acknowledgment, say only that line and stop. "
+    "If it names a next requested click, do that step immediately and wait to speak until finished. "
+    "Use the exact requested label and position. Do not infer page changes from a switch. "
     "For a Calendar deletion, use open_app Calendar first, select the exact event by number and press backspace once. "
     "If Calendar returns verified true, report the local deletion once and stop. Do not claim it synced. "
-    "Never claim an action worked unless its result says ok. Verify the intended change on screen before "
+    "Never claim an action worked unless its result says ok. Verify the intended change in the result or on screen before "
     "reporting success. The user can stop you by saying \"Jarvis, stop\" or with STOP."
 )
 _SAFE_CONTROL = (
@@ -281,7 +282,13 @@ _ESCALATES = (
 )
 _ACTS_ITSELF_BACKGROUND = (
     " You work in one app at a time in the background, with Jarvis's own cursor, while the user keeps their mouse and "
-    "keyboard: choose it with open_app, by its name."
+    "keyboard. Put the app name in app and the requested control label in target in one call. "
+    "When asked to click a named control, call click first, even without an image. It looks up the label for you. "
+    "Copy the label and any position into target. Omit element and coordinates. "
+    "Ask for its location only if the lookup fails or is ambiguous. Never click the app icon or guess a number. "
+    "Do each requested step once, in order. Report only the observed result, without inferring other effects. "
+    "If a click was sent but unverified, report that briefly without pressing again. "
+    "To open an app alone, choose it with open_app, by its name."
 )
 
 
@@ -447,6 +454,8 @@ class Config:
     # --control-loop: drive and background control jobs run on the old screenshot loop of the control model
     # (control/loop.py with roles.control) instead of live control, where the voice model acts itself.
     control_loop: bool = False
+    allow_browser: bool = False
+    proactive: bool = False
     # Live control: how a request is routed between the voice's quick steps and a full control job ("auto" asks
     # the decision model, "fast", "agent"), and how many quick steps one request may take before it hands over.
     control_route: str = "auto"
@@ -746,6 +755,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--worker-network", action="store_const", const=True,
         help="let the sandboxed commands of write jobs use the network (needs --write-root; default off)",
     )
+    serve.add_argument("--allow-browser", action="store_true", help="Enable isolated Playwright Chromium tools when online")
+    serve.add_argument("--proactive", action="store_true", help="Enable persistent reminders, scheduled read jobs and web watches")
     serve.add_argument(
         "--allow-control", action="store_const", const=True,
         help=(
@@ -926,6 +937,7 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         control_approval=args.control_approval or DEFAULT_APPROVAL,
         permission_mode=permission_mode,
         echo_guard=args.echo_guard,
+        allow_browser=args.allow_browser, proactive=args.proactive,
         control_loop=bool(getattr(args, "control_loop", False)),
         control_route=getattr(args, "control_route", None) or "auto",
         control_fast_steps=getattr(args, "control_fast_steps", None) or 8,
@@ -1072,6 +1084,7 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         echo_guard=start.echo_guard,
         decision_provider=roles["decision"]["provider"],
         decision_model=roles["decision"]["model"],
+        allow_browser=start.allow_browser, proactive=start.proactive,
         control_loop=start.control_loop,
         control_route=start.control_route,
         control_fast_steps=start.control_fast_steps,

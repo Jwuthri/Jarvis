@@ -11,8 +11,10 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
-from jarvis.control.driver import DriverError
+from jarvis.control import native_capture
+from jarvis.control.driver import DriverError, WindowArea
 from jarvis.control.geometry import ImageSize, Point, ScreenSize
 from jarvis.control.keys import parse_combo
 from jarvis.control.macos import (
@@ -119,6 +121,105 @@ class DriverFixture(unittest.TestCase):
 
 
 class ScreenshotTest(DriverFixture):
+    def test_window_filter_reuse_is_limited_to_one_unchanged_window_and_job(self) -> None:
+        filters = native_capture.WindowFilter()
+        area = WindowArea(7, Point(0, 20), ScreenSize(500, 400))
+        filters.bind(area)
+        def create(wid: int) -> object:
+            return object()
+
+        first = filters.source(7, create)
+        filters.bind(area)
+        self.assertIs(filters.source(7, create), first)
+        self.assertIsNot(filters.source(8, create), first)
+        filters.bind(WindowArea(7, area.origin, ScreenSize(500, 450)))
+        resized = filters.source(7, create)
+        self.assertIsNot(resized, first)
+        filters.bind(None)
+        filters.bind(area)
+        self.assertIsNot(filters.source(7, create), resized)
+
+    def test_window_filter_expires_even_when_captures_are_frequent(self) -> None:
+        filters = native_capture.WindowFilter()
+        filters.bind(WindowArea(7, Point(0, 20), ScreenSize(500, 400)))
+        with patch.object(native_capture.time, "monotonic", return_value=0.0) as clock:
+            first = filters.source(7, lambda wid: object())
+            clock.return_value = 4.9
+            self.assertIs(filters.source(7, lambda wid: object()), first)
+            clock.return_value = 5.1
+            self.assertIsNot(filters.source(7, lambda wid: object()), first)
+
+    def test_timeout_and_permission_loss_discard_the_window_filter(self) -> None:
+        filters = self.driver._filters
+        area = WindowArea(7, Point(0, 20), ScreenSize(500, 400))
+        filters.bind(area)
+        first = filters.source(7, lambda wid: object())
+        self.driver._native = self._timeout_capture
+        with self.assertLogs("jarvis.control.macos", "WARNING"):
+            self.driver._capture(7, 1280)
+        filters.bind(area)
+        second = filters.source(7, lambda wid: object())
+        self.assertIsNot(first, second)
+        self.quartz.capture = False
+        with self.assertRaisesRegex(DriverError, NO_SCREEN_RECORDING):
+            self.driver._capture(7, 1280)
+        filters.bind(area)
+        self.assertIsNot(second, filters.source(7, lambda wid: object()))
+
+    @staticmethod
+    def _timeout_capture(*_: Any) -> Any:
+        raise TimeoutError()
+
+    def test_native_capture_uses_memory_and_never_bypasses_permission(self) -> None:
+        calls = []
+        image = jpeg(1280, 831)
+        def native(*args: Any) -> tuple[bytes, ImageSize]:
+            calls.append(args)
+            return image, ImageSize(1280, 831)
+
+        self.driver._native = native
+        self.assertEqual(self.driver.screenshot(1280).data, image)
+        self.quartz.capture = False
+        with self.assertRaisesRegex(DriverError, NO_SCREEN_RECORDING):
+            self.driver.screenshot(1280)
+        self.assertEqual(calls, [(None, 1280, 80)])
+        self.assertEqual(self.runner.calls, [])
+        self.assertFalse(list(self.temp_root.iterdir()))
+
+    def test_timeout_falls_back_once_and_an_explicit_png_uses_the_original_path(self) -> None:
+        def timeout(*_: Any) -> Any:
+            raise TimeoutError()
+
+        self.driver._native = timeout
+        saved = self.temp_root / "keep.png"
+        self.driver._capture(None, 1280, keep=saved)
+        self.assertTrue(saved.is_file())
+        self.assertIs(self.driver._native, timeout)
+        with self.assertLogs("jarvis.control.macos", "WARNING"):
+            self.assertEqual(self.driver.screenshot(1280).data, self.runner.image)
+        self.assertIsNone(self.driver._native)
+
+    def test_private_png_can_be_scaled_in_process_and_is_removed(self) -> None:
+        def scale(path: str, edge: int, quality: int) -> tuple[bytes, ImageSize]:
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual((edge, quality), (1280, 80))
+            return self.runner.image, ImageSize(1280, 831)
+
+        self.driver._scale_png = scale
+        self.assertEqual(self.driver.screenshot(1280).data, self.runner.image)
+        self.assertEqual(len(self.runner.calls), 1)
+        self.assertFalse(list(self.temp_root.iterdir()))
+
+    def test_failed_in_process_scaling_still_uses_system_resizer(self) -> None:
+        def fail(*_: Any) -> Any:
+            raise ValueError()
+
+        self.driver._scale_png = fail
+        with self.assertLogs("jarvis.control.macos", "WARNING"):
+            self.assertEqual(self.driver.screenshot(1280).data, self.runner.image)
+        self.assertIsNone(self.driver._scale_png)
+        self.assertFalse(list(self.temp_root.iterdir()))
+
     def test_a_screenshot_is_captured_shrunk_read_and_removed(self) -> None:
         shot = self.driver.screenshot(1280)
         self.assertEqual(shot.size, ImageSize(1280, 831))

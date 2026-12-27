@@ -164,6 +164,8 @@ class _CF:
 
     def __init__(self, cf: Any) -> None:
         void_p, index = ctypes.c_void_p, ctypes.c_long
+        self.retain = _fn(cf.CFRetain, void_p, [void_p])
+        self.equal = _fn(cf.CFEqual, ctypes.c_bool, [void_p, void_p])
         self.release = _fn(cf.CFRelease, None, [void_p])
         self._create_string = _fn(cf.CFStringCreateWithCString, void_p, [void_p, ctypes.c_char_p, ctypes.c_uint32])
         self._get_string = _fn(cf.CFStringGetCString, ctypes.c_bool, [void_p, ctypes.c_char_p, index, ctypes.c_uint32])
@@ -176,6 +178,7 @@ class _CF:
         self._item = _fn(cf.CFArrayGetValueAtIndex, void_p, [void_p, index])
         self._get = _fn(cf.CFDictionaryGetValue, void_p, [void_p, void_p])
         self.true = void_p.in_dll(cf, "kCFBooleanTrue").value
+        self.false = void_p.in_dll(cf, "kCFBooleanFalse").value
 
     def string(self, text: str) -> int:
         ref = self._create_string(None, text.encode("utf-8"), CF_UTF8)
@@ -245,7 +248,94 @@ class Accessibility:
 
     def element_at(self, app: int, at: Point) -> int | None:
         out = ctypes.c_void_p()
-        return out.value if _ok(self._at(app, at.x, at.y, ctypes.byref(out))) and out.value else None
+        if not _ok(self._at(app, at.x, at.y, ctypes.byref(out))) or not out.value:
+            return None
+        hit = out.value
+        try:
+            if self.text_attribute(hit, ROLE) != "AXGroup":
+                return hit
+            resolved = self._finder_toolbar(app, hit, at)
+        except Exception:
+            self.release(hit)
+            raise
+        if resolved is None:
+            return hit
+        self.release(hit)
+        return resolved
+
+    def _contains(self, element: int, at: Point) -> bool:
+        origin, size = self.position(element), self._size(element)
+        return bool(origin and size and origin.x <= at.x < origin.x + size[0]
+                    and origin.y <= at.y < origin.y + size[1])
+
+    def _finder_toolbar(self, app: int, hit: int, at: Point) -> int | None:
+        """Finder's desktop can win the process hit test when its own window is hidden."""
+        with self._value(app, "AXHidden") as hidden:
+            if hidden != self._cf.true:
+                return None
+        pid = self.pid(app)
+        if not pid or self.pid(hit) != pid:
+            return None
+        with self._value(hit, "AXWindow") as desktop, self._value(hit, "AXParent") as parent:
+            if (not desktop or not parent or self.text_attribute(desktop, ROLE) != "AXScrollArea"
+                    or not self._cf.equal(desktop, parent) or self.position(hit) != self.position(desktop)
+                    or self._size(hit) != self._size(desktop) or not self._contains(hit, at)):
+                return None
+        from AppKit import NSRunningApplication
+
+        running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if not running or running.bundleIdentifier() != "com.apple.finder" or not running.isHidden():
+            return None
+        with self._value(app, "AXMainWindow") as window:
+            if (not window or self.pid(window) != pid or self.text_attribute(window, ROLE) != "AXWindow"
+                    or not self._contains(window, at)):
+                return None
+            with self._value(window, "AXSheets") as sheets, self._value(window, "AXModal") as modal:
+                if self._cf.items(sheets) or modal == self._cf.true:
+                    return None
+            with self._value(window, "AXChildren") as children:
+                bars = [n for n in self._cf.items(children) if self.text_attribute(n, ROLE) == "AXToolbar"]
+                if len(bars) != 1 or not self._contains(bars[0], at):
+                    return None
+                return self._toolbar_menu(bars[0], window, pid, at)
+
+    def _toolbar_menu(self, bar: int, window: int, pid: int, at: Point) -> int | None:
+        """Resolve one enabled menu under the point. Never descend into a sheet or another window."""
+        matches: list[int] = []
+
+        def visit(node: int, depth: int) -> None:
+            with self._value(node, "AXChildren") as children:
+                for child in self._cf.items(children):
+                    role = self.text_attribute(child, ROLE)
+                    if role == "AXGroup" and depth < 3:
+                        visit(child, depth + 1)
+                    elif role in ("AXMenuButton", "AXPopUpButton") and self._contains(child, at):
+                        with self._value(child, "AXWindow") as owner:
+                            if (owner and self._cf.equal(owner, window) and self.pid(child) == pid
+                                    and self._available(child) and "AXPress" in self.actions(child)):
+                                matches.append(self._cf.retain(child))
+
+        try:
+            visit(bar, 0)
+            return matches.pop() if len(matches) == 1 else None
+        finally:
+            for match in matches:
+                self.release(match)
+
+    def _size(self, element: int) -> tuple[float, float] | None:
+        size = _CGPoint()  # a CGSize has the same two doubles
+        with self._value(element, "AXSize") as value:
+            if value is None or not self._unwrap(value, AX_VALUE_CG_SIZE, ctypes.byref(size)):
+                return None
+        return size.x, size.y
+
+    def _available(self, element: int) -> bool:
+        # Not every app exposes both attributes. Reject explicit negatives only.
+        with self._value(element, "AXEnabled") as enabled:
+            if enabled == self._cf.false:
+                return False
+        with self._value(element, "AXHidden") as hidden:
+            return hidden != self._cf.true
 
     def pid(self, element: int) -> int | None:
         pid = ctypes.c_int32()
@@ -474,11 +564,11 @@ class MacFrontScreen(MacScreen):
         """With a path, save a full-size PNG at ``path`` of the front window of process ``pid``, or of the main display when
         ``pid`` is None, and return a copy shrunk for the model. Raises DriverError."""
         if pid is None:
-            return Screenshot(*self._capture(["-m"], long_edge, keep=path))
+            return Screenshot(*self._capture(None, long_edge, keep=path))
         info = self._front_window(pid)
         if info is None:
             raise DriverError("the app in front has no window on screen")
-        data, size = self._capture(["-o", "-l", str(info.window_id)], long_edge, keep=path)
+        data, size = self._capture(info.window_id, long_edge, keep=path)
         return Screenshot(data, size, window=info.area)
 
     def _app_windows(self, pid: int, *, all_spaces: bool = False) -> Iterator[WindowInfo]:
@@ -588,6 +678,7 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
         return ControlTarget(target.bundle_id, target.name, pid)
 
     def end(self) -> None:
+        self._filters.bind(None)
         self._bound = None
 
     # Reads.
@@ -610,7 +701,15 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
 
     def window(self) -> WindowArea | None:
         """The bound app's front window or its only normal window on another Space."""
-        info = self._front_window(self._target().pid)
+        bound = self._target()
+        info = self._front_window(bound.pid)
+        if info is None:
+            # A Space transition can briefly leave both CG and AX without a main window.
+            # Retry only the lookup and only while the original app binding still holds.
+            self._sleep(0.06)
+            if self._bound is not bound or self.target_refusal() is not None:
+                return None
+            info = self._front_window(bound.pid)
         return None if info is None else info.area
 
     def screenshot(self, long_edge: int) -> Screenshot:
@@ -618,7 +717,8 @@ class MacBackgroundDriver(MacFrontScreen, BackgroundDriver):
         area = self.window()
         if area is None:
             raise DriverError(f"{self._target().target.name} has no window on screen")
-        data, size = self._capture(["-o", "-l", str(area.window_id)], long_edge)
+        self._filters.bind(area)
+        data, size = self._capture(area.window_id, long_edge)
         return Screenshot(data, size, window=area)
 
     def target_refusal(self) -> str | None:

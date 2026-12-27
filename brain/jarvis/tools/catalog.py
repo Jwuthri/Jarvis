@@ -28,6 +28,7 @@ def voice_tools(
     screenshot: Tool | None = None,
     inspect_screen: Tool | None = None,
     act: LiveControl | None = None,
+    automation: tuple[Tool, ...] = (),
 ) -> ToolRegistry:
     """The registry of every tool the voice model may call.
 
@@ -59,4 +60,4 @@ def voice_tools(
         tools.append(inspect_screen)
     if screenshot is not None:
         tools.append(screenshot)
-    return ToolRegistry(tools)
+    return ToolRegistry([*tools, *automation])

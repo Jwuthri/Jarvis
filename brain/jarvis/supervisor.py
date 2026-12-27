@@ -607,6 +607,8 @@ class Supervisor:
         live = control is not None and isinstance(control.model, LiveModel)
         approvals = self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None)
         session = Session(
+            browser_downloads=config.state_dir / "downloads" if config.allow_browser and not config.offline else None,
+            schedule_dir=config.state_dir if config.proactive else None,
             backend_factory=new_backend,
             provider=config.backend,
             model=config.model,

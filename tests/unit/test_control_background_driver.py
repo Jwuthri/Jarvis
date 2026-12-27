@@ -8,11 +8,13 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock
 from typing import Any
 
 from jarvis.control.driver import DriverError, WindowArea
-from jarvis.control.geometry import Point, ScreenSize
+from jarvis.control.geometry import ImageSize, Point, ScreenSize
 from jarvis.control.keys import parse_combo
 from jarvis.control.macos import LSAPPINFO, SCREENCAPTURE, SIPS, Frameworks, Quartz, QuartzEvents
 from jarvis.control.macos_background import (
@@ -24,6 +26,7 @@ from jarvis.control.macos_background import (
     SHOW_MENU,
     WINDOW_THAT_CAN_HANDLE_FIELD,
     WINDOW_UNDER_POINTER_FIELD,
+    Accessibility,
     AccessibilityDenied,
     MacBackgroundDriver,
     MacFrontScreen,
@@ -220,6 +223,33 @@ class DriverFixture(unittest.TestCase):
         self.assertEqual(sorted(self.ax.handed), sorted(self.ax.released), "every accessibility handle is released")
 
 
+class ToolbarMenuTest(unittest.TestCase):
+    def test_only_one_enabled_menu_owned_by_the_same_window_is_eligible(self) -> None:
+        ax = Mock()
+        children = [20]
+        ax._value.side_effect = lambda elem, key: nullcontext(children if key == "AXChildren" else 11)
+        ax._cf.items.side_effect = lambda items: items
+        ax._cf.equal.side_effect = lambda a, b: a == b
+        ax._cf.retain.side_effect = lambda ref: ref
+        ax.text_attribute.return_value = "AXMenuButton"
+        ax.actions.return_value = ["AXPress"]
+        ax.pid.return_value = PID
+
+        def resolve(owner: int = 11) -> int | None:
+            return Accessibility._toolbar_menu(ax, 10, owner, PID, Point(1, 2))
+
+        self.assertEqual(resolve(), 20)
+        self.assertIsNone(resolve(12))
+        ax._available.return_value = False
+        self.assertIsNone(resolve())
+        ax._available.return_value = True
+        children.append(21)
+        self.assertIsNone(resolve())
+        self.assertEqual(ax.release.call_count, 2)
+        ax._contains.return_value = False
+        self.assertIsNone(resolve())
+
+
 class ClickTest(DriverFixture):
     def test_a_button_is_pressed_through_accessibility_and_no_event_is_posted(self) -> None:
         self.bound()
@@ -414,6 +444,17 @@ class KeyboardTest(DriverFixture):
 
 
 class TargetTest(DriverFixture):
+    def test_temporary_missing_window_retries_only_the_read(self) -> None:
+        self.bound()
+        windows = self.windows.list
+        self.windows.list = []
+        self.driver._sleep = lambda _: setattr(self.windows, "list", windows)
+        self.assertEqual(self.driver.window(), WINDOW)
+        self.windows.list = []
+        self.driver._sleep = lambda _: self.driver.end()
+        self.assertIsNone(self.driver.window())
+
+
     def test_the_app_in_front_is_the_default_target(self) -> None:
         self.tools.running["com.apple.Safari"] = 900
         self.assertEqual(self.driver.resolve(None), ControlTarget("com.apple.Safari", "Safari", 900))
@@ -475,6 +516,39 @@ class TargetTest(DriverFixture):
         self.assertIsNone(self.driver.window())
         with self.assertRaisesRegex(DriverError, "no window"):
             self.driver.screenshot(1280)
+
+    def test_window_filter_is_reused_but_pixels_are_fresh_and_end_forgets_the_filter(self) -> None:
+        sources = []
+
+        def capture(wid: int, edge: int, quality: int) -> tuple[bytes, ImageSize]:
+            sources.append(self.driver._filters.source(wid, lambda _: object()))
+            return jpeg(edge, 910) + bytes([len(sources)]), ImageSize(edge, 910)
+
+        self.driver._native = capture
+        self.bound()
+        first = self.driver.screenshot(1280)
+        second = self.driver.screenshot(1280)
+        self.assertNotEqual(first.data, second.data)
+        self.assertIs(sources[0], sources[1])
+        self.driver.end()
+        self.bound()
+        self.driver.screenshot(1280)
+        self.assertIsNot(sources[1], sources[2])
+
+    def test_native_and_fallback_are_bound_to_the_same_window(self) -> None:
+        self.bound()
+        calls = []
+
+        def unavailable(*args: Any) -> Any:
+            calls.append(args)
+            raise RuntimeError()
+
+        self.driver._native = unavailable
+        with self.assertLogs("jarvis.control.macos", "WARNING"):
+            self.assertEqual(self.driver.screenshot(1280).window, WINDOW)
+        self.assertEqual(calls, [(WINDOW.window_id, 1280, 80)])
+        capture = next(call for call in self.tools.calls if call[0] == SCREENCAPTURE)
+        self.assertEqual(capture[:6], [SCREENCAPTURE, "-x", "-o", "-l", str(WINDOW.window_id), "-t"])
 
     def test_the_screenshot_is_of_the_targets_front_window_alone(self) -> None:
         self.bound()

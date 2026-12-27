@@ -1528,6 +1528,10 @@ class ScreenFrameTest(SessionTestCase):
             link = await self.attach()
             await self.share(link, True)
             backend = await self.start_live(link)
+            # Keep the second and third arrivals in one frame interval even if the
+            # event loop is preempted while assembling the JPEG pieces.
+            now = 0.0
+            self.session._frame_gate = RateGate(lambda: now)
             await self.screen_frame(link, image)
             await self.screen_frame(link, image)  # held, then replaced
             await self.screen_frame(link, image)
@@ -1536,13 +1540,17 @@ class ScreenFrameTest(SessionTestCase):
             await self.session.handle_binary(
                 link, encode_frame(Kind.SCREEN, image[:PIECE_PAYLOAD], stream=500, seq=900, t_us=0, flags=FLAG_FIRST)
             )
-            await asyncio.sleep(0.08)
+            held = self.session._held_task
+            self.assertIsNotNone(held)
+            now += 0.08
+            await asyncio.wait_for(held, timeout=2.0)
+            now += 0.08
             await self.screen_frame(link, image)
 
             async def reject(jpeg_bytes: bytes) -> None:
                 raise RuntimeError("rejected")
 
-            await asyncio.sleep(0.08)
+            now += 0.08
             backend.send_image = reject
             await self.screen_frame(link, image)
             await self.share(link, False)
@@ -3293,6 +3301,8 @@ class TaskSessionTest(SessionTestCase):
         self.assertEqual((call_id, name, scheduling), ("call_two", "run_task", TASK_RESULT_SCHEDULING))  # a refusal is spoken
         self.assertEqual((refusal["refused"], refusal["reason"], refusal["job_id"]), (True, BUSY_REASON, "job-1"))
         self.assertEqual((refusal["status"]["job_id"], refusal["status"]["state"]), ("job-1", "running"))
+        # The backend gets the result before the client gets its final tool phase.
+        await link.wait_for(lambda m: is_type("tool")(m) and m["call_id"] == "call_two" and m["phase"] != "start")
         self.assertEqual(self.phases(link, "call_two")[-1], ("denied", "job-1 is still running"))
         self.assertEqual(len(self.worker.runs), 1)
         # Once it ended, the next job gets the next id.

@@ -20,11 +20,11 @@ import os
 import time
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from jarvis.control.geometry import Frame, Point
-from jarvis.control.macos_background import ROLE, VALUE, Accessibility, WindowInfo, WindowList, _CGPoint
+from jarvis.control.macos_background import ROLE, VALUE, Accessibility, WindowInfo, WindowList
 
 MAX_ELEMENTS = 80  # lines the voice model gets
 MAX_NODES = 1500  # accessibility nodes visited per read: a big web page must not stall the action
@@ -35,7 +35,6 @@ NORMAL_LAYER = 0  # kCGNormalWindowLevel
 MENU_LAYER = 101  # kCGPopUpMenuWindowLevel: an open menu, a right-click menu included, is a window of its own there
 RAISE_WAIT_S = 0.6  # how long an app may take to come to the front
 MIN_WINDOW_PT = 100  # smaller normal windows are not where the user works
-AX_VALUE_CG_SIZE = 2
 ACTIONABLE = frozenset({
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
     "AXDisclosureTriangle", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCell", "AXRow",
@@ -53,6 +52,10 @@ class Element:
     w: float
     h: float
     calendar: str | None = None  # Calendar grid events expose their calendar through AXHelp
+    group: str = ""  # nearest named container, for local disambiguation only
+
+    # An observation, never part of identity, the numbered list or model output.
+    checked: bool | None = field(default=None, compare=False, repr=False)
 
     @property
     def centre(self) -> Point:
@@ -64,6 +67,10 @@ class Element:
 
 
 class ElementReader(Protocol):
+    def click_state(self, pid: int, element: Element) -> tuple[int, str] | None:
+        """Window ID and local toggle or numeric display state for a supported control."""
+        ...
+
     def list(self, pid: int) -> list[Element]:
         """The actionable elements of ``pid``'s focused window, in reading order. [] when unreadable."""
         ...
@@ -158,6 +165,88 @@ class MacElements(Accessibility):
         finally:
             self.release(app)
 
+    def _checked(self, element: int) -> bool | None:
+        with self._value(element, VALUE) as value:
+            if value in (self._cf.true, self._cf.false):
+                return value == self._cf.true
+            bit = self._cf.integer(value)
+            return bool(bit) if bit in (0, 1) else None
+
+    def click_state(self, pid: int, element: Element) -> tuple[int, str] | None:
+        """Read the hit-tested switch, menu state or Calculator's standard input display."""
+        with self._owned(self.application(pid)) as app:
+            hit = self.element_at(app, element.centre)
+            if hit is None:
+                return None
+            with self._owned(hit):
+                if self.pid(hit) != pid or self.text_attribute(hit, ROLE) != element.role:
+                    return None
+                label = self._label(hit)
+                # Calculator renames Clear after resetting the display. This exception is only
+                # for reading keypad evidence. The hit test that authorizes a press stays exact.
+                cleared = element.role == "AXButton" and element.name == "Clear" and label == "All Clear"
+                if label != element.name and not cleared:
+                    return None
+                with self._value(hit, "AXWindow") as owner:
+                    origin = self.position(owner) if owner else None
+                windows = [w for w in self._windows.windows(all_spaces=True)
+                           if w.pid == pid and w.layer == NORMAL_LAYER and w.area.origin == origin]
+                if len(windows) != 1:
+                    return None
+                window = windows[0]
+                if element.role in ("AXCheckBox", "AXRadioButton"):
+                    bit = self._checked(hit)
+                    if bit is not None:
+                        return window.window_id, "on" if bit else "off"
+                elif element.role in ("AXMenuButton", "AXPopUpButton"):
+                    with self._value(hit, "AXChildren") as children:
+                        if children:
+                            opened = any(self.text_attribute(c, ROLE) == "AXMenu" for c in self._cf.items(children))
+                            return window.window_id, "open" if opened else "closed"
+                elif element.role == "AXButton" and element.name.casefold() in ("zoom in", "zoom out"):
+                    with self._value(hit, "AXWindow") as owner:
+                        width = self._page_width(owner) if owner else None
+                        if width:
+                            return window.window_id, str(width)
+                elif element.role == "AXButton":
+                    with self._value(hit, "AXParent") as parent:
+                        if parent and self.text_attribute(parent, "AXIdentifier") == "CalculatorKeypadView":
+                            digits = self._calculator_digits(parent)
+                            if digits is not None:
+                                return window.window_id, digits
+        return None
+
+    def _page_width(self, window: int) -> int | None:
+        """Measure the first PDF page in Preview without reading document content."""
+        def descend(parent: int, roles: tuple[str, ...]) -> int | None:
+            if not roles:
+                size = self._size(parent)
+                return round(size[0]) if size else None
+            with self._value(parent, "AXChildren") as children:
+                matches = [c for c in self._cf.items(children)[:32] if self.text_attribute(c, ROLE) == roles[0]]
+                if roles[0] == "AXPage":
+                    return descend(matches[0], ()) if matches else None
+                # A sidebar may be a second scroll area. Require exactly one document pane.
+                if len(matches) > 3:
+                    return None
+                widths = [width for child in matches if (width := descend(child, roles[1:])) is not None]
+                return widths[0] if len(widths) == 1 else None
+
+        return descend(window, ("AXSplitGroup", "AXScrollArea", "AXGroup", "AXPage"))
+
+    def _calculator_digits(self, keypad: int) -> str | None:
+        with self._value(keypad, "AXChildren") as children:
+            for child in self._cf.items(children):
+                if self.text_attribute(child, "AXIdentifier") != "StandardInputView":
+                    continue
+                with self._value(child, "AXChildren") as items:
+                    fields = self._cf.items(items)
+                    if len(fields) == 1 and self.text_attribute(fields[0], ROLE) == "AXStaticText":
+                        digits = (self.text_attribute(fields[0], VALUE) or "").strip("\u200e\u200f ")
+                        if digits.isascii() and digits.isdigit():
+                            return digits
+        return None
+
     def focus_key(self, pid: int) -> tuple[object, ...] | None:
         """Compare keyboard targets across a confirmation. Never read a field value or selected text."""
         def identity(element: int) -> tuple[object, ...]:
@@ -170,6 +259,12 @@ class MacElements(Accessibility):
                 return None
             try:
                 key = identity(focus)
+                if key[0] == "AXTextArea":
+                    # Only the offsets, never any document text. kAXValueCFRangeType = 4.
+                    span = (ctypes.c_long * 2)()
+                    with self._value(focus, "AXSelectedTextRange") as value:
+                        if value and self._unwrap(value, 4, ctypes.byref(span)) and min(span) >= 0:
+                            return (*key, "AXSelectedTextRange", *span)
                 for attribute in ("AXSelectedChildren", "AXSelectedRows"):
                     with self._value(focus, attribute) as selected:
                         items = self._cf.items(selected)
@@ -230,7 +325,8 @@ class MacElements(Accessibility):
             element = self.element_at(app, point)
             found: list[tuple[str, str]] = []
             while element is not None and len(found) <= MAX_PARENTS:
-                found.append((self.text_attribute(element, ROLE) or "", self._label(element)))
+                if self._available(element):
+                    found.append((self.text_attribute(element, ROLE) or "", self._label(element)))
                 parent = self.element_attribute(element, "AXParent")
                 self.release(element)
                 element = parent
@@ -248,31 +344,27 @@ class MacElements(Accessibility):
         value = self.text_attribute(element, VALUE)
         return " ".join(value.split()) if value else ""
 
-    def _size(self, element: int) -> tuple[float, float] | None:
-        size = _CGPoint()  # a CGSize has the same two doubles
-        with self._value(element, "AXSize") as value:
-            if value is None or not self._unwrap(value, AX_VALUE_CG_SIZE, ctypes.byref(size)):
-                return None
-        return size.x, size.y
-
-    def _walk(self, element: int, depth: int, out: list[Element], visited: list[int]) -> None:
+    def _walk(self, element: int, depth: int, out: list[Element], visited: list[int], group: str = "") -> None:
         visited[0] += 1
         role = self.text_attribute(element, ROLE) or ""
         # Calendar grid items can have a custom role. Include these in the same numbered
         # list and centre-point checks as standard buttons, even on a different desktop.
         event = role == "AXStaticText" and (self.text_attribute(element, "AXRoleDescription") or "").casefold() == "event"
+        if role in ("AXWindow", "AXGroup", "AXSheet", "AXToolbar"):
+            group = self.text_attribute(element, "AXTitle") or ("toolbar" if role == "AXToolbar" else group)
         if role in ACTIONABLE or event:
             origin, size = self.position(element), self._size(element)
-            if origin is not None and size is not None and size[0] > 0 and size[1] > 0:
+            if origin is not None and size is not None and size[0] > 0 and size[1] > 0 and self._available(element):
                 calendar = None
                 if event:
                     help_text = self.text_attribute(element, "AXHelp") or ""
                     calendar = help_text.partition("“")[2].partition("”")[0] or None
-                out.append(Element(role, self._label(element), origin.x, origin.y, size[0], size[1], calendar))
+                checked = self._checked(element) if role in ("AXCheckBox", "AXRadioButton") else None
+                out.append(Element(role, self._label(element), origin.x, origin.y, size[0], size[1], calendar, group, checked))
         if depth >= MAX_DEPTH or visited[0] >= MAX_NODES or len(out) >= MAX_ELEMENTS * 2:
             return
         with self._value(element, "AXChildren") as children:
             for child in self._cf.items(children):  # borrowed from the array, alive inside this block
-                self._walk(child, depth + 1, out, visited)
+                self._walk(child, depth + 1, out, visited, group)
                 if visited[0] >= MAX_NODES or len(out) >= MAX_ELEMENTS * 2:
                     return

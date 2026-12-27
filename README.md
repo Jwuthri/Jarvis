@@ -6,7 +6,7 @@ camera, read your files, change files inside folders you allow, and (opt-in) use
 keyboard.
 
 Everything runs on your computer: a small Python program (the **brain**) and one page in Chrome.
-The only things that leave the machine are the calls to the model providers you choose.
+Model calls go to the providers you choose. Optional browser automation and page watches also contact websites.
 
 > **Status: early.** The voice loop, interruption, the STOP switch, window sharing, the zoom tool
 > and read-only jobs were measured against the real OpenAI and Anthropic APIs. Everything else,
@@ -24,6 +24,7 @@ The only things that leave the machine are the calls to the model providers you 
 - [Mac app (native)](#mac-app-native)
 - [Desktop app (macOS)](#desktop-app-macos)
 - [Using Jarvis](#using-jarvis)
+- [Browser automation and proactive tasks](#browser-automation-and-proactive-tasks)
 - [Settings](#settings)
 - [Jobs: read, write, control](#jobs-read-write-control)
 - [Voice providers](#voice-providers)
@@ -579,6 +580,41 @@ back.
 
 A headset removes the problem: no echo reaches the mic, and `off` lets every word through.
 
+## Browser automation and proactive tasks
+
+After the quick start, install the optional browser dependency once and launch with both flags.
+
+```bash
+.venv/bin/python -m pip install 'playwright==1.66.1'
+.venv/bin/python -m playwright install chromium
+scripts/jarvis-local.sh --allow-browser --proactive
+```
+
+Either flag works on its own. Page watches need both. These are startup options. Use the
+regular chat, since temporary chats hide both features.
+
+| Try saying | What happens |
+|---|---|
+| “Open https://example.com and read the main heading.” | Approve opening a tab in a separate Chromium window. Jarvie can list tabs, inspect controls, extract text, fill fields, click, wait for text and download files. |
+| “Remind me to call Alex in 20 minutes.” | Approve a one-time reminder. You can also give a date and time, a daily local time, or a repeating interval of at least one minute. |
+| “Every day at 8, summarize the notes in my project folder.” | With a configured read worker, Jarvie runs a read-only job against your allowed folders and reports the result in the task panel. |
+| “Check this public product page every 15 minutes and alert me when it says In stock.” | Jarvie checks in a fresh signed-out browser context. Watches can also detect text changes or a single price below a threshold using a specific CSS selector. Use decimal points for prices. The first match ends the watch. |
+| “List my scheduled tasks” or “Cancel my daily summary.” | Jarvie can look up the saved IDs and cancel future runs. Use STOP for work already in progress. |
+
+Browser content and URLs may reach the voice provider. Use trusted sites. Navigation requests,
+clicks, fills, downloads and new schedules require a click on an approval card even in Auto mode.
+Websites can still redirect, run scripts and load other resources. Sign in yourself in the separate
+window. Avoid putting secrets in requests, URLs or schedules. STOP and ending the chat close that
+browser. Downloads remain under `~/.jarvis/downloads` and schedules are stored in
+`~/.jarvis/schedules.json` unless you set `--state-dir`. Offline mode disables browsing and polling.
+
+Schedules run while a client is connected and a regular chat is live or in standby. Reminders appear
+in chat and go to the voice model for announcement when live. Standby stays quiet. STOP, spending
+caps and disconnection pause dispatch. After restarting with the same flags, start a regular chat
+to resume. An overdue repeating schedule runs once, then returns to its cadence. A busy read worker
+retries when free. Watches default to five-minute checks and retry on errors. A watch can miss a
+transient change between checks or while paused.
+
 ## Settings
 
 Open **Settings** in the browser to choose a provider and model for each role.
@@ -809,6 +845,40 @@ PYTHONPATH=brain:. .venv/bin/python -m tests.live.sandbox_selftest
 ### Control jobs
 
 A control job has three modes. The safe one is the default.
+
+In live control, Jarvis can act on a verified element while the voice model waits for its next image.
+It matches labels, roles, named groups and positions locally, then asks the decision model about ambiguous
+targets. It rejects raw coordinates while the voice image is behind. ScreenCaptureKit makes control JPEGs
+in memory on supported Macs. If unavailable, Jarvis uses the system capture tools with the same display
+or window scope. It can resize the private fallback PNG in memory with ImageIO.
+Jarvis checks for a stable change in the original window on supported toggles, menus, Calculator
+keys and Preview PDF zoom controls. A verified single click can be acknowledged without another press.
+After submitting the last click of an explicit app-scoped request, Jarvis also blocks an uncertain repeat.
+In automatic mode, explicit low-risk clicks can skip the routing model. Jarvis still checks risk before
+acting. It can read the approved app's controls during the first capture and refresh an idle job's
+controls when speech begins.
+For simple app-scoped requests, Jarvis checks the tool call against the original app, label, step
+order and position. It refuses conflicting element numbers, rechecks the target after the risk decision
+and retries a missing accessibility reading once. The background driver briefly reuses the window filter
+while capturing fresh pixels for every frame.
+
+For speech, Jarvis can resolve a missing single-word label to a uniquely pronounced match on
+a low-risk checkbox with a readable state. If speech drops a word ending on a checkbox name,
+the decision model can accept or reject a unique related label. Typed requests keep their labels.
+For a hidden Finder window, Jarvis can distinguish the desktop from a real obstruction and
+check the menu at the requested point in that window's toolbar.
+
+Jarvis checks earlier toggles during a sequence and watches for other switches turning on.
+If a second TextEdit formatting change undoes the first, it can restore the requested setting
+once after verifying the same window, selection and controls. It skips this repair when the
+request explicitly limits presses. The OpenAI realtime voice can read a short acknowledgment
+built from verified effects without calling another tool.
+See the [three-pass comparison](docs/bench-repeated-clicks.md),
+[150-command strict benchmark](docs/bench-strict-clicks.md),
+[sequential accuracy benchmark](docs/bench-accuracy.md),
+[capture and position comparison](docs/bench-capture-position.md),
+[previous 100-command comparison](docs/bench-100-commands.md), [verification trials](docs/bench-verified-clicks.md)
+and [local timing tests](docs/bench-live-clicks.md).
 
 | | Dry run (default) | Drive | Background |
 |---|---|---|---|
@@ -1088,14 +1158,14 @@ limits waking to click, Space and text.
 |---|---|---|
 | Microphone audio | The live voice provider, while Jarvis is awake | No |
 | Images of the shared window, camera images | The live voice provider | No |
-| On-demand look at the front app | The live voice provider | Only temporary capture files |
+| On-demand look at the front app | The live voice provider | Temporary files only on fallback |
 | Images attached to a message | The live voice provider when you send | A preview in chat history except in temporary chats |
 | Saved chats | Recent text when you continue a conversation | Messages and previews in `~/.jarvis/chats/history.sqlite3` |
 | Screenshots you ask Jarvis to take | A smaller copy goes to the chat and the live voice provider when supported | The original PNG in `~/Pictures/Jarvis` and a preview in saved chats |
 | Zoom snapshot | The Zoom provider (one call) | No |
 | File content read by a job | The Jobs provider | No |
-| Screenshots of a control job (dry run and drive) | The Control provider | No (a temporary file exists for a moment and is removed) |
-| Screenshots of the one app's window in a background control job | The Control provider | No (a temporary file exists for a moment and is removed) |
+| Screenshots of a control job (dry run and drive) | Control provider for full jobs. Live voice, decision and vision providers as needed for live actions | Temporary files only on fallback |
+| Screenshots of the one app's window in a background control job | Same providers as above | Temporary files only on fallback |
 | The conversation, for its summary | The Memory provider | The summary, in `~/.jarvis/memory/` |
 | The job's result | Only a short summary goes to the voice provider | No |
 | Settings | Nowhere | `~/.jarvis/settings.json`: providers, model ids, voice, folders, limits. Never a key |
@@ -1130,6 +1200,8 @@ else the default shown.
 | | `--port` | 8791 | Port on 127.0.0.1 |
 | | `--model`, `--voice` | Settings, else per provider | Voice model and voice. With `local`: the speech-to-text engine (`whisper-server`, `mlx-whisper`, `parakeet-mlx`, `apple-speech`) and `default` or a voice that `say -v ?` lists |
 | | `--language` | Settings, else `en-US` | Language tag |
+| Automation | `--allow-browser` | Off | Enable a separate Chromium window when online |
+| | `--proactive` | Off | Enable reminders, scheduled read jobs and, with browser access, public page watches |
 | Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. Setting a silence duration or threshold selects `server_vad` instead. |
 | | `--vad-silence-ms` | provider's; 700 for `local` | Silence that ends your turn (OpenAI, Gemini, `local`: 200 to 3000) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |

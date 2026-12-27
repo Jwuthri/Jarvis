@@ -568,6 +568,19 @@ class ToolResultTest(BackendTestCase):
             self.provider.last.push(done("r1"))
         await self.wait_for(lambda: bool(self.of(ToolCall)) and (keep_active or bool(self.of(Idle))))
 
+    async def test_verified_click_reads_only_local_acknowledgment(self) -> None:
+        await self.pending_call(keep_active=False)
+        result = {"verified": True, "acknowledgment": "Underline is on."}
+        await self.backend.send_tool_result("call_1", "click", result, "when_idle")
+        event = self.provider.last.after_handshake()[-1]
+        self.assertEqual(event["response"]["tool_choice"], "none")
+        self.assertNotIn("Underline", event["response"]["instructions"])
+
+    async def test_intermediate_click_still_allows_the_next_tool(self) -> None:
+        await self.pending_call(keep_active=False)
+        await self.backend.send_tool_result("call_1", "click", {"verified": True}, "when_idle")
+        self.assertEqual(self.provider.last.after_handshake()[-1], codec.response_create())
+
     async def test_silent(self) -> None:
         await self.pending_call()
         self.assertTrue(await self.backend.send_tool_result("call_1", "get_weather", {"ok": True}, "silent"))

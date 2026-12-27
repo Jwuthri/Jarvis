@@ -11,6 +11,7 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
 from jarvis import decide
 from jarvis.config import voice_instructions
@@ -20,6 +21,7 @@ from jarvis.control.elements import Element, ElementTable, to_pixel
 from jarvis.control.geometry import Frame, ImageSize, Point, ScreenSize
 from jarvis.control.guards import ControlLimits, deny_list
 from jarvis.control.live import ACT_YOURSELF, DENIED_FRONT, FINISHED, NO_PLACE, LOOP_BUSY, NOT_STARTED, NOW_IN_FRONT, LiveControl, LiveModel, TwoPaths, loop_gate, match_score
+from jarvis.control.live import _click_changed, _requested_app, _requested_labels
 from jarvis.control.pointer import parse_point
 from jarvis.control.loop import ControlWorker
 from jarvis.control.target import ControlTarget
@@ -54,6 +56,10 @@ class FakeElements:
         self.focus: str | tuple[object, ...] | None = None
         self.under: list[tuple[str, str]] | None = None  # what the re-check finds; None: the listed elements
         self.behind: list[Element] | None = None  # the app behind Jarvis's own window, while that is in front
+        self.state: tuple[int, str] | None = None
+
+    def click_state(self, pid: int, element: Element) -> tuple[int, str] | None:
+        return self.state
 
     def list(self, pid: int) -> list[Element]:
         return list(self.elements)
@@ -187,6 +193,369 @@ class LiveTestCase(unittest.IsolatedAsyncioTestCase):
         return [event for event in self.driver.posted if event[0] == "click"]
 
 
+class ClickVerificationTest(LiveTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.text = "Click Bold once"
+        self.driver.front = "com.apple.TextEdit"
+        self.elements.elements = [Element("AXCheckBox", "bold", 100, 100, 20, 20)]
+        self.elements.state = (12, "off")
+        self.driver.during_input = lambda: setattr(self.elements, "state", (12, "on"))
+
+    async def test_one_toggle_across_concurrent_description_and_number_requests(self) -> None:
+        first, second = await asyncio.gather(
+            self.live.act("click", {"target": "the Bold button in TextEdit", "expect": "Bold is on"}),
+            self.live.act("click", {"element": 1}),
+        )
+        self.assertTrue(first[0]["verified"])
+        self.assertIn("on", first[0]["result"])
+        self.assertTrue(second[0]["already_done"])
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertEqual([q for q, _ in self.decider.asked], ["risk"])
+        self.assertFalse(self.pointer.asked)
+        self.inputs += 1
+        self.driver.during_input = lambda: setattr(self.elements, "state", (12, "off"))
+        result, _ = await self.live.act("click", {"element": 1})
+        self.assertIn("off", result["result"])
+        self.assertEqual(len(self.clicks()), 2)
+
+    def test_scoped_clicks_keep_the_application_and_order(self) -> None:
+        self.assertEqual(_requested_app("Please click Zoom Out in Preview.", "Zoom"), "Preview")
+        self.assertEqual(_requested_app("Please click Zoom In in Preview.", "Zoom"), "Preview")
+        self.assertEqual(_requested_app("Click Zoom Out in the toolbar", "Preview"), "Preview")
+        self.assertEqual(_requested_app("If ready, click Zoom Out in Preview.", "Other"), "Other")
+        self.assertEqual(_requested_labels("In text edit, click bold and then click italic.", "TextEdit"), ["bold", "italic"])
+        self.assertEqual(_requested_labels("In Finder, open the group menu.", "Finder"), ["the group menu"])
+        for text in ("In Mail, click Bold", "In TextEdit, click Bold twice", "In TextEdit, click Bold if available"):
+            self.assertEqual(_requested_labels(text, "TextEdit"), [])
+
+    async def test_mismatched_button_prefix_and_id_never_press_the_other_digit(self) -> None:
+        self.driver.front = "com.apple.calculator"
+        self.elements.elements = [Element("AXButton", "7", 100, 100, 20, 20), Element("AXButton", "3", 200, 100, 20, 20)]
+        self.text = "Click the three button"
+        refused, _ = await self.live.act("click", {"element": 1, "target": "button 3"})
+        self.assertFalse(refused["ok"])
+        self.assertEqual(self.clicks(), [])
+        self.assertEqual(self.live._exact("three button", self.live._table), [2])
+
+    async def test_late_change_must_settle_and_window_must_match(self) -> None:
+        element = self.elements.elements[0]
+        self.live._pid = 42
+        off, on = (1, "off"), (1, "on")
+        with patch.object(self.live, "_click_state", side_effect=[off, on, on]):
+            self.assertEqual(await self.live._settled_state(element, off, 42), on)
+        with patch.object(self.live, "_click_state", side_effect=[on, (2, "on")]):
+            self.assertIsNone(await self.live._settled_state(element, off, 42))
+
+    async def test_verified_result_keeps_the_proven_position(self) -> None:
+        self.text = "In TextEdit, click the bottom Bold button once."
+        self.elements.elements.append(Element("AXCheckBox", "bold", 100, 300, 20, 20))
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        out, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(out["verified"])
+        self.assertIn("at the bottom", out["result"])
+        self.assertEqual(round(self.clicks()[0][2]), 310)
+
+    async def test_scoped_exact_transcript_recovers_an_unknown_tool_label(self) -> None:
+        self.text = "In TextEdit, click the Bold button once."
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        out, _ = await self.live.act("click", {"target": "Bowl button"})
+        self.assertTrue(out["verified"])
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertFalse(self.pointer.asked)
+        self.assertIn("risk", [q for q, _ in self.decider.asked])
+
+    async def test_different_exact_tool_label_is_refused(self) -> None:
+        self.text = "In TextEdit, click the Bold button once."
+        self.elements.elements.append(Element("AXCheckBox", "italic", 140, 100, 20, 20))
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        out, _ = await self.live.act("click", {"target": "Italic"})
+        self.assertFalse(out["ok"])
+        self.assertFalse(self.clicks())
+
+    async def test_failed_named_lookup_cannot_be_replaced_by_an_unrelated_retry(self) -> None:
+        self.text = "In TextEdit, click the rose button once."
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        self.decider.choice = "none of these"
+        self.pointer.at = None
+        missing, _ = await self.live.act("click", {"target": "the rose or Close button"})
+        self.assertFalse(missing["ok"])
+        self.assertIn("exact label", missing["result"])
+        other, _ = await self.live.act("click", {"element": 1, "target": "Bold"})
+        self.assertFalse(other["ok"])
+        self.assertEqual(self.clicks(), [])
+        self.inputs += 1
+        self.text = "In TextEdit, click Bold."
+        corrected, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(corrected["ok"])
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def _scoped_toggle(self, name: str, spoken: bool) -> None:
+        self.text = "In TextEdit, click the rose button once."
+        self.elements.elements = [Element("AXCheckBox", name, 100, 100, 20, 20, checked=False)]
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        self.live._spoken_input = lambda: spoken
+
+    async def test_spoken_homophone_refreshes_and_checks_risk_before_press(self) -> None:
+        await self._scoped_toggle("Rows", True)
+        with patch.object(self.live, "_refresh_controls", wraps=self.live._refresh_controls) as refresh:
+            out, _ = await self.live.act("click", {"target": "Rose button"})
+        refresh.assert_awaited_once()
+        self.assertTrue(out["verified"], out)
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertIn("Rows", out["result"])
+        self.assertEqual(out["acknowledgment"], "Rows is on.")
+        self.assertIn("risk", [q for q, _ in self.decider.asked])
+
+    async def test_spoken_inflection_requires_a_model_choice_and_risk_check(self) -> None:
+        await self._scoped_toggle("Archived", True)
+        self.text = "In TextEdit, click the archive checkbox."
+        out, _ = await self.live.act("click", {"target": "Archive checkbox"})
+        self.assertEqual(out["acknowledgment"], "Archived is on.")
+        self.assertEqual([q for q, _ in self.decider.asked], ["target", "risk"])
+
+    async def test_model_can_decline_an_inflected_spoken_label(self) -> None:
+        await self._scoped_toggle("Archived", True)
+        self.text = "In TextEdit, click the archive checkbox."
+        self.decider.choice = "none of these"
+        out, _ = await self.live.act("click", {"target": "Archive checkbox"})
+        self.assertTrue(out["clarify"])
+        self.assertFalse(self.clicks())
+
+    async def test_format_repair_requires_selection_and_every_verified_effect(self) -> None:
+        from jarvis.control.live import _VerifiedClick
+
+        earlier = Element("AXCheckBox", "italic", 100, 100, 20, 20, checked=False)
+        latest = Element("AXCheckBox", "underline", 120, 100, 20, 20, checked=True)
+        self.elements.elements = [earlier, latest]
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        self.live.mode = "background"
+        self.live._shot = Mock(window=Mock(window_id=12))
+        self.live._toggles = [_VerifiedClick(self.inputs, 42, earlier, (12, "on"))]
+        self.live._format_selection = ("AXTextArea", "AXSelectedTextRange", 2, 8)
+        params = (latest, (12, "on"), self.inputs, 42, ["italic", "underline"])
+        with (patch.object(self.live, "_click_state", new_callable=AsyncMock) as state,
+              patch.object(self.live, "_settled_state", return_value=(12, "on")),
+              patch.object(self.model, "request", new_callable=AsyncMock, return_value=[{}, {}]) as post):
+            state.side_effect = [(12, "off"), (12, "on")]
+            self.elements.focus = ("AXTextArea", "AXSelectedTextRange", 10, 0)
+            self.assertFalse(await self.live._restore_format(*params))
+            post.assert_not_called()
+            self.elements.focus = self.live._format_selection
+            state.side_effect = [(12, "on")]
+            self.assertFalse(await self.live._restore_format(*params))
+            post.assert_not_called()
+            state.side_effect = [(12, "off"), (12, "on"), (12, "on")]
+            self.assertTrue(await self.live._restore_format(*params))
+            post.assert_awaited_once()
+
+    async def test_typed_label_is_not_corrected_by_sound(self) -> None:
+        await self._scoped_toggle("Rows", False)
+        self.decider.choice = "none of these"
+        self.pointer.at = None
+        with patch("jarvis.control.live.spoken_matches") as correct:
+            out, _ = await self.live.act("click", {"target": "Rose"})
+        correct.assert_not_called()
+        self.assertFalse(out["ok"])
+        self.assertFalse(self.clicks())
+
+    async def test_multiple_spoken_candidates_require_clarification(self) -> None:
+        await self._scoped_toggle("Rows", True)
+        self.elements.elements.append(Element("AXCheckBox", "Rows", 100, 300, 20, 20, checked=False))
+        out, _ = await self.live.act("click", {"target": "Rose"})
+        self.assertTrue(out["clarify"])
+        self.assertFalse(self.clicks())
+        self.assertFalse(self.pointer.asked)
+
+    async def test_sound_alone_cannot_authorize_an_unreadable_control(self) -> None:
+        await self._scoped_toggle("Rows", True)
+        self.elements.elements = [Element("AXButton", "Rows", 100, 100, 20, 20)]
+        out, _ = await self.live.act("click", {"target": "Rose"})
+        self.assertTrue(out["clarify"])
+        self.assertFalse(self.clicks())
+
+    async def test_read_only_recovery_can_confirm_a_delayed_effect(self) -> None:
+        await self._scoped_toggle("Rose", True)
+        with (patch.object(self.live, "_settled_state", side_effect=[None, (12, "on")]),
+              patch.object(self.live, "_refresh_controls", wraps=self.live._refresh_controls) as refresh):
+            out, _ = await self.live.act("click", {"target": "Rose"})
+        refresh.assert_awaited_once()
+        self.assertTrue(out["verified"])
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def test_extra_switch_blocks_success_and_repeat_even_after_refresh(self) -> None:
+        self.text = "In TextEdit, click Bold once."
+        def toggles(checked: bool) -> list[Element]:
+            return [Element("AXCheckBox", name, 100, y, 20, 20, checked=checked)
+                    for name, y in (("Bold", 100), ("Italic", 200))]
+
+        self.elements.elements = toggles(False)
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+
+        def unexpected() -> None:
+            self.elements.elements = toggles(True)
+            self.elements.state = (12, "on")
+
+        self.driver.during_input = unexpected
+        out, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertFalse(out["verified"])
+        self.assertIn("Italic", out["result"])
+        again, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertFalse(again["ok"])
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def test_unconfirmed_scoped_click_cannot_toggle_again(self) -> None:
+        self.text = "In TextEdit, click Bold once."
+        self.driver.during_input = None
+        await self.live._ensure_job(None)
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        first, _ = await self.live.act("click", {"target": "Bold"})
+        second, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(first["ok"])
+        self.assertIs(first["verified"], False)
+        self.assertTrue(second["already_done"])
+        self.assertFalse(second["ok"])
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def test_empty_hit_test_can_recover_without_a_second_press(self) -> None:
+        original = self.elements.at
+        misses = [True]
+
+        def hit(pid: int, point: Point) -> list[tuple[str, str]]:
+            return [] if misses and misses.pop() else original(pid, point)
+
+        with patch.object(self.elements, "at", side_effect=hit):
+            result, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(result["verified"])
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def test_control_covered_during_risk_check_is_not_pressed(self) -> None:
+        original = self.live._gate
+
+        async def gate(*args: Any) -> str | None:
+            verdict = await original(*args)
+            self.elements.under = [("AXButton", "Different")]
+            return verdict
+
+        with patch.object(self.live, "_gate", side_effect=gate):
+            result, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertFalse(result["ok"])
+        self.assertFalse(self.clicks())
+
+    def test_effect_checks_use_the_direction_and_window(self) -> None:
+        for role, label, old, new in (("AXButton", "zoom in", "400", "600"), ("AXButton", "zoom out", "600", "400"),
+                                      ("AXButton", "Delete", "93", "9"), ("AXMenuButton", "View", "closed", "open")):
+            element = Element(role, label, 100, 100, 20, 20)
+            self.assertTrue(_click_changed(element, (2, old), (2, new)))
+            self.assertFalse(_click_changed(element, (2, new), (2, old)))
+            self.assertFalse(_click_changed(element, (2, old), (3, new)))
+
+    async def test_repeat_requested_by_user_is_not_suppressed(self) -> None:
+        self.text = "Click Bold twice"
+        await self.live.act("click", {"element": 1})
+        await self.live.act("click", {"element": 1})
+        self.assertEqual(len(self.clicks()), 2)
+
+    async def test_compound_toggle_matches_only_the_full_label(self) -> None:
+        self.elements.elements = [Element("AXCheckBox", "strikethrough", 100, 100, 20, 20)]
+        self.text = "Click the strike through button once"
+        for name in ("Strike-through button", "the strike through button in TextEdit"):
+            result, _ = await self.live.act("click", {"target": name})
+            self.assertTrue(result["verified"])
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertFalse(self.pointer.asked)
+        self.assertNotIn("target", [q for q, _ in self.decider.asked])
+
+    async def test_background_app_name_cannot_click_an_unrelated_number_or_icon(self) -> None:
+        self.live._target = ControlTarget("com.apple.TextEdit", "TextEdit", 42)
+        for label in ("TextEdit", "TextEdit app", "the TextEdit app icon"):
+            point, _, refusal = await self.live._where({"target": label, "element": 1})
+            self.assertIsNone(point)
+            self.assertIn("already selected", refusal)
+        self.assertFalse(self.pointer.asked)
+
+    async def test_vision_hit_is_checked_at_the_real_point_and_not_repeated_by_number(self) -> None:
+        self.pointer.at = [89, 90]
+        self.decider.choice = "none of these"
+        result, _ = await self.live.act("click", {"target": "the heavy type icon"})
+        self.assertTrue(result["verified"], result)
+        self.assertEqual(self.live.via["pointer"], 1)
+        duplicate, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(duplicate["already_done"])
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertNotEqual(self.clicks()[0][1], self.elements.elements[0].centre.x)
+
+    async def test_a_covered_pixel_does_not_verify_an_underlying_toggle(self) -> None:
+        self.pointer.at = [89, 90]
+        self.decider.choice = "none of these"
+        self.elements.under = [("AXButton", "Overlay")]
+        result, _ = await self.live.act("click", {"target": "the heavy type icon"})
+        self.assertNotIn("verified", result)
+
+    async def test_changed_state_prevents_reusing_success(self) -> None:
+        await self.live.act("click", {"element": 1})
+        self.elements.state = (12, "off")
+        await self.live.act("click", {"element": 1})
+        self.assertEqual(len(self.clicks()), 2)
+
+    async def test_unreadable_unchanged_or_another_window_falls_back(self) -> None:
+        for state in [None, (12, "off"), (13, "on")]:
+            self.elements.state = (12, "off")
+            self.driver.during_input = lambda: setattr(self.elements, "state", state)
+            result, _ = await self.live.act("click", {"element": 1, "expect": "bold toggles"})
+            self.assertNotIn("verified", result)
+            self.assertTrue(result["expected_effect_seen"])
+        self.assertEqual(len(self.clicks()), 3)
+
+    async def test_numeric_label_must_match_and_display_must_append_exact_digit(self) -> None:
+        self.driver.front = "com.apple.calculator"
+        self.text = "Click 2"
+        self.elements.elements = [Element("AXButton", "2", 100, 100, 30, 30), Element("AXButton", "All Clear", 200, 100, 30, 30)]
+        refused, _ = await self.live.act("click", {"target": "2 button", "element": 2})
+        self.assertFalse(refused["ok"])
+        self.assertFalse(self.clicks())
+        self.elements.state = (12, "0")
+        self.driver.during_input = lambda: setattr(self.elements, "state", (12, "3"))
+        wrong, _ = await self.live.act("click", {"target": "Calculator, 2 button"})
+        self.assertNotIn("verified", wrong)
+        self.driver.during_input = lambda: setattr(self.elements, "state", (12, "32"))
+        result, _ = await self.live.act("click", {"target": "the button labeled 2"})
+        self.assertTrue(result["verified"])
+        self.assertIn("32", result["result"])
+        duplicate, _ = await self.live.act("click", {"element": 1})
+        self.assertTrue(duplicate["already_done"])
+        self.assertEqual(len(self.clicks()), 2)
+
+    async def test_an_unseen_number_that_is_also_a_label_needs_disambiguation(self) -> None:
+        self.driver.front = "com.apple.calculator"
+        self.text = "Click 2 once"
+        self.elements.elements = [Element("AXButton", "2", 100, 100, 30, 30), Element("AXButton", "All Clear", 200, 100, 30, 30)]
+        refusal, _ = await self.live.act("click", {"element": 2})
+        self.assertFalse(refusal["ok"])
+        self.assertFalse(self.clicks())
+        self.assertIn("All Clear", refusal["elements"][1])
+        self.assertTrue((await self.live.act("click", {"target": "2"}))[0]["ok"])
+        self.assertAlmostEqual(self.clicks()[0][1], 115, delta=2)
+        self.inputs += 1
+        self.text = "Click All Clear"
+        self.assertTrue((await self.live.act("click", {"element": 2}))[0]["ok"])
+        self.assertAlmostEqual(self.clicks()[1][1], 215, delta=2)
+
+    async def test_real_button_takes_precedence_over_toggle_and_other_app_qualifier_is_preserved(self) -> None:
+        self.elements.elements.append(Element("AXButton", "bold", 300, 100, 20, 20))
+        await self.live.act("click", {"target": "the bold button in TextEdit"})
+        self.assertAlmostEqual(self.clicks()[0][1], 310, delta=2)
+        await self.live.act("click", {"target": "the bold button in Pages"})
+        self.assertEqual([t for q, t in self.decider.asked if q == "target"], ["the bold button in Pages"])
+
+
 class ActionTest(LiveTestCase):
     async def test_a_click_on_an_element_lands_on_its_centre_and_the_result_lists_the_elements(self) -> None:
         result, _ = await self.live.act("click", {"element": 1})
@@ -309,6 +678,137 @@ class ActionTest(LiveTestCase):
         self.assertEqual((snapshot.state, snapshot.summary), ("done", FINISHED.removeprefix("SUMMARY: ")))
 
 
+class DeliveryTest(LiveTestCase):
+    async def test_speech_only_refreshes_the_current_running_job(self) -> None:
+        self.model._stream_s = 30
+        self.live.speech_started()
+        self.assertIsNone(self.live._preload)
+        await self.live.act("scroll", {"direction": "down"})
+        self.elements.elements = [TO]
+        self.live.speech_started()
+        first = self.live._preload
+        self.assertIsNotNone(first)
+        self.live.speech_started()
+        self.assertIs(self.live._preload, first)
+        await until(lambda: self.live._preload is None)
+        self.assertEqual(len(self.live._table.items), 1)
+        self.assertIsNone(self.live._table.get(1))
+        self.assertEqual(self.live._table.get(2)[0], TO)
+        self.assertFalse(self.clicks())
+
+    async def test_reset_discards_inflight_speech_refresh(self) -> None:
+        self.model._stream_s = 30
+        await self.live.act("scroll", {"direction": "down"})
+        old = self.live._table
+        self.elements.elements = [TO]
+        self.live.speech_started()
+        self.live.reset_request()
+        await asyncio.sleep(0)
+        self.assertIsNone(self.live._preload)
+        self.assertIs(self.live._table, old)
+
+    async def test_initial_read_is_discarded_if_the_captured_process_differs(self) -> None:
+        self.live._job_id = "test"
+        self.live._target = ControlTarget("com.example.app", "Example", 13)
+        self.elements.list = lambda pid: [TO] if pid == 42 else [SEND]
+        self.live._start_view()
+        self.assertIsNotNone(self.live._preload)
+        shot = self.driver.shot
+        await self.live._seen("test", shot, Frame(shot.size, self.driver.size), True, 42, None)
+        self.assertEqual(self.live._table.get(1)[0], TO)
+        self.assertIsNone(self.live._preload)
+
+    async def test_a_slow_voice_cannot_block_actions_or_receive_intermediate_images(self) -> None:
+        self.model._stream_s = 30
+        images = []
+        blocked = asyncio.Event()
+        release = asyncio.Event()
+
+        async def show(shot: Screenshot, label: str) -> bool:
+            images.append(shot.data)
+            blocked.set()
+            await release.wait()
+            return True
+
+        self.live._show = show
+        original = self.driver.shot
+
+        def change() -> None:
+            self.driver.shot = Screenshot(self.driver.shot.data + b"x", original.size)
+
+        self.driver.during_input = change
+        for n in (1, 2):
+            result, _ = await asyncio.wait_for(self.live.act("click", {"element": n}), 1)
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["image_current"])
+        self.assertTrue(blocked.is_set())
+        self.assertEqual(images, [original.data])
+        self.assertFalse((await self.live.act("click", {"x": 23, "y": 42}))[0]["ok"])
+        self.assertEqual(len(self.clicks()), 2)
+        release.set()
+        await until(lambda: images == [original.data, self.driver.shot.data])
+        self.assertTrue((await self.live.act("click", {"x": 23, "y": 42}))[0]["ok"])
+
+    async def test_gate_sends_only_latest_and_ax_refreshes_even_before_delivery(self) -> None:
+        self.model._stream_s = 30
+        self.live._frame_delay = lambda: 0.01
+        images = []
+
+        async def show(shot: Screenshot, label: str) -> bool:
+            images.append(shot.data)
+            return True
+
+        self.live._show = show
+        await self.live.act("click", {"element": 1})
+        self.elements.elements = [TO]
+        self.driver.shot = Screenshot(self.driver.shot.data + b"new", self.driver.shot.size)
+        result, _ = await self.live.act("scroll", {"direction": "down"})
+        self.assertEqual(len(result["elements"]), 1)
+        self.assertIn('"To"', result["elements"][0])
+        self.assertFalse(images)
+        self.live._frame_delay = lambda: 0
+        await until(lambda: bool(images))
+        self.assertEqual(images, [self.driver.shot.data])
+
+    async def test_queued_frame_is_discarded_on_denial_and_job_end(self) -> None:
+        self.live._frame_delay = lambda: 60
+        await self.live.act("click", {"element": 1})
+        sender = self.live._sender
+        self.driver.front = "com.apple.Terminal"
+        await until(lambda: self.live._shot is None)
+        await until(sender.done)  # cancel() takes effect on the sender's next event-loop turn
+        self.assertTrue(sender.cancelled())
+        self.driver.front = "com.google.Chrome"
+        await until(lambda: self.live._sender is not None)
+        sender = self.live._sender
+        await self.jobs.stop(self.live._job_id)
+        await until(sender.done)
+        self.assertTrue(sender.cancelled())
+        self.assertFalse(self.shown)
+
+    async def test_a_late_pointer_answer_cannot_act_on_a_different_frame(self) -> None:
+        self.decider.choice = "none of these"
+
+        async def point(*_: Any) -> list[int]:
+            self.driver.shot = Screenshot(self.driver.shot.data + b"changed", self.driver.shot.size)
+            await self.model.request([self.model.use("screenshot", {})])
+            return [130, 100]
+
+        self.pointer.point = point
+        result, _ = await self.live.act("click", {"target": "the red dot"})
+        self.assertFalse(result["ok"])
+        self.assertFalse(self.clicks())
+
+    async def test_failed_delivery_does_not_enable_raw_pixels(self) -> None:
+        async def reject(*_: Any) -> bool:
+            return False
+
+        self.live._show = reject
+        self.assertTrue((await self.live.act("click", {"element": 1}))[0]["ok"])
+        self.assertFalse((await self.live.act("click", {"x": 100, "y": 100}))[0]["ok"])
+        self.assertEqual(len(self.clicks()), 1)
+
+
 class FindTest(LiveTestCase):
     async def test_one_element_matching_by_its_words_needs_no_model(self) -> None:
         result, _ = await self.live.act("click", {"target": "the Send button"})
@@ -325,6 +825,99 @@ class FindTest(LiveTestCase):
         self.assertEqual([300 < x < 380 for _, x, *_ in self.clicks()], [True, True])
         target = [text for name, text in self.decider.asked if name == "target"]
         self.assertEqual(target, ["send"])
+
+    async def test_exact_label_and_role_beat_word_overlap(self) -> None:
+        self.elements.elements = [
+            Element("AXButton", "Send later", 300, 100, 80, 30),
+            Element("AXLink", "Send", 500, 100, 80, 30), SEND,
+        ]
+        for description in ("the Send button", "the Send link"):
+            self.assertTrue((await self.live.act("click", {"target": description}))[0]["ok"])
+        for click, expected in zip(self.clicks(), [140, 540], strict=True):
+            self.assertAlmostEqual(click[1], expected, delta=1)
+        self.assertFalse(any(q == "target" for q, _ in self.decider.asked))
+
+    async def test_duplicate_labels_use_only_clear_position_or_group(self) -> None:
+        self.elements.elements = [
+            Element("AXButton", "Edit", 100, 100, 80, 30, group="Sidebar"),
+            Element("AXButton", "Edit", 900, 100, 80, 30, group="Header"),
+            Element("AXButton", "Edit", 900, 700, 80, 30, group="Footer"),
+        ]
+        for desc in ("top-right Edit button", "Edit button in the sidebar", "Edit at the bottom right"):
+            self.assertTrue((await self.live.act("click", {"target": desc}))[0]["ok"])
+        self.assertFalse(any(q == "target" for q, _ in self.decider.asked))
+        for click, (x, y) in zip(self.clicks(), [(940, 115), (140, 115), (940, 715)], strict=True):
+            self.assertAlmostEqual(click[1], x, delta=1)
+            self.assertAlmostEqual(click[2], y, delta=1)
+        await self.live.act("click", {"target": "the rightmost Edit button"})
+        self.assertIn(("target", "the rightmost Edit button"), self.decider.asked)
+
+    async def test_voice_cannot_drop_the_requested_row(self) -> None:
+        self.driver.front = "com.example.Browser"
+        self.elements.elements = [
+            Element("AXCheckBox", "Review", 100, 100, 80, 30),
+            Element("AXCheckBox", "Review", 100, 300, 80, 30),
+        ]
+        for instruction, target, y in [
+            ("In Browser, click the bottom Review button once.", "blue Review button", 315),
+            ("Click Review at the top.", "Review", 115),
+        ]:
+            self.inputs += 1
+            self.text = instruction
+            result, _ = await self.live.act("click", {"target": target})
+            self.assertTrue(result["ok"], result)
+            self.assertAlmostEqual(self.clicks()[-1][2], y, delta=1)
+        self.assertFalse(self.pointer.asked)
+        self.assertNotIn("target", [q for q, _ in self.decider.asked])
+        self.assertIn("risk", [q for q, _ in self.decider.asked])
+
+    async def test_late_transcript_supplies_position_for_a_duplicate(self) -> None:
+        self.text = ""
+        self.elements.elements = [
+            Element("AXButton", "Details", 100, 100, 80, 30),
+            Element("AXButton", "Details", 300, 100, 80, 30),
+        ]
+
+        async def transcript() -> None:
+            self.text = "Click the rightmost Details button."
+
+        self.live._wait_for_transcript = transcript
+        result, _ = await self.live.act("click", {"target": "Details"})
+        self.assertTrue(result["ok"], result)
+        self.assertAlmostEqual(self.clicks()[0][1], 340, delta=1)
+
+    async def test_spatial_ties_and_conflicting_numbers_do_not_click(self) -> None:
+        self.elements.elements = [
+            Element("AXButton", "Edit", 100, 100, 80, 30),
+            Element("AXButton", "Edit", 100, 300, 80, 30),
+        ]
+        self.text = "Click the bottom Edit button."
+        result, _ = await self.live.act("click", {"element": 1, "target": "Edit"})
+        self.assertFalse(result["ok"])
+        self.inputs += 1
+        self.text = "Click the leftmost Edit button."
+        result, _ = await self.live.act("click", {"target": "Edit"})
+        self.assertFalse(result["ok"])
+        self.assertFalse(self.clicks())
+        self.assertFalse(self.pointer.asked)
+
+    async def test_position_in_a_multi_step_request_does_not_override_next_target(self) -> None:
+        self.elements.elements = [
+            Element("AXButton", "Details", 100, 100, 80, 30),
+            Element("AXButton", "Details", 100, 300, 80, 30),
+        ]
+        self.text = "Click the top Details button and then the bottom one."
+        result, _ = await self.live.act("click", {"target": "bottom Details button"})
+        self.assertTrue(result["ok"], result)
+        self.assertAlmostEqual(self.clicks()[0][2], 315, delta=1)
+
+    async def test_a_weak_partial_match_cannot_click_without_resolution(self) -> None:
+        self.decider.choice = "none of these"
+        for desc in ("Send later", "Send link", "rightmost Send button"):
+            result, _ = await self.live.act("click", {"target": desc})
+            self.assertFalse(result["ok"])
+            self.assertIn(("target", desc), self.decider.asked)
+        self.assertFalse(self.clicks())
 
     async def test_what_the_elements_lack_the_pointer_finds_in_the_image(self) -> None:
         self.decider.choice = "none of these"
@@ -593,6 +1186,45 @@ class RouteTest(LiveTestCase):
         self.assertEqual(self.clicks(), [])
         self.assertEqual((self.live.routes, self.live.escalations), ({"task": 1}, {"the decision model judged it a long task": 1}))
         self.assertFalse(self.live.owns(result["job_id"]))
+
+    async def test_direct_click_skips_the_router_but_still_needs_risk_approval(self) -> None:
+        self.text, self.decider.risk = "In TextEdit, click the Bold button once.", 4.0
+        self.elements.elements = [Element("AXCheckBox", "Bold", 100, 100, 20, 20)]
+        result, _ = await self.live.act("click", {"target": "Bold"})
+        self.assertTrue(result["needs_confirmation"])
+        self.assertFalse(self.clicks())
+        self.assertEqual([q for q, _ in self.decider.asked], ["risk"])
+
+    async def test_conditional_compound_and_risky_requests_still_route(self) -> None:
+        for text in ("Click Bold and then click Italic", "Click Send", "Click Archive if it is empty",
+                     "In Preview, click Zoom In twice", "Click every row", "Click the first link. Read it."):
+            self.decider.asked.clear()
+            await self.live._choose_route(text)
+            self.assertEqual(self.decider.asked, [("route", text)])
+
+    async def test_parallel_state_read_does_not_release_input_before_risk(self) -> None:
+        self.text = "Click Bold"
+        self.elements.elements = [Element("AXCheckBox", "Bold", 100, 100, 20, 20)]
+        started, read, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        original = self.decider.decide
+
+        async def risk(*args: Any, **kwargs: Any) -> Any:
+            started.set()
+            await release.wait()
+            return await original(*args, **kwargs)
+
+        async def state(element: Element) -> None:
+            read.set()
+
+        self.decider.decide, self.live._click_state = risk, state
+        task = asyncio.create_task(self.live.act("click", {"target": "Bold"}))
+        try:
+            await asyncio.wait_for(asyncio.gather(started.wait(), read.wait()), 2)
+            self.assertFalse(self.clicks())
+        finally:
+            release.set()
+            await task
+        self.assertEqual(len(self.clicks()), 1)
 
     async def test_an_unrelated_front_app_cannot_receive_retries_or_a_handoff(self) -> None:
         result, _ = await self.live.act("open_app", {"app": "Notes"})
@@ -997,6 +1629,7 @@ class InstructionsTest(unittest.TestCase):
             self.assertNotIn(filler, escalates)
         background = voice_instructions(look_closely=True, tasks=True, control=True, control_background=True, control_live=True)
         self.assertIn("choose it with open_app, by its name.", background)
+        self.assertIn("requested control label in target", background)
         with self.assertRaises(ValueError):
             voice_instructions(look_closely=True, tasks=True, control=True, control_dry_run=True, control_live=True)
 

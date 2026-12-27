@@ -1,0 +1,201 @@
+build,app,sample,ms,width,height,fallback,sips
+before,Calculator,1,217.3,800,1280,1,1
+before,Calculator,2,176.4,800,1280,1,1
+before,Calculator,3,173.7,800,1280,1,1
+before,Calculator,4,173.6,800,1280,1,1
+before,Calculator,5,166.0,800,1280,1,1
+before,Calculator,6,159.6,800,1280,1,1
+before,Calculator,7,162.4,800,1280,1,1
+before,Calculator,8,159.6,800,1280,1,1
+before,Calculator,9,160.3,800,1280,1,1
+before,Calculator,10,164.2,800,1280,1,1
+cap,Calculator,1,281.4,800,1280,0,0
+cap,Calculator,2,61.0,800,1280,0,0
+cap,Calculator,3,58.8,800,1280,0,0
+cap,Calculator,4,57.1,800,1280,0,0
+cap,Calculator,5,56.9,800,1280,0,0
+cap,Calculator,6,58.4,800,1280,0,0
+cap,Calculator,7,53.5,800,1280,0,0
+cap,Calculator,8,55.1,800,1280,0,0
+cap,Calculator,9,56.0,800,1280,0,0
+cap,Calculator,10,58.4,800,1280,0,0
+cap,Calculator,11,271.9,800,1280,0,0
+cap,Calculator,12,62.7,800,1280,0,0
+cap,Calculator,13,58.5,800,1280,0,0
+cap,Calculator,14,54.5,800,1280,0,0
+cap,Calculator,15,60.7,800,1280,0,0
+cap,Calculator,16,59.4,800,1280,0,0
+cap,Calculator,17,57.7,800,1280,0,0
+cap,Calculator,18,54.6,800,1280,0,0
+cap,Calculator,19,55.1,800,1280,0,0
+cap,Calculator,20,57.7,800,1280,0,0
+before,Calculator,11,206.5,800,1280,1,1
+before,Calculator,12,160.0,800,1280,1,1
+before,Calculator,13,157.0,800,1280,1,1
+before,Calculator,14,162.0,800,1280,1,1
+before,Calculator,15,161.9,800,1280,1,1
+before,Calculator,16,160.6,800,1280,1,1
+before,Calculator,17,165.6,800,1280,1,1
+before,Calculator,18,176.7,800,1280,1,1
+before,Calculator,19,176.4,800,1280,1,1
+before,Calculator,20,180.9,800,1280,1,1
+before,TextEdit,1,232.0,908,1280,1,1
+before,TextEdit,2,166.8,908,1280,1,1
+before,TextEdit,3,167.2,908,1280,1,1
+before,TextEdit,4,169.7,908,1280,1,1
+before,TextEdit,5,164.5,908,1280,1,1
+before,TextEdit,6,168.5,908,1280,1,1
+before,TextEdit,7,169.4,908,1280,1,1
+before,TextEdit,8,172.6,908,1280,1,1
+before,TextEdit,9,166.1,908,1280,1,1
+before,TextEdit,10,164.9,908,1280,1,1
+cap,TextEdit,1,273.3,908,1280,0,0
+cap,TextEdit,2,59.7,908,1280,0,0
+cap,TextEdit,3,50.5,908,1280,0,0
+cap,TextEdit,4,59.3,908,1280,0,0
+cap,TextEdit,5,57.1,908,1280,0,0
+cap,TextEdit,6,57.9,908,1280,0,0
+cap,TextEdit,7,59.4,908,1280,0,0
+cap,TextEdit,8,60.6,908,1280,0,0
+cap,TextEdit,9,58.2,908,1280,0,0
+cap,TextEdit,10,59.6,908,1280,0,0
+cap,TextEdit,11,277.3,908,1280,0,0
+cap,TextEdit,12,60.2,908,1280,0,0
+cap,TextEdit,13,61.1,908,1280,0,0
+cap,TextEdit,14,56.5,908,1280,0,0
+cap,TextEdit,15,53.6,908,1280,0,0
+cap,TextEdit,16,54.5,908,1280,0,0
+cap,TextEdit,17,53.8,908,1280,0,0
+cap,TextEdit,18,55.0,908,1280,0,0
+cap,TextEdit,19,54.8,908,1280,0,0
+cap,TextEdit,20,56.9,908,1280,0,0
+before,TextEdit,11,232.5,908,1280,1,1
+before,TextEdit,12,166.6,908,1280,1,1
+before,TextEdit,13,178.6,908,1280,1,1
+before,TextEdit,14,175.2,908,1280,1,1
+before,TextEdit,15,171.9,908,1280,1,1
+before,TextEdit,16,179.1,908,1280,1,1
+before,TextEdit,17,173.6,908,1280,1,1
+before,TextEdit,18,171.8,908,1280,1,1
+before,TextEdit,19,162.1,908,1280,1,1
+before,TextEdit,20,160.7,908,1280,1,1
+before,Preview,1,239.9,833,1280,1,1
+before,Preview,2,183.1,833,1280,1,1
+before,Preview,3,185.8,833,1280,1,1
+before,Preview,4,181.4,833,1280,1,1
+before,Preview,5,187.0,833,1280,1,1
+before,Preview,6,183.9,833,1280,1,1
+before,Preview,7,189.1,833,1280,1,1
+cap,Preview,1,282.8,833,1280,0,0
+cap,Preview,2,63.4,833,1280,0,0
+cap,Preview,3,62.4,833,1280,0,0
+cap,Preview,4,59.8,833,1280,0,0
+cap,Preview,5,62.5,833,1280,0,0
+cap,Preview,6,63.9,833,1280,0,0
+cap,Preview,7,60.2,833,1280,0,0
+cap,Preview,8,290.7,833,1280,0,0
+cap,Preview,9,58.5,833,1280,0,0
+cap,Preview,10,64.3,833,1280,0,0
+cap,Preview,11,63.0,833,1280,0,0
+cap,Preview,12,63.7,833,1280,0,0
+cap,Preview,13,58.6,833,1280,0,0
+cap,Preview,14,68.5,833,1280,0,0
+before,Preview,8,246.4,833,1280,1,1
+before,Preview,9,183.9,833,1280,1,1
+before,Preview,10,182.7,833,1280,1,1
+before,Preview,11,182.2,833,1280,1,1
+before,Preview,12,179.1,833,1280,1,1
+before,Preview,13,181.7,833,1280,1,1
+before,Preview,14,184.7,833,1280,1,1
+before,Safari,1,222.4,1280,705,1,1
+before,Safari,2,171.0,1280,705,1,1
+before,Safari,3,172.9,1280,705,1,1
+before,Safari,4,172.8,1280,705,1,1
+before,Safari,5,172.9,1280,705,1,1
+before,Safari,6,168.1,1280,705,1,1
+before,Safari,7,171.6,1280,705,1,1
+before,Safari,8,169.7,1280,705,1,1
+before,Safari,9,176.4,1280,705,1,1
+cap,Safari,1,281.6,1280,705,0,0
+cap,Safari,2,63.1,1280,705,0,0
+cap,Safari,3,60.5,1280,705,0,0
+cap,Safari,4,59.4,1280,705,0,0
+cap,Safari,5,56.7,1280,705,0,0
+cap,Safari,6,63.6,1280,705,0,0
+cap,Safari,7,63.4,1280,705,0,0
+cap,Safari,8,62.5,1280,705,0,0
+cap,Safari,9,64.4,1280,705,0,0
+cap,Safari,10,281.0,1280,705,0,0
+cap,Safari,11,61.3,1280,705,0,0
+cap,Safari,12,59.8,1280,705,0,0
+cap,Safari,13,59.1,1280,705,0,0
+cap,Safari,14,60.5,1280,705,0,0
+cap,Safari,15,58.2,1280,705,0,0
+cap,Safari,16,62.8,1280,705,0,0
+cap,Safari,17,55.2,1280,705,0,0
+cap,Safari,18,58.8,1280,705,0,0
+before,Safari,10,227.9,1280,705,1,1
+before,Safari,11,177.9,1280,705,1,1
+before,Safari,12,173.2,1280,705,1,1
+before,Safari,13,181.2,1280,705,1,1
+before,Safari,14,170.1,1280,705,1,1
+before,Safari,15,174.0,1280,705,1,1
+before,Safari,16,170.5,1280,705,1,1
+before,Safari,17,168.9,1280,705,1,1
+before,Safari,18,174.9,1280,705,1,1
+before,Google Chrome,1,231.8,1280,1190,1,1
+before,Google Chrome,2,175.9,1280,1190,1,1
+before,Google Chrome,3,172.1,1280,1190,1,1
+before,Google Chrome,4,179.7,1280,1190,1,1
+before,Google Chrome,5,180.6,1280,1190,1,1
+before,Google Chrome,6,177.5,1280,1190,1,1
+before,Google Chrome,7,177.2,1280,1190,1,1
+before,Google Chrome,8,171.6,1280,1190,1,1
+before,Google Chrome,9,174.8,1280,1190,1,1
+before,Google Chrome,10,175.2,1280,1190,1,1
+before,Google Chrome,11,172.6,1280,1190,1,1
+cap,Google Chrome,1,275.7,1280,1191,0,0
+cap,Google Chrome,2,60.2,1280,1191,0,0
+cap,Google Chrome,3,60.0,1280,1191,0,0
+cap,Google Chrome,4,58.8,1280,1191,0,0
+cap,Google Chrome,5,59.2,1280,1191,0,0
+cap,Google Chrome,6,59.4,1280,1191,0,0
+cap,Google Chrome,7,52.8,1280,1191,0,0
+cap,Google Chrome,8,55.9,1280,1191,0,0
+cap,Google Chrome,9,59.1,1280,1191,0,0
+cap,Google Chrome,10,60.2,1280,1191,0,0
+cap,Google Chrome,11,59.5,1280,1191,0,0
+cap,Google Chrome,12,287.7,1280,1191,0,0
+cap,Google Chrome,13,54.8,1280,1191,0,0
+cap,Google Chrome,14,58.4,1280,1191,0,0
+cap,Google Chrome,15,56.7,1280,1191,0,0
+cap,Google Chrome,16,62.8,1280,1191,0,0
+cap,Google Chrome,17,63.6,1280,1191,0,0
+cap,Google Chrome,18,61.6,1280,1191,0,0
+cap,Google Chrome,19,57.4,1280,1191,0,0
+cap,Google Chrome,20,55.4,1280,1191,0,0
+cap,Google Chrome,21,59.7,1280,1191,0,0
+cap,Google Chrome,22,59.5,1280,1191,0,0
+before,Google Chrome,12,222.0,1280,1190,1,1
+before,Google Chrome,13,182.1,1280,1190,1,1
+before,Google Chrome,14,182.0,1280,1190,1,1
+before,Google Chrome,15,180.2,1280,1190,1,1
+before,Google Chrome,16,178.8,1280,1190,1,1
+before,Google Chrome,17,173.2,1280,1190,1,1
+before,Google Chrome,18,174.8,1280,1190,1,1
+before,Google Chrome,19,170.9,1280,1190,1,1
+before,Google Chrome,20,175.7,1280,1190,1,1
+before,Google Chrome,21,174.5,1280,1190,1,1
+before,Google Chrome,22,178.3,1280,1190,1,1
+before,Finder,1,232.0,1280,606,1,1
+before,Finder,2,171.1,1280,606,1,1
+before,Finder,3,168.6,1280,606,1,1
+cap,Finder,1,279.9,1280,607,0,0
+cap,Finder,2,60.1,1280,607,0,0
+cap,Finder,3,62.1,1280,607,0,0
+cap,Finder,4,289.3,1280,607,0,0
+cap,Finder,5,64.3,1280,607,0,0
+cap,Finder,6,64.1,1280,607,0,0
+before,Finder,4,212.0,1280,606,1,1
+before,Finder,5,172.7,1280,606,1,1
+before,Finder,6,175.5,1280,606,1,1

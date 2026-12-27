@@ -263,6 +263,12 @@ class TextTest(BackendTestCase):
 
 
 class ToolResultTest(BackendTestCase):
+    async def test_verified_click_keeps_the_plain_xai_response_request(self) -> None:
+        await self.tool_call()
+        result = {"verified": True, "acknowledgment": "Pressed 7."}
+        self.assertTrue(await self.backend.send_tool_result("call_1", "click", result, "when_idle"))
+        self.assertEqual(self.provider.last.after_handshake()[-1], {"type": "response.create"})
+
     async def test_result_carries_a_client_id_and_asks_for_a_reply(self) -> None:
         await self.tool_call()
         self.assertTrue(await self.backend.send_tool_result("call_1", "get_weather", {"temp": 21}, "when_idle"))

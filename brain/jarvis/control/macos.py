@@ -1,7 +1,7 @@
 """The real driver of control jobs on macOS: Quartz through ctypes, and three system tools.
 
 ``QuartzReader``, ``QuartzEvents`` and ``Quartz`` (and, for background mode, ``macos_background``) are
-the only code that calls the operating system's input and screen APIs. Their names and constants come
+the bindings for input and display geometry. Their names and constants come
 from the macOS SDK headers:
 
 - CoreGraphics: CGMainDisplayID and CGDisplayBounds (CGDirectDisplay.h) for the main display's size in
@@ -25,10 +25,9 @@ checks that Accessibility is still granted, and every screenshot that Screen Rec
 without them macOS drops posted events and captures only the desktop picture, without an error.
 
 ``MacScreen`` holds the reads alone, on a ``QuartzReader`` that binds no input function: a dry run is
-built on it. ``MacDriver`` adds the mouse and keyboard on a ``Quartz``. ``MacScreen`` runs
-``/usr/sbin/screencapture`` (main display only, no sound) into a private 0700 folder, shrinks the
-picture to a JPEG with ``/usr/bin/sips``, reads it and removes both files at once, also on every error
-path; and asks ``/usr/bin/lsappinfo`` for the frontmost application.
+built on it. ``MacDriver`` adds the mouse and keyboard on a ``Quartz``. ``MacScreen`` uses ScreenCaptureKit in
+memory. For explicit PNG saves and as a fallback it uses ``screencapture`` and ``sips`` with a private
+0700 temporary folder. It asks ``lsappinfo`` for the frontmost application.
 """
 
 from __future__ import annotations
@@ -43,9 +42,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from jarvis.control import native_capture
 from jarvis.control.driver import Button, DriverError, Screenshot, ScrollDirection
 from jarvis.control.geometry import ImageSize, Point, ScreenSize, fits_model, jpeg_size
 from jarvis.control.keys import MODIFIER_KEY_CODES, KeyCombo, Modifier
@@ -281,6 +282,10 @@ class MacScreen:
         self._quartz = QuartzReader() if quartz is None else quartz
         self._run = run
         self._temp_root = temp_root
+        # An injected runner owns all capture operations (including in hardware-free tests).
+        self._filters = native_capture.WindowFilter()
+        self._scale_png = native_capture.scale_png if run is subprocess.run else None
+        self._native = partial(native_capture.capture, filters=self._filters) if run is subprocess.run else None
 
     def screen_size(self) -> ScreenSize:
         return self._quartz.main_display_size()
@@ -304,14 +309,26 @@ class MacScreen:
         return parse_bundle_id(info.stdout) if info.returncode == 0 else None
 
     def screenshot(self, long_edge: int) -> Screenshot:
-        return Screenshot(*self._capture(["-m"], long_edge))
+        return Screenshot(*self._capture(None, long_edge))
 
-    def _capture(self, what: list[str], long_edge: int, keep: Path | None = None) -> tuple[bytes, ImageSize]:
-        """A JPEG of what ``screencapture`` captures with the options ``what`` (the main display, or one
-        window), shrunk so that its long edge is at most ``long_edge`` pixels, and its size. With ``keep`` the
-        full-size PNG is written there and kept (take_screenshot); otherwise it is removed at once."""
+    def _capture(self, window_id: int | None, long_edge: int, keep: Path | None = None) -> tuple[bytes, ImageSize]:
+        """One window by ID or the main display (None), as a scaled JPEG and its size.
+        With ``keep``, save the full-size PNG too (take_screenshot)."""
         if not self._quartz.screen_capture_granted():
+            self._filters.bind(None)
             raise DriverError(NO_SCREEN_RECORDING)
+        if keep is None and self._native is not None:
+            try:
+                return self._native(window_id, long_edge, JPEG_QUALITY)
+            except Exception as exc:
+                self._filters.bind(None)
+                # A missing framework or stuck callback should not slow down every subsequent step.
+                if isinstance(exc, (ImportError, AttributeError, TimeoutError)):
+                    self._native = None
+                log.warning("ScreenCaptureKit unavailable (%s), using screencapture", type(exc).__name__)
+                if not self._quartz.screen_capture_granted():
+                    raise DriverError(NO_SCREEN_RECORDING) from None
+        what = ["-m"] if window_id is None else ["-o", "-l", str(window_id)]
         try:
             folder = Path(tempfile.mkdtemp(prefix="jarvis-screen-", dir=self._temp_root))
         except OSError as exc:
@@ -320,6 +337,12 @@ class MacScreen:
         try:
             folder.chmod(0o700)
             self._tool([SCREENCAPTURE, "-x", *what, "-t", "png", str(raw)], "screencapture")
+            if keep is None and self._scale_png is not None:
+                try:
+                    return self._scale_png(str(raw), long_edge, JPEG_QUALITY)
+                except Exception as exc:
+                    log.warning("ImageIO unavailable (%s), using sips", type(exc).__name__)
+                    self._scale_png = None
             self._tool(
                 [SIPS, "-s", "format", "jpeg", "-s", "formatOptions", str(JPEG_QUALITY), "-Z", str(long_edge), str(raw), "--out", str(small)],
                 "sips",

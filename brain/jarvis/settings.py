@@ -197,6 +197,8 @@ class StartOptions:
     echo_guard: str = DEFAULT_ECHO_GUARD
     # --control-loop: control jobs on the old screenshot loop instead of live control (config.Config.control_loop).
     control_loop: bool = False
+    allow_browser: bool = False
+    proactive: bool = False
     # --control-route and --control-fast-steps (config.Config.control_route, control_fast_steps).
     control_route: str = "auto"
     control_fast_steps: int = 8

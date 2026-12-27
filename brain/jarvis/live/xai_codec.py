@@ -236,7 +236,9 @@ class XaiDecoder(oc.Decoder):
         super()._reset_connection()
         self.held_response = False  # a response was asked for while tool calls were open
 
-    def request_response(self) -> None:
+    def request_response(self, *, acknowledge: bool = False) -> None:
+        # Keep xAI's plain response.create even for a verified click. The per-response
+        # tool choice and readback instructions are specific to the OpenAI adapter.
         if self._pending_calls:
             self._hold_response()
             return

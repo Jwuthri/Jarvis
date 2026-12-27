@@ -133,6 +133,7 @@ class _Queued:
     events: list[dict[str, Any]]
     needs_silence: bool  # notify waits until the user has been silent for NOTIFY_SILENCE_S
     call_id: str | None = None  # set for a when_idle tool result
+    acknowledge: bool = False
 
 
 class OpenAIRealtimeBackend:
@@ -337,7 +338,8 @@ class OpenAIRealtimeBackend:
         elif scheduling == "interrupt":
             await self._respond_now([event])
         else:
-            self._queued.append(_Queued([event], needs_silence=False, call_id=call_id))
+            acknowledge = name == "click" and bool(result.get("acknowledgment")) and "verified" in result
+            self._queued.append(_Queued([event], needs_silence=False, call_id=call_id, acknowledge=acknowledge))
             await self._drain()
         return True
 
@@ -571,10 +573,10 @@ class OpenAIRealtimeBackend:
             await self._send(event)
         await self._request_response()
 
-    async def _request_response(self) -> None:
+    async def _request_response(self, *, acknowledge: bool = False) -> None:
         """Send response.create, or have it follow the running response's done (see Decoder.request_response)."""
         # Marked before sending: the reader may see response.created before this coroutine resumes.
-        self.decoder.request_response()
+        self.decoder.request_response(acknowledge=acknowledge)
         await self._send_outgoing()
 
     def _buffer_mic(self, pcm: bytes) -> None:
@@ -652,7 +654,7 @@ class OpenAIRealtimeBackend:
                         await self._send(event)
                 if self._queue_epoch != epoch:
                     return
-                await self._request_response()
+                await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge)
             except TransportClosed:
                 self._queued.extendleft(reversed(sent))  # the reader reconnects, then drains again
 

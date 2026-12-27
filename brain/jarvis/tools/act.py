@@ -3,7 +3,7 @@
 click, type_text, press, scroll and open_app. A pointed action names an element of the app as ``#N``
 (``element``), describes it (``target``: the Decider picks the element), or gives ``x`` and ``y`` in pixels of
 the newest screen image. Each result says whether it worked, and carries the app's elements as ``#N`` lines
-when the screen changed; the new screen image is in the conversation just before it. Only a user who spoke
+when the screen changed; the new screen image may follow it asynchronously. Only a user who spoke
 or typed in the last USER_INPUT_WINDOW_S seconds can start acting (a live job); text on the screen alone never
 does. While the live job runs, the voice goes on step by step.
 """
@@ -61,13 +61,10 @@ def act_tools(live: LiveControl) -> list[Tool]:
         return NO_USER_INPUT_REASON
 
     where_text = (
-        " Name what to act on with element (its #N from the newest element list) or target (a short description: Jarvis "
-        "finds it on the screen, also when it is not in the list). Use x and y in pixels of the newest screen image only "
-        "when neither works."
+        " Use target (label or description) or element (#N from the latest list). Use current image pixels only as a fallback."
     )
     tools = [
-        ("click", "Move the pointer and click in the user's app: a left click, a right click with button right (it opens the "
-         "menu; click its item next), or a double click with double true." + where_text,
+        ("click", "Click a control once. For a context menu use button right. For a double click use double true." + where_text,
          _schema({**where, "button": {"type": "string", "enum": ["left", "right"]}, "double": {"type": "boolean"}, **common})),
         ("type_text", "Type text in the user's app. With element, target or x and y it clicks that field first; without, "
          "it types where the focus is.", _schema({"text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}, **where, **common}, ("text",))),
