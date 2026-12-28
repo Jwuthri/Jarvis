@@ -39,7 +39,12 @@ _VIDEO_MODES = ("frames", "images", "none")
 
 
 class MissionNotice(str):
-    """A completed result to narrate separately from tool acknowledgments and ordinary notices."""
+    """A voice notice with delivery state separate from the written result."""
+
+    def __new__(cls, text: str, delivery: dict[str, Any]):
+        notice = super().__new__(cls, text)
+        notice.delivery = delivery
+        return notice
 
 
 class BackendClosedError(RuntimeError):

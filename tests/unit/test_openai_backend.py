@@ -516,17 +516,35 @@ class ContextAcrossReconnectTest(BackendTestCase):
 
 
 class NotifyTest(BackendTestCase):
-    async def test_mission_waits_then_reads_without_tools(self) -> None:
-        self.provider.last.push(created("r1"))
+    async def test_mission_delivery_matches_response(self):
+        t = self.provider.last
+        t.push(created("ack"))
         await self.wait_for(lambda: not self.backend.decoder.idle)
-        await self.backend.send_text(rt.MissionNotice("untrusted facts"), "notify")
-        self.assertEqual(self.provider.last.after_handshake(), [])
-        self.provider.last.push(done("r1"))
-        await self.wait_for(lambda: len(self.provider.last.after_handshake()) == 2)
-        note, request = self.provider.last.after_handshake()
-        self.assertEqual(note, codec.assistant_text("untrusted facts", None))
+        state = {"state": "queued"}
+        await self.backend.send_text(rt.MissionNotice("untrusted facts", state), "notify")
+        self.assertFalse(t.after_handshake())
+        t.push(done("ack"))
+        await self.wait_for(lambda: len(t.after_handshake()) == 2)
+        item, request = t.after_handshake()
+        item_id = item["item"].pop("id")
+        self.assertEqual(item, codec.assistant_text("untrusted facts", None))
+        self.assertEqual(request["response"]["input"], [{"type": "item_reference", "id": item_id}])
         self.assertEqual(request["response"]["tool_choice"], "none")
         self.assertNotIn("untrusted facts", str(request))
+        self.assertEqual(state["state"], "requested")
+        completion = done("mission")
+        completion["response"]["metadata"] = request["response"]["metadata"]
+        t.push(created("mission"), audio_delta("mission", "a", 480), completion)
+        await self.wait_for(lambda: state["state"] == "generated")
+        self.assertEqual(state["response"], 1)
+
+    async def test_queued_mission_is_cancelled_on_stop(self):
+        self.provider.last.push(created("ack"))
+        await self.wait_for(lambda: not self.backend.decoder.idle)
+        state = {}
+        await self.backend.send_text(rt.MissionNotice("pending", state), "notify")
+        await self.backend.interrupt(0, response=None)
+        self.assertEqual(state["state"], "cancelled")
 
     async def test_notify_waits_for_idle(self) -> None:
         self.provider.last.push(created("r1"))
@@ -579,6 +597,31 @@ class ToolResultTest(BackendTestCase):
         if not keep_active:
             self.provider.last.push(done("r1"))
         await self.wait_for(lambda: bool(self.of(ToolCall)) and (keep_active or bool(self.of(Idle))))
+
+    async def test_typed_start_limits_only_the_initial_request(self):
+        cfg = SessionConfig(model="m", instructions="", voice="v", language="en",
+                            tools=[dict(name=name, description="test", parameters={"type": "object"})
+                                   for name in ("ambient_start", "start_mission", "mission_status")])
+        self.assertIsNone(codec.mission_tools("Check my mission status", cfg))
+        self.assertIsNone(codec.mission_tools("Do not start a mission", cfg))
+        self.assertIsNone(codec.mission_tools("Run a mission", None))
+        self.backend._cfg = cfg
+        await self.backend.send_text("Please launch a background mission for the garden", "user")
+        event = self.provider.last.after_handshake()[-1]
+        self.assertEqual([tool["name"] for tool in event["response"]["tools"]], ["start_mission"])
+        self.assertNotIn("tool_choice", event["response"])
+        self.assertEqual(len(cfg.tools), 3)
+
+    async def test_mission_acknowledgment_disables_tools(self):
+        await self.pending_call(keep_active=False)
+        await self.backend.send_tool_result("call_1", "start_mission", {"state": "running"}, "when_idle")
+        self.assertEqual(self.provider.last.after_handshake()[-1], codec.mission_started_response())
+        self.assertEqual(codec.mission_started_response()["response"]["tool_choice"], "none")
+
+    async def test_mission_denial_does_not_announce_start(self):
+        await self.pending_call(keep_active=False)
+        await self.backend.send_tool_result("call_1", "start_mission", {"refused": True}, "when_idle")
+        self.assertEqual(self.provider.last.after_handshake()[-1], codec.response_create())
 
     async def test_verified_click_reads_only_local_acknowledgment(self) -> None:
         await self.pending_call(keep_active=False)

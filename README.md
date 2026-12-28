@@ -809,7 +809,11 @@ offline sessions disable these tools.
 Jarvie can produce a short brief, comparison, plan or draft. One mission runs at a
 time. Two workers read approved window content and a third finds relationships up
 to two steps from the project. The planner and workers use the decision model.
-OpenAI `gpt-4.1-mini` writes the answer. Jarvie reads the windows and graph again
+OpenAI `gpt-4.1-mini` helps plan calculations and writes the answer.
+Jarvie handles short factual plans, simple clock calculations and itemized
+dollar budgets locally. It checks ambiguous project labels before approval.
+It checks quantities and meaning before delivery. If a draft fails verification,
+the writer can make one focused edit, which Jarvie checks again. Jarvie reads the windows and graph again
 and requests a consistency check before reporting. These checks can miss errors.
 Review the result before acting. Missions do not send messages or change app data.
 
@@ -822,7 +826,9 @@ Relationships live in `memory/relationships.jsonl` under the state directory.
 The file holds up to 500 approved links. Ask “Who is connected to Exhibits in
 Orion?” or “Forget the relationships for Exhibits in Orion.” Omitting the entity
 on an approved deletion clears all links for that project. This leaves transcripts,
-summaries and observed activity unchanged. See the [30-mission comparison](docs/bench-missions-ab.md)
+summaries and observed activity unchanged. See the [mission reliability benchmark](docs/bench-mission-five.md),
+[selective planning and verification benchmark](docs/bench-mission-select.md),
+[50-mission planning benchmark](docs/bench-mission-fifty.md), [voice, verification and arithmetic benchmark](docs/bench-mission-three.md), [capture comparison](docs/bench-mission-capture.md), [30-mission comparison](docs/bench-missions-ab.md)
 and [earlier mission benchmark](docs/bench-missions.md).
 
 ### Visual suggestions across two apps

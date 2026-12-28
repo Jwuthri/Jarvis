@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import secrets
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -27,6 +28,7 @@ from jarvis.live.base import (
     Error,
     LiveEvent,
     MissionNotice,
+    ResponseDone,
     Ready,
     SessionConfig,
     TextKind,
@@ -136,7 +138,8 @@ class _Queued:
     call_id: str | None = None  # set for a when_idle tool result
     acknowledge: bool = False
     answer_only: bool = False
-    mission: bool = False
+    mission: MissionNotice | None = None
+    mission_started: bool = False
 
 
 def terminal_result(name, result):
@@ -238,6 +241,7 @@ class OpenAIRealtimeBackend:
         self._images: deque[str] = deque()  # image items in the conversation, oldest first
         self._sending_images: dict[str, bool] = {}  # image items being sent -> clear_images() wants them deleted
         self._last_image_us: int | None = None
+        self._narration: tuple[str, MissionNotice] | None = None
         self._queued: deque[_Queued] = deque()
         # Raised whenever queued items are taken away (a halt, a discard, a reconnect), so a drain
         # that is sending a batch sends no more of it and asks for no response.
@@ -322,9 +326,13 @@ class OpenAIRealtimeBackend:
     async def send_text(self, text: str, kind: TextKind) -> None:
         self._require_open()
         if kind == "notify":
-            mission = isinstance(text, MissionNotice)
-            event = codec.assistant_text(text, None) if mission else codec.notify_text(text)
-            self._queued.append(_Queued([event], needs_silence=True, mission=mission))
+            mission = text if isinstance(text, MissionNotice) else None
+            item = codec.assistant_text(text, None) if mission else codec.notify_text(text)
+            if mission:
+                # Give narration exactly this item as context. The report stays
+                # in an assistant message and outside privileged instructions.
+                item["item"]["id"] = "mission_" + secrets.token_hex(12)
+            self._queued.append(_Queued([item], needs_silence=True, mission=mission))
             await self._drain()
         elif kind == "context":
             if self._state != "connected":
@@ -336,7 +344,7 @@ class OpenAIRealtimeBackend:
                 log.warning("context text not delivered, the connection dropped: %s", exc)
         elif kind == "user":
             # Typed input is a new user turn: it replaces whatever the model is saying.
-            await self._respond_now([codec.user_text(text)])
+            await self._respond_now([codec.user_text(text)], tools=codec.mission_tools(text, self._cfg))
         else:
             raise ValueError(f"unknown text kind {kind!r}")
 
@@ -361,6 +369,7 @@ class OpenAIRealtimeBackend:
         else:
             acknowledge = name == "click" and bool(result.get("acknowledgment")) and "verified" in result
             self._queued.append(_Queued([event], needs_silence=False, call_id=call_id,
+                                        mission_started=name == "start_mission" and result.get("state") == "running",
                                         acknowledge=acknowledge, answer_only=terminal_result(name, result)))
             await self._drain()
         return True
@@ -386,6 +395,7 @@ class OpenAIRealtimeBackend:
             self._mic_bytes = 0
         if response is None:
             self._queue_epoch += 1
+            self._drop_narration()
             # A queued notice would start a response once the cancel leaves the model idle.
             notices = sum(1 for q in self._queued if q.call_id is None)
             if notices:
@@ -490,6 +500,16 @@ class OpenAIRealtimeBackend:
                         return
                     continue
                 events = self.decoder.decode(raw, _now_us())
+                if raw.get("type") == "response.done" and self._narration:
+                    token, notice = self._narration
+                    result = raw.get("response", {})
+                    if (result.get("metadata") or {}).get("mission") == token:
+                        done = next((e for e in events if isinstance(e, ResponseDone)), None)
+                        if done and result.get("status") == "completed" and done.total_samples:
+                            notice.delivery.update(state="generated", response=done.response)
+                        else:
+                            notice.delivery.update(state="incomplete")
+                        self._narration = None
                 fatal = None
                 for event in events:
                     self._events.put_nowait(event)
@@ -521,6 +541,7 @@ class OpenAIRealtimeBackend:
         if old is not None:
             with contextlib.suppress(Exception):
                 await old.close()
+        self._drop_narration()
         undelivered = tuple(q.call_id for q in self._queued if q.call_id is not None)
         # Queued notices describe the old conversation; the session repeats what still holds after Ready.
         self._queued.clear()
@@ -556,6 +577,7 @@ class OpenAIRealtimeBackend:
     async def _shutdown(self, reason: str) -> None:
         if self._state == "closed":
             return
+        self._drop_narration()
         self._state = "closed"
         if self._drain_timer is not None:
             self._drain_timer.cancel()
@@ -587,13 +609,18 @@ class OpenAIRealtimeBackend:
                 # The reader's next recv sees the drop and reconnects into a new conversation.
                 log.warning("cancel, item or response events not delivered, the connection dropped: %s", exc)
 
-    async def _respond_now(self, items: list[dict[str, Any]]) -> None:
+    async def _respond_now(self, items: list[dict[str, Any]], *, tools: list[dict[str, Any]] | None = None) -> None:
         """Cancel the running response if any, add the items and ask for a response once it has ended."""
         if self._state != "connected":
             raise BackendClosedError("OpenAI realtime backend is reconnecting")
         for event in self.decoder.cancel_active() + items:
             await self._send(event)
-        await self._request_response()
+        if tools and self.decoder.idle:
+            # Do not change the tool set of a queued/interrupted response.
+            self.decoder.response_requested()
+            await self._send({"type": "response.create", "response": {"tools": tools}})
+        else:
+            await self._request_response()
 
     async def _request_response(self, *, acknowledge: bool = False, answer_only: bool = False) -> None:
         """Send response.create, or have it follow the running response's done (see Decoder.request_response)."""
@@ -627,6 +654,14 @@ class OpenAIRealtimeBackend:
                     return
         finally:
             self._mic_flushing = False
+
+    def _drop_narration(self) -> None:
+        if self._narration:
+            self._narration[1].delivery["state"] = "cancelled"
+            self._narration = None
+        for queued in self._queued:
+            if queued.mission:
+                queued.mission.delivery["state"] = "cancelled"
 
     async def _drain(self) -> None:
         """Send queued notify texts and when_idle tool results once the model is idle.
@@ -681,9 +716,17 @@ class OpenAIRealtimeBackend:
                 if self._queue_epoch != epoch:
                     return
                 if sent[0].mission:
-                    # The idle queue serializes this response with other voice and tool activity.
+                    if self._narration:
+                        self._narration[1].delivery["state"] = "incomplete"
+                    token = secrets.token_hex(12)
+                    self._narration = token, sent[0].mission
+                    sent[0].mission.delivery["state"] = "requested"
                     decoder.response_requested()
-                    await self._send(codec.mission_response())
+                    item_id = sent[0].events[0]["item"]["id"]
+                    await self._send(codec.mission_response(token, item_id))
+                elif len(sent) == 1 and sent[0].mission_started:
+                    decoder.response_requested()
+                    await self._send(codec.mission_started_response())
                 else:
                     await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge,
                                                  answer_only=all(q.answer_only for q in sent))

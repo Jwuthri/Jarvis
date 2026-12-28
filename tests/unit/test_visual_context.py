@@ -8,10 +8,59 @@ from jarvis.decide import Answer
 from jarvis.tools.ambient import ActivityMemory, Ambient, Target
 from jarvis.tools.registry import ToolFailure
 from jarvis.control.driver import WindowArea
-from jarvis.tools.visual_context import WindowReader, marked
+from jarvis.tools.visual_context import WindowReader, WindowUnavailable, marked, matching_window
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_animated_windows(self):
+        bounds = ((10, 20), (840, 650))
+        windows = [WindowArea(i, (42, 23), (200, 118)) for i in (5, 7)]
+        title = "Delta — Browser"
+        self.assertEqual(matching_window(windows, bounds, title, {5: "Delta"}, 5), WindowArea(5, *bounds))
+        for names in ({}, {5: "Del"}, {5: "Delta", 7: "Delta"}):
+            self.assertIsNone(matching_window(windows, bounds, title, names, 5))
+        with self.assertRaises(ToolFailure):
+            matching_window(windows, bounds, title, {7: "Delta"}, 5)
+
+    def test_title_retry_is_limited_to_initial_binding(self):
+        target = Target("notes", 5, 6)
+        reader = WindowReader(target, "Maple")
+        area = WindowArea(3, (0, 0), (600, 800))
+        with (patch.dict("sys.modules", {"Quartz": MagicMock()}),
+              patch("jarvis.tools.ambient.check_target") as check,
+              patch("jarvis.control.macos_background.Accessibility") as ax,
+              patch("jarvis.control.macos_background.WindowList") as windows,
+              patch("jarvis.tools.visual_context.time.sleep") as sleep):
+            ax.return_value.pid.return_value = target.pid
+            ax.return_value.text_attribute.side_effect = [None, "Maple Notes", "Unrelated"]
+            ax.return_value.main_window_bounds.return_value = (area.origin, area.size)
+            windows.return_value.windows.return_value = [MagicMock(pid=target.pid, layer=0, alpha=1, area=area)]
+            self.assertEqual(reader._area(), area)
+            self.assertEqual(check.call_count, 2)
+            reader.number = area.window_id
+            with self.assertRaises(ToolFailure):
+                reader._area()
+            sleep.assert_called_once_with(.08)
+            windows.return_value.windows.assert_called_once()
+
+    def test_transient_failure_recovers_without_reusing_pixels(self):
+        reader = WindowReader(None, "Maple")
+        area = WindowArea(3, (0, 0), (600, 800))
+        with (patch.object(reader, "_area", side_effect=[WindowUnavailable(), area, area, area, area]),
+              patch("jarvis.tools.visual_context.time.sleep"),
+              patch("jarvis.tools.visual_context.capture", side_effect=[LookupError(), (b"fresh", None)]) as grab):
+            self.assertEqual(reader._frame(), b"fresh")
+            self.assertEqual([c.args[0] for c in grab.call_args_list], [3, 3])
+
+    def test_persistent_timeout_is_bounded(self):
+        reader = WindowReader(None, "Maple")
+        with (patch.object(reader, "_area", return_value=WindowArea(3, (0, 0), (600, 800))),
+              patch("jarvis.tools.visual_context.time.sleep"),
+              patch("jarvis.tools.visual_context.capture", side_effect=TimeoutError) as grab):
+            with self.assertRaises(ToolFailure):
+                reader._frame()
+            self.assertEqual(grab.call_count, 3)
+
     def test_surface_retry_checks_window_identity(self):
         reader = WindowReader(None, "Maple")
         first = WindowArea(3, (0, 0), (600, 800))

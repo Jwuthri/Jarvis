@@ -1,6 +1,7 @@
 """Window-scoped on-device OCR and semantic search for explicitly paired apps."""
 import hashlib
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -59,6 +60,11 @@ def matching_window(windows, bounds, title: str, names: dict[int, str], pinned: 
     return WindowArea(match.window_id, *bounds)
 
 
+# Limit concurrent ScreenCaptureKit requests across readers. Never share frames,
+# filters or approvals. OCR and model calls do not hold a capture slot.
+_capture_slots = threading.BoundedSemaphore(2)
+
+
 class WindowUnavailable(ToolFailure):
     """No onscreen surface for the current project window."""
 
@@ -86,12 +92,19 @@ class WindowReader:
         ax = Accessibility()
         with ax._owned(ax.application(self.target.pid)) as app, ax._value(app, "AXMainWindow") as w:
             title = ax.text_attribute(w, "AXTitle") if w and ax.pid(w) == self.target.pid else None
-            if not title or not re.search(rf"(?<!\w){re.escape(self.project)}(?!\w)", title, re.I):
-                raise ToolFailure("Both main window titles must contain the project name.")
-            if self.title is not None and self.title != title:
-                raise ToolFailure("The approved window title changed.")
-            self.title = title
-            bounds = ax.main_window_bounds(app)
+            valid = title and re.search(rf"(?<!\w){re.escape(self.project)}(?!\w)", title, re.I)
+            if valid:
+                if self.title is not None and self.title != title:
+                    raise ToolFailure("The approved window title changed.")
+                self.title = title
+                bounds = ax.main_window_bounds(app)
+        if not valid:
+            # AX can briefly lag window activation. Never capture an
+            # unmatched window or follow a new tab after binding.
+            if self.title is None and self.number is None and attempts > 1:
+                time.sleep(.08)
+                return self._area(attempts - 1)
+            raise ToolFailure("Both main window titles must contain the project name.")
         windows = [i.area for i in WindowList().windows() if i.pid == self.target.pid
                    and i.layer == 0 and i.alpha > 0]
         match = matching_window(windows, bounds, title, {}, self.number)
@@ -112,24 +125,43 @@ class WindowReader:
             raise WindowUnavailable("The approved window is off screen.")
         raise ToolFailure("Cannot verify the approved window.")
 
+    def _frame(self) -> bytes:
+        # Filter creation and capture can race a Space transition. Recheck
+        # permission, title, process and pinned ID before every single retry.
+        deadline = time.monotonic() + 4
+        failures = 0
+        while True:
+            if not _capture_slots.acquire(timeout=max(0, deadline - time.monotonic())):
+                raise ToolFailure("Window capture is busy.")
+            try:
+                area = self._area()
+                self.number = area.window_id
+                self.filters.bind(area)
+                try:
+                    jpeg, _ = capture(area.window_id, self.long_edge, 88, filters=self.filters,
+                                      timeout=.6 if not failures else 1.2)
+                except (TimeoutError, OffscreenWindow, RuntimeError, LookupError):
+                    self.filters.bind(None)
+                    failures += 1
+                    if failures >= 3 or time.monotonic() >= deadline:
+                        raise ToolFailure("Window capture unavailable.") from None
+                    if self._area() != area:
+                        raise ToolFailure("Window changed while waiting for capture.") from None
+                else:
+                    if self._area() != area:
+                        raise ToolFailure("The approved window moved during capture.")
+                    return jpeg
+            except WindowUnavailable:
+                if time.monotonic() >= deadline:
+                    raise
+            finally:
+                _capture_slots.release()
+            time.sleep(.1 * max(1, failures))
+
     def read(self) -> str:
         import objc
         with objc.autorelease_pool():
-            area = self._area()
-            self.number = area.window_id
-            self.filters.bind(area)
-            try:
-                jpeg, _ = capture(area.window_id, self.long_edge, 88, filters=self.filters)
-            except (TimeoutError, OffscreenWindow, RuntimeError):
-                # A Space transition can invalidate the cached ScreenCaptureKit filter.
-                # Retry once with a fresh filter only after revalidating the original ID.
-                if self._area() != area:
-                    raise ToolFailure("Window changed while waiting for capture.") from None
-                self.filters.bind(None)
-                self.filters.bind(area)
-                jpeg, _ = capture(area.window_id, self.long_edge, 88, filters=self.filters, timeout=1.5)
-            if self._area() != area:
-                raise ToolFailure("The approved window moved during capture.")
+            jpeg = self._frame()
             digest = hashlib.sha256(jpeg).digest()
             if self.digest != digest:
                 self.text = marked(recognize(jpeg), self.project)

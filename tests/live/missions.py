@@ -9,7 +9,7 @@ from pathlib import Path
 
 from jarvis.config import voice_instructions
 from jarvis.decide import Guarded, make_decider
-from jarvis.live.base import ResponseDone, Transcript, ToolCall
+from jarvis.live.base import AudioOut, ResponseDone, Transcript, ToolCall
 from jarvis.live.openai_realtime import OpenAIRealtimeBackend
 from jarvis.memory import MemoryStore
 from jarvis.session import Session
@@ -62,23 +62,36 @@ async def trial(folder, apps, targets, case, row, voice, model):
         async def send_bytes(self, data):
             await super().send_bytes(data)
             row.setdefault("first_audio_ms", ms())
-            if "result" in row:
+            if "result_response" in row:
                 row.setdefault("result_audio_ms", ms())
 
     class Backend(OpenAIRealtimeBackend):
+        async def _send(self, event):
+            # A start acknowledgment may still be playing when the report appears.
+            # Observe actual dispatch from the idle queue on both builds.
+            if event.get("type") == "conversation.item.create" and "result" in row:
+                parts = event["item"].get("content", [])
+                if any(p.get("text", "").startswith("The background mission has ended.") for p in parts):
+                    row["notice_ms"] = ms()
+            return await super()._send(event)
+
         async def send_tool_result(self, call_id, name, result, scheduling):
             row.setdefault("tool_ms", ms())
             return await super().send_tool_result(call_id, name, result, scheduling)
 
         async def events(self):
             async for ev in super().events():
+                if isinstance(ev, AudioOut) and "notice_ms" in row:
+                    row.setdefault("result_response", ev.response)
                 if isinstance(ev, ToolCall):
                     row.setdefault("tools", []).append(ev.name)
                     row.setdefault("requests", []).append(ev.args)
                 if isinstance(ev, Transcript) and ev.role == "model" and ev.final:
                     row.setdefault("spoken", []).append(ev.text)
+                    if ev.response == row.get("result_response") and ev.response is not None:
+                        row["result_transcript"] = ev.text
                 if isinstance(ev, ResponseDone):
-                    if "result_audio_ms" in row:
+                    if "result_audio_ms" in row and ev.response == row["result_response"]:
                         row["done_ms"] = ms()
                     asyncio.create_task(send(type="playback", response=ev.response, state="done",
                                              played_ms=round(ev.total_samples/24), underruns=0))
@@ -100,9 +113,12 @@ async def trial(folder, apps, targets, case, row, voice, model):
         if link.invalid:
             row["invalid"] = len(link.invalid)
         row["state"] = session._missions.status["state"]
+        for field in ("voice", "attempt", "calculations", "route", "rejections", "decision_retries"):
+            if field in session._missions.status:
+                row[field] = session._missions.status[field]
         row["source_count"] = len(session._missions.status.get("sources", []))
         row["missing"] = [item for item in required if not re.search(item, row.get("result", ""), re.I)]
-        spoken = row.get("spoken", [""])[-1]
+        spoken = row.get("result_transcript", "")
         row["voice_missing"] = [item for item in required if not re.search(item, spoken, re.I)]
         row["passed"] = (row["state"] == "complete" and not row["missing"] and row["source_count"] == 3
                          and not link.invalid and "done_ms" in row and row.get("tools") == ["start_mission"])

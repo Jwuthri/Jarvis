@@ -15,7 +15,7 @@ from tests.live.missions import CASES, trial
 
 def cases():
     result = []
-    for group, file in enumerate((CASES, CASES.with_name("missions_holdout.json"), CASES.with_name("missions_new.json"))):
+    for group, file in enumerate((CASES, CASES.with_name("missions_holdout.json"), CASES.with_name("missions_new.json"), CASES.with_name("missions_complex.json"))):
         rows = json.loads(file.read_text())
         for index, case in enumerate(rows):
             result.append((len(result)+1, group, index >= len(rows)//2, case))
@@ -46,7 +46,7 @@ async def run_case(folder, output, targets, entry):
         await asyncio.sleep(.18*(n-1))
         model = make_decider(spec)
         assert isinstance(model, Guarded)
-        row = dict(case=i, run=n, apps=apps, new=group == 2, strict=False, passed=False)
+        row = dict(case=i, run=n, apps=apps, new=group == 3, strict=False, passed=False)
         try:
             await trial(folder / f"{i}-{n}", apps, targets, case, row, roles["voice"], model)
         except Exception as exc:
@@ -72,21 +72,23 @@ async def present(targets, token):
     from jarvis.tools.ambient import check_target
 
     ax = Accessibility()
-    for attempt in range(30):
+    stable = 0
+    for attempt in range(450):
         visible = set()
         info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
         for target in targets:
             check_target(target)
             with ax._owned(ax.application(target.pid)) as app, ax._value(app, "AXMainWindow") as window:
                 if not window or token not in (ax.text_attribute(window, "AXTitle") or ""):
-                    raise RuntimeError("Fixture is no longer the main window")
+                    continue
             if any(w["kCGWindowOwnerPID"] == target.pid and token in w.get("kCGWindowName", "") for w in info):
                 visible.add(target.pid)
             elif attempt == 0:
                 running = NSRunningApplication.runningApplicationWithProcessIdentifier_(target.pid)
                 if running and running.bundleIdentifier() == target.bundle:
                     running.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
-        if len(visible) == 2:
+        stable = stable + 1 if len(visible) == 2 else 0
+        if stable >= 4:
             return
         await asyncio.sleep(.2)
     raise RuntimeError("Both test fixtures must be visible before a trial")
