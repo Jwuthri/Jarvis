@@ -32,6 +32,10 @@ def action(dispatch: Dispatch, name: str, description: str, fields: Fields, *req
     async def run(args: dict[str, Any]) -> ToolOutcome:
         if args.keys() - fields.keys() or not set(required).issubset(args):
             raise ToolFailure(f"Check the required fields for {name}.")
+        # Some voice providers emit empty placeholders for optional strings.
+        # Only opt-in fields with minLength zero may be omitted this way.
+        args = {k: v for k, v in args.items()
+                if not (v == "" and k not in required and fields[k].get("minLength") == 0)}
         for key, value in args.items():
             spec = fields[key]
             if spec["type"] == "string":

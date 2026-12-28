@@ -26,6 +26,7 @@ from jarvis.live.base import (
     Closed,
     Error,
     LiveEvent,
+    MissionNotice,
     Ready,
     SessionConfig,
     TextKind,
@@ -134,6 +135,7 @@ class _Queued:
     needs_silence: bool  # notify waits until the user has been silent for NOTIFY_SILENCE_S
     call_id: str | None = None  # set for a when_idle tool result
     acknowledge: bool = False
+    mission: bool = False
 
 
 class OpenAIRealtimeBackend:
@@ -243,6 +245,7 @@ class OpenAIRealtimeBackend:
             transcription_model=self._transcription_model,
             noise_reduction=self._noise_reduction,
         )
+        self.decoder.quiet_tools = codec.command_session(cfg)
         self._cfg = cfg
         await self._open()
         self._state = "connected"
@@ -303,7 +306,9 @@ class OpenAIRealtimeBackend:
     async def send_text(self, text: str, kind: TextKind) -> None:
         self._require_open()
         if kind == "notify":
-            self._queued.append(_Queued([codec.notify_text(text)], needs_silence=True))
+            mission = isinstance(text, MissionNotice)
+            event = codec.assistant_text(text, None) if mission else codec.notify_text(text)
+            self._queued.append(_Queued([event], needs_silence=True, mission=mission))
             await self._drain()
         elif kind == "context":
             if self._state != "connected":
@@ -634,9 +639,13 @@ class OpenAIRealtimeBackend:
             calls_open = decoder.has_open_calls
             ready = 0
             for queued in self._queued:
+                if ready and queued.mission:
+                    break
                 if (queued.needs_silence and wait_us > 0) or (queued.call_id is not None and calls_open):
                     break
                 ready += 1
+                if queued.mission:
+                    break
             if not ready:
                 if self._queued[0].needs_silence:
                     self._schedule_drain(wait_us / 1_000_000)
@@ -654,7 +663,12 @@ class OpenAIRealtimeBackend:
                         await self._send(event)
                 if self._queue_epoch != epoch:
                     return
-                await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge)
+                if sent[0].mission:
+                    # The idle queue serializes this response with other voice and tool activity.
+                    decoder.response_requested()
+                    await self._send(codec.mission_response())
+                else:
+                    await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge)
             except TransportClosed:
                 self._queued.extendleft(reversed(sent))  # the reader reconnects, then drains again
 

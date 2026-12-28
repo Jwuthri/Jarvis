@@ -6,7 +6,7 @@ camera, read your files, change files inside folders you allow, and (opt-in) use
 keyboard.
 
 Everything runs on your computer: a small Python program (the **brain**) and one page in Chrome.
-Model calls go to the providers you choose. Optional browser automation and page watches also contact websites.
+Model calls go to the providers you choose. Optional browser tools, MCP servers and Apple Shortcuts may also contact external services.
 
 > **Status: early.** The voice loop, interruption, the STOP switch, window sharing, the zoom tool
 > and read-only jobs were measured against the real OpenAI and Anthropic APIs. Everything else,
@@ -24,6 +24,7 @@ Model calls go to the providers you choose. Optional browser automation and page
 - [Mac app (native)](#mac-app-native)
 - [Desktop app (macOS)](#desktop-app-macos)
 - [Using Jarvis](#using-jarvis)
+- [Native Mac tools, MCP and verification](#native-mac-tools-mcp-and-verification)
 - [Browser automation and proactive tasks](#browser-automation-and-proactive-tasks)
 - [Chess lab](#chess-lab)
 - [Settings](#settings)
@@ -581,6 +582,135 @@ back.
 
 A headset removes the problem: no echo reaches the mic, and `off` lets every word through.
 
+## Native Mac tools, MCP and verification
+
+After the quick start, try both integrations with a local scratchpad. No third-party MCP account is needed.
+
+```bash
+.venv/bin/python -m pip install 'mcp==1.30.0'
+scripts/jarvis-mcp-demo.sh --allow-macos
+```
+
+Ask “Use the demo MCP server to put blue under the key color and verify it.” Approve the
+card to write the value and read it back. Then ask “Read back the color key.” The demo keeps
+values in a temporary database until the launcher exits.
+
+For native tools alone run `scripts/jarvis-local.sh --allow-macos`. Try “What’s my output volume?”
+or “Open Calculator and check that it’s in front.” Jarvis can also set volume or mute,
+read or replace clipboard text, list Apple Shortcuts and run an installed Shortcut by exact name
+with optional text input. The status tool reads the front app ID and audio settings directly.
+Changes, clipboard access and Shortcut access each require a click, even in Auto mode.
+A Shortcut can perform arbitrary work with your permissions. Only approve ones you trust.
+
+### Workspace workflows
+
+With the MCP dependency above installed, start the workspace launcher from the repo root.
+
+```bash
+.venv/bin/python scripts/jarvis-workspace.py --allow-browser --allow-macos --proactive
+```
+
+All three flags are optional. The launcher starts the local brain with a temporary MCP configuration.
+It enables public GitHub repository metadata, OpenAI documentation search and private local text
+notes under `~/.jarvis/notes`. Notes persist across restarts. Saving an existing name replaces its text.
+Try “Save a local note called city containing Lisbon” and then “Copy my city note to a note named trip.”
+Check the exact arguments before clicking. The voice model receives approved results, including private
+snippets. Service tokens stay in the process environment and are never part of the generated config.
+
+| Optional environment variable | Enabled reads |
+|---|---|
+| `JARVIS_GITHUB_TOKEN` | Repository metadata visible to the token |
+| `JARVIS_GOOGLE_TOKEN` | Gmail search, upcoming primary calendar events and Drive file names |
+| `JARVIS_SLACK_TOKEN` | Recent messages by accessible channel ID |
+| `JARVIS_NOTION_TOKEN` | Page titles shared with the integration |
+
+Supply access tokens through your local environment before starting Jarvis. Grant only the read
+permissions needed. For Google, use Gmail read-only, Calendar events read-only and Drive metadata
+read-only scopes as needed. The launcher advertises all three when a Google token is present.
+Unscoped or expired tokens can fail. Refresh them outside Jarvis and restart. These service tools
+cannot send messages or edit remote data. The separate browser and native tools retain their own permissions.
+
+With MCP enabled, `run_workflow` accepts up to eight steps. Independent MCP reads can share a
+single approval for groups of up to three. Changes still require individual approval and readback.
+A failed step or unmet condition stops the remaining plan. Completed changes are not rolled back.
+Voice STOP cancels pending work but cannot undo a request already sent. For operator configuration,
+`inputs` and `outputs` optionally describe field names to the model. Reserve `workspace: true`
+for the bundled server, which uses the transcript to check note names and repository paths.
+See the [50-scenario voice report](docs/bench-workflows.md) for examples, limitations and reproduction.
+
+### Connecting your MCP servers
+
+Start with `scripts/jarvis-local.sh --mcp-config ~/.jarvis/mcp.json`. Add `--allow-macos`,
+`--allow-browser` or `--proactive` independently. Native and MCP tools are disabled by default,
+in offline mode and in temporary chats. Restart after editing the config. Use a regular file up
+to 64 KiB. You must own the file and its folder and neither may be writable by other users.
+
+This example illustrates two transports. Replace the program, URL and tool names with your own.
+Keep only the servers and tools you want to expose.
+
+```json
+{
+  "mcpServers": {
+    "local": {
+      "command": "/absolute/path/to/server",
+      "args": ["--stdio"],
+      "env": ["LOCAL_SERVICE_TOKEN"],
+      "tools": ["put", "get"],
+      "read_only": ["get"],
+      "verify": {
+        "put": {"read": "get", "args": ["key"], "field": "value", "equals": "value"}
+      }
+    },
+    "remote": {
+      "url": "https://example.com/mcp",
+      "bearer_env": "REMOTE_SERVICE_TOKEN",
+      "tools": ["search"]
+    }
+  }
+}
+```
+
+Jarvis opens a new stdio or HTTPS Streamable HTTP session per request. Discovery can start
+the configured executable or contact the endpoint without another prompt. Local programs
+run as your user outside Jarvis’s file restrictions. Use trusted servers and reference credentials
+by environment variable name. Keep secrets out of arguments. Each tool call shows the arguments
+and any verification read on a click-only card. Output may reach the voice provider.
+
+Declare trusted lookup tools in `read_only` so Jarvis can report their results directly.
+This declaration leaves click approval in place and does not enforce server behavior.
+
+A `verify` rule calls the named read tool once in the same session. Choose a read-only tool.
+Jarvis forwards the listed argument keys, then compares a top-level field in the structured
+response with the original argument named by `equals`. The value and JSON type must match.
+
+### Faster spoken commands
+
+With `gpt-realtime-2.1-mini`, enabling browser, native Mac or MCP tools selects a 260 ms
+end-of-speech pause unless you choose your own turn settings. In regular chats with those
+tools, Jarvis uses minimal reasoning effort for the session, requests direct answers and
+skips audio and transcripts explicitly tagged as commentary. Approval cards and result
+checks remain in place. If you pause while speaking, use `--turn-detection semantic_vad`
+to wait for a complete thought or set a longer pause with `--vad-silence-ms 500`.
+
+When a field or checkbox has a unique accessible name, Jarvis can use that name directly.
+It checks that the same control is still present after approval. An already-correct checkbox
+requires no click.
+
+See the [live voice benchmark](docs/bench-integrations-voice.md) for measured results and replay instructions.
+
+### Understanding an action result
+
+`verification.status` reports `verified`, `mismatch` or `unknown`. The accompanying check says
+what Jarvis observed. Examples include foreground app, volume, exact clipboard text, browser
+fields, checkbox changes, expected URL or text, file existence, chess position and saved schedules.
+Live app controls distinguish direct checks from visual estimates. An ordinary click without an
+expected effect, a Shortcut exit or an MCP call without readback leaves the effect unknown.
+
+For results with a `verification_id`, `verify_action` repeats only the observation. The last 24
+checks are available for up to two minutes. A page change or a new snapshot can invalidate an
+element. STOP clears checks and cancels pending work. It cannot undo an action already sent or
+guarantee that a remote service or Shortcut stops.
+
 ## Browser automation and proactive tasks
 
 After the quick start, install the optional browser dependency once and launch with both flags.
@@ -640,6 +770,72 @@ An alert reports a title change and never authorizes an action.
   Standby gets a transcript only. Offline, fresh and temporary chats disable project watches.
 
 See the [live benchmark](docs/bench-ambient.md) for scope, timing and reproduction steps.
+
+### Background missions and project relationships
+
+On macOS, start `scripts/jarvis-local.sh --proactive` with memory enabled, OpenAI
+configured for decisions, an OpenAI API key and the OpenAI Python dependency. Use a
+regular chat with Accessibility and Screen Recording granted. Fresh, temporary and
+offline sessions disable these tools.
+
+1. Say “For Orion, remember that Orion is assigned to the Exhibits team.” Then say
+   “For Orion, remember that Nora coordinates Exhibits.” Check the subject, relation
+   and target on each approval card. Use consistent names for connected entities.
+2. Use two different apps whose main window titles both include Orion. Put an
+   `Orion:` prefix on each short line to include. Keep both windows on screen.
+3. Ask “Start a background mission for Orion using TextEdit and Safari. Prepare a
+   shipment handoff with the coordinator, deadline and next action.”
+4. Check the objective and bundle IDs before approving. Continue talking while the
+   mission runs. Ask for mission status or sources, cancel the mission, or press STOP.
+
+Jarvie can produce a short brief, comparison, plan or draft. One mission runs at a
+time. Two workers read approved window content and a third finds relationships up
+to two steps from the project. The planner and workers use the decision model.
+OpenAI `gpt-4.1-mini` writes the answer. Jarvie reads the windows and graph again
+and requests a consistency check before reporting. These checks can miss errors.
+Review the result before acting. Missions do not send messages or change app data.
+
+Screenshots stay in memory on the Mac. Approved lines, the goal and linked records
+go to OpenAI. The answer and requested evidence can enter chat history. Decision
+and writing calls incur provider charges that are not included in the live voice
+cost estimate. A mission times out after 30 seconds of background work.
+
+Relationships live in `memory/relationships.jsonl` under the state directory.
+The file holds up to 500 approved links. Ask “Who is connected to Exhibits in
+Orion?” or “Forget the relationships for Exhibits in Orion.” Omitting the entity
+on an approved deletion clears all links for that project. This leaves transcripts,
+summaries and observed activity unchanged. See the [30-mission comparison](docs/bench-missions-ab.md)
+and [earlier mission benchmark](docs/bench-missions.md).
+
+### Visual suggestions across two apps
+
+Use the same startup settings plus macOS Screen Recording permission. Put the project
+name in both main window titles and mark individual visible lines with that name.
+For example, in TextEdit use `Orion: Team meeting at 3 pm`. In a separate app, an update
+like `Orion: Interview moved to 3 pm` can trigger a suggestion to compare times.
+
+1. Ask “Visually watch TextEdit for my Orion plans and Chrome for Orion updates.”
+2. Check the two bundle IDs and approve the visual watch. The current view is a silent
+   baseline. Jarvie compares subsequent changes when both windows have marked text.
+3. Ask “Search Orion activity for my interview” to retrieve a matching update in a
+   later chat. “Forget the observed activity for Orion” removes both kinds of local records.
+
+Only one watch runs at a time. A paired watch lasts 15 minutes by default, at most one
+hour. Jarvie captures the two approved windows in memory, including any private content
+in those windows. It checks window identity and Accessibility titles, reads English text
+locally with Apple Vision, and skips OCR on unchanged frames. Only short marked lines
+(up to three per window) are selected. Keep sensitive information out of these windows.
+OCR and secret filtering can make mistakes. Changing to an unrelated title, locking the
+screen or losing a window ends the watch when detected.
+
+The selected text goes to the decision model and the local activity file. No screen image
+is saved or sent by this watcher. Search ranks saved updates by meaning. With OpenAI and
+embedding consent on all project rows, it sends the query and uncached updates to
+`text-embedding-3-small`. Otherwise it ranks on the Mac. The decision model chooses a
+match from the shortlist and the voice provider can see recalled records. Search is fallible.
+Suggestions use fixed wording for timing conflicts, changed plans, requests and pickups.
+They never trigger actions. A watch allows 30 decisions and at most one alert per 15 seconds.
+Use STOP to end it. See the [everyday workflow benchmark](docs/bench-everyday.md).
 
 Schedules run while a client is connected and a regular chat is live or in standby. Reminders appear
 in chat and go to the voice model for announcement when live. Standby stays quiet. STOP, spending
@@ -1284,7 +1480,7 @@ else the default shown.
 | | `--language` | Settings, else `en-US` | Language tag |
 | Automation | `--allow-browser` | Off | Enable a separate Chromium window when online |
 | | `--proactive` | Off | Enable reminders, project watches, scheduled read jobs and, with browser access, public page watches |
-| Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. Setting a silence duration or threshold selects `server_vad` instead. |
+| Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. The [faster command settings](#faster-spoken-commands) use `server_vad` by default. Setting a silence duration or threshold also selects `server_vad`. |
 | | `--vad-silence-ms` | provider's; 700 for `local` | Silence that ends your turn (OpenAI, Gemini, `local`: 200 to 3000) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |
 | | `--transcription-model` | per provider | Model that writes down what you say |

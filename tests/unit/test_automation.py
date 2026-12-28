@@ -125,7 +125,8 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
         self.notify.assert_awaited_once_with("Now")
         item = await tools["schedule_task"]({"message": "Later", "delay_seconds": 60})
         listed = await tools["list_scheduled_tasks"]({})
-        self.assertEqual(listed.result["tasks"], [item.result])
+        self.assertTrue(item.result["verified"])
+        self.assertEqual(listed.result["tasks"], [{k: v for k, v in item.result.items() if k not in {"verified", "verification"}}])
         await tools["cancel_scheduled_task"]({"id": item.result["id"]})
         self.assertFalse(self.service().items)
 
@@ -144,6 +145,47 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "Install the browser extra")
 class BrowserTest(unittest.IsolatedAsyncioTestCase):
+    async def test_named_controls_pin_unique_targets_and_skip_completed_changes(self):
+        approve = AsyncMock(return_value=True)
+        browser = Browser(approve, Path("."), headless=True)
+        self.addAsyncCleanup(browser.close)
+        browser.context = await browser.new_context()
+        browser.context.on("page", browser.register)
+        html = """<label>Subscribe<input type=checkbox></label><label>City<input></label>
+                  <label>Last<input></label><label>Last<input></label>"""
+        await browser.context.route("https://example.com/**", lambda r: r.fulfill(body=html, content_type="text/html"))
+        page = await browser.context.new_page()
+        await page.goto("https://example.com/")
+        tools = {t.name: t.handler for t in browser.tools()}
+        toggle = {"tab": 1, "checkbox": "subscribe", "state": "on"}
+        check = await tools["browser_click"](toggle)
+        self.assertTrue(check.result["verified"])
+        again = await tools["browser_click"](toggle)
+        self.assertTrue(again.result["already_done"])
+        self.assertTrue(await page.get_by_label("Subscribe").is_checked())
+        approve.assert_awaited_once()
+        fill = {"tab": 1, "label": "City", "text": "Paris"}
+        for bad in ({**fill, "label": "Last"}, {**fill, "label": "Cit"}, {**fill, "element": 1}):
+            with self.assertRaises(ToolFailure):
+                await tools["browser_fill"](bad)
+        approve.assert_awaited_once()
+        snapshot = await browser.run("browser_snapshot", {"tab": 1})
+        box, field, *_ = snapshot.result["untrusted_elements"]
+        with self.assertRaises(ToolFailure):
+            await tools["browser_click"]({**toggle, "element": field["element"]})
+        self.assertTrue((await tools["browser_click"]({**toggle, "element": box["element"]})).result["already_done"])
+        approve.assert_awaited_once()
+        self.assertTrue((await tools["browser_fill"](fill)).result["verified"])
+
+        async def replace_on_approval(*_):
+            await page.get_by_label("City").evaluate("e => e.replaceWith(e.cloneNode())")
+            return True
+
+        approve.side_effect = replace_on_approval
+        with self.assertRaises(ToolFailure):
+            await tools["browser_fill"]({**fill, "text": "Madrid"})
+        self.assertNotEqual(await page.get_by_label("City").input_value(), "Madrid")
+
     async def test_local_fixture_in_chromium(self):
         with tempfile.TemporaryDirectory() as directory:
             browser = Browser(AsyncMock(return_value=True), Path(directory), headless=True)
@@ -151,19 +193,39 @@ class BrowserTest(unittest.IsolatedAsyncioTestCase):
             await browser.start()
             browser.context = await browser.new_context()
             browser.context.on("page", browser.register)
-            html = """<input placeholder="Name"><button onclick="document.querySelector('p').textContent='Done'">Go</button>
-                      <a download="report.txt" href="data:text/plain,hello">Report</a><p>Ready</p>"""
+            html = """<input placeholder="Name"><button onclick="setTimeout(()=>document.querySelector('p').textContent='Done',150)">Go</button>
+                      <a download="report.txt" href="data:text/plain,hello">Report</a><p>Ready</p><input type="checkbox">"""
             await browser.context.route("https://example.com/**", lambda route: route.fulfill(body=html, content_type="text/html"))
             opened = await browser.run("browser_open", {"url": "https://example.com/"})
             tab = {"tab": opened.result["tab"]}
             self.assertEqual(len((await browser.run("browser_tabs", {})).result["tabs"]), 1)
             snapshot = await browser.run("browser_snapshot", tab)
-            field, button, link = snapshot.result["untrusted_elements"]
-            await browser.run("browser_fill", {**tab, "element": field["element"], "text": "Ada"})
-            await browser.run("browser_click", {**tab, "element": button["element"]})
+            self.assertTrue(opened.result["verified"])
+            field, button, link, box = snapshot.result["untrusted_elements"]
+            filled = await browser.run("browser_fill", {**tab, "element": field["element"], "text": "Ada"})
+            self.assertTrue(filled.result["verified"])
+            clicked = await browser.run("browser_click", {**tab, "element": button["element"], "expect_text": "Done"})
+            self.assertTrue(clicked.result["verified"])
+            click = next(t.handler for t in browser.tools() if t.name == "browser_click")
+            checked = await click({**tab, "element": box["element"], "expect_text": "", "expect_url": ""})
+            self.assertTrue(checked.result["verified"])
+            self.assertIs(checked.result["observed"]["checked"], True)
+            await browser.tabs[tab["tab"]].locator("input[type=checkbox]").uncheck()
+            again = await browser.verifier.run("verify_action", checked.result)
+            self.assertEqual(again.result["verification"]["status"], "mismatch")
+            # A label can stay visible even when a page rejects the checkbox change.
+            await browser.tabs[tab["tab"]].locator("input[type=checkbox]").evaluate(
+                "e => e.addEventListener('input', () => {e.checked = false})")
+            rejected = await browser.run("browser_click", {**tab, "element": box["element"], "expect_text": "Done"})
+            self.assertEqual(rejected.result["verification"]["status"], "mismatch")
+            self.assertIn("Checkbox", rejected.result["verification"]["check"])
+            self.assertEqual(rejected.result["observed"], {"checked": False, "expected_text_visible": True})
+            repeated = await browser.verifier.run("verify_action", rejected.result)
+            self.assertEqual(repeated.result["observed"], rejected.result["observed"])
             await browser.run("browser_wait", {**tab, "text": "Done"})
             self.assertEqual((await browser.run("browser_extract", {**tab, "selector": "p"})).result["untrusted_text"], "Done")
             result = await browser.run("browser_download", {**tab, "element": link["element"]})
+            self.assertTrue(result.result["verified"])
             self.assertEqual(Path(result.result["saved"]).read_text(), "hello")
             await browser.run("browser_snapshot", tab)
             with self.assertRaises(ToolFailure):

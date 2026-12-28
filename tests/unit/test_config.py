@@ -70,6 +70,14 @@ class ConfigTestCase(unittest.TestCase):
 
 
 class DefaultsTest(ConfigTestCase):
+    def test_command_turns_respect_explicit_settings(self):
+        args = ["serve", "--backend", "openai", "--model", "gpt-realtime-2.1-mini", "--allow-browser"]
+        self.assertEqual(config_of(args).turn_detection, TurnDetection(silence_duration_ms=260))
+        self.assertEqual(config_of(args + ["--turn-detection", "semantic_vad"]).turn_detection,
+                         TurnDetection(type="semantic_vad"))
+        self.assertEqual(config_of(args + ["--vad-silence-ms", "650"]).turn_detection,
+                         TurnDetection(silence_duration_ms=650))
+
     def test_default_port_is_8791(self) -> None:
         self.assertEqual(DEFAULT_PORT, 8791)
         self.assertEqual(config_of(["serve", "--backend", "fake"]).port, 8791)

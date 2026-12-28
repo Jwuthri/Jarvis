@@ -608,6 +608,8 @@ class Supervisor:
         live = control is not None and isinstance(control.model, LiveModel)
         approvals = self._approval_policy(config, write=worker is not None and worker.write_scope is not None, control=control is not None)
         session = Session(
+            allow_macos=config.allow_macos and sys.platform == "darwin" and not config.offline,
+            mcp_servers=config.mcp_servers if not config.offline else (),
             browser_downloads=config.state_dir / "downloads" if config.allow_browser and not config.offline else None,
             schedule_dir=config.state_dir if config.proactive else None,
             backend_factory=new_backend,

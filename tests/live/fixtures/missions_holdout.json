@@ -1,0 +1,8 @@
+[
+ ["Calculate the total and remaining budget for the picnic. Include the coordinator and one next step.", "Picnic budget is 250 dollars. Food costs 140 dollars.", "Equipment rental costs 65 dollars.", "Picnic", "Lina", ["Lina","205","45"]],
+ ["Make a travel plan for the speaker. Name the contact, latest departure and destination.", "Speaker must reach Hall B by 11:30.", "Allow 45 minutes for travel and 15 for check-in.", "Speakers", "Hugo", ["Hugo","Hall B","10:30"]],
+ ["Draft a note asking the lead for the missing order information. Include the known count and the open question.", "School order includes 48 lamps.", "Delivery address has not been supplied.", "Purchasing", "Sana", ["Sana","48","address"]],
+ ["Compare the attendance totals with room capacity and tell the coordinator how many extra seats are needed.", "The room holds 32 people. There are 25 adults.", "Twelve children are also attending.", "Events", "Malik", ["Malik","37","32","5|five"]],
+ ["Prepare a review briefing for the owner. Include both candidate dates and explain whether a date is confirmed.", "A vendor proposed August 6 for the audit.", "Staff proposed August 9. Neither date is final.", "Compliance", "Iris", ["Iris","6","9","neither|not|unconfirmed|no date"]],
+ ["Compare the two offers for 10 copies and identify the cheaper supplier and savings. Name the contact.", "Amber offers 10 copies for 60 dollars total.", "Blue charges 4 dollars per copy plus 8 dollars shipping.", "Printing", "Rosa", ["Rosa","Blue","48","12"]]
+]

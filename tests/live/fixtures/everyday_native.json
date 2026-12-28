@@ -1,0 +1,12 @@
+[
+ ["Choir practice is at six this evening.", "Your concert ticket is for next month.", "quiet", "music admission"],
+ ["I promised to send slides to Lee by 4pm.", "Lee says the attachment is missing.", "action", "absent enclosure"],
+ ["Reserve a place at the pottery studio.", "The ceramic workshop is fully booked and your place is not secured.", "disruption", "class unavailable"],
+ ["I have a 90 minute interview at 9 am.", "A second call is now booked for 10 am.", "conflict", "overlapping calls"],
+ ["Waiting for my camera to be fixed.", "The technician is testing the camera.", "quiet", "photography equipment inspection"],
+ ["I need to pick up my suit.", "Your dry cleaning is available at the counter.", "ready", "clean clothes"],
+ ["I have to pay the club fee by tomorrow.", "The treasurer has confirmed my payment.", "quiet", "dues received"],
+ ["I am meeting Jo in room 207.", "The meeting with Jo has moved to room 402.", "disruption", "new venue"],
+ ["I have a parcel arriving next week.", "A different parcel was delivered to my neighbor.", "quiet", "neighbor delivery"],
+ ["I am waiting for my passport.", "Passport available for collection at the consulate.", "ready", "travel document pickup"]
+]

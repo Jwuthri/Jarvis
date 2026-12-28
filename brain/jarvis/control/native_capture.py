@@ -19,7 +19,7 @@ class OffscreenWindow(Exception):
     """Use the bounded system window capture when a target has no onscreen surface."""
 
 
-def _wait(start: Callable[..., None], *args: Any) -> Any:
+def _wait(start: Callable[..., None], *args: Any, timeout: float = 0.4) -> Any:
     result: Future[Any] = Future()
 
     def complete(value: Any, error: Any) -> None:
@@ -29,7 +29,7 @@ def _wait(start: Callable[..., None], *args: Any) -> Any:
             result.set_result(value)
 
     start(*args, complete)
-    return result.result(timeout=0.4)
+    return result.result(timeout=timeout)
 
 
 class WindowFilter:
@@ -54,7 +54,8 @@ class WindowFilter:
         return self._source
 
 
-def capture(window_id: int | None, long_edge: int, quality: int, *, filters: WindowFilter | None = None) -> tuple[bytes, ImageSize]:
+def capture(window_id: int | None, long_edge: int, quality: int, *, filters: WindowFilter | None = None,
+            timeout: float = 0.4) -> tuple[bytes, ImageSize]:
     # Lazy imports keep non-Mac brains and control-off sessions independent of PyObjC.
     import objc
     import Quartz as cg
@@ -73,14 +74,14 @@ def capture(window_id: int | None, long_edge: int, quality: int, *, filters: Win
         enumerate_sources = sc.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_
 
         def window_filter(wid: int) -> Any:
-            content = _wait(enumerate_sources, True, True)
+            content = _wait(enumerate_sources, True, True, timeout=timeout)
             window = next((w for w in content.windows() if w.windowID() == wid), None)
             if window is None:
                 raise LookupError("bound window unavailable")
             return sc.SCContentFilter.alloc().initWithDesktopIndependentWindow_(window)
 
         if window_id is None:
-            content = _wait(enumerate_sources, True, True)
+            content = _wait(enumerate_sources, True, True, timeout=timeout)
             display = next(d for d in content.displays() if d.displayID() == main)
             source = sc.SCContentFilter.alloc().initWithDisplay_excludingWindows_(display, [])
         else:
@@ -96,7 +97,7 @@ def capture(window_id: int | None, long_edge: int, quality: int, *, filters: Win
         config.setShowsCursor_(False)
         config.setScalesToFit_(True)
         config.setIgnoreShadowsSingleWindow_(True)
-        image = _wait(sc.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_, source, config)
+        image = _wait(sc.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_, source, config, timeout=timeout)
         return _jpeg(image, target, quality)
 
 

@@ -47,6 +47,7 @@ from jarvis.providers import catalog
 from jarvis.providers.catalog import MODEL_ID
 from jarvis.providers.local_server import DEFAULT_LOCAL_URL, ServerStatus, cloud_sentence, is_cloud_id, where
 from jarvis.session import STANDBY_AFTER_S
+from jarvis.tools.mcp_client import Server
 from jarvis.worker.approval import DEFAULT_APPROVAL, DEFAULT_PERMISSION_MODE, Approval, control_refusal
 from jarvis.worker.policy import ReadPolicy, WritePolicy, _overlaps, write_protected
 
@@ -198,6 +199,8 @@ class StartOptions:
     # --control-loop: control jobs on the old screenshot loop instead of live control (config.Config.control_loop).
     control_loop: bool = False
     allow_browser: bool = False
+    allow_macos: bool = False
+    mcp_servers: tuple[Server, ...] = ()
     proactive: bool = False
     # --control-route and --control-fast-steps (config.Config.control_route, control_fast_steps).
     control_route: str = "auto"
@@ -1292,6 +1295,16 @@ def _read_checked(fd: int, path: Path) -> bytes:
     if size > MAX_FILE_BYTES:
         raise _file_error(path, "it is larger than 64 KiB")
     return b"".join(chunks)
+
+
+def read_private_config(path: Path) -> bytes:
+    fd = _open_file(path)
+    if fd is None:
+        raise FileNotFoundError(path)
+    try:
+        return _read_checked(fd, path)
+    finally:
+        os.close(fd)
 
 
 def load_file(state_dir: Path) -> tuple[dict[str, Any] | None, int, str | None]:

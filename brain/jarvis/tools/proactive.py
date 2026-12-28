@@ -16,6 +16,7 @@ from typing import Any
 
 from jarvis.tools.automation import Approve, action, integer, string
 from jarvis.tools.browser import URL, Browser, check_url
+from jarvis.tools.verification import evidence
 from jarvis.tools.registry import Tool, ToolFailure, ToolOutcome
 
 log = logging.getLogger(__name__)
@@ -107,6 +108,14 @@ class Proactive:
         return {"id": key, **{k: v for k, v in item.items() if k not in ("baseline", "due")},
                 "next": datetime.fromtimestamp(item["due"]).astimezone().isoformat(timespec="seconds")}
 
+    def saved_state(self, key: str, expected: dict[str, Any] | None) -> dict[str, Any]:
+        try:
+            saved = json.loads(self.path.read_text())
+            matches = key not in saved if expected is None else saved.get(key) == expected
+        except (OSError, ValueError, AttributeError, TypeError):
+            matches = None
+        return evidence(matches, "Schedule removed from disk" if expected is None else "Schedule persisted on disk")
+
     async def run(self, name: str, args: dict[str, Any]) -> ToolOutcome:
         if name == "list_scheduled_tasks":
             tasks = []
@@ -122,13 +131,14 @@ class Proactive:
         if name == "notify_user":
             if not await self.notify(args["message"]):
                 raise ToolFailure("Notification could not be delivered.")
-            return ToolOutcome({"delivered": True}, "Notification delivered")
+            return ToolOutcome({"delivered": True, **evidence(True, "Notification sent to chat connection")}, "Notification delivered")
         if name == "cancel_scheduled_task":
             key = args["id"]
             if key not in self.items:
                 raise ToolFailure("Unknown schedule ID.")
             self.save({k: v for k, v in self.items.items() if k != key})
-            return ToolOutcome({"cancelled": key}, "Schedule cancelled")
+            proof = self.saved_state(key, None)
+            return ToolOutcome({"cancelled": key, **proof}, "Schedule cancelled" if proof["verified"] else "Cancellation unverified")
         now = time.time()
         item = {"kind": "reminder", **args}
         if name == "watch_for_event":
@@ -147,7 +157,8 @@ class Proactive:
         if "delay_seconds" in args:
             item["due"] = time.time() + args["delay_seconds"]
         self.save({**self.items, key: item})
-        return ToolOutcome(self.describe(key, item), "Schedule saved")
+        proof = self.saved_state(key, item)
+        return ToolOutcome({**self.describe(key, item), **proof}, "Schedule saved" if proof["verified"] else "Schedule unverified")
 
     def start(self) -> None:
         if self.runner is None or self.runner.done():

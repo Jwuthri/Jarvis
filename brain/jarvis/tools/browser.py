@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from jarvis.tools.chess import MATE_PIECES, play
 from jarvis.tools.automation import Approve, action, integer, string
+from jarvis.tools.verification import Observation, Verifier, evidence
 from jarvis.tools.registry import Tool, ToolFailure, ToolOutcome
 
 LABEL = """e => [
@@ -63,7 +64,8 @@ async def chess_route(route: Any) -> None:
 
 
 class Browser:
-    def __init__(self, approve: Approve, downloads: Path, *, headless: bool = False):
+    def __init__(self, approve: Approve, downloads: Path, *, headless: bool = False, verifier: Verifier | None = None):
+        self.verifier = verifier or Verifier()
         self.approve = approve
         self.downloads = downloads.expanduser()
         self.headless = headless
@@ -72,6 +74,7 @@ class Browser:
         self.tabs: dict[int, Any] = {}
         self.chess_pages: set[Any] = set()
         self.refs: dict[int, tuple[Any, str, str]] = {}
+        self.named_handles: list[Any] = []
         self.tab_id = self.ref_id = 0
 
     def tools(self) -> list[Tool]:
@@ -90,15 +93,17 @@ class Browser:
                    {"url": URL}, "url"),
             action(self.run, "browser_snapshot", "Read up to 100 visible controls. Each snapshot replaces all element IDs.",
                    {**tab, "offset": integer(0, 100000)}, "tab"),
-            action(self.run, "browser_click", "Click an element from the latest snapshot. Check the result afterwards.",
-                   target, "tab", "element"),
-            action(self.run, "browser_fill", "Fill a text field by element ID. Never enter secrets.",
-                   {**target, "text": string(2000)}, "tab", "element", "text"),
-            action(self.run, "browser_extract", "Read visible page text, optionally from a CSS selector or character offset.",
+            action(self.run, "browser_click", "For a named checkbox use checkbox (exact label) and state directly. Otherwise click an element ID from browser_snapshot.",
+                   {**target, "checkbox": string(120), "state": {**string(3), "enum": ["on", "off"]},
+                    "expect_text": {**string(250), "minLength": 0},
+                    "expect_url": {**URL, "minLength": 0}}, "tab"),
+            action(self.run, "browser_fill", "Use exact label directly or element ID from browser_snapshot. Fill and verify once. For a second check call verify_action. Never enter secrets.",
+                   {**target, "label": string(120), "text": string(2000)}, "tab", "text"),
+            action(self.run, "browser_extract", "Read visible text only. Use browser_snapshot to inspect control state.",
                    {**tab, "selector": string(250), "offset": integer(0, 1000000)}, "tab"),
             action(self.run, "browser_download", "Click a download link and save in Jarvie's downloads folder.",
                    target, "tab", "element"),
-            action(self.run, "browser_wait", "Wait up to 10 seconds for visible text.", {**tab, "text": string(250)}, "tab", "text"),
+            action(self.run, "browser_wait", "Wait up to 10 seconds for page text. For input values use verify_action.", {**tab, "text": string(250)}, "tab", "text"),
         ]
 
     async def start(self) -> None:
@@ -122,6 +127,7 @@ class Browser:
         async with self.lock:
             self.tabs.clear()
             self.refs.clear()
+            self.named_handles.clear()
             self.chess_pages.clear()
             driver, browser = self.driver, self.browser
             self.driver = self.browser = self.context = None
@@ -165,8 +171,11 @@ class Browser:
             if name == "chess_move":
                 if "error" in result:
                     return ToolOutcome(result, result["error"], phase="denied")
+                if result["played"] and not result["verified"]:
+                    return ToolOutcome(result, "Final chess position unverified")
                 return ToolOutcome(result, "Verified " + " ".join(result["played"]) if result["played"] else "Read chess position")
-            return ToolOutcome(result, name.replace("_", " ").capitalize() + " complete")
+            status = result.get("verification", {}).get("status", "complete")
+            return ToolOutcome(result, name.replace("_", " ").capitalize() + " " + status)
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "browser_tabs":
@@ -187,11 +196,20 @@ class Browser:
                 if chess:
                     await page.route("**/*", chess_route)
                     self.chess_pages.add(page)
-                await page.goto(args["url"], wait_until="domcontentloaded")
+                response = await page.goto(args["url"], wait_until="domcontentloaded")
             except BaseException:
                 await page.close()
                 raise
-            return {"tab": next(i for i, p in self.tabs.items() if p == page), "url": page.url[:512]}
+            destination = response.url if response else None
+
+            async def loaded():
+                if not destination or page.is_closed():
+                    return None
+                return response.ok and page.url.split("#")[0] == destination.split("#")[0]
+
+            return {"tab": next(i for i, p in self.tabs.items() if p == page), "url": page.url[:512],
+                    "status": response.status if response else None,
+                    **await self.verifier.check("HTTP success and final URL", loaded)}
         if name == "chess_move":
             boards = {n: p for n, p in self.tabs.items() if p in self.chess_pages and p.url == CHESS_URL}
             if "tab" in args:
@@ -202,7 +220,19 @@ class Browser:
             moves = args.get("moves", "")
             if "mate_with" in args:
                 moves += " " + MATE_PIECES[args["mate_with"]] + "#"
-            return await play(page, tab, moves, self.approve)
+            result = await play(page, tab, moves, self.approve)
+            if result.get("verified"):
+                expected_fen = result["fen"]
+
+                async def position():
+                    if page.is_closed() or page.url != CHESS_URL:
+                        return None
+                    return await page.locator("#board").get_attribute("data-fen", timeout=1000) == expected_fen
+
+                result.update(await self.verifier.check("Final chess position", position))
+            elif "verified" in result:
+                result.update(evidence(None, "Chess position after each move"))
+            return result
         tab = args["tab"]
         page = self.tabs.get(tab)
         if not page:
@@ -214,7 +244,7 @@ class Browser:
             await page.get_by_text(args["text"], exact=False).first.wait_for(state="visible")
             return {"visible": True}
         if name == "browser_extract":
-            content = await page.locator("css=" + args.get("selector", "body")).inner_text()
+            content = await page.locator("css=" + args.get("selector", "body")).inner_text(timeout=1800)
             offset = args.get("offset", 0)
             return {"untrusted_text": content[offset:offset + 6000], "length": len(content)}
         if name == "browser_snapshot":
@@ -241,23 +271,68 @@ class Browser:
             finally:
                 await group.dispose()
             return {"url": url[:512], "untrusted_elements": elements}
-        entry = self.refs.get(args["element"])
-        if not entry or entry[1] != url or await entry[0].owner_frame() != page.main_frame:
+        checkbox = args.get("checkbox")
+        named = checkbox or args.get("label")
+        if (not named and "element" not in args) or (checkbox and "state" not in args):
+            raise ToolFailure("Use a snapshot element ID, a field label, or a checkbox label with state.")
+        entry = self.refs.get(args.get("element"))
+        if "element" in args and (not entry or entry[1] != url or await entry[0].owner_frame() != page.main_frame):
             raise ToolFailure("Stale element. Take another snapshot.")
-        handle, _, label = entry
+        if named:
+            # Pin the exact node before asking for consent. Never re-target a replacement.
+            role = "checkbox" if checkbox else "textbox"
+            locator = page.get_by_role(role, name=re.compile("^" + re.escape(named.strip()) + "$", re.I))
+            if checkbox:
+                locator = locator.and_(page.locator("input[type=checkbox]"))
+            if await locator.count() != 1:
+                raise ToolFailure("No unique visible control with that label. Take a snapshot.")
+        if entry:
+            handle, _, label = entry
+            if named and not await locator.evaluate("(node, saved) => node === saved", handle, timeout=900):
+                raise ToolFailure("Label and element ID disagree. Take another snapshot.")
+        else:
+            handle = await locator.element_handle(timeout=900)
+            self.named_handles.append(handle)
+            if len(self.named_handles) > 24:
+                await self.named_handles.pop(0).dispose()
+            label = await handle.evaluate(LABEL)
         detail = f"{name} in tab {tab} on {url} — {label}"
         if name == "browser_fill":
             if await handle.evaluate("e => ['password','file','hidden'].includes(e.type)"):
                 raise ToolFailure("Enter sensitive fields yourself.")
             detail += " with " + args["text"]
+        checked = "e => e.isConnected && e.matches('input[type=checkbox]') ? e.checked : null"
+        before = await handle.evaluate(checked) if name == "browser_click" else None
+        if "state" in args:
+            if before is None:
+                raise ToolFailure("Checkbox unavailable. Take another snapshot.")
+            desired = args["state"] == "on"
+            if before == desired:
+                async def unchanged():
+                    state = await handle.evaluate(checked)
+                    return Observation(None if state is None else state == desired, {"checked": state})
+
+                return {"performed": False, "already_done": True,
+                        **await self.verifier.check("Checkbox already in requested state", unchanged)}
+            detail += " → " + args["state"]
         if not await self.approve(name, detail):
             raise ToolFailure("Browser action declined.")
+        if named and (await locator.count() != 1 or not await locator.evaluate(
+                "(current, approved) => current === approved", handle, timeout=900)):
+            raise ToolFailure("Control changed. Take another snapshot.")
         if page.url != url or await handle.evaluate(LABEL) != label:
             raise ToolFailure("Page changed. Take another snapshot.")
         if name == "browser_fill":
             if await handle.evaluate("e => ['password','file','hidden'].includes(e.type)"):
                 raise ToolFailure("Enter sensitive fields yourself.")
-            await handle.fill(args["text"])
+            expected = args["text"]
+            await handle.fill(expected)
+
+            async def filled():
+                return await handle.evaluate(
+                    "(e,v) => e.isConnected ? (e.value ?? e.innerText) === v : null", expected)
+
+            proof = await self.verifier.check("Exact field value", filled, settle=.4)
         elif name == "browser_download":
             async with page.expect_download() as event:
                 await handle.click()
@@ -266,7 +341,37 @@ class Browser:
             filename = re.sub(r"[^a-zA-Z0-9._-]", "_", download.suggested_filename)[:120]
             path = self.downloads / (secrets.token_hex(8) + "-" + filename)
             await download.save_as(path)
-            return {"saved": str(path)}
+            async def saved():
+                return path.is_file() and not path.is_symlink()
+
+            return {"saved": str(path), **await self.verifier.check("Downloaded file exists", saved)}
         else:
+            if before is not None and await handle.evaluate(checked) != before:
+                raise ToolFailure("Checkbox changed. Take another snapshot.")
             await handle.click()
-        return {"performed": True, "url": page.url[:512]}
+            text, destination = args.get("expect_text"), args.get("expect_url")
+
+            async def clicked():
+                if page.is_closed():
+                    return None
+                if destination and page.url != destination:
+                    return False
+                visible = await page.get_by_text(text, exact=False).first.is_visible() if text else None
+                if before is None:
+                    return visible is not False
+                current = await handle.evaluate(checked)
+                state = {"checked": current}
+                if text:
+                    state["expected_text_visible"] = visible
+                matched = None if current is None else current != before and visible is not False
+                return Observation(matched, state)
+
+            if text or destination or before is not None:
+                label = " and ".join(part for part, enabled in (
+                    ("Visible text", text), ("Final URL", destination),
+                    ("Checkbox must be unchecked" if before else "Checkbox must be checked", before is not None)
+                ) if enabled)
+                proof = await self.verifier.check(label, clicked, settle=.45 if before is not None and not destination and not text else 1.5)
+            else:
+                proof = evidence(None, "Click sent without a known postcondition")
+        return {"performed": True, "url": page.url[:512], **proof}

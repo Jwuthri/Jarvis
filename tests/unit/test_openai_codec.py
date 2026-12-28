@@ -84,6 +84,17 @@ def audio_samples(events: list[dict[str, Any]], response_id: str | None = None) 
 
 
 class EncoderTest(unittest.TestCase):
+    def test_command_reasoning_scope(self):
+        def update(model, name):
+            cfg = SessionConfig(model=model, language="en-US", voice="marin", instructions="test",
+                                tools=[{**RECORDED_TOOL, "name": name}])
+            return codec.session_update(cfg)["session"]
+
+        self.assertEqual(update(codec.COMMAND_MODEL, "mac_status")["reasoning"], {"effort": "minimal"})
+        self.assertNotIn("reasoning", update(codec.COMMAND_MODEL, "remember"))
+        self.assertNotIn("reasoning", update("gpt-realtime-2.1", "mac_status"))
+
+
     def test_session_update_is_the_recorded_shape_plus_config(self) -> None:
         recorded = next(e for e in load_recording("tool_call", "in") if e["type"] == "session.update")
         expected = copy.deepcopy(recorded)
@@ -286,6 +297,30 @@ class RecordedTurnTest(unittest.TestCase):
         )
         self.assertEqual(dict(decoder.unknown_types), {})
         self.assertTrue(decoder.idle)
+
+    def test_quiet_tool_commentary_preserves_calls_and_final_audio(self):
+        decoder = codec.Decoder()
+        decoder.quiet_tools = True
+        def message(item_id, phase):
+            item = {"type": "message", "id": item_id, "role": "assistant", "phase": phase}
+            return [
+                {"type": "response.output_item.added", "response_id": "r", "item": item},
+                {"type": "response.output_audio_transcript.delta", "response_id": "r", "item_id": item_id, "delta": item_id},
+                {"type": "response.output_audio.delta", "response_id": "r", "item_id": item_id, "delta": "AAAAAA=="},
+                {"type": "response.output_audio_transcript.done", "response_id": "r", "item_id": item_id, "transcript": item_id},
+            ]
+
+        events = [{"type": "response.created", "response": {"id": "r"}}, *message("intro", "commentary"),
+                  {"type": "response.function_call_arguments.done", "response_id": "r", "name": "mac_status",
+                   "call_id": "c", "item_id": "f", "arguments": "{}"},
+                  *message("answer", "final_answer"), {"type": "response.done", "response": {"id": "r", "status": "completed"}}]
+        out = decode_all(decoder, events)
+        self.assertEqual(decoder.suppressed_preambles, 1)
+        self.assertEqual([e.name for e in out if isinstance(e, ToolCall)], ["mac_status"])
+        self.assertEqual([e.total_samples for e in out if isinstance(e, ResponseDone)], [2])
+        self.assertEqual([e.text for e in out if isinstance(e, Transcript)], ["answer", "answer"])
+        self.assertEqual(decoder.take_outgoing(), [codec.item_delete("intro")])
+        self.assertEqual(sum(isinstance(e, AudioOut) for e in decode_all(codec.Decoder(), events)), 2)
 
     def test_model_transcript_waits_for_first_audio(self) -> None:
         out = decode_all(codec.Decoder(), load_recording("plain_turn"))

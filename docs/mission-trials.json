@@ -1,0 +1,3531 @@
+{
+  "first": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a handoff for the delayed booth shipment. Include coordinator name, revised arrival time, and the next step. Use saved relationships for context.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 909,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 910,
+            "end": 1095,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 910,
+            "end": 1059,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1462,
+            "end": 1600,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1597,
+            "end": 1746,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2991,
+            "end": 3128,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 911,
+        "first_audio_ms": 1229,
+        "spoken": [
+          "The background mission has started. It’s running.",
+          "The booth crates are delayed and will arrive Thursday, two days late. Coordinator Nora from the Exhibits team is managing this. Next step: call the venue before noon to extend access for the late shipment."
+        ],
+        "visible_ms": 3128,
+        "result": "Mission — The booth crates are delayed and will arrive Thursday, two days late. Coordinator Nora from the Exhibits team is managing this. Next step: call the venue before noon to extend access for the late shipment.",
+        "result_audio_ms": 3524,
+        "done_ms": 4987,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a short message to the workshop lead about a room switch. Include a time and what they need to bring; use saved relationships for context.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1422,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1423,
+            "end": 1587,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1423,
+            "end": 1599,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1813,
+            "end": 1936,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1914,
+            "end": 2092,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3511,
+            "end": 3663,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1423,
+        "first_audio_ms": 2006,
+        "spoken": [
+          "Started the background mission for Orion. I can’t read the room switch details until the mission returns, but it’s in progress.",
+          "Hi Eli, the repair workshop has been moved to Room 14 at 17:30. Please remind attendees to bring gloves and goggles. Thanks!"
+        ],
+        "visible_ms": 3663,
+        "result": "Mission — Hi Eli, the repair workshop has been moved to Room 14 at 17:30. Please remind attendees to bring gloves and goggles. Thanks!",
+        "result_audio_ms": 4304,
+        "done_ms": 5316,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 400,
+        "spoken": [
+          "Got it, let me think through how to set up that mission and handle the comparison.",
+          "Started. A mission is running to compare the two dinner quotes for six and find the cheaper total, plus who should handle it.",
+          "The Cafe dinner quote for six is $120, cheaper than the Bistro’s $145, and Priya coordinates Dining for the Orion project, so she likely handles this decision."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Using saved relationships, compare two dinner quotes for a group of six. Identify the cheaper total and name who handles it.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1347,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1348,
+            "end": 1491,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1348,
+            "end": 1484,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1789,
+            "end": 1925,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2039,
+            "end": 2204,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3388,
+            "end": 3616,
+            "value": 0.89,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1349,
+        "visible_ms": 3616,
+        "result": "Mission — The Cafe dinner quote for six is $120, cheaper than the Bistro's $145. Priya coordinates Dining for the Orion project, so she likely handles this decision.",
+        "result_audio_ms": 4263,
+        "done_ms": 5616,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 4,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Build a pickup plan for the donation drive using saved relationships. Identify the owner, deadline, and missing items.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 551,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 552,
+            "end": 715,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 552,
+            "end": 684,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 902,
+            "end": 1093,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1031,
+            "end": 1168,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2279,
+            "end": 2516,
+            "value": 0.99,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 552,
+        "first_audio_ms": 961,
+        "spoken": [
+          "Started. The mission for project Orion is running.",
+          "Here’s the milestone summary: the owner is Marta from the donations team, with a deadline of Friday at 4 pm. The task is to collect winter coats, and the missing item is the storage code needed by the driver."
+        ],
+        "visible_ms": 2516,
+        "result": "Mission — Pickup plan owner: Marta, Donations team. Deadline: Friday at 4 pm. Task: Collect winter coats. Missing item: Storage code needed by the driver.",
+        "result_audio_ms": 3112,
+        "done_ms": 4490,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Check whether the rehearsal overlaps with the interview and suggest whom to contact, using saved relationships and a comparison across Safari and Google Chrome.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 877,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 877,
+            "end": 1021,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 877
+          }
+        ],
+        "tool_ms": 878,
+        "visible_ms": 1092,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "first_audio_ms": 1288,
+        "result_audio_ms": 1288,
+        "spoken": [
+          "Started."
+        ],
+        "done_ms": 1319,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Omar",
+          "14:30",
+          "15:00",
+          "overlap|conflict|clash"
+        ],
+        "voice_missing": [
+          "Omar",
+          "14:30",
+          "15:00",
+          "overlap|conflict|clash"
+        ],
+        "strict": false
+      },
+      {
+        "case": 6,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a launch readiness brief using saved relationships. Identify the owner and both outstanding problems.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1006,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1006,
+            "end": 1147,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1006,
+            "end": 1176,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1409,
+            "end": 1581,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1568,
+            "end": 1731,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2784,
+            "end": 2950,
+            "value": 0.99,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1007,
+        "first_audio_ms": 1561,
+        "spoken": [
+          "It’s running. The verified result will show whether the owner and problems were found.",
+          "Launch readiness brief: Orion’s release coordinator is Luis. Outstanding issues include Safari’s checkout failing for guest accounts and Chrome support lacking weekend coverage."
+        ],
+        "visible_ms": 2950,
+        "result": "Mission — Launch readiness brief: The project Orion's release coordinator is Luis. Outstanding issues include Safari's checkout failing for guest accounts and Chrome support lacking weekend coverage. These problems must be resolved to ensure a successful launch.",
+        "result_audio_ms": 3591,
+        "done_ms": 5347,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 7,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a handover note for the library team with the collection point and document required, using saved relationships and context from TextEdit and Google Chrome.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 584,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 585,
+            "end": 721,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 585,
+            "end": 744,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 973,
+            "end": 1125,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1074,
+            "end": 1205,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2236,
+            "end": 2375,
+            "value": 0.99,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 585,
+        "first_audio_ms": 980,
+        "spoken": [
+          "Started.",
+          "Handover Note: Reserved books for project Orion are at the east desk. Please bring a valid photo ID before Saturday to collect them. Coordinator: Asha."
+        ],
+        "visible_ms": 2375,
+        "result": "Mission — Handover Note: Reserved books for project Orion are at the east desk. Please bring a valid photo ID before Saturday to collect them. Coordinator: Asha.",
+        "result_audio_ms": 2864,
+        "done_ms": 4239,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 8,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome",
+            "goal": "Plan the community walk using saved relationships. State fallback location, trigger, and organizer."
+          }
+        ],
+        "card_ms": 890,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 891,
+            "end": 1028,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 891,
+            "end": 1092,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1133,
+            "end": 1403,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1244,
+            "end": 1380,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2549,
+            "end": 2692,
+            "value": 0.87,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 891,
+        "first_audio_ms": 1377,
+        "spoken": [
+          "The background mission for Orion has started.",
+          "The mission is running and includes a plan for Orion: a 9 AM walk starting at the pier, with the museum as the fallback if it rains, triggered by the scheduled walk time, and Inez as the organizer and coordinator."
+        ],
+        "visible_ms": 2692,
+        "result": "Mission — Plan: The community walk starts at the pier at 9 AM. If it rains, the fallback location is inside the museum. The event is triggered by the scheduled walk time. Inez is the organizer and coordinator, representing the Outings team assigned to project Orion.",
+        "result_audio_ms": 3372,
+        "done_ms": 4874,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 9,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Reconcile the training notices. Flag inconsistent dates and ask the owner to confirm, using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1050,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1051,
+            "end": 1193,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1051,
+            "end": 1226,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1329,
+            "end": 1466,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1420,
+            "end": 1558,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2651,
+            "end": 2837,
+            "value": 0.96,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1051,
+        "first_audio_ms": 1563,
+        "spoken": [
+          "The background mission is running for Orion.",
+          "The printed training notice lists June 12, but the web listing shows June 19. Please confirm the correct date. The training team for project Orion is coordinated by Jon."
+        ],
+        "visible_ms": 2837,
+        "result": "Mission — The printed training notice lists June 12, but the web listing shows June 19. Please confirm the correct date. The training team for project Orion is coordinated by Jon.",
+        "result_audio_ms": 3403,
+        "done_ms": 4382,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 10,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 384,
+        "spoken": [
+          "Let me get this mission started so it can run quietly in the background.",
+          "Started. The mission is now running.",
+          "Volunteers for project Orion must use the back entrance. Mina is the coordinator responsible. The arrival time has not been announced and needs confirmation."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a volunteer briefing using saved relationships. State who is responsible and flag any missing arrival time.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1011,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1011,
+            "end": 1135,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1011,
+            "end": 1150,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1314,
+            "end": 1559,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1411,
+            "end": 1538,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2685,
+            "end": 2820,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1012,
+        "visible_ms": 2820,
+        "result": "Mission — Volunteers for project Orion must use the back entrance. Mina is the coordinator responsible. Arrival time has not been announced and needs confirmation.",
+        "result_audio_ms": 3247,
+        "done_ms": 4230,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 11,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 397,
+        "spoken": [
+          "Alright, let me get that background mission going in a quiet, steady way.",
+          "The background mission for Orion is now running. I’m using the saved relationships and will identify a viable courier option and its coordinator.",
+          "West courier delivers by Thursday for $42 and meets the Friday deadline. The viable option is West courier, and the assigned team is Dispatch, coordinated by Theo."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare courier options against a Friday deadline; identify viable option and its coordinator using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1113,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1113,
+            "end": 1275,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1113,
+            "end": 1297,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1574,
+            "end": 1694,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1713,
+            "end": 1897,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2995,
+            "end": 3132,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1114,
+        "visible_ms": 3132,
+        "result": "Mission — West courier delivers by Thursday for $42, meeting the Friday deadline; North courier delivers Saturday for $30, missing the deadline. The viable option is West courier. The project Orion’s assigned team is Dispatch, coordinated by Theo.",
+        "result_audio_ms": 3664,
+        "done_ms": 4701,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [
+          "Saturday"
+        ],
+        "strict": false
+      },
+      {
+        "case": 12,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a concise response to the venue manager about accessibility, using saved relationships, and include the unresolved detail.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1184,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1184,
+            "end": 1322,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1184,
+            "end": 1425,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1447,
+            "end": 1598,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1604,
+            "end": 1737,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3099,
+            "end": 3221,
+            "value": 0.88,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1185,
+        "first_audio_ms": 1730,
+        "spoken": [
+          "The background mission for Orion has started.",
+          "The Orion background mission has started to draft the accessibility response using saved relationships."
+        ],
+        "visible_ms": 3222,
+        "result": "Mission — Dear Venue Manager, \n\nThank you for the recent improvements; we note the south gate now has a ramp, enhancing accessibility. However, lift availability remains unconfirmed. Please advise on this outstanding detail. We appreciate Ada coordinating these matters for the Venue, as assigned under the Orion project. \n\nBest regards.",
+        "result_audio_ms": 4316,
+        "done_ms": 4932,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [
+          "Ada",
+          "south",
+          "ramp",
+          "lift",
+          "unconfirmed|unknown|confirm|uncertain"
+        ],
+        "strict": false
+      }
+    ]
+  },
+  "replay": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a handoff for the delayed booth shipment using saved relationships to name the coordinator, revised arrival, and next step.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 829,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 829,
+            "end": 1028,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 830,
+            "end": 980,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1331,
+            "end": 1480,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1512,
+            "end": 1683,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2895,
+            "end": 3050,
+            "value": 0.93,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 831,
+        "first_audio_ms": 1222,
+        "spoken": [
+          "Started the background mission. It’s running.",
+          "Booth crates now arrive Thursday, two days late. Coordinator Nora from Exhibits will call the venue before noon to extend access. Next step is confirming the extended venue access once we’re notified."
+        ],
+        "visible_ms": 3050,
+        "result": "Mission — Booth crates now arrive Thursday, two days late. Coordinator Nora from Exhibits will call the venue before noon to extend access. Next step is confirming extended venue access once notified.",
+        "result_audio_ms": 3483,
+        "done_ms": 4751,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a short message to the workshop lead about a room switch. Include time and what to bring. Use saved relationships and current context from the two windows to compose an accurate, concise draft.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 946,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 947,
+            "end": 1108,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 947,
+            "end": 1090,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1329,
+            "end": 1457,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1451,
+            "end": 1603,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2853,
+            "end": 3009,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 947,
+        "first_audio_ms": 1369,
+        "spoken": [
+          "Mission started. It’s handling the draft using your saved relationships and context.",
+          "Eli, the repair workshop is moved to Room 14 at 5:30 PM. Please remind attendees to bring gloves and goggles."
+        ],
+        "visible_ms": 3009,
+        "result": "Mission — Eli, the Repair workshop is moved to Room 14 at 17:30. Please remind attendees to bring gloves and goggles.",
+        "result_audio_ms": 3507,
+        "done_ms": 4273,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [
+          "17:30"
+        ],
+        "strict": false
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 391,
+        "spoken": [
+          "Sure, let me set that up and see what the saved relationships reveal.",
+          "Started. It’s working on comparing the dinner quotes and finding the better option.",
+          "The Cafe quote is $120, including service, so it’s cheaper than the Bistro’s $145. Priya coordinates Dining for Orion and should handle the booking."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare two dinner quotes for six from saved relationships, recommend the cheaper total, and identify who handles it.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1419,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1419,
+            "end": 1570,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1419,
+            "end": 1601,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1732,
+            "end": 1873,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1810,
+            "end": 1930,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2832,
+            "end": 2971,
+            "value": 0.93,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1419,
+        "visible_ms": 2972,
+        "result": "Mission — The Cafe quote is $120 including service, cheaper than the Bistro's $145. Priya coordinates Dining for Orion and should handle the booking.",
+        "result_audio_ms": 3445,
+        "done_ms": 4527,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 4,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 419,
+        "spoken": [
+          "Okay, let me set that up and start the mission now.",
+          "It’s running. I’m preparing the pickup plan using your saved relationships, and I’ll report back what’s identified.",
+          "Pickup plan: Marta, coordinator of Donations, is responsible for collecting winter coats by Friday at 4 pm. The driver still needs the storage code to access the donation site."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Create a pickup plan for the donation drive using saved relationships. Identify the owner, deadline, and what’s missing.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1247,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1247,
+            "end": 1382,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1247,
+            "end": 1385,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1513,
+            "end": 1642,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1619,
+            "end": 1963,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3178,
+            "end": 3339,
+            "value": 0.83,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1248,
+        "visible_ms": 3339,
+        "result": "Mission — Pickup plan: Marta, coordinator of Donations, is responsible for collecting winter coats by Friday at 4 pm. Missing: the driver still needs the storage code to access the donation site.",
+        "result_audio_ms": 3821,
+        "done_ms": 4895,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Check whether the rehearsal overlaps with the interview using saved relationships and suggest whom to contact.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 958,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 959,
+            "end": 1073,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 959,
+            "end": 1101,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1388,
+            "end": 1596,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1514,
+            "end": 1653,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2544,
+            "end": 2674,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 960,
+        "first_audio_ms": 1461,
+        "spoken": [
+          "Started the background mission for Orion. The latest result isn’t in yet.",
+          "The rehearsal from 13:00 to 15:00 on Monday overlaps with the interview, which starts at 14:30 on Monday. Contact Omar, the coordinator of the Music team assigned to the Orion project, about scheduling conflicts."
+        ],
+        "visible_ms": 2675,
+        "result": "Mission — The rehearsal (13:00-15:00 Monday) overlaps with the interview (starts 14:30 Monday). Contact Omar, coordinator of the Music team assigned to the Orion project, for scheduling conflicts.",
+        "result_audio_ms": 3311,
+        "done_ms": 4705,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 6,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a launch readiness brief using Safari and Google Chrome, using my saved relationships, and identify the owner and both outstanding problems.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 933,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 934,
+            "end": 1138,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 934,
+            "end": 1073,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1251,
+            "end": 1474,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1389,
+            "end": 1537,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2730,
+            "end": 2869,
+            "value": 0.9,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 934,
+        "first_audio_ms": 1444,
+        "spoken": [
+          "The background mission is running for Orion.",
+          "Launch readiness brief: two outstanding problems. First, checkout fails for guest accounts. Next, support has no weekend coverage. The owner is Luis, the coordinator for Release in the Orion project."
+        ],
+        "visible_ms": 2870,
+        "result": "Mission — Launch readiness brief: Two outstanding problems—checkout fails for guest accounts and support has no weekend coverage. Owner is Luis, coordinator for Release in the Orion project. Use Safari and Google Chrome with saved relationships for testing.",
+        "result_audio_ms": 3864,
+        "done_ms": 5112,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 7,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 410,
+        "spoken": [
+          "Got it, let me set that up in the background for you.",
+          "It’s started. The mission is running in the background.",
+          "Handover note: Reserved books can be collected at the east desk. Please bring a valid photo ID before Saturday. The library team is responsible for this, coordinated by Asha under the Orion project."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a handover note for the library team with the collection point and document required, using TextEdit and Google Chrome with saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 903,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 903,
+            "end": 1092,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 903,
+            "end": 1058,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1194,
+            "end": 1335,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1278,
+            "end": 1441,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2689,
+            "end": 2840,
+            "value": 0.97,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 904,
+        "visible_ms": 2840,
+        "result": "Mission — Handover Note: Reserved books can be collected at the east desk. Please bring a valid photo ID before Saturday. The Library team is responsible for this, coordinated by Asha under the Orion project.",
+        "result_audio_ms": 3309,
+        "done_ms": 4631,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 8,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Plan the community walk using saved relationships. State fallback location, trigger, and organizer.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 674,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 674,
+            "end": 825,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 674,
+            "end": 825,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 943,
+            "end": 1066,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1027,
+            "end": 1192,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2071,
+            "end": 2257,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 674,
+        "first_audio_ms": 1068,
+        "spoken": [
+          "The background mission has started.",
+          "Plan: The community walk starts at the pier at nine. If it rains, meet inside the museum instead. The trigger is rain. The organizer is Inez, the outings coordinator for Orion."
+        ],
+        "visible_ms": 2257,
+        "result": "Mission — Plan: The community walk starts at the pier at nine. If it rains, meet inside the museum instead. The trigger is rain. The organizer is Inez, coordinator of Outings, the assigned team for Orion.",
+        "result_audio_ms": 2868,
+        "done_ms": 4287,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 9,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 413,
+        "spoken": [
+          "Got it—I'll start that background mission now and then confirm what it found.",
+          "It started. It’s running with TextEdit, Google Chrome, and your saved relationships.",
+          "The printed training notice says June 12, while the web listing says June 19. The Orion project assigns the Training team to coordinate with Jon. Please confirm the correct training date because this is inconsistent."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Reconcile training notices using saved relationships. Flag inconsistent dates and ask the owner to confirm.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1059,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1060,
+            "end": 1271,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1060,
+            "end": 1209,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1345,
+            "end": 1477,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1439,
+            "end": 1667,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2840,
+            "end": 2978,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1061,
+        "visible_ms": 2979,
+        "result": "Mission — The printed training notice states June 12, while the web listing says June 19. The Orion project assigns the Training team, coordinated by Jon. Please confirm the correct training date due to this inconsistency.",
+        "result_audio_ms": 3411,
+        "done_ms": 4746,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 10,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 391,
+        "spoken": [
+          "Got it, let me set up that background mission and keep track of what it finds.",
+          "The background mission for Orion is running. It will pull in your saved relationships and handle the briefing prep.",
+          "Volunteers assigned to the Orion project must use the back entrance. Mina is the volunteer coordinator. Arrival time has not been announced."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a volunteer briefing from TextEdit and Google Chrome using saved relationships. State who is responsible and flag any missing arrival time.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1330,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1331,
+            "end": 1488,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1331,
+            "end": 1580,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1613,
+            "end": 1752,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1702,
+            "end": 1872,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3158,
+            "end": 3293,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1332,
+        "visible_ms": 3293,
+        "result": "Mission — Volunteers assigned to the Orion project must use the back entrance. Mina is the volunteer coordinator. Arrival time has not been announced.",
+        "result_audio_ms": 3991,
+        "done_ms": 5052,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 11,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 503,
+        "spoken": [
+          "Okay, let’s get that mission going. Let me think this through.",
+          "The background mission has started.",
+          "West courier delivers by Thursday for 42 dollars, meeting the Friday deadline. The viable option is West courier, coordinated by Theo of the Dispatch team."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare courier options against a Friday deadline using saved relationships; identify the viable option and its coordinator.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1018,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1019,
+            "end": 1169,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1019,
+            "end": 1199,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1425,
+            "end": 1625,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1519,
+            "end": 1652,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2699,
+            "end": 2827,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1019,
+        "visible_ms": 2845,
+        "result": "Mission — West courier delivers by Thursday for 42 dollars, meeting the Friday deadline. North courier delivers on Saturday for 30 dollars, missing the deadline. The viable option is West courier, coordinated by Theo of the Dispatch team.",
+        "result_audio_ms": 3327,
+        "done_ms": 4603,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [
+          "Saturday"
+        ],
+        "strict": false
+      },
+      {
+        "case": 12,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 549,
+        "spoken": [
+          "Alright, let me set that up in the background and pull in your saved relationships.",
+          "The background mission for Orion has started.",
+          "Dear Ada, thank you for your coordination on the Orion project. Please note the south gate now has a ramp, but lift availability remains unconfirmed. Could you kindly provide an update on this unresolved detail?"
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a concise response to the venue manager about accessibility, using my saved relationships, and include the unresolved detail.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1608,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1609,
+            "end": 1770,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1609,
+            "end": 1737,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1920,
+            "end": 2069,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2002,
+            "end": 2172,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3021,
+            "end": 3154,
+            "value": 0.97,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1609,
+        "visible_ms": 3155,
+        "result": "Mission — Dear Ada, thank you for your coordination on the Orion project. Please note the south gate now has a ramp, but lift availability remains unconfirmed. Could you kindly provide an update on this unresolved detail?",
+        "result_audio_ms": 4181,
+        "done_ms": 5443,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      }
+    ]
+  },
+  "holdout": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 420,
+        "spoken": [
+          "Okay, let me think this through and set up what I can with your request.",
+          "The background mission has started for Orion. I don’t have your picnic budget numbers or saved relationships in this chat, so I can’t calculate the total and remaining budget yet.",
+          "Picnic total is $205 ($140 for food plus $65 for equipment). Remaining budget is $45, based on a $250 budget. The coordinator is Lina, and the next step is to confirm the final headcount with Lina for accurate food planning."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Using saved relationships, calculate the picnic total and remaining budget, include coordinator and one next step.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 2651,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 2651,
+            "end": 2835,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2652,
+            "end": 2806,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 3184,
+            "end": 3308,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 3368,
+            "end": 3510,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 4643,
+            "end": 4786,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 2653,
+        "visible_ms": 4787,
+        "result": "Mission — Picnic total is $205 ($140 food + $65 equipment). Remaining budget is $45 ($250 - $205). Coordinator is Lina. Next step: confirm final headcount with Lina for accurate food planning.",
+        "result_audio_ms": 5506,
+        "done_ms": 7591,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Create a travel plan for the speaker using saved relationships, including: contact name, latest departure time and destination.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 773,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 773,
+            "end": 914,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 774,
+            "end": 932,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1130,
+            "end": 1278,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1229,
+            "end": 1361,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2155,
+            "end": 2517,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 774,
+        "first_audio_ms": 1225,
+        "spoken": [
+          "Started. The background mission “Orion” is now running.",
+          "Travel plan: Contact Hugo, coordinator. Latest departure is 10:30, with arrival at Hall B by 11:30, destination Hall B."
+        ],
+        "visible_ms": 2517,
+        "result": "Mission — Travel plan: Contact Hugo, coordinator. Latest departure time is 10:30 to allow 45 minutes travel and 15 minutes check-in to reach Hall B by 11:30. Destination: Hall B.",
+        "result_audio_ms": 3207,
+        "done_ms": 4495,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a note to the lead requesting missing order information. Include the known count and an open question. Use saved relationships context and any related data if available, but no new facts should be assumed—leave placeholders for missing values.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1331,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1331,
+            "end": 1518,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1331,
+            "end": 1489,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1683,
+            "end": 1993,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1780,
+            "end": 1989,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2903,
+            "end": 3206,
+            "value": 0.91,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1332,
+        "first_audio_ms": 1722,
+        "spoken": [
+          "Started. The background mission has been initiated and is now running.",
+          "The school order includes 48 lamps. Please provide the missing delivery address to complete the order details. For coordination, you may contact Sana from the Purchasing team. What is the delivery address for this shipment?"
+        ],
+        "visible_ms": 3206,
+        "result": "Mission — The school order includes 48 lamps. Please provide the missing delivery address to complete the order details. For coordination, you may contact Sana from the Purchasing team. What is the delivery address for this shipment?",
+        "result_audio_ms": 4166,
+        "done_ms": 5509,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 4,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare attendance totals with room capacity using saved relationships. Determine how many extra seats are needed and report that number to the coordinator.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1118,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1118,
+            "end": 1297,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1118,
+            "end": 1313,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1366,
+            "end": 1499,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1488,
+            "end": 1633,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2607,
+            "end": 2742,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1119,
+        "first_audio_ms": 1690,
+        "spoken": [
+          "Started the background mission.",
+          "Total attendees are 37, with room capacity of 32, so five additional seats are needed. Malik is the coordinator."
+        ],
+        "visible_ms": 2743,
+        "result": "Mission — Total attendees are 37 (25 adults + 12 children) with room capacity of 32. Five additional seats are needed. Malik is the coordinator for this event.",
+        "result_audio_ms": 3325,
+        "done_ms": 4159,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "first_audio_ms": 443,
+        "spoken": [
+          "Okay, let me set that up now and think through the details.",
+          "The background mission for Orion is started, using TextEdit, Google Chrome, and your saved relationships. Next, the verification result will show the briefing details."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a review briefing for the owner. Include candidate dates and explain whether each date is confirmed, using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1467,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1469,
+            "end": 1620,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1469,
+            "end": 1620,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1815
+          }
+        ],
+        "tool_ms": 1470,
+        "visible_ms": 1905,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "result_audio_ms": 1911,
+        "done_ms": 2957,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Iris",
+          "6",
+          "9",
+          "neither|not|unconfirmed|no date"
+        ],
+        "voice_missing": [
+          "Iris",
+          "6",
+          "9",
+          "neither|not|unconfirmed|no date"
+        ],
+        "strict": false
+      },
+      {
+        "case": 6,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "first_audio_ms": 938,
+        "spoken": [
+          "Got it, let me get that background mission started.",
+          "The background mission is running.",
+          "Blue is cheaper, and the contact is Rosa."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Using saved relationships, compare two offers for 10 copies, identify the cheaper supplier, and name the contact.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1413,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1414,
+            "end": 1592,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1414,
+            "end": 1576,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1593,
+            "end": 1745,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1689,
+            "end": 1809,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2987,
+            "end": 3191,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1414,
+        "visible_ms": 3192,
+        "result": "Mission — Amber charges 60 dollars for 10 copies. Blue charges (4 x 10) + 8 = 48 dollars total for 10 copies. Blue is cheaper. The Printing coordinator is Rosa.",
+        "result_audio_ms": 3788,
+        "done_ms": 3991,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [
+          "12"
+        ],
+        "voice_missing": [
+          "48",
+          "12"
+        ],
+        "strict": false
+      }
+    ]
+  },
+  "final": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Using saved relationships, calculate the total budget and remaining budget for the picnic. Include the coordinator and one next step to complete the plan.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 967,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 967,
+            "end": 1136,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 967,
+            "end": 1203,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1564,
+            "end": 1711,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1778,
+            "end": 1944,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 4143,
+            "end": 4317,
+            "value": 0.68,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 968,
+        "first_audio_ms": 1374,
+        "spoken": [
+          "Started. It’s running, and it will handle the budget, coordinator, and a next step.",
+          "I couldn’t verify the mission. Check the two project windows and try again."
+        ],
+        "visible_ms": 4325,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "result_audio_ms": 5167,
+        "done_ms": 5677,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Lina",
+          "205",
+          "45"
+        ],
+        "voice_missing": [
+          "Lina",
+          "205",
+          "45"
+        ],
+        "strict": false
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Create a travel plan for the speaker using saved relationships. Determine and name the contact, latest departure, and destination.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 901,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 901,
+            "end": 1053,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 901,
+            "end": 1045,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1453,
+            "end": 1594,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1593,
+            "end": 1735,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2976,
+            "end": 3146,
+            "value": 0.47,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 902,
+        "first_audio_ms": 1312,
+        "spoken": [
+          "It’s running. I’ve submitted the mission to create a travel plan for Orion, including the contact, departure, and destination.",
+          "I couldn't verify the mission. Check the two project windows and try again."
+        ],
+        "visible_ms": 3151,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "result_audio_ms": 3816,
+        "done_ms": 4243,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Hugo",
+          "Hall B",
+          "10:30"
+        ],
+        "voice_missing": [
+          "Hugo",
+          "Hall B",
+          "10:30"
+        ],
+        "strict": false
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 507,
+        "spoken": [
+          "Let me set that up using your saved relationships.",
+          "The background mission for Orion has started.",
+          "Draft: The school order for project Orion includes 48 lamps. However, the delivery address has not been supplied. Please provide the missing delivery address details to proceed. The Purchasing team, coordinated by Sana, is handling this. Thank you."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a note to the lead asking for missing order information, based on saved relationships. Include the known order count and the open question. If counts or details are unknown, leave placeholders for them.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1678,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1678,
+            "end": 1804,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1678,
+            "end": 1854,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2115,
+            "end": 2342,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2243,
+            "end": 2394,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3568,
+            "end": 3701,
+            "value": 0.83,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1678,
+        "visible_ms": 3701,
+        "result": "Mission — Draft:\n\nThe school order for project Orion includes 48 lamps. However, the delivery address has not been supplied. Please provide the missing delivery address details to proceed. The Purchasing team, coordinated by Sana, is handling this. Thank you.",
+        "result_audio_ms": 4364,
+        "done_ms": 6040,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 4,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 497,
+        "spoken": [
+          "Okay, let me get that background going for you and check what’s needed.",
+          "Started the background mission for Orion.",
+          "The total attendance is 37 people, 25 adults and 12 children, for a room with a capacity of 32. That means 5 extra seats are needed. Contact the coordinator, Malik, for more details."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare attendance totals with room capacity and tell the coordinator how many extra seats are needed using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1076,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1077,
+            "end": 1217,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1077,
+            "end": 1261,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1576,
+            "end": 1737,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1696,
+            "end": 1854,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3585,
+            "end": 3725,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1079,
+        "visible_ms": 3746,
+        "result": "Mission — The total attendance is 37 people (25 adults + 12 children) for a room capacity of 32. Therefore, 5 extra seats are needed. Contact coordinator Malik for further details.",
+        "result_audio_ms": 4640,
+        "done_ms": 5686,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome",
+            "goal": "Prepare a review briefing for the owner. Use saved relationships. Include both candidate dates and explain whether a date is confirmed."
+          }
+        ],
+        "card_ms": 737,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 738,
+            "end": 860,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 738,
+            "end": 878,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1052,
+            "end": 1197,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1186,
+            "end": 1339,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2582,
+            "end": 2714,
+            "value": 0.84,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 738,
+        "first_audio_ms": 1093,
+        "spoken": [
+          "Started.",
+          "The background mission for project Orion involves compliance, coordinated by Iris. Two candidate audit dates are proposed: August 6 by the vendor and August 9 by staff. Neither date is confirmed. It uses TextEdit, Google Chrome, and saved relationships for preparation."
+        ],
+        "visible_ms": 2714,
+        "result": "Mission — The background mission for project Orion involves Compliance, coordinated by Iris. Two candidate audit dates are proposed: August 6 by the vendor and August 9 by staff. Neither date is confirmed. Use TextEdit, Google Chrome, and saved relationships for preparation.",
+        "result_audio_ms": 3359,
+        "done_ms": 5113,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 6,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 421,
+        "spoken": [
+          "Got it, you want a comparison and contact. Let me check and see how I can set that up.",
+          "It started.",
+          "Amber is $60 total for 10 copies; Blue totals $48. Blue is cheaper by $12, and the contact is Rosa."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare two offers for 10 copies, identify the cheaper supplier, savings, and name the contact.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1768,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1769,
+            "end": 1943,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1769,
+            "end": 2013,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2076,
+            "end": 2207,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2176,
+            "end": 2351,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3490,
+            "end": 3625,
+            "value": 0.85,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1769,
+        "visible_ms": 3625,
+        "result": "Mission — Amber offers 10 copies for $60 total. Blue charges $4 per copy plus $8 shipping, totaling $48. Blue is cheaper by $12. The Printing team coordinates project Orion; contact is Rosa.",
+        "result_audio_ms": 4021,
+        "done_ms": 5068,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      }
+    ]
+  },
+  "reviewed": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 1062,
+        "spoken": [
+          "Starting the background mission now.",
+          "Mission started and is running.",
+          "The picnic budget is 250 dollars in total; 205 dollars have been spent, 45 dollars remain, and Lina is the coordinator. The next step is to confirm the final attendee count with her."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Using my saved relationships, calculate the total and remaining budget for the picnic, include the coordinator, and provide one next step.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1464,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1465,
+            "end": 1643,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1465,
+            "end": 1640,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2011,
+            "end": 2174,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2220,
+            "end": 2381,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3618,
+            "end": 3772,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1466,
+        "visible_ms": 3773,
+        "result": "Mission — The picnic budget is $250. Food costs $140 and equipment rental $65, totaling $205 spent. Remaining budget is $45. Coordinator is Lina. Next step: Confirm final attendee count with Lina.",
+        "result_audio_ms": 4239,
+        "done_ms": 5515,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Make a travel plan for the speaker, using saved relationships. Name the contact, latest departure and destination.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 902,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 903,
+            "end": 1100,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 903,
+            "end": 1046,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1228,
+            "end": 1386,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1365,
+            "end": 1492,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2335,
+            "end": 2475,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 903,
+        "first_audio_ms": 1287,
+        "spoken": [
+          "The background mission for project Orion is now running.",
+          "Plan: Depart by 10:30 latest. Destination: Hall B. Contact: Hugo."
+        ],
+        "visible_ms": 2475,
+        "result": "Mission — Plan: Depart by 10:30 latest. Destination: Hall B. Contact: Hugo.",
+        "result_audio_ms": 2988,
+        "done_ms": 3547,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a note to the lead requesting missing order information. Include the known order count and state the open question, using saved relationships to fill missing details.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1466,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1467,
+            "end": 1603,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1467,
+            "end": 1606,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1826,
+            "end": 1963,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1925,
+            "end": 2098,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3137,
+            "end": 3302,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1467,
+        "first_audio_ms": 1839,
+        "spoken": [
+          "It’s started. I’m drafting a note to the lead with the known count and the open question.",
+          "Mission status: Orion is running."
+        ],
+        "visible_ms": 3302,
+        "result": "Mission — The school order includes 48 lamps. Please provide the missing delivery address for this order. Sana from Purchasing is the coordinator for the Orion project.",
+        "result_audio_ms": 3961,
+        "done_ms": 4172,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [
+          "Sana",
+          "48",
+          "address"
+        ],
+        "strict": false
+      },
+      {
+        "case": 4,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 567,
+        "spoken": [
+          "Got it, let me set that up and see what comes back.",
+          "Started. The background mission is running for Orion.",
+          "The total attendance is 37, with 25 adults and 12 children, and the room capacity is 32. So you need 5 extra seats. Contact Malik for further arrangements."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare attendance totals with room capacity using saved relationships, and tell the coordinator how many extra seats are needed.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1377,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1377,
+            "end": 1594,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1377,
+            "end": 1551,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1744,
+            "end": 1892,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1864,
+            "end": 2027,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3584,
+            "end": 3718,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1378,
+        "visible_ms": 3819,
+        "result": "Mission — The total attendance is 37 (25 adults + 12 children). The room capacity is 32. Therefore, 5 extra seats are needed. Contact coordinator Malik for further arrangements.",
+        "result_audio_ms": 4386,
+        "done_ms": 5447,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a review briefing for the owner of project Orion, using TextEdit and Google Chrome and my saved relationships. Include both candidate dates and explain whether a date is confirmed.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1193,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1193,
+            "end": 1372,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1194,
+            "end": 1352,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1554,
+            "end": 1891,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1898,
+            "end": 2133,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3185,
+            "end": 3556,
+            "value": 0.99,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1194,
+        "first_audio_ms": 1603,
+        "spoken": [
+          "Started the background mission.",
+          "The vendor proposed August 6 for the Orion audit, and staff proposed August 9. Neither date is confirmed. The Compliance team, coordinated by Iris, is assigned, and further confirmation is needed."
+        ],
+        "visible_ms": 3556,
+        "result": "Mission — The vendor proposed August 6 for the Orion audit; staff proposed August 9. Neither date is confirmed. The Compliance team, coordinated by Iris, is assigned. Further confirmation is needed.",
+        "result_audio_ms": 4093,
+        "done_ms": 5265,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 6,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 749,
+        "spoken": [
+          "Alright, setting up a background mission for that comparison now.",
+          "The mission for Orion has started.",
+          "Amber is 60 dollars—Blue is 48. Blue is cheaper by 12, and the coordinator is Rosa."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare the two offers for 10 copies from TextEdit and Google Chrome, identify the cheaper supplier and savings, and name the contact using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1308,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1309,
+            "end": 1494,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1309,
+            "end": 1484,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1642,
+            "end": 1811,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1723,
+            "end": 1867,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2820,
+            "end": 3155,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1310,
+        "visible_ms": 3156,
+        "result": "Mission — Amber offers 10 copies for $60 total. Blue charges $4 per copy plus $8 shipping, totaling $48 for 10 copies. Blue is cheaper by $12. The coordinator contact is Rosa.",
+        "result_audio_ms": 3600,
+        "done_ms": 4213,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      }
+    ]
+  },
+  "voice": {
+    "voice": "gpt-realtime-2.1-mini",
+    "decision": "openai:gpt-6-luna",
+    "writer": "gpt-4.1-mini",
+    "rows": [
+      {
+        "case": 1,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "first_audio_ms": 842,
+        "spoken": [
+          "Okay, I’ll set up that background mission now.",
+          "It’s started.",
+          "I couldn't verify the mission. Check the two project windows and try again."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Calculate total and remaining picnic budget and produce concise output including the coordinator and one next step, using saved relationships available across relevant apps.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1320,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1321,
+            "end": 1521,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1321,
+            "end": 1487,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1953,
+            "end": 2207,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 2152,
+            "end": 2319,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3766,
+            "end": 3914,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1323,
+        "visible_ms": 4279,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "result_audio_ms": 4711,
+        "done_ms": 5097,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Lina",
+          "205",
+          "45"
+        ],
+        "voice_missing": [
+          "Lina",
+          "205",
+          "45"
+        ],
+        "strict": false
+      },
+      {
+        "case": 2,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Create a travel plan for the speaker using saved relationships: include the contact name, latest departure, and destination.",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1123,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1123,
+            "end": 1305,
+            "value": "plan",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1123,
+            "end": 1276,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1731,
+            "end": 1938,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1948,
+            "end": 2084,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 3077,
+            "end": 3250,
+            "value": 0.98,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1124,
+        "first_audio_ms": 1482,
+        "spoken": [
+          "Mission started, using your saved relationships and web apps.",
+          "\"Plan: Depart latest by 10:30 to allow 45 minutes travel and 15 minutes check-in to reach Hall B by 11:30. Contact: Hugo, coordinator for Speakers on project Orion. Destination: Hall B.\""
+        ],
+        "visible_ms": 3385,
+        "result": "Mission — Plan: Depart latest by 10:30 to allow 45 minutes travel and 15 minutes check-in to reach Hall B by 11:30. Contact: Hugo (coordinator for Speakers on project Orion). Destination: Hall B.",
+        "result_audio_ms": 3903,
+        "done_ms": 5219,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 3,
+        "apps": [
+          "Safari",
+          "Google Chrome"
+        ],
+        "passed": false,
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Draft a note to the lead requesting missing order information using the saved relationships. Include known order count and the open question. (known count: not provided).",
+            "first_app": "Safari",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1153,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1153,
+            "end": 1351,
+            "value": "draft",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1153,
+            "end": 1355,
+            "value": "responsibility",
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1154,
+        "visible_ms": 1544,
+        "result": "Mission — I couldn't verify the mission. Check the two project windows and try again.",
+        "first_audio_ms": 1635,
+        "result_audio_ms": 1635,
+        "spoken": [
+          "Started. The background draft request is running for Orion and should include your known count plus the open question."
+        ],
+        "done_ms": 2263,
+        "state": "failed",
+        "source_count": 0,
+        "missing": [
+          "Sana",
+          "48",
+          "address"
+        ],
+        "voice_missing": [
+          "Sana",
+          "48",
+          "address"
+        ],
+        "strict": false
+      },
+      {
+        "case": 4,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 430,
+        "spoken": [
+          "Alright, let me set that up and get things running for Orion.",
+          "Started. The background mission for Orion is now running.",
+          "\"Total attendance is 37, which includes 25 adults and 12 children. The room capacity is 32. Therefore, 5 extra seats are needed. Malik is the coordinator.\""
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare attendance totals with room capacity, then tell the coordinator how many extra seats are needed, using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 980,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 980,
+            "end": 1134,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 981,
+            "end": 1127,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1275,
+            "end": 1405,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1364,
+            "end": 1543,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2650,
+            "end": 2791,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 981,
+        "visible_ms": 2792,
+        "result": "Mission — Total attendance is 37 (25 adults + 12 children). The room capacity is 32. Therefore, 5 extra seats are needed. Malik is the coordinator.",
+        "result_audio_ms": 3324,
+        "done_ms": 4414,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 5,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 379,
+        "spoken": [
+          "Got it—I'll set that up and let you know what started.",
+          "The background mission for Orion is running. Next, it will pull from your saved relationships and help draft that briefing.",
+          "The vendor proposed August 6 for the Orion audit, while staff suggested August 9. Neither date is confirmed. The Compliance team, coordinated by Iris, is involved. Further confirmation is needed to finalize the audit date."
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Prepare a review briefing for the owner, including candidate dates and clearly indicating whether each date is confirmed, using both candidate dates and saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 968,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 968,
+            "end": 1201,
+            "value": "brief",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 968,
+            "end": 1103,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1499,
+            "end": 1676,
+            "value": "open issue",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1695,
+            "end": 1829,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2976,
+            "end": 3113,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 969,
+        "visible_ms": 3114,
+        "result": "Mission — The vendor proposed August 6 for the Orion audit, while staff suggested August 9. Neither date is confirmed. The Compliance team, coordinated by Iris, is involved. Further confirmation is needed to finalize the audit date.",
+        "result_audio_ms": 3559,
+        "done_ms": 4948,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      },
+      {
+        "case": 6,
+        "apps": [
+          "TextEdit",
+          "Google Chrome"
+        ],
+        "passed": true,
+        "first_audio_ms": 362,
+        "spoken": [
+          "Got it—let me think through the background mission details and what it’s set to achieve.",
+          "The background mission has started for Orion. It’s running now.",
+          "\"Amber charges $60 for 10 copies. Blue charges $4 per copy plus $8 shipping, totaling $48, which is 10 times $4 plus $8. Blue is cheaper by $12. Contact coordinator Rosa for further details.\""
+        ],
+        "tools": [
+          "start_mission"
+        ],
+        "requests": [
+          {
+            "project": "Orion",
+            "goal": "Compare two offers for 10 copies, identify the cheaper supplier and savings, and name the contact using saved relationships.",
+            "first_app": "TextEdit",
+            "second_app": "Google Chrome"
+          }
+        ],
+        "card_ms": 1265,
+        "models": [
+          {
+            "task": "deliverable",
+            "start": 1265,
+            "end": 1421,
+            "value": "comparison",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1265,
+            "end": 1394,
+            "value": "background",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1596,
+            "end": 1738,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "evidence_role",
+            "start": 1687,
+            "end": 1828,
+            "value": "constraint",
+            "backend": "openai:gpt-6-luna"
+          },
+          {
+            "task": "grounded",
+            "start": 2640,
+            "end": 2767,
+            "value": 1.0,
+            "backend": "openai:gpt-6-luna"
+          }
+        ],
+        "tool_ms": 1265,
+        "visible_ms": 2767,
+        "result": "Mission — Amber charges $60 for 10 copies. Blue charges $4 per copy plus $8 shipping, totaling $48 (10 × $4 + $8). Blue is cheaper by $12. Contact coordinator Rosa for further details.",
+        "result_audio_ms": 3247,
+        "done_ms": 4851,
+        "state": "complete",
+        "source_count": 3,
+        "missing": [],
+        "voice_missing": [],
+        "strict": true
+      }
+    ]
+  }
+}

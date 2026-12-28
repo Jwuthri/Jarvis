@@ -9,6 +9,7 @@ force into a Config. Settings applied from the screen go through ``config_from``
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import math
 import os
 from collections.abc import Mapping, Sequence
@@ -31,6 +32,7 @@ from jarvis.lifecycle.cost import (
 from jarvis.live import gemini_codec, xai_codec
 from jarvis.live.local_voice.engines import DEFAULT_STT_URL, SPEECH_ENGINES
 from jarvis.live.openai_codec import (
+    COMMAND_MODEL, COMMAND_TURN,
     DEFAULT_TRANSCRIPTION_MODEL,
     EAGERNESS_LEVELS,
     NOISE_REDUCTION_TYPES,
@@ -43,6 +45,7 @@ from jarvis.providers import catalog
 from jarvis.providers.local_server import DEFAULT_LOCAL_URL
 from jarvis.session import STANDBY_AFTER_S
 from jarvis.settings import DEFAULT_LANGUAGE, Resolved, SettingsFileError, StartOptions
+from jarvis.tools.mcp_client import Server, parse_servers
 from jarvis.tools.look import DEFAULT_LOOK_MODEL
 from jarvis.worker.agent import DEFAULT_WORKER_MODEL
 from jarvis.worker.approval import APPROVALS, DEFAULT_APPROVAL, DEFAULT_PERMISSION_MODE, Approval, control_refusal
@@ -455,6 +458,8 @@ class Config:
     # (control/loop.py with roles.control) instead of live control, where the voice model acts itself.
     control_loop: bool = False
     allow_browser: bool = False
+    allow_macos: bool = False
+    mcp_servers: tuple[Server, ...] = ()
     proactive: bool = False
     # Live control: how a request is routed between the voice's quick steps and a full control job ("auto" asks
     # the decision model, "fast", "agent"), and how many quick steps one request may take before it hands over.
@@ -620,7 +625,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--turn-detection", choices=TURN_DETECTION_TYPES,
-        help="how the provider decides the user's turn ended (openai only; default semantic_vad)",
+        help="OpenAI turn detection (default semantic_vad, or 260 ms server_vad for Realtime 2.1 mini with browser, native Mac or MCP tools)",
     )
     serve.add_argument(
         "--vad-silence-ms", type=int,
@@ -756,6 +761,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="let the sandboxed commands of write jobs use the network (needs --write-root; default off)",
     )
     serve.add_argument("--allow-browser", action="store_true", help="Enable isolated Playwright Chromium tools when online")
+    serve.add_argument("--allow-macos", action="store_true", help="Enable native Mac app, audio, clipboard and Shortcut tools when online")
+    serve.add_argument("--mcp-config", type=Path, help="Trusted JSON file of allowed MCP servers and tools (online only)")
     serve.add_argument("--proactive", action="store_true", help="Enable persistent reminders, scheduled read jobs and web watches")
     serve.add_argument(
         "--allow-control", action="store_const", const=True,
@@ -922,6 +929,15 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
     permission_mode = args.permission_mode or ("safe" if explicit_approval else DEFAULT_PERMISSION_MODE)
     if args.permission_mode == "safe" and "never" in (args.control_approval, args.write_approval):
         parser.error("--permission-mode safe is incompatible with an approval setting of never")
+    servers = ()
+    if args.mcp_config:
+        if importlib.util.find_spec("mcp") is None:
+            parser.error("--mcp-config requires the mcp extra")
+        try:
+            servers = parse_servers(settings.read_private_config(args.mcp_config.expanduser()))
+        except (OSError, SettingsFileError, ValueError, RecursionError):
+            parser.error("--mcp-config requires valid MCP JSON in a regular file owned by you. "
+                         "Its folder must also belong to you and neither may be writable by others.")
     start = StartOptions(
         home=Path.home(),
         state_dir=args.state_dir,
@@ -937,6 +953,7 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         control_approval=args.control_approval or DEFAULT_APPROVAL,
         permission_mode=permission_mode,
         echo_guard=args.echo_guard,
+        allow_macos=args.allow_macos, mcp_servers=servers,
         allow_browser=args.allow_browser, proactive=args.proactive,
         control_loop=bool(getattr(args, "control_loop", False)),
         control_route=getattr(args, "control_route", None) or "auto",
@@ -1025,6 +1042,10 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         turn_detection = turn_detection_from_flags(
             start.turn_detection, start.vad_silence_ms, start.vad_eagerness, start.vad_threshold
         )
+        if (model == COMMAND_MODEL and (start.allow_browser or start.allow_macos or start.mcp_servers)
+                and all(flag is None for flag in (start.turn_detection, start.vad_silence_ms,
+                                                   start.vad_eagerness, start.vad_threshold))):
+            turn_detection = COMMAND_TURN
         noise_choice = start.noise_reduction or DEFAULT_NOISE_REDUCTION
         noise_reduction = None if noise_choice == NO_NOISE_REDUCTION else noise_choice
     elif backend == "gemini":
@@ -1084,6 +1105,7 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         echo_guard=start.echo_guard,
         decision_provider=roles["decision"]["provider"],
         decision_model=roles["decision"]["model"],
+        allow_macos=start.allow_macos, mcp_servers=start.mcp_servers,
         allow_browser=start.allow_browser, proactive=start.proactive,
         control_loop=start.control_loop,
         control_route=start.control_route,

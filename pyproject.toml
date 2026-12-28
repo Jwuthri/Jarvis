@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp==1.30.0"]
 browser = ["playwright==1.66.1"]
 # OpenAI voice and chat models, and the xAI and OpenRouter chat models (imported only when one is used).
 openai = ["openai==3.42.1"]

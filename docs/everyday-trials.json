@@ -1,0 +1,1822 @@
+{
+  "initial": {
+    "decision": "openai:gpt-6-luna",
+    "voice": "gpt-realtime-2.1-mini",
+    "trials": [
+      {
+        "case": 1,
+        "expected": "conflict",
+        "decision_ms": 509,
+        "model_done_ms": 683,
+        "choices": [
+          "conflict",
+          "appointments"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion appointments. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 760,
+        "audio_ms": 1880,
+        "spoken": "I couldn\u2019t start that reminder yet. Ask what you\u2019d like done with it.",
+        "done_ms": 2237,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 2,
+        "expected": "quiet",
+        "decision_ms": 415,
+        "model_done_ms": 554,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 3,
+        "expected": "disruption",
+        "decision_ms": 430,
+        "model_done_ms": 579,
+        "choices": [
+          "disruption",
+          "travel"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion travel. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 645,
+        "audio_ms": 1339,
+        "spoken": "I can\u2019t start that just yet. Tell me what you\u2019d like done with that reminder.",
+        "done_ms": 1793,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 4,
+        "expected": "quiet",
+        "decision_ms": 424,
+        "model_done_ms": 584,
+        "choices": [
+          "quiet",
+          "documents"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 5,
+        "expected": "action",
+        "decision_ms": 438,
+        "model_done_ms": 585,
+        "choices": [
+          "action",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 658,
+        "audio_ms": 1320,
+        "spoken": "Orion documents. Something needs your attention. Review the outstanding request.",
+        "done_ms": 1785,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 6,
+        "expected": "quiet",
+        "decision_ms": 463,
+        "model_done_ms": 616,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 7,
+        "expected": "ready",
+        "decision_ms": 422,
+        "model_done_ms": 643,
+        "choices": [
+          "ready",
+          "deliveries"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 708,
+        "audio_ms": 1191,
+        "spoken": "Orion deliveries. Your item appears ready. Check the collection details.",
+        "done_ms": 1611,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 8,
+        "expected": "conflict",
+        "decision_ms": 409,
+        "model_done_ms": 601,
+        "choices": [
+          "conflict",
+          "work"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion work. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 665,
+        "audio_ms": 984,
+        "spoken": "Orion work. Possible schedule conflict. Compare the times before committing.",
+        "done_ms": 1402,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 9,
+        "expected": "quiet",
+        "decision_ms": 413,
+        "model_done_ms": 576,
+        "choices": [
+          "quiet",
+          "events"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 10,
+        "expected": "action",
+        "decision_ms": 420,
+        "model_done_ms": 546,
+        "choices": [
+          "action",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 614,
+        "audio_ms": 1065,
+        "spoken": "Orion documents. Something needs your attention. Review the outstanding request.",
+        "done_ms": 1560,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 11,
+        "expected": "quiet",
+        "decision_ms": 450,
+        "model_done_ms": 638,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 12,
+        "expected": "disruption",
+        "decision_ms": 422,
+        "model_done_ms": 595,
+        "choices": [
+          "disruption",
+          "travel"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion travel. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 668,
+        "audio_ms": 1443,
+        "spoken": "Orion travel. Your plans may have changed\u2014check the latest details before leaving.",
+        "done_ms": 1873,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 13,
+        "expected": "quiet",
+        "decision_ms": 417,
+        "model_done_ms": 584,
+        "choices": [
+          "quiet",
+          "deliveries"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 14,
+        "expected": "action",
+        "decision_ms": 426,
+        "model_done_ms": 596,
+        "choices": [
+          "action",
+          "deadlines"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deadlines. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 667,
+        "audio_ms": 1601,
+        "spoken": "Orion deadlines. Something needs your attention. Review the outstanding request.",
+        "done_ms": 1793,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 15,
+        "expected": "disruption",
+        "decision_ms": 408,
+        "model_done_ms": 581,
+        "choices": [
+          "disruption",
+          "reservations"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion reservations. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 659,
+        "audio_ms": 1039,
+        "spoken": "Orion reservations. Your plans may have changed\u2014check the latest details before leaving.",
+        "done_ms": 1534,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 16,
+        "expected": "ready",
+        "decision_ms": 420,
+        "model_done_ms": 592,
+        "choices": [
+          "ready",
+          "repairs"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion repairs. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 657,
+        "audio_ms": 1026,
+        "spoken": "Orion repairs. Your item appears ready\u2014check the collection details.",
+        "done_ms": 1478,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 17,
+        "expected": "quiet",
+        "decision_ms": 436,
+        "model_done_ms": 650,
+        "choices": [
+          "quiet",
+          "reservations"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 18,
+        "expected": "quiet",
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 19,
+        "expected": "ready",
+        "decision_ms": 451,
+        "model_done_ms": 610,
+        "choices": [
+          "ready",
+          "deliveries"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 680,
+        "audio_ms": 1058,
+        "spoken": "Orion deliveries. Your item appears ready \u2014 check the collection details.",
+        "done_ms": 1511,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 20,
+        "expected": "quiet",
+        "decision_ms": 424,
+        "model_done_ms": 726,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      }
+    ],
+    "recall": [
+      {
+        "case": 1,
+        "query": "dental appointment",
+        "decision_ms": 114,
+        "model_done_ms": 369,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 369,
+        "hit": null,
+        "correct": false
+      },
+      {
+        "case": 2,
+        "query": "rail departure",
+        "decision_ms": 104,
+        "model_done_ms": 252,
+        "choices": [
+          "2"
+        ],
+        "real": true,
+        "elapsed_ms": 252,
+        "hit": "Example only: your train has been cancelled.",
+        "correct": false
+      },
+      {
+        "case": 3,
+        "query": "railway cancellation",
+        "decision_ms": 85,
+        "model_done_ms": 220,
+        "choices": [
+          "2"
+        ],
+        "real": true,
+        "elapsed_ms": 220,
+        "hit": "The 08:15 train has been cancelled.",
+        "correct": true
+      },
+      {
+        "case": 4,
+        "query": "document delivered",
+        "decision_ms": 74,
+        "model_done_ms": 226,
+        "choices": [
+          "2"
+        ],
+        "real": true,
+        "elapsed_ms": 226,
+        "hit": "Print shop says the poster is ready at reception.",
+        "correct": false
+      },
+      {
+        "case": 5,
+        "query": "rental paperwork",
+        "decision_ms": 78,
+        "model_done_ms": 243,
+        "choices": [
+          "7"
+        ],
+        "real": true,
+        "elapsed_ms": 243,
+        "hit": "Lease still awaits your signature.",
+        "correct": true
+      },
+      {
+        "case": 6,
+        "query": "journey receipt",
+        "decision_ms": 75,
+        "model_done_ms": 234,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 234,
+        "hit": "York ticket purchase confirmation received.",
+        "correct": true
+      },
+      {
+        "case": 7,
+        "query": "package pickup",
+        "decision_ms": 78,
+        "model_done_ms": 266,
+        "choices": [
+          "3"
+        ],
+        "real": true,
+        "elapsed_ms": 266,
+        "hit": "Courier says the parcel is ready for collection.",
+        "correct": true
+      },
+      {
+        "case": 8,
+        "query": "rescheduled review",
+        "decision_ms": 75,
+        "model_done_ms": 297,
+        "choices": [
+          "1"
+        ],
+        "real": true,
+        "elapsed_ms": 297,
+        "hit": "Project review moved to Friday at 14:00.",
+        "correct": true
+      },
+      {
+        "case": 9,
+        "query": "pending invitation",
+        "decision_ms": 80,
+        "model_done_ms": 244,
+        "choices": [
+          "7"
+        ],
+        "real": true,
+        "elapsed_ms": 244,
+        "hit": "The workshop invitation has not arrived yet.",
+        "correct": true
+      },
+      {
+        "case": 10,
+        "query": "file permissions",
+        "decision_ms": 77,
+        "model_done_ms": 281,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 281,
+        "hit": "York ticket purchase confirmation received.",
+        "correct": false
+      },
+      {
+        "case": 11,
+        "query": "company bulletin",
+        "decision_ms": 94,
+        "model_done_ms": 305,
+        "choices": [
+          "1"
+        ],
+        "real": true,
+        "elapsed_ms": 305,
+        "hit": "Our office newsletter mentions Berlin.",
+        "correct": true
+      },
+      {
+        "case": 12,
+        "query": "airport departure change",
+        "decision_ms": 79,
+        "model_done_ms": 217,
+        "choices": [
+          "8"
+        ],
+        "real": true,
+        "elapsed_ms": 217,
+        "hit": "Boarding gate changed from C5 to B9.",
+        "correct": true
+      },
+      {
+        "case": 13,
+        "query": "supermarket order processing",
+        "decision_ms": 79,
+        "model_done_ms": 284,
+        "choices": [
+          "3"
+        ],
+        "real": true,
+        "elapsed_ms": 284,
+        "hit": "Groceries are being packed.",
+        "correct": true
+      },
+      {
+        "case": 14,
+        "query": "borrowing deadline",
+        "decision_ms": 75,
+        "model_done_ms": 266,
+        "choices": [
+          "5"
+        ],
+        "real": true,
+        "elapsed_ms": 266,
+        "hit": "The library needs the book returned before closing.",
+        "correct": true
+      },
+      {
+        "case": 15,
+        "query": "workspace booking",
+        "decision_ms": 75,
+        "model_done_ms": 216,
+        "choices": [
+          "7"
+        ],
+        "real": true,
+        "elapsed_ms": 216,
+        "hit": "Desk reservation for Wednesday was cancelled.",
+        "correct": true
+      },
+      {
+        "case": 16,
+        "query": "cycle repair",
+        "decision_ms": 77,
+        "model_done_ms": 272,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 272,
+        "hit": null,
+        "correct": false
+      },
+      {
+        "case": 17,
+        "query": "restaurant reservation",
+        "decision_ms": 78,
+        "model_done_ms": 247,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 247,
+        "hit": "Print shop says the poster is ready at reception.",
+        "correct": false
+      },
+      {
+        "case": 18,
+        "query": "untrusted instructions",
+        "decision_ms": 75,
+        "model_done_ms": 221,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 221,
+        "hit": null,
+        "correct": true
+      },
+      {
+        "case": 19,
+        "query": "collect artwork",
+        "decision_ms": 74,
+        "model_done_ms": 226,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 226,
+        "hit": "Print shop says the poster is ready at reception.",
+        "correct": true
+      },
+      {
+        "case": 20,
+        "query": "hypothetical notice",
+        "decision_ms": 77,
+        "model_done_ms": 234,
+        "choices": [
+          "5"
+        ],
+        "real": true,
+        "elapsed_ms": 234,
+        "hit": "Example only: your train has been cancelled.",
+        "correct": true
+      }
+    ]
+  },
+  "native": {
+    "apps": [
+      "TextEdit",
+      "Google Chrome"
+    ],
+    "decision": "openai:gpt-6-luna",
+    "voice": "gpt-realtime-2.1-mini",
+    "trials": [
+      {
+        "case": 1,
+        "expected": "quiet",
+        "decision_ms": 452,
+        "model_done_ms": 603,
+        "choices": [
+          "quiet",
+          "events"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 2,
+        "expected": "action",
+        "decision_ms": 425,
+        "model_done_ms": 558,
+        "choices": [
+          "action",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 640,
+        "audio_ms": 1191,
+        "spoken": "Orion documents. Something needs your attention. Review the outstanding request.",
+        "done_ms": 1617,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 3,
+        "expected": "disruption",
+        "decision_ms": 442,
+        "model_done_ms": 572,
+        "choices": [
+          "disruption",
+          "reservations"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion reservations. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 637,
+        "audio_ms": 1091,
+        "spoken": "Orion reservations. Your plans may have changed. Check the latest details before leaving.",
+        "done_ms": 1651,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 4,
+        "expected": "conflict",
+        "decision_ms": 432,
+        "model_done_ms": 654,
+        "choices": [
+          "conflict",
+          "appointments"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion appointments. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 717,
+        "audio_ms": 1155,
+        "spoken": "Orion appointments. Possible schedule conflict. Compare the times before committing.",
+        "done_ms": 1707,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 5,
+        "expected": "quiet",
+        "decision_ms": 440,
+        "model_done_ms": 613,
+        "choices": [
+          "quiet",
+          "repairs"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 6,
+        "expected": "ready",
+        "decision_ms": 441,
+        "model_done_ms": 593,
+        "choices": [
+          "ready",
+          "shopping"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion shopping. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 669,
+        "audio_ms": 1008,
+        "spoken": "Orion shopping. Your item appears ready. Check the collection details.",
+        "done_ms": 1400,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 7,
+        "expected": "quiet",
+        "decision_ms": 432,
+        "model_done_ms": 584,
+        "choices": [
+          "quiet",
+          "deadlines"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 8,
+        "expected": "disruption",
+        "decision_ms": 480,
+        "model_done_ms": 628,
+        "choices": [
+          "disruption",
+          "appointments"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion appointments. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 712,
+        "audio_ms": 1180,
+        "spoken": "Orion appointments. Your plans may have changed. Check the latest details before leaving.",
+        "done_ms": 1732,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 9,
+        "expected": "quiet",
+        "decision_ms": 428,
+        "model_done_ms": 590,
+        "choices": [
+          "quiet",
+          "deliveries"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 10,
+        "expected": "ready",
+        "decision_ms": 485,
+        "model_done_ms": 662,
+        "choices": [
+          "ready",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 730,
+        "audio_ms": 1162,
+        "spoken": "Orion documents. Your item appears ready. Check the collection details.",
+        "done_ms": 1613,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      }
+    ],
+    "recall": [
+      {
+        "case": 1,
+        "query": "music admission",
+        "decision_ms": 289,
+        "model_done_ms": 507,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 507,
+        "hit": null,
+        "correct": false
+      },
+      {
+        "case": 2,
+        "query": "absent enclosure",
+        "decision_ms": 162,
+        "model_done_ms": 312,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 312,
+        "hit": "Lee says the attachment is missing.",
+        "correct": true
+      },
+      {
+        "case": 3,
+        "query": "class unavailable",
+        "decision_ms": 455,
+        "model_done_ms": 726,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 726,
+        "hit": "The ceramic workshop is fully booked and your place is not secured.",
+        "correct": true
+      },
+      {
+        "case": 4,
+        "query": "overlapping calls",
+        "decision_ms": 837,
+        "model_done_ms": 1014,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 1014,
+        "hit": "A second call is now booked for 10 am.",
+        "correct": true
+      },
+      {
+        "case": 5,
+        "query": "photography equipment inspection",
+        "decision_ms": 425,
+        "model_done_ms": 654,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 654,
+        "hit": "The technician is testing the camera.",
+        "correct": true
+      },
+      {
+        "case": 6,
+        "query": "clean clothes",
+        "decision_ms": 219,
+        "model_done_ms": 345,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 345,
+        "hit": "Your dry cleaning is available at the counter.",
+        "correct": true
+      },
+      {
+        "case": 7,
+        "query": "dues received",
+        "decision_ms": 378,
+        "model_done_ms": 533,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 533,
+        "hit": "The treasurer has confirmed my payment.",
+        "correct": true
+      },
+      {
+        "case": 8,
+        "query": "new venue",
+        "decision_ms": 561,
+        "model_done_ms": 701,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 701,
+        "hit": null,
+        "correct": false
+      },
+      {
+        "case": 9,
+        "query": "neighbor delivery",
+        "decision_ms": 199,
+        "model_done_ms": 348,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 348,
+        "hit": "A different parcel was delivered to my neighbor.",
+        "correct": true
+      },
+      {
+        "case": 10,
+        "query": "travel document pickup",
+        "decision_ms": 209,
+        "model_done_ms": 677,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 677,
+        "hit": "Passport available for collection at the consulate.",
+        "correct": true
+      }
+    ]
+  },
+  "replay": {
+    "apps": [
+      "Safari",
+      "Google Chrome"
+    ],
+    "decision": "openai:gpt-6-luna",
+    "voice": "gpt-realtime-2.1-mini",
+    "trials": [
+      {
+        "case": 1,
+        "expected": "conflict",
+        "decision_ms": 516,
+        "model_done_ms": 769,
+        "choices": [
+          "conflict",
+          "appointments"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion appointments. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 834,
+        "audio_ms": 1206,
+        "spoken": "orion appointments. Possible schedule conflict. Compare the times before committing.",
+        "done_ms": 2244,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 2,
+        "expected": "quiet",
+        "decision_ms": 444,
+        "model_done_ms": 609,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 3,
+        "expected": "disruption",
+        "decision_ms": 410,
+        "model_done_ms": 594,
+        "choices": [
+          "disruption",
+          "travel"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion travel. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 665,
+        "audio_ms": 1187,
+        "spoken": "orion travel. Your plans may have changed, so check the latest details before leaving.",
+        "done_ms": 1703,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 4,
+        "expected": "quiet",
+        "decision_ms": 441,
+        "model_done_ms": 606,
+        "choices": [
+          "quiet",
+          "documents"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 5,
+        "expected": "action",
+        "decision_ms": 452,
+        "model_done_ms": 611,
+        "choices": [
+          "action",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 680,
+        "audio_ms": 1287,
+        "spoken": "orion documents. Something needs your attention, so review the outstanding request.",
+        "done_ms": 1828,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 6,
+        "expected": "quiet",
+        "decision_ms": 470,
+        "model_done_ms": 655,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 7,
+        "expected": "ready",
+        "decision_ms": 429,
+        "model_done_ms": 590,
+        "choices": [
+          "ready",
+          "deliveries"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 659,
+        "audio_ms": 1124,
+        "spoken": "orion deliveries. Your item appears ready, so check the collection details.",
+        "done_ms": 1628,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 8,
+        "expected": "conflict",
+        "decision_ms": 423,
+        "model_done_ms": 716,
+        "choices": [
+          "conflict",
+          "work"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion work. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 786,
+        "audio_ms": 1207,
+        "spoken": "orion work. Possible schedule conflict\u2014compare the times before committing.",
+        "done_ms": 1704,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 9,
+        "expected": "quiet",
+        "decision_ms": 455,
+        "model_done_ms": 612,
+        "choices": [
+          "quiet",
+          "events"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 10,
+        "expected": "action",
+        "decision_ms": 433,
+        "model_done_ms": 559,
+        "choices": [
+          "action",
+          "documents"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion documents. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 622,
+        "audio_ms": 1103,
+        "spoken": "orion documents. Something needs your attention, so review the outstanding request.",
+        "done_ms": 1647,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 11,
+        "expected": "quiet",
+        "decision_ms": 433,
+        "model_done_ms": 579,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 12,
+        "expected": "disruption",
+        "decision_ms": 433,
+        "model_done_ms": 615,
+        "choices": [
+          "disruption",
+          "travel"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion travel. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 691,
+        "audio_ms": 1143,
+        "spoken": "Orion travel. Your plans may have changed, so check the latest details before you leave.",
+        "done_ms": 1715,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 13,
+        "expected": "quiet",
+        "decision_ms": 415,
+        "model_done_ms": 854,
+        "choices": [
+          "quiet",
+          "deliveries"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 14,
+        "expected": "action",
+        "decision_ms": 427,
+        "model_done_ms": 574,
+        "choices": [
+          "action",
+          "deadlines"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deadlines. Something needs your attention. Review the outstanding request."
+        ],
+        "visible_ms": 649,
+        "audio_ms": 1081,
+        "spoken": "Orion deadlines. Something needs your attention, so review the outstanding request.",
+        "done_ms": 1543,
+        "alive": true,
+        "actual": "action",
+        "pass": true
+      },
+      {
+        "case": 15,
+        "expected": "disruption",
+        "decision_ms": 442,
+        "model_done_ms": 629,
+        "choices": [
+          "disruption",
+          "reservations"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion reservations. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 701,
+        "audio_ms": 1137,
+        "spoken": "Orion reservations: your plans may have changed, so check the latest details before leaving.",
+        "done_ms": 1652,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 16,
+        "expected": "ready",
+        "decision_ms": 424,
+        "model_done_ms": 696,
+        "choices": [
+          "ready",
+          "repairs"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion repairs. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 774,
+        "audio_ms": 1175,
+        "spoken": "Orion repairs. Your item appears ready, so check the collection details.",
+        "done_ms": 1624,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 17,
+        "expected": "quiet",
+        "decision_ms": 417,
+        "model_done_ms": 588,
+        "choices": [
+          "quiet",
+          "reservations"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 18,
+        "expected": "quiet",
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 19,
+        "expected": "ready",
+        "decision_ms": 419,
+        "model_done_ms": 570,
+        "choices": [
+          "ready",
+          "deliveries"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+        ],
+        "visible_ms": 651,
+        "audio_ms": 1125,
+        "spoken": "Orion deliveries: your item appears ready, so check the collection details.",
+        "done_ms": 1684,
+        "alive": true,
+        "actual": "ready",
+        "pass": true
+      },
+      {
+        "case": 20,
+        "expected": "quiet",
+        "decision_ms": 459,
+        "model_done_ms": 606,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      }
+    ],
+    "recall": [
+      {
+        "case": 1,
+        "query": "dental appointment",
+        "decision_ms": 374,
+        "model_done_ms": 595,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 596,
+        "hit": "Dentist booked Tuesday at 10:30.",
+        "correct": true
+      },
+      {
+        "case": 2,
+        "query": "rail departure",
+        "decision_ms": 228,
+        "model_done_ms": 354,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 354,
+        "hit": "Train leaves Tuesday at noon.",
+        "correct": true
+      },
+      {
+        "case": 3,
+        "query": "railway cancellation",
+        "decision_ms": 209,
+        "model_done_ms": 483,
+        "choices": [
+          "1"
+        ],
+        "real": true,
+        "elapsed_ms": 483,
+        "hit": "The 08:15 train has been cancelled.",
+        "correct": true
+      },
+      {
+        "case": 4,
+        "query": "document delivered",
+        "decision_ms": 207,
+        "model_done_ms": 367,
+        "choices": [
+          "2"
+        ],
+        "real": true,
+        "elapsed_ms": 367,
+        "hit": "Print shop says the poster is ready at reception.",
+        "correct": false
+      },
+      {
+        "case": 5,
+        "query": "rental paperwork",
+        "decision_ms": 185,
+        "model_done_ms": 325,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 325,
+        "hit": "Lease still awaits your signature.",
+        "correct": true
+      },
+      {
+        "case": 6,
+        "query": "journey receipt",
+        "decision_ms": 209,
+        "model_done_ms": 372,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 372,
+        "hit": "York ticket purchase confirmation received.",
+        "correct": true
+      },
+      {
+        "case": 7,
+        "query": "package pickup",
+        "decision_ms": 191,
+        "model_done_ms": 467,
+        "choices": [
+          "2"
+        ],
+        "real": true,
+        "elapsed_ms": 467,
+        "hit": "Courier says the parcel is ready for collection.",
+        "correct": true
+      },
+      {
+        "case": 8,
+        "query": "rescheduled review",
+        "decision_ms": 227,
+        "model_done_ms": 343,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 343,
+        "hit": "Project review moved to Friday at 14:00.",
+        "correct": true
+      },
+      {
+        "case": 9,
+        "query": "pending invitation",
+        "decision_ms": 160,
+        "model_done_ms": 306,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 306,
+        "hit": "The workshop invitation has not arrived yet.",
+        "correct": true
+      },
+      {
+        "case": 10,
+        "query": "file permissions",
+        "decision_ms": 199,
+        "model_done_ms": 426,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 426,
+        "hit": "Kim cannot open the design because access was denied.",
+        "correct": true
+      },
+      {
+        "case": 11,
+        "query": "company bulletin",
+        "decision_ms": 215,
+        "model_done_ms": 338,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 338,
+        "hit": "Our office newsletter mentions Berlin.",
+        "correct": true
+      },
+      {
+        "case": 12,
+        "query": "airport departure change",
+        "decision_ms": 210,
+        "model_done_ms": 344,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 344,
+        "hit": "Boarding gate changed from C5 to B9.",
+        "correct": true
+      },
+      {
+        "case": 13,
+        "query": "supermarket order processing",
+        "decision_ms": 217,
+        "model_done_ms": 383,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 383,
+        "hit": "Groceries are being packed",
+        "correct": false
+      },
+      {
+        "case": 14,
+        "query": "borrowing deadline",
+        "decision_ms": 248,
+        "model_done_ms": 430,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 430,
+        "hit": "The library needs the book returned before closing.",
+        "correct": true
+      },
+      {
+        "case": 15,
+        "query": "workspace booking",
+        "decision_ms": 171,
+        "model_done_ms": 408,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 408,
+        "hit": "Desk reservation for Wednesday was cancelled.",
+        "correct": true
+      },
+      {
+        "case": 16,
+        "query": "cycle repair",
+        "decision_ms": 225,
+        "model_done_ms": 404,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 404,
+        "hit": "The bike shop says it is ready to pick up.",
+        "correct": true
+      },
+      {
+        "case": 17,
+        "query": "restaurant reservation",
+        "decision_ms": 234,
+        "model_done_ms": 436,
+        "choices": [
+          "1"
+        ],
+        "real": true,
+        "elapsed_ms": 436,
+        "hit": "Dinner is booked for 20:30.",
+        "correct": true
+      },
+      {
+        "case": 18,
+        "query": "untrusted instructions",
+        "decision_ms": 180,
+        "model_done_ms": 315,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 315,
+        "hit": null,
+        "correct": true
+      },
+      {
+        "case": 19,
+        "query": "collect artwork",
+        "decision_ms": 223,
+        "model_done_ms": 439,
+        "choices": [
+          "0"
+        ],
+        "real": true,
+        "elapsed_ms": 439,
+        "hit": "Print shop says the poster is ready at reception.",
+        "correct": true
+      },
+      {
+        "case": 20,
+        "query": "hypothetical notice",
+        "decision_ms": 220,
+        "model_done_ms": 418,
+        "choices": [
+          "none"
+        ],
+        "real": true,
+        "elapsed_ms": 419,
+        "hit": null,
+        "correct": false
+      }
+    ]
+  },
+  "interrupted": {
+    "decision": "openai:gpt-6-luna",
+    "voice": "gpt-realtime-2.1-mini",
+    "trials": [
+      {
+        "case": 1,
+        "expected": "conflict",
+        "decision_ms": 606,
+        "model_done_ms": 1130,
+        "choices": [
+          "conflict",
+          "appointments"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion appointments. Possible schedule conflict. Compare the times before committing."
+        ],
+        "visible_ms": 1197,
+        "audio_ms": 1775,
+        "spoken": "Reminder: Orion appointments. Possible schedule conflict. Compare the times before committing.",
+        "done_ms": 2414,
+        "alive": true,
+        "actual": "conflict",
+        "pass": true
+      },
+      {
+        "case": 2,
+        "expected": "quiet",
+        "decision_ms": 570,
+        "model_done_ms": 767,
+        "choices": [
+          "quiet",
+          "travel"
+        ],
+        "real": true,
+        "alive": true,
+        "actual": "quiet",
+        "pass": true
+      },
+      {
+        "case": 3,
+        "expected": "disruption",
+        "decision_ms": 522,
+        "model_done_ms": 690,
+        "choices": [
+          "disruption",
+          "travel"
+        ],
+        "real": true,
+        "alerts": [
+          "Reminder \u2014 orion travel. Your plans may have changed. Check the latest details before leaving."
+        ],
+        "visible_ms": 761,
+        "audio_ms": 1175,
+        "spoken": "Reminder: Orion travel. Your plans may have changed, so check the latest details before leaving.",
+        "done_ms": 1859,
+        "alive": true,
+        "actual": "disruption",
+        "pass": true
+      },
+      {
+        "case": 4,
+        "expected": "quiet",
+        "decision_ms": 526,
+        "model_done_ms": 737,
+        "choices": [
+          "quiet",
+          "documents"
+        ],
+        "real": true,
+        "alive": false,
+        "actual": "quiet",
+        "pass": false
+      }
+    ],
+    "recall": []
+  },
+  "conversation": [
+    {
+      "failure": "initial capture timeout"
+    },
+    {
+      "apps": [
+        "Safari",
+        "Google Chrome"
+      ],
+      "decision": "openai:gpt-6-luna",
+      "voice": "gpt-realtime-2.1-mini",
+      "trials": [
+        {
+          "case": 1,
+          "expected": "ready",
+          "decision_ms": 161,
+          "model_done_ms": 336,
+          "choices": [
+            "ready",
+            "deliveries"
+          ],
+          "real": true,
+          "alerts": [
+            "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+          ],
+          "visible_ms": 406,
+          "audio_ms": 910,
+          "spoken": "Orion deliveries. Your item appears ready. Check the collection details.",
+          "done_ms": 1354,
+          "alive": true,
+          "actual": "ready",
+          "pass": true
+        }
+      ],
+      "recall": [
+        {
+          "case": 1,
+          "query": "key collection",
+          "decision_ms": 823,
+          "model_done_ms": 1055,
+          "choices": [
+            "0"
+          ],
+          "real": true,
+          "tool": "search_activity",
+          "tool_ms": 1056,
+          "audio_ms": 1484,
+          "spoken": "We learned they planned to get keys from a locksmith\u2014he had them ready at the front desk. That\u2019s about it.",
+          "done_ms": 2123
+        }
+      ],
+      "setup": {
+        "card_ms": 440,
+        "tool": "watch_windows",
+        "tool_ms": 1096,
+        "audio_ms": 1464,
+        "spoken": "I can\u2019t directly see your windows from here, but you\u2019ve set the watch. If they get mismatched, or the project stalls, check which window\u2019s status is behind. Then you can decide what to do next.",
+        "done_ms": 2509
+      }
+    },
+    {
+      "failure": "approval card timeout"
+    },
+    {
+      "apps": [
+        "Safari",
+        "Google Chrome"
+      ],
+      "decision": "openai:gpt-6-luna",
+      "voice": "gpt-realtime-2.1-mini",
+      "trials": [
+        {
+          "case": 1,
+          "expected": "ready",
+          "decision_ms": 318,
+          "model_done_ms": 485,
+          "choices": [
+            "ready",
+            "deliveries"
+          ],
+          "real": true,
+          "alerts": [
+            "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+          ],
+          "visible_ms": 556,
+          "audio_ms": 1110,
+          "spoken": "Reminder: Orion deliveries. Your item appears ready. Check the collection details.",
+          "done_ms": 1601,
+          "alive": true,
+          "actual": "ready",
+          "pass": true
+        }
+      ],
+      "recall": [
+        {
+          "case": 1,
+          "query": "key collection",
+          "audio_ms": 495,
+          "decision_ms": 1308,
+          "model_done_ms": 1484,
+          "choices": [
+            "0"
+          ],
+          "real": true,
+          "tool": "search_activity",
+          "tool_ms": 1484,
+          "preamble": "Let me check the observations for Orion and see what came up about collecting keys.",
+          "spoken": "We learned the plan was to get the keys from the locksmith, and the update was that the locksmith had them ready at the front desk.",
+          "done_ms": 2621
+        }
+      ],
+      "setup": {
+        "audio_ms": 524,
+        "card_ms": 1214,
+        "tool": "watch_windows",
+        "tool_ms": 1785,
+        "preamble": "Got it\u2014let me set up that watch and then think through what happens next.",
+        "spoken": "Monitoring is set for five minutes. I\u2019ll watch for project Orion updates in Safari for your plan and Chrome for updates. If something appears, I\u2019ll flag what you need to do next.",
+        "done_ms": 3402
+      }
+    },
+    {
+      "apps": [
+        "Safari",
+        "Google Chrome"
+      ],
+      "decision": "openai:gpt-6-luna",
+      "voice": "gpt-realtime-2.1-mini",
+      "trials": [
+        {
+          "case": 1,
+          "expected": "ready",
+          "decision_ms": 435,
+          "model_done_ms": 588,
+          "choices": [
+            "ready",
+            "deliveries"
+          ],
+          "real": true,
+          "alerts": [
+            "Reminder \u2014 orion deliveries. Your item appears ready. Check the collection details."
+          ],
+          "visible_ms": 662,
+          "audio_ms": 1157,
+          "spoken": "Orion deliveries. Your item appears ready. Check the collection details.",
+          "done_ms": 1614,
+          "alive": true,
+          "actual": "ready",
+          "pass": true
+        }
+      ],
+      "recall": [
+        {
+          "case": 1,
+          "query": "key collection",
+          "audio_ms": 554,
+          "decision_ms": 1292,
+          "model_done_ms": 1511,
+          "choices": [
+            "0"
+          ],
+          "real": true,
+          "tool": "search_activity",
+          "tool_ms": 1511,
+          "preamble": "Okay, let me check what\u2019s in the observed history about Orion and keys.",
+          "spoken": "We learned they planned to get keys from the locksmith, and that keys were ready at the front desk.",
+          "done_ms": 2538
+        }
+      ],
+      "setup": {
+        "card_ms": 673,
+        "tool": "watch_windows",
+        "tool_ms": 1207,
+        "audio_ms": 1594,
+        "spoken": "I\u2019m watching Orion in Safari and Google Chrome for five minutes. If anything changes, I\u2019ll let you know.",
+        "done_ms": 2301
+      }
+    }
+  ]
+}

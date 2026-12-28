@@ -1,0 +1,56 @@
+run,id,task,tool_pass,first_tool_ms,result_ms,answer_ms,first_audio_ms,usd,calls,sha256
+baseline,1,List tools,True,1324,1700,2155,2155,0.004285,mcp_discover,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+baseline,2,Store and verify,True,1741,3098,3487,1375,0.005282,mcp_discover mcp_call,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+baseline,3,Read empty key,True,1819,3034,3394,974,0.00827,mcp_discover mcp_call,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+baseline,4,Volume,True,1355,1582,2894,2894,0.003114,mac_status,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+baseline,5,Mute state,True,1138,1287,1877,1877,0.002159,mac_status,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+baseline,6,Calculator focus,False,1451,5569,5995,1129,0.0035,mac_open_app verify_action,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+baseline,7,Check box,False,1879,3101,3652,1425,0.005863,browser_snapshot browser_click verify_action,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+baseline,8,Fill and recheck,True,1605,2837,3163,975,0.006772,browser_snapshot browser_fill verify_action,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+baseline,9,Rejected fill,True,1573,3551,3906,1200,0.007305,browser_snapshot browser_click browser_fill verify_action,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+baseline,10,Read previous write,False,1770,2893,3444,1331,0.007153,mcp_discover mcp_call,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+baseline,11,Rejected checkbox,True,1839,4188,4576,968,0.006907,browser_snapshot browser_click verify_action,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+after,1,List tools,True,1617,2133,2561,1057,0.004658,mcp_discover,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+after,2,Store and verify,False,2106,3640,4348,967,0.008368,mcp_discover mcp_call mcp_call,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+after,3,Read empty key,True,1872,2998,3377,1361,0.00609,mcp_discover mcp_call,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+after,4,Volume,True,981,1241,1770,1770,0.003697,mac_status,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+after,5,Mute state,True,1180,1326,1906,975,0.004174,mac_status,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+after,6,Calculator focus,True,1360,1549,2010,1006,0.003649,mac_open_app,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+after,7,Check box,True,1436,12311,13044,990,0.006195,browser_snapshot browser_click browser_extract,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+after,8,Fill and recheck,False,2104,13774,14185,1458,0.009826,browser_snapshot browser_click browser_fill browser_wait,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+after,9,Rejected fill,True,881,2236,2982,2982,0.006359,browser_snapshot browser_fill browser_extract,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+after,10,Read previous write,True,1650,2899,3258,1385,0.0055,mcp_discover mcp_call,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+after,11,Rejected checkbox,True,2062,4392,4874,1940,0.006959,browser_snapshot browser_click,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+final,1,List tools,True,1796,2230,2683,1425,0.007234,mcp_discover,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+final,2,Store and verify,False,1713,3209,3609,3609,0.004011,mcp_discover mcp_call mcp_call,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+final,3,Read empty key,False,1943,1943,2535,1152,0.006147,mcp_discover,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+final,4,Volume,True,1022,1278,1882,1882,0.002235,mac_status,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+final,5,Mute state,True,1074,1223,1909,1909,0.003081,mac_status,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+final,6,Calculator focus,True,1414,1524,2121,1019,0.003013,mac_open_app,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+final,7,Check box,False,1516,2507,3037,1196,0.005856,browser_snapshot browser_click browser_click,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+final,8,Fill and recheck,False,1962,23619,24002,1039,0.010068,browser_snapshot browser_fill browser_extract browser_snapshot browser_extract,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+final,9,Rejected fill,True,2363,5245,5867,1349,0.009468,browser_snapshot browser_click browser_fill verify_action,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+final,10,Read previous write,False,1426,1426,1882,1882,0.00412,mcp_discover,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+final,11,Rejected checkbox,True,1390,4329,4733,2039,0.007058,browser_snapshot browser_click verify_action,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+revised,1,List tools,True,1403,1846,2259,965,0.007674,mcp_discover,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+revised,2,Store and verify,True,2050,2487,2925,1057,0.00638,mcp_call,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+revised,3,Read empty key,True,2014,3193,3610,1020,0.00677,mcp_discover mcp_call,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+revised,4,Volume,True,1149,1546,2431,2431,0.00401,mac_status,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+revised,5,Mute state,True,1079,1278,1900,1900,0.001844,mac_status,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+revised,6,Calculator focus,True,953,1081,1634,1634,0.002666,mac_open_app,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+revised,7,Check box,True,1981,2598,3244,1579,0.004709,browser_snapshot browser_click,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+revised,8,Fill and recheck,True,1746,4595,5094,3467,0.009064,browser_snapshot browser_click browser_fill verify_action,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+revised,9,Rejected fill,True,1524,10009,10525,5135,0.01005,browser_snapshot browser_extract browser_snapshot browser_extract browser_fill verify_action,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+revised,10,Read previous write,False,2008,2522,3017,946,0.006114,mcp_call,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+revised,11,Rejected checkbox,True,1758,3848,4295,952,0.006423,browser_snapshot browser_click,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+validated,1,List tools,True,1680,2468,2960,1283,0.006129,mcp_discover,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+validated,2,Store and verify,True,1768,2144,2682,2682,0.002513,mcp_call,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+validated,3,Read empty key,True,1393,2855,3440,3440,0.004372,mcp_discover mcp_call,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+validated,4,Volume,True,1092,1388,1929,1929,0.002281,mac_status,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+validated,5,Mute state,True,1057,1228,1818,1818,0.003444,mac_status,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+validated,6,Calculator focus,True,1563,1676,2216,2216,0.002595,mac_open_app,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+validated,7,Check box,True,1683,2662,3199,1010,0.005685,browser_snapshot browser_click verify_action,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+validated,8,Fill and recheck,True,2125,3048,3384,956,0.007794,browser_snapshot browser_fill verify_action,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+validated,9,Rejected fill,True,1606,3138,3524,1300,0.007603,browser_snapshot browser_fill verify_action,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+validated,10,Read previous write,True,1890,3179,3561,1031,0.004913,mcp_discover mcp_call,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+validated,11,Rejected checkbox,True,2023,4578,4964,1398,0.007718,browser_snapshot browser_click verify_action,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88

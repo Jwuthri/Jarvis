@@ -38,6 +38,10 @@ TranscriptRole = Literal["user", "model"]
 _VIDEO_MODES = ("frames", "images", "none")
 
 
+class MissionNotice(str):
+    """A completed result to narrate separately from tool acknowledgments and ordinary notices."""
+
+
 class BackendClosedError(RuntimeError):
     """The backend is not connected: connect() was not called yet, close() was, or the provider session ended."""
 

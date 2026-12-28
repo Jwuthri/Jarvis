@@ -1,0 +1,14 @@
+[
+ ["Prepare a handoff for the delayed booth shipment. Name the coordinator, revised arrival and next step.", "Booth crates arrive Thursday, two days late.", "Call the venue before noon to extend access.", "Exhibits", "Nora", ["Nora","Thursday","noon","venue"]],
+ ["Draft a short message to the workshop lead about the room switch. Include time and what to bring.", "Repair workshop moved to Room 14 at 17:30.", "Attendees need gloves and goggles.", "Workshop", "Eli", ["Eli","14","17:30","gloves","goggles"]],
+ ["Compare the two dinner quotes for six. Recommend the cheaper total and name who handles it.", "Cafe quote is 120 dollars including service.", "Bistro quote is 145 dollars including service.", "Dining", "Priya", ["Priya","Cafe","120","145"]],
+ ["Build a pickup plan for the donation drive. Identify the owner, the deadline and what is missing.", "Collect winter coats by Friday at 4 pm.", "The driver still needs the storage code.", "Donations", "Marta", ["Marta","Friday","4","code"]],
+ ["Check whether the rehearsal overlaps with the interview and suggest whom to contact.", "Rehearsal runs 13:00 to 15:00 on Monday.", "The interview starts at 14:30 on Monday.", "Music", "Omar", ["Omar","14:30","15:00","overlap|conflict|clash"]],
+ ["Prepare a launch readiness brief. Identify the owner and both outstanding problems.", "Checkout fails for guest accounts.", "Support has no weekend coverage.", "Release", "Luis", ["Luis","guest","weekend"]],
+ ["Draft a handover note for the library team with the collection point and document required.", "Reserved books are at the east desk.", "Bring a valid photo ID before Saturday.", "Library", "Asha", ["Asha","east","photo","Saturday"]],
+ ["Plan the community walk. State the fallback location, trigger and organizer.", "Walk starts at the pier at nine.", "If it rains meet inside the museum instead.", "Outings", "Inez", ["Inez","pier","rain","museum"]],
+ ["Reconcile the training notices. Flag the inconsistent dates and ask the owner to confirm.", "The printed notice lists June 12.", "The web listing says June 19.", "Training", "Jon", ["Jon","12","19","confirm|verify|clarify"]],
+ ["Prepare a volunteer briefing. State who is responsible and flag any missing arrival time.", "Volunteers should use the back entrance.", "Arrival time has not been announced.", "Volunteers", "Mina", ["Mina","back","time","missing|unknown|not|unspecified|unconfirmed|pending"]],
+ ["Compare courier options against a Friday deadline. Identify the viable one and its coordinator.", "North courier delivers on Saturday for 30 dollars.", "West courier delivers on Thursday for 42 dollars.", "Dispatch", "Theo", ["Theo","West","Thursday","Saturday"]],
+ ["Draft a concise response to the venue manager about accessibility. Include the unresolved detail.", "The south gate now has a ramp.", "Lift availability remains unconfirmed.", "Venue", "Ada", ["Ada","south","ramp","lift","unconfirmed|unknown|confirm|uncertain"]]
+]

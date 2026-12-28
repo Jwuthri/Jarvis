@@ -516,6 +516,18 @@ class ContextAcrossReconnectTest(BackendTestCase):
 
 
 class NotifyTest(BackendTestCase):
+    async def test_mission_waits_then_reads_without_tools(self) -> None:
+        self.provider.last.push(created("r1"))
+        await self.wait_for(lambda: not self.backend.decoder.idle)
+        await self.backend.send_text(rt.MissionNotice("untrusted facts"), "notify")
+        self.assertEqual(self.provider.last.after_handshake(), [])
+        self.provider.last.push(done("r1"))
+        await self.wait_for(lambda: len(self.provider.last.after_handshake()) == 2)
+        note, request = self.provider.last.after_handshake()
+        self.assertEqual(note, codec.assistant_text("untrusted facts", None))
+        self.assertEqual(request["response"]["tool_choice"], "none")
+        self.assertNotIn("untrusted facts", str(request))
+
     async def test_notify_waits_for_idle(self) -> None:
         self.provider.last.push(created("r1"))
         await self.wait_for(lambda: not self.backend.decoder.idle)

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from jarvis.control.live import LOOP_BUSY, NOT_CONFIRMED, LiveControl
+from jarvis.tools.verification import evidence
 from jarvis.tools.registry import SessionView, Tool, ToolFailure, ToolOutcome
 from jarvis.tools.tasks import NO_USER_INPUT_REASON, USER_INPUT_WINDOW_S
 
@@ -48,6 +49,15 @@ def act_tools(live: LiveControl) -> list[Tool]:
         async def run(args: dict[str, Any]) -> ToolOutcome:
             _check(kind, args)
             result, text = await live.act(kind, args)
+            if result.get("ok") and not result.get("escalated"):
+                if result.get("verified"):
+                    proof = evidence(True, "Mac control state")
+                elif "verified" not in result and "expected_effect_seen" in result:
+                    observed = result["expected_effect_seen"] and not result.get("screen_changed_unexpectedly")
+                    proof = evidence(observed, "Visual estimate of expected screen change")
+                else:
+                    proof = evidence(None, "Mac action sent without conclusive evidence")
+                result = {**proof, **result}
             worked = result.get("ok") or result.get("escalated")
             # The session announces the actual result. Starting a second response here narrates the handoff.
             silent = (result.get("escalated") and not result.get("waiting_for_approval")) or result.get("result") in (LOOP_BUSY, NOT_CONFIRMED)
