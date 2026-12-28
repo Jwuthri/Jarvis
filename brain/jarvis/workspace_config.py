@@ -56,8 +56,16 @@ def note_read_arguments(args, transcript):
     import re
     name = args.get("name")
     if isinstance(name, str):
+        # Prefer a literal, unambiguous read target over model abbreviations.
+        target = re.fullmatch(
+            r"(?:please )?(?:look up|read|check|open) (?:the |my )?local ([\w-]+) note"
+            r"(?: and tell me (?:the |my )?[\w-]+(?: [\w-]+)?)?[.?! ]*",
+            transcript.strip(), re.I | re.ASCII)
         bare = re.sub(r"^local[ _-]+", "", name, flags=re.I)
-        if bare != name and re.search(r"\blocal\s+" + re.escape(bare) + r"\s+note\b", transcript, re.I):
+        if target and bare != name and len(bare) >= 3 and target[1].casefold().startswith(bare.casefold()):
+            return {**args, "name": target[1]}
+        bare = re.sub(r"[ _-]+note$", "", bare, flags=re.I)
+        if bare != name and re.search(r"\blocal\s+" + re.escape(bare) + r"\s+no(?:te|de)\b", transcript, re.I):
             return {**args, "name": bare}
     return args
 
@@ -65,9 +73,11 @@ def note_read_arguments(args, transcript):
 def conflicting_destination(args, transcript):
     """Fail closed on disagreement with a clear, single note destination."""
     import re
+    if re.search(r"\bnode\s+(?:called|named)\b", transcript, re.I):
+        return True  # ambiguous transcription, ask for spelling instead of guessing
     matches = re.findall(
         r"\b(?:to|in|as|save|create|write|make|replace)\s+(?:(?:a|the|my|new|local)\s+)*"
         r"note\s+(?:called|named)\s+[\"“]?([\w -]{1,64}?)"
-        r"(?=[\"”.,!?]|\s+(?:containing|saying|with|then|and|that says)\b|$)",
+        r"(?=[\"”.,!?]|\s+(?:containing|saying|with|then|and|that says|only if|if found|using (?:one|a) workflow)\b|$)",
         transcript, re.I | re.ASCII)
     return len(matches) == 1 and matches[0].strip().lower() != str(args.get("name", "")).strip().lower()

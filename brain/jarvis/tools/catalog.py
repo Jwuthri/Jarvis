@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from jarvis.control.live import LiveControl
 from jarvis.memory import MemoryStore
@@ -24,6 +24,7 @@ def voice_tools(
     capped: Callable[[], bool],
     memory: MemoryStore | None = None,
     on_remembered: OnAdded | None = None,
+    workspace_request: Callable[[], Awaitable[str]] | None = None,
     job_views: JobViews = lambda: None,
     screenshot: Tool | None = None,
     inspect_screen: Tool | None = None,
@@ -55,7 +56,7 @@ def voice_tools(
     if memory is not None:
         if on_remembered is None:
             raise ValueError("the remember tool needs on_remembered")
-        tools.append(remember_tool(memory, on_remembered))
+        tools.append(remember_tool(memory, on_remembered, transcript=workspace_request))
     if inspect_screen is not None:
         tools.append(inspect_screen)
     if screenshot is not None:

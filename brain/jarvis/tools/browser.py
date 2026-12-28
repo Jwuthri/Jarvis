@@ -6,7 +6,7 @@ import re
 import secrets
 import socket
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from jarvis.tools.chess import MATE_PIECES, play
@@ -63,8 +63,28 @@ async def chess_route(route: Any) -> None:
     await route.fulfill(path=path)
 
 
+def checkbox_only(request: str, args: dict) -> bool:
+    """A complete label/state command has no additional page-text postcondition."""
+    label = args.get("checkbox")
+    if not isinstance(label, str) or not label.strip():
+        return False
+    match = re.fullmatch(
+        r"(?:please )?(?:(?:in|on) (?:browser )?tab [\w-]+[, ]+)?"
+        r"(tick|check|untick|uncheck) (?:the )?" + re.escape(label.strip()) +
+        r" check ?box(?: once)?(?: and (?:verify|confirm)(?: it| the state)?)?[.! ]*",
+        request, re.I)
+    if not match:
+        return False
+    desired = "off" if match[1].lower().startswith("un") else "on"
+    if args.get("state") != desired:
+        raise ToolFailure("Checkbox state disagrees with the request. No change made.")
+    return True
+
+
 class Browser:
-    def __init__(self, approve: Approve, downloads: Path, *, headless: bool = False, verifier: Verifier | None = None):
+    def __init__(self, approve: Approve, downloads: Path, *, headless: bool = False, verifier: Verifier | None = None,
+                 request: Callable[[], str] | None = None):
+        self.request = request
         self.verifier = verifier or Verifier()
         self.approve = approve
         self.downloads = downloads.expanduser()
@@ -161,7 +181,12 @@ class Browser:
     async def run(self, name: str, args: dict[str, Any]) -> ToolOutcome:
         async with self.lock:
             try:
+                simple = name == "browser_click" and self.request and checkbox_only(self.request(), args)
+                if simple:
+                    args = {k:v for k,v in args.items() if k not in ("expect_text","expect_url")}
                 result = await self.execute(name, args)
+                if simple and "verified" in result:
+                    result["checked_requested_state"] = True
             except ToolFailure:
                 raise
             except ImportError:

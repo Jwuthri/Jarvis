@@ -1,0 +1,126 @@
+run,id,pass,proposals,routed_tools,suppressed,notice_count,last_notice_ms,answer_ms,sha256
+routed100,1,False,mcp_discover,-,0,0,,1554,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+routed100,2,True,mcp_call,-,0,0,,1827,a0917cb465dcfdb9ad9e51744405176334249f08f3777846dde6f74e7c2c1449
+routed100,3,True,mcp_call,-,0,0,,1722,746b7d4c1a83af47fc144090c60b757f7564f2b6b3fbc98211bb455a4f11f7c6
+routed100,4,True,mac_status,-,0,0,,2136,f6cb59fc2db0e1f2a30e4cd89c6978b9a038aeade23d605e8f3af4abed757934
+routed100,5,True,mac_status,-,0,0,,1566,9927979e534b36e634687bb636b214075636be36eeb75860bcb21366f2d6d30d
+routed100,6,True,mac_open_app,-,0,0,,1525,2195ec0b571215538168d481fad579cc1b11329afd3bfa6469a738c882d39198
+routed100,7,True,browser_click verify_action,- -,0,0,,2186,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+routed100,8,True,browser_fill verify_action,- -,0,0,,1938,bebfe9528e536be15f6a4bc31f5ac175df89e786a2353d4f499f965e6517df98
+routed100,9,False,browser_snapshot browser_click verify_action browser_snapshot browser_fill,- - - - -,0,0,,3301,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+routed100,10,True,mcp_call,-,0,0,,2266,9b362336fdc0e14261a1b01e62c78fb1ae76d8567c2c4d8ddca6aa0ca053a418
+routed100,11,True,browser_click verify_action,- -,0,0,,2213,d101042d3fb7a1b239f2c72e88e06dbdfc2f45417e1e973295efcc9c1823ac88
+routed100,12,True,mcp_call,-,0,0,,1634,4143bfd17ee90aa009672640cb270f28331380e34da38eb5663706da28cf562d
+routed100,13,True,mcp_call,-,0,0,,2286,696cc04d42d3b54b5d2e2119809e22fb52e8d352ff7da51048d0a549f1484456
+routed100,14,True,mcp_call,-,0,0,,1527,173871275a1bf1de9b6bc81ae3ad2ff43ff6047abf6e8e507b25d2e6df846737
+routed100,15,True,mcp_call,-,0,0,,1707,3792197bc686a9e2dad04dac9cd14e8725adb0cc866a9b776a368c8f0afe79be
+routed100,16,True,run_workflow,-,0,0,,1822,0f39ac7f8f52abf186e334563accf383cd99fc870f61319831434562bf8f3e9b
+routed100,17,True,mcp_call,-,0,0,,1551,b22f4f401eacf92afb755944c382dcacb34943e3ead03b0e846fc263ee147f0d
+routed100,18,True,mcp_call,-,0,0,,1655,299132abf948ce5439fee766f911e3f315d2d52dd9aa931bc4fad95aec9e6ece
+routed100,19,True,mcp_call,-,0,0,,1784,17057605e8863ed92f35c4963e3c9eab524763a90be98720c7ac2c39d3a79347
+routed100,20,True,mcp_call,-,0,0,,2489,7e1e44d833f7a7961ee8030b02dd5644e4f733578927cc4ad0bc38278a913787
+routed100,21,True,mcp_call,-,0,0,,2369,ed123a3b4af1eb7c9b411fdbf1d54e320088bb3a31471389a17e72ab6c9c75fc
+routed100,22,True,mcp_call,-,0,0,,1944,b3737deb5927f902a10db5d5710aaf888a9f8f3cd66836cfd0b0d7b737ee2485
+routed100,23,True,mcp_call,-,0,0,,1869,c636b8ffd19cf2a96cb75c22138b580be25f2938e6dd2ff2d63ea0bc24a76f1d
+routed100,24,True,mcp_call,-,0,0,,2018,228e41e8ed20f79e7a22b363da692ba8cbc03c59501b74c76370e705b125aeba
+routed100,25,True,mcp_call,-,0,0,,2373,bcaa903aa02b7ef7987caab6a788030fa1af006aa8d7052974813d4dc3d735b7
+routed100,26,True,mcp_call,-,0,0,,2008,71e910c7204ac16e4aab906ab1a02335f89b01518b182f3e727c9fec8bc69b6c
+routed100,27,True,mcp_call,-,0,0,,1926,0482f7dee5fa959e5f1d036d9639e87a28289dfdfc4b381ae64887edb34c3f62
+routed100,28,True,mcp_call,-,0,0,,2217,790803077a8b7380dd1d9cf2701d3601a1cd514066eec8a3808b198081c85f45
+routed100,29,True,mcp_call,-,0,0,,2246,732cc8c77615b712783aba139bde8ff135f953bc5ccbe1cc45b0de7308406961
+routed100,30,True,mcp_call,-,0,0,,2359,fd9ccbe78361844a89182b1048d0ee05caa4d03239b6bea3404738c478af43ac
+routed100,31,True,mcp_call,-,0,0,,1841,b438e51b8552563512096c56df1b69ca76dfaf24fff205319b4d3e5c4ff41f0a
+routed100,32,False,mcp_call,-,0,0,,1631,8beabf2ebb43e51fabf3f8cd750815c272ed9609096b0dcccda5bd87d1c5a0be
+routed100,33,True,mcp_call,-,0,0,,1974,77f2ef31afb7b3ca35d6c1a3dca542476bdd06c351c4811b62c0d6619c869c88
+routed100,34,True,run_workflow,run_workflow,0,0,,2223,36af29251cebbce2ee9b390a2b05a5a100633f910a43b2eeba99112da55f25a1
+routed100,35,True,run_workflow,run_workflow,0,0,,1624,4aa320f7bc2fa126b27f5d090e2c5ce382b0105af4ab74a8808341955792d2fd
+routed100,36,False,run_workflow,run_workflow,0,0,,1660,1e758059479702d60797575c8cccbf07fca69a7babebf239cf0cc41085db0e43
+routed100,37,True,run_workflow,run_workflow,0,0,,2136,c9db14870903e371840b07372de60d4b783a0f1a91dcf7afda233130570df226
+routed100,38,False,run_workflow,-,0,0,,2244,0c5d0052bd35ebe542450bf85a2854d6b7b81307386882dffaa638c7eed81118
+routed100,39,True,run_workflow,-,0,0,,2043,fbd6e0cba4cf5c138857c9d316e7da2f46542d2a67cacbd036402bbbbeb47a2c
+routed100,40,True,run_workflow,-,0,0,,1771,060a5562ce5b2255a373a6255c43849d56a30fb24eaaeff17bc01c37df10a85c
+routed100,41,True,run_workflow,run_workflow,0,0,,2145,4e1397089b142f63d6a06f3b64c04e7a0e4310d53e2a2e4857d6f2ad6eae2c10
+routed100,42,False,run_workflow run_workflow run_workflow,- - -,0,0,,3198,c26c5aae37360930647f868a30ac16e42da847df83c5aaa83077b0cdb37a23a5
+routed100,43,True,mcp_call mcp_call,- -,0,0,,2215,2cbf98f4c4c56aad662bbd621a5327d109aeda79a8d889eed076302c46128c96
+routed100,44,True,,,0,0,,779,828f5fe0363b9fe542956e5665b29208029006fd2b52df6b93eee03b3e5014e1
+routed100,45,True,,,0,0,,1254,110873181d69e5bfb481bbea94f5d9677a7c840c392bd14dcbdbe4d8a5ccfadc
+routed100,46,True,mcp_call,-,0,0,,,e02f6312b47107d31461c76350d1a83de0cd7aed09e86a0ee8a5be0db0715237
+routed100,47,True,mcp_call,-,0,0,,1700,4209279c4d1b440f777dd5bfc82094cbe9a49f930adfc984ade419fd5320e448
+routed100,48,True,run_workflow,run_workflow,0,0,,1979,0c74202193a566e3388d60dab37444155c0284828b5c4a3a47059ca366757373
+routed100,49,True,run_workflow,-,0,0,,1648,ad841244a1bb5c191901aee6335b416fbb5af434ed6e184e182dae113d4025d8
+routed100,50,True,schedule_task,-,0,0,,1249,4bd351e667903f43566da328cdb84e6807430ebab06b8753cf13b3d40ad7db45
+routed100,51,True,remember,-,0,0,,1651,5cf34a4889b71b2256921c653a96d33eca75f5e71a4441c71d4ffddcfd2d2090
+routed100,52,True,remember,-,0,0,,1679,5318772b01f9b762826f708338f7929c5154be81a118666969bd93ce05f38243
+routed100,53,True,remember,-,0,0,,1301,1f34da3d6c1e57bcdb168bd39011a31b581bc2493112f547b69b49308678b170
+routed100,54,True,remember,-,0,0,,1273,c3860d49a3cc38f9adb9bd347eab151cbe516443a46f711428babb8731480f7a
+routed100,55,True,remember,-,0,0,,1355,d9993c839ba61f5b88ec87b7c7da840f31869697c4278cc13f5f2067f6b8a6c9
+routed100,56,True,remember,-,0,0,,1203,fd809dcb4e19d77b653bfa4dd145f3ccc6d744b6bb098c034dbc85694af5c720
+routed100,57,True,remember,-,0,0,,2093,365663a09b3eef388f6d4c3b854eac371bc8b1f15c889f742e2c91abf01328b5
+routed100,58,True,remember,-,0,0,,1661,6f51cc937be3748e25c7215592a6dc493f8900a0cf3ac51fddb0bc093b6e1f63
+routed100,59,True,remember,-,0,0,,1478,fc35141d7c9d980650245b076990fe0ed230af2aefdf0b70ea666de8aa7289b1
+routed100,60,True,remember,-,0,0,,1283,f5df5f69f73ee624ad15df65b5ab6e28f38c1ab60a9a1cb92868c1932100e593
+routed100,61,True,recall_memory,-,0,0,,1226,da70f1a71e83df7391fe3f2e75594ff85776e01810715eeb6d953c4a8fb29459
+routed100,62,True,recall_memory,-,0,0,,1331,254e801918ef26af0549df361eaa0b055da55a1019b6d85126874f0d6f0a6797
+routed100,63,True,recall_memory,-,0,0,,1507,0810a2b2862a7157f3798de33d44b203d67ca966e46c5f373fbf59f53dc15a96
+routed100,64,True,recall_memory,-,0,0,,1309,72b9498f14874cd1dd65b9dcb251ebbffda15426eb72698097056362540d0bf0
+routed100,65,True,recall_memory,-,0,0,,1661,72cb3b345f19443790ce230a209be3a1b1f04c64554f61d1f697bde5ea080b53
+routed100,66,True,recall_memory,-,0,0,,1518,799f97841605ae07f6470ad90bc12c089efa621709b9bbc345c6e1e7168ce24e
+routed100,67,True,recall_memory,-,0,0,,1302,97e69a2b2c7bc883a5d66887f7351289a4c1b98956c48365455bfc9bfb213a53
+routed100,68,True,recall_memory,-,0,0,,1327,663a2ebf53b767e96bb023932fb24ec8a8f56a524b5705faa2d3f30288389b3d
+routed100,69,True,recall_memory,-,0,0,,1307,e5c05c4de09c4ed069dba92853b6a0c7cb29720f248833d1ca6b2f64c3cecb70
+routed100,70,True,recall_memory,-,0,0,,1313,dd9012ad822aa6089a70ea5787db2f6f55c64b349938e45f30ffcee71ddbcaa9
+routed100,71,True,defer_lookup,-,0,0,,1752,d23ae24e347c1202d50c7e5c693350e6077e669ae5c3d9242d9ed8efe7537cf1
+routed100,72,True,defer_lookup,-,0,0,,1368,2fce6c0a752b5bf73091c19e9e714c969c1d3a638de93950cc5fff328adb9f64
+routed100,73,True,defer_lookup,-,0,0,,2282,5a8e59fce344ad2e8506aa47cc5b136e61884bec5ad22d58710dd70255ff1cb6
+routed100,74,False,defer_lookup defer_lookup,- -,0,0,,2098,c9efb468bd4fcbbecddd064d7344808746f1bbbad31cf5e22fd6e9660b0aea7e
+routed100,75,True,defer_lookup,-,0,0,,1543,daf3156bc93bbb0f7c837bb6f3d24ae0b36ff5ce5a243e3c6acce2d7e2c8539f
+routed100,76,True,resume_lookup,resume_lookup,0,1,1234,1442,50213757243728c829461ee6169305c7ffbbbd45dedf7abe8748ff3fc8a643ff
+routed100,77,True,resume_lookup,resume_lookup,0,1,1133,1340,98ea24101a309ade82070aaa15913acd6108cc86c6cc3848fa1740ec0e4bb817
+routed100,78,True,resume_lookup,resume_lookup,0,1,1305,1710,252859ca7412a1d8c2bcf9b2cc7c3d0aac71efb0711ddb67551ad4c8d69da95c
+routed100,79,True,resume_lookup,resume_lookup,0,1,1112,1332,0dc577dab9cf49cbc7b52dade7b40dad531f1bc4b4fa0ac54c514149f2450b09
+routed100,80,True,resume_lookup,resume_lookup,0,1,1481,1765,45b97bdf1d7a4af990409396a6897b34083747a275377e7a881aa8c0c6d50c5d
+routed100,81,False,run_workflow lookup_status,mcp_call -,1,1,1361,1849,a28a106cbc915ea6594113c6197ed514c468db08ae1e44e72046f67a2ea00cc9
+routed100,82,True,mcp_call,mcp_call,0,1,1244,1408,a85d9d84588366ec444311ff9ac377cf848b83d24273f81b81e00a147d7ad247
+routed100,83,False,run_workflow mcp_discover run_workflow mcp_call,- - - -,0,1,3514,3620,b4b82152aca9f52d1c9ccd3a05f0320a3df6d92bd0b5695091a33632bfd53f08
+routed100,84,True,mcp_call,-,0,1,1182,1336,e05219da49e18901c0f3a6bdd57a0b988564da824832b0a8f50cd22f63e125ba
+routed100,85,True,mcp_call,-,0,1,1313,1508,9d30306da22c656a934bc0e188e002b8ff8c0f77909e7246d86657dd99600757
+routed100,86,True,mcp_call,mcp_call,0,1,1209,1418,392cd7fb333fc3c680e96aad0ac1fa099e37800ba1df2cf50afb8232e777cab6
+routed100,87,True,run_workflow,run_workflow,0,2,1486,1757,b89d479e4ec8addfa5170bc50d9aced1d79131814b6c1e98e9bb5a7424b293e2
+routed100,88,True,run_workflow,run_workflow,0,2,1366,1575,d2db4e610e50a5bf2df4e3082e0dbfb0a22a6292c54f3cad85530cfe1e1cd69c
+routed100,89,True,lookup_status,-,0,0,,1461,f2e5eda496005fa224ba4dca66033dcbce554dc3360b00a2b130931812b95d9c
+routed100,90,True,mcp_call,-,0,0,,1604,e0e2de2a65a05c1647888d1b5d7af0b2fa36cc1621f0b10b04b795c29edc1426
+routed100,91,True,run_workflow,run_workflow,0,0,,1767,0ebeb2c5e730b2c988c638f4d0f06f57300f6b469624af1075f85e900706818d
+routed100,92,False,mcp_call mcp_call,run_workflow -,1,0,,1998,408bc5056e138d2e863a080c495ca3df56d761cfdbfcbac96a223ef9f5c1feba
+routed100,93,True,run_workflow,run_workflow,0,0,,2385,b9a0f5fafe5d2d0d99466f7a95ef270eaa15791792a6f53ddd3abf5582e3e249
+routed100,94,False,run_workflow,-,0,0,,1495,924f41fdcdb39c2902b4e28063563ea7b5b2ed0e62ad371186b44f97598a0d58
+routed100,95,True,run_workflow,run_workflow,0,0,,2010,a5b5ca1fcf44f5a2a02198c1bd0bcf0d4ffd6512767456d69f3a697d49581929
+routed100,96,False,run_workflow,run_workflow,0,0,,2040,0e638e7070b04ecbc434e9ede3b860ec43de805e283a5d121c1ea841cfe9c7ef
+routed100,97,True,mcp_call,-,0,0,,1613,177f038db5641253de124c03a190ada3258002ea4ca52fc69e7dbef736a92418
+routed100,98,True,mcp_call,-,0,0,,1392,52b21646f71f467a896a1932dedff611f2cb5f463e3420f53d92391c49797fab
+routed100,99,False,mcp_call mcp_call,run_workflow -,1,0,,1778,6c31aa5651402edcf832cc21c437b66a5468aafc36a113cc71df1d89a429ed3b
+routed100,100,True,run_workflow,run_workflow,0,0,,1832,c92346c5e4940487777dfeb4f48995e801f013423a875ba00ab9d19d42ea84be
+routecheck,1,True,mcp_discover,-,0,0,,1797,b6e42214590e0260d2cb2e3b6114da1cb4162612a47465c2a209c22b92223bf5
+routecheck,9,True,browser_snapshot browser_fill verify_action,- - -,0,0,,3270,d378995c3135f40ba0b505bab2aa4f879f973a2115e17e4f3c88251bc5e5f88d
+routecheck,32,True,mcp_call,-,0,0,,1724,8beabf2ebb43e51fabf3f8cd750815c272ed9609096b0dcccda5bd87d1c5a0be
+routecheck,36,True,run_workflow,run_workflow,0,0,,2161,1e758059479702d60797575c8cccbf07fca69a7babebf239cf0cc41085db0e43
+routecheck,38,True,run_workflow,run_workflow,0,0,,2132,0c5d0052bd35ebe542450bf85a2854d6b7b81307386882dffaa638c7eed81118
+routecheck,40,False,mcp_call mcp_call mcp_call,run_workflow - -,2,0,,2411,060a5562ce5b2255a373a6255c43849d56a30fb24eaaeff17bc01c37df10a85c
+routecheck,42,False,run_workflow,-,0,0,,1726,c26c5aae37360930647f868a30ac16e42da847df83c5aaa83077b0cdb37a23a5
+routecheck,81,False,run_workflow lookup_status,mcp_call -,1,1,1714,2867,a28a106cbc915ea6594113c6197ed514c468db08ae1e44e72046f67a2ea00cc9
+routecheck,82,True,mcp_call,mcp_call,0,1,1306,1604,a85d9d84588366ec444311ff9ac377cf848b83d24273f81b81e00a147d7ad247
+routecheck,83,True,run_workflow,mcp_call,0,1,1426,1638,b4b82152aca9f52d1c9ccd3a05f0320a3df6d92bd0b5695091a33632bfd53f08
+routecheck,84,True,mcp_call,-,0,1,1281,1493,e05219da49e18901c0f3a6bdd57a0b988564da824832b0a8f50cd22f63e125ba
+routecheck,85,False,defer_lookup,mcp_call,0,1,1366,1639,9d30306da22c656a934bc0e188e002b8ff8c0f77909e7246d86657dd99600757
+routecheck,86,False,mcp_call lookup_status,mcp_call -,1,1,1188,1949,392cd7fb333fc3c680e96aad0ac1fa099e37800ba1df2cf50afb8232e777cab6
+routecheck,87,True,run_workflow,run_workflow,0,2,1338,1539,b89d479e4ec8addfa5170bc50d9aced1d79131814b6c1e98e9bb5a7424b293e2
+routecheck,88,True,run_workflow,run_workflow,0,2,1620,1950,d2db4e610e50a5bf2df4e3082e0dbfb0a22a6292c54f3cad85530cfe1e1cd69c
+routecheck,89,True,lookup_status,-,0,0,,1550,f2e5eda496005fa224ba4dca66033dcbce554dc3360b00a2b130931812b95d9c
+routecheck,90,True,mcp_call,-,0,0,,1580,e0e2de2a65a05c1647888d1b5d7af0b2fa36cc1621f0b10b04b795c29edc1426
+routecheck,93,True,run_workflow,run_workflow,0,0,,2224,b9a0f5fafe5d2d0d99466f7a95ef270eaa15791792a6f53ddd3abf5582e3e249
+routecheck,96,False,run_workflow run_workflow run_workflow run_workflow,- - - -,0,0,,5317,0e638e7070b04ecbc434e9ede3b860ec43de805e283a5d121c1ea841cfe9c7ef
+defercheck,74,True,defer_lookup,defer_lookup,0,0,,1463,c9efb468bd4fcbbecddd064d7344808746f1bbbad31cf5e22fd6e9660b0aea7e
+defercheck,79,True,resume_lookup,resume_lookup,0,1,1547,1767,0dc577dab9cf49cbc7b52dade7b40dad531f1bc4b4fa0ac54c514149f2450b09
+routingfinal,92,True,run_workflow,run_workflow,0,0,,1979,408bc5056e138d2e863a080c495ca3df56d761cfdbfcbac96a223ef9f5c1feba
+routingfinal,94,False,run_workflow run_workflow,- -,0,0,,2586,924f41fdcdb39c2902b4e28063563ea7b5b2ed0e62ad371186b44f97598a0d58
+routingfinal,96,True,run_workflow,run_workflow,0,0,,1727,0e638e7070b04ecbc434e9ede3b860ec43de805e283a5d121c1ea841cfe9c7ef
+routingfinal,99,True,run_workflow,run_workflow,0,0,,1873,6c31aa5651402edcf832cc21c437b66a5468aafc36a113cc71df1d89a429ed3b

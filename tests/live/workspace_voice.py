@@ -125,11 +125,12 @@ def score(row):
 
 
 async def main():
+    from tests.live.extended_voice import Extended, CASES as EXTRA, score as extra_score
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
-    parser.add_argument("ids", nargs="*", type=int, choices=range(1,51))
+    parser.add_argument("ids", nargs="*", type=int, choices=range(1,101))
     args = parser.parse_args()
-    ids = args.ids or list(range(1,51))
+    ids = args.ids or list(range(1,101))
     if 10 in ids and 2 not in ids:
         parser.error("Case 10 needs case 2.")
     OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -145,10 +146,10 @@ async def main():
                 raise RuntimeError("Cost cap reached")
             with tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
-                case = Scenario(i, folder)
+                case = (Scenario if i <= 50 else Extended)(i, folder)
                 try:
                     row = await run(i, args.tag, meter, folder, scenario=case)
-                    print("SCORE",i,score(row),flush=True)
+                    print("SCORE",i,(score if i <= 50 else extra_score)(row),flush=True)
                 except Exception as exc:
                     print("ERROR",i,type(exc).__name__,str(exc)[:120],flush=True)
 
@@ -161,7 +162,7 @@ async def main():
                     await run(i, args.tag, meter, Path(tmp))
     for i in ids:
         if i>11:
-            audio(i, CASES[i-12][0])
+            audio(i, (CASES + EXTRA)[i-12][0])
     audio(0, "Cancel everything.")
     await asyncio.gather(integrations(), *(trial(i) for i in ids if i>11))
 

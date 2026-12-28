@@ -160,6 +160,20 @@ class MemoryStore:
         """The kept summaries, oldest first."""
         return list(self._summaries)
 
+    def search(self, query: str) -> list[dict]:
+        """Rank matching active memories, with newer records winning ties."""
+        import re
+        tokens = set(re.findall(r"\w+", query.casefold())) - {"the", "is", "my", "a", "what", "of"}
+        records = [(f.created, f.memory_id, f.text) for f in self.facts()]
+        records.extend((s.created, s.summary_id, " / ".join(s.lines)) for s in self.summaries())
+        matches = []
+        for created, key, text in reversed(records):
+            score = len(tokens.intersection(re.findall(r"\w+", text.casefold())))
+            if score:
+                matches.append((score, created, {"id":key, "date":created[:10], "text":neutral(text)[:400]}))
+        matches.sort(key=lambda m: m[:2], reverse=True)
+        return [record for _, _, record in matches[:5]]
+
     def items_message(self) -> dict[str, Any]:
         """The protocol's "memory.items" message: the facts that are not deleted, newest first."""
         return {"type": "memory.items", "items": [fact.item() for fact in reversed(self.facts())]}

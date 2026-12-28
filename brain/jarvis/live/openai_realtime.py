@@ -135,7 +135,23 @@ class _Queued:
     needs_silence: bool  # notify waits until the user has been silent for NOTIFY_SILENCE_S
     call_id: str | None = None  # set for a when_idle tool result
     acknowledge: bool = False
+    answer_only: bool = False
     mission: bool = False
+
+
+def terminal_result(name, result):
+    """Constrain just the answer to a finished request. Leave intermediate steps tool-capable."""
+    if result.get("duplicate") is True:
+        return True
+    if result.get("status") == "started" and result.get("jobs"):
+        return True
+    if result.get("routed_tool") == "run_workflow":
+        return result.get("status") in ("completed", "condition_not_met", "stopped")
+    if name == "defer_lookup" and result.get("saved"):
+        return True
+    if name == "browser_click" and result.get("checked_requested_state") is True:
+        return True
+    return False
 
 
 class OpenAIRealtimeBackend:
@@ -344,7 +360,8 @@ class OpenAIRealtimeBackend:
             await self._respond_now([event])
         else:
             acknowledge = name == "click" and bool(result.get("acknowledgment")) and "verified" in result
-            self._queued.append(_Queued([event], needs_silence=False, call_id=call_id, acknowledge=acknowledge))
+            self._queued.append(_Queued([event], needs_silence=False, call_id=call_id,
+                                        acknowledge=acknowledge, answer_only=terminal_result(name, result)))
             await self._drain()
         return True
 
@@ -578,10 +595,10 @@ class OpenAIRealtimeBackend:
             await self._send(event)
         await self._request_response()
 
-    async def _request_response(self, *, acknowledge: bool = False) -> None:
+    async def _request_response(self, *, acknowledge: bool = False, answer_only: bool = False) -> None:
         """Send response.create, or have it follow the running response's done (see Decoder.request_response)."""
         # Marked before sending: the reader may see response.created before this coroutine resumes.
-        self.decoder.request_response(acknowledge=acknowledge)
+        self.decoder.request_response(acknowledge=acknowledge, answer_only=answer_only)
         await self._send_outgoing()
 
     def _buffer_mic(self, pcm: bytes) -> None:
@@ -668,7 +685,8 @@ class OpenAIRealtimeBackend:
                     decoder.response_requested()
                     await self._send(codec.mission_response())
                 else:
-                    await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge)
+                    await self._request_response(acknowledge=len(sent) == 1 and sent[0].acknowledge,
+                                                 answer_only=all(q.answer_only for q in sent))
             except TransportClosed:
                 self._queued.extendleft(reversed(sent))  # the reader reconnects, then drains again
 

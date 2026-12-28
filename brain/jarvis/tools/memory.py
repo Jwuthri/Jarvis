@@ -9,6 +9,7 @@ The voice model has no tool to list or delete facts; the user does that in the c
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -58,11 +59,15 @@ def _user_asked_recently(view: SessionView) -> str | None:
     return None
 
 
-def remember_tool(store: MemoryStore, on_added: OnAdded) -> Tool:
+def remember_tool(store: MemoryStore, on_added: OnAdded, *, transcript: Callable[[], Awaitable[str]] | None = None) -> Tool:
     """The remember tool over ``store``. ``on_added`` runs after a fact is stored; the session sends
     "memory.added" from it."""
 
     async def handler(args: dict[str, Any]) -> ToolOutcome:
+        if transcript:
+            request = await transcript()
+            if re.search(r"\b(?:local note|note (?:called|named)|pending lookup)\b", request, re.I):
+                raise ToolFailure("Nothing remembered. Use note_save for named notes or defer_lookup for pending reads.")
         fact = args.get("fact")
         if not isinstance(fact, str) or not fact.strip():
             raise ToolFailure("the fact to remember was missing")

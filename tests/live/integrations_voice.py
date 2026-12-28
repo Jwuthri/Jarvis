@@ -82,6 +82,8 @@ async def run(index, tag, meter, folder, *, scenario=None):
     class AutoLink(MemoryLink):
         async def send_json(self, message):
             await super().send_json(message)
+            if message.get("type") == "transcript" and message.get("text","").startswith("Mission — lookup-"):
+                row.setdefault("notices", []).append([ms(), message["text"]])
             if message["type"] == "confirm.request":
                 name, detail = message["action"], message["detail"]
                 yes = not any(row["approvals"]) and (
@@ -150,7 +152,8 @@ async def run(index, tag, meter, folder, *, scenario=None):
     session = Session(backend_factory=Measured, provider="openai", model=MODEL, voice="marin", language="en-US",
                       instructions=voice_instructions(look_closely=False, sees_screen=False), vision=None,
                       browser_downloads=None if scenario else folder, allow_macos=not scenario,
-                      schedule_dir=folder if scenario else None, mcp_servers=servers, meter=meter)
+                      schedule_dir=folder if scenario else None, mcp_servers=servers, meter=meter,
+                      memory=getattr(scenario, "memory", None))
     browser = session._browser
     if browser:
         browser.headless = True
@@ -203,6 +206,8 @@ async def run(index, tag, meter, folder, *, scenario=None):
             row["errors"].append("timeout")
         row["errors"].extend(link.errors())
         if scenario:
+            if session._delegation and session._delegation.jobs:
+                await asyncio.wait(list(session._delegation.jobs.values()), timeout=10)
             await scenario.record(row, link)
         if index in (7, 8, 9, 11):
             row["dom"] = await page.evaluate("""() => ({edits,city:document.querySelector('[type=text]').value,

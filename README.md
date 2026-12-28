@@ -638,6 +638,24 @@ Voice STOP cancels pending work but cannot undo a request already sent. For oper
 for the bundled server, which uses the transcript to check note names and repository paths.
 See the [50-scenario voice report](docs/bench-workflows.md) for examples, limitations and reproduction.
 
+### Memory and background lookups
+
+Use the workspace launcher above with memory enabled. Try “Remember that Sam owns project
+Harbor,” then “Search memory for Harbor.” Search ranks matching words in current facts and
+retained summaries, with newer entries first for ties. The memory panel can remove a fact.
+
+“In the background check Gmail and Drive for Harbor” starts approved, read-only lookups.
+Up to three can run while you talk. Ask “Which lookups are running?” or “Cancel lookup one.”
+Results appear in the session and are queued for speech. STOP and session close cancel active jobs.
+
+“Save a pending lookup for later to read the local note called city” saves a small checkpoint
+in memory after approval. “Resume my pending lookup” requests a fresh approval, even after
+restart. A delivered result consumes the checkpoint. Interrupted live jobs are not automatically
+saved. Job recovery covers explicitly deferred single reads, never replaying writes. Check every
+approval card for the correct destination and content, particularly for unusual spoken names.
+
+See the [speech recognition and tool-use benchmark](docs/bench-speech.md), [routing replay](docs/bench-routing.md) and [original 100-command voice benchmark](docs/bench-century.md) for coverage and known failures.
+
 ### Connecting your MCP servers
 
 Start with `scripts/jarvis-local.sh --mcp-config ~/.jarvis/mcp.json`. Add `--allow-macos`,

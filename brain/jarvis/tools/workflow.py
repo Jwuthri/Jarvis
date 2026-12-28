@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
+from jarvis.tools.routing import mode
 from jarvis.tools.automation import action, string
 from jarvis.tools.mcp_client import MCPClient, Server
 from jarvis.tools.registry import Tool, ToolFailure, ToolOutcome
@@ -46,6 +47,7 @@ def resolve(value: Any, results: list[dict]) -> Any:
 
 class Workflow:
     def __init__(self, client: MCPClient, local: list[Tool], ready: Callable[[], bool]):
+        self.background_group = None
         self.client, self.ready = client, ready
         self.local = {t.name: t for t in local if t.name in LOCAL}
 
@@ -122,11 +124,40 @@ class Workflow:
                 params = self.local[tool].parameters
                 if args.keys() - params["properties"].keys() or set(params["required"]) - args.keys():
                     raise ToolFailure("Invalid local step arguments.")
+            if server and server.workspace:
+                from jarvis.tools.delegation import FIELDS
+                required = {"name", "text"} if tool == "note_save" else {FIELDS[tool]} if tool in FIELDS else set()
+                if tool != "calendar_agenda" and any(k not in args or not isinstance(args[k], str)
+                                                    or not args[k].strip() for k in required):
+                    raise ToolFailure(f"Missing required fields for {tool}: {sorted(required)}. Nothing ran.")
+                if tool == "note_save":
+                    # For a whole-note copy the only transferable content is its text.
+                    ref = re.fullmatch(r"\$(\d+)\.(field|content)", args["text"])
+                    if ref and steps[int(ref[1])-1].tool == "note_read" and steps[int(ref[1])-1].server == server:
+                        args["text"] = f"${ref[1]}.text"
+                    dest = args["name"]
+                    if dest.startswith("$") or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}", dest):
+                        raise ToolFailure("Use an explicit note destination.")
+                    if any(s.server == server and s.tool == tool and s.args["name"].casefold() == dest.casefold()
+                           for s in steps):
+                        raise ToolFailure("Duplicate destination. Plan a single final write.")
             steps.append(Step(tool, args, server, when))
         return steps
 
     async def run(self, name: str, args: dict) -> ToolOutcome:
         steps = self.parse(args["steps"])
+        if self.background_group and self.client.transcript and all(s.server and s.server.workspace and
+                s.tool in s.server.read_only and not s.when for s in steps):
+            text = await self.client.transcript()
+            if mode(text) == "defer":
+                raise ToolFailure("Use defer_lookup. Nothing ran.")
+            if mode(text) == "background":
+                return await self.background_group([self.mcp_args(s, []) for s in steps])
+        # Validate explicit destinations before starting even the first read.
+        for step in steps:
+            if step.server and step.server.workspace and step.tool == "note_save":
+                await self.client.prepare({"server": step.server.name, "tool":step.tool,
+                                           "arguments":json.dumps(step.args)})
         results = []
         while len(results) < len(steps):
             i = len(results)
@@ -154,7 +185,7 @@ class Workflow:
                 else:
                     group = [step]
                     if step.server:
-                        output = await self.client.run("mcp_call", self.mcp_args(step, results))
+                        output = await self.client.run("mcp_call", self.mcp_args(step, results), in_plan=True)
                     else:
                         output = await self.local[step.tool].handler({k: resolve(v, results) for k, v in step.args.items()})
                     outputs = [output]
@@ -179,8 +210,8 @@ class Workflow:
                 return ToolOutcome({"status": "stopped", "error": str(exc), "steps": results,
                                     "completed_tools": completed, "stopped_at": failed,
                                     "stopped_tool": steps[failed-1].tool,
-                                    "guidance": "Report completed tools separately. Only the failed step and later work are incomplete."}, "Workflow stopped", "denied")
-        return ToolOutcome({"status": "completed", "steps": results}, "Workflow completed")
+                                    "guidance": f"Report failure of {steps[failed-1].tool}. Never claim that step succeeded. Only completed_tools ran successfully."}, "Workflow stopped", "denied")
+        return ToolOutcome({"status": "completed", "steps": results, "verified_steps": sum(bool(r["verification"] and r["ok"]) for r in results)}, "Workflow completed")
 
     @staticmethod
     def mcp_args(step: Step, results: list[dict]) -> dict:
