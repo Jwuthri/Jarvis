@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Jarvis Chess</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header><div class="top">
+  <div class="brand"><span id="logo"></span>Jarvis Chess</div>
+  <nav aria-label="Mode"><button id="play"><i data-icon="play"></i>Play</button><button id="evaluate"><i data-icon="target"></i>Evaluate</button></nav>
+  <button id="help"><i data-icon="help"></i><span>How to use</span></button>
+</div></header>
+<main>
+  <section class="stage" aria-label="Chess game">
+    <div class="player" id="north"></div>
+    <div id="board" role="group" aria-label="Chessboard"></div>
+    <div class="player" id="south"></div>
+    <div id="notice" role="status"></div>
+  </section>
+  <aside>
+    <section id="task" class="card">
+      <div class="row"><div class="eyebrow" id="number"></div><div class="row compact">
+        <button id="prev" aria-label="Previous scenario"><i data-icon="left"></i></button>
+        <button id="next" aria-label="Next scenario"><i data-icon="right"></i></button>
+      </div></div>
+      <h1 id="title"></h1>
+      <div class="prompt"><div class="row"><b>Say to Jarvis</b><button id="copy" aria-label="Copy prompt"><i data-icon="copy"></i></button></div>
+        <p id="instruction"></p></div>
+      <div id="feedback" role="status"></div>
+      <div class="actions"><button class="solid" id="advance"></button><button id="retry" aria-label="Retry scenario" title="Retry scenario"><i data-icon="reset"></i></button></div>
+    </section>
+    <section class="card" id="suite">
+      <div class="row"><h2>Test suite</h2><span id="score"></span></div>
+      <div id="progress"></div>
+      <div id="cases"></div>
+      <div class="row bottom"><button id="export"><i data-icon="download"></i>Export results</button><button id="clear">Clear run</button></div>
+    </section>
+    <section class="card" id="game" hidden>
+      <div class="eyebrow">Free play</div><h1 id="turn" role="status"></h1>
+      <label for="opponent">Opponent</label>
+      <select id="opponent"><option value="cpu">Computer · Casual</option><option value="local">Two players · Local</option></select>
+      <div class="actions"><button id="new" class="solid"><i data-icon="plus"></i>New game</button><button id="flip" aria-label="Flip board" title="Flip board"><i data-icon="flip"></i></button></div>
+      <h2>Moves</h2><div id="moves"></div>
+      <div class="row bottom"><button id="undo"><i data-icon="undo"></i>Undo</button><button id="pgn"><i data-icon="copy"></i>Copy PGN</button></div>
+    </section>
+  </aside>
+</main>
+<dialog id="dialog"><button id="close" aria-label="Close"><i data-icon="close"></i></button><h2 id="heading"></h2><div id="content"></div></dialog>
+</body>
+</html>

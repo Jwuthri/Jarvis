@@ -28,6 +28,7 @@ import itertools
 import json
 import logging
 import secrets
+import sys
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
@@ -647,6 +648,10 @@ class Supervisor:
             grabber=grabber,
             denied_apps=deny_list(config.control_allow_apps),
             decider=self._decider if live else None,
+            ambient_decider=(
+                make_decider(f"{config.decision_provider}:{config.decision_model}")
+                if config.proactive and memory and not config.offline and sys.platform == "darwin" else None
+            ),
             elements=elements if elements is not None or not live else _mac_elements(),
             pointer=VisionPointer(vision) if live and vision is not None else None,
             control_route=config.control_route,

@@ -173,6 +173,7 @@ main {
   gap: 0.6rem;
 }
 
+.chess-link { color: var(--accent); font-size: .9rem; padding: .45rem; text-underline-offset: .2rem; }
 #copy-transcript { margin-left: auto; }
 
 #starters {

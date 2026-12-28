@@ -25,6 +25,7 @@ Model calls go to the providers you choose. Optional browser automation and page
 - [Desktop app (macOS)](#desktop-app-macos)
 - [Using Jarvis](#using-jarvis)
 - [Browser automation and proactive tasks](#browser-automation-and-proactive-tasks)
+- [Chess lab](#chess-lab)
 - [Settings](#settings)
 - [Jobs: read, write, control](#jobs-read-write-control)
 - [Voice providers](#voice-providers)
@@ -608,12 +609,82 @@ window. Avoid putting secrets in requests, URLs or schedules. STOP and ending th
 browser. Downloads remain under `~/.jarvis/downloads` and schedules are stored in
 `~/.jarvis/schedules.json` unless you set `--state-dir`. Offline mode disables browsing and polling.
 
+### Ambient project watches on macOS
+
+Start with `scripts/jarvis-local.sh --proactive`, memory enabled, a decision model configured
+and macOS Accessibility access. Use a regular chat. Try “Watch Safari for Atlas blockers and
+completions for ten minutes.” The approval card identifies the app, project, alert preference
+and duration. A new approval replaces the current watch. Neither browser automation nor mouse
+control is required.
+
+Jarvie reads the approved process's main window title locally roughly three times a second.
+For example, “Atlas build running” followed by “Atlas build failed” can generate an alert.
+It recognizes a limited English vocabulary for builds, tests, deployments, transfers, jobs,
+exports, renders, pipelines, syncs and backups. This includes changes to the active tab in a
+background browser. Private tabs in that window are in scope too. A title can be misleading.
+An alert reports a title change and never authorizes an action.
+
+- Ask “What happened to Atlas?” to retrieve up to 12 recent observations. The local file
+  `memory/activity.jsonl` under the state directory keeps the last 500 changes across projects,
+  including project, bundle ID, activity, state and UTC time. No raw titles or screenshots are saved by the watch.
+- The decision model receives the goal, activity, current state and up to six prior states.
+  Alerts and requested history can reach the voice provider and ordinary chat history.
+  Ask “Forget the observed activity for Atlas” and approve deletion to clear the local project
+  records and stop its watch. This leaves chat transcripts, summaries and explicit facts intact.
+- Ask “What are you watching?” or “Stop watching.” STOP, ending the session, screen lock
+  detected by the watcher or quitting the target app ends observation. Watches expire after
+  30 minutes by default, at most two hours. They never resume automatically.
+- Startup state, repeats and unrelated changes stay quiet. The watch makes up to 30 decisions
+  per approval. It suppresses repeat alerts for the same activity and state for 30 seconds,
+  waits up to 15 seconds for an idle moment and rechecks the title before delivery.
+  Standby gets a transcript only. Offline, fresh and temporary chats disable project watches.
+
+See the [live benchmark](docs/bench-ambient.md) for scope, timing and reproduction steps.
+
 Schedules run while a client is connected and a regular chat is live or in standby. Reminders appear
 in chat and go to the voice model for announcement when live. Standby stays quiet. STOP, spending
 caps and disconnection pause dispatch. After restarting with the same flags, start a regular chat
 to resume. An overdue repeating schedule runs once, then returns to its cadence. A busy read worker
 retries when free. Watches default to five-minute checks and retry on errors. A watch can miss a
 transient change between checks or while paused.
+
+## Chess lab
+
+Click **Chess lab** beside Memory in the Jarvis web client. The board lives at
+`/chess/index.html` on the brain’s port. To play without a voice provider, run
+`python3 scripts/chess_local.py` and open [Jarvis Chess](http://127.0.0.1:8792/chess/index.html).
+This standalone server only serves the chess files on loopback. Ctrl-C stops a foreground run.
+For a session launched with `launchctl submit -l local.jarvis.chess`, use
+`launchctl remove local.jarvis.chess` to stop it.
+
+**Play** offers a casual local computer opponent or two people sharing the board.
+Click the source and destination or drag a piece. The game supports castling, en passant,
+promotion, checkmate, draws, undo, flipping the board and copying the move record as PGN.
+
+**Evaluate** checks eight scenarios. To test macOS controls, leave the board visible in the
+target browser and use a Jarvis session with app control enabled. To test browser automation,
+start `scripts/jarvis-local.sh --allow-browser` and ask Jarvis to open Jarvis Chess at
+`http://127.0.0.1:8792/chess/index.html`. Approve the request and use that new Chromium window.
+The browser tool serves the bundled game directly in that tab. Other local sites stay blocked.
+In the approved chess tab, Jarvis can inspect legal moves and play a requested line using
+`chess_move`. The approval card lists the exact moves in order. One confirmation covers that
+line. Jarvis checks each resulting position before continuing. The tool only works on the bundled
+board opened by Jarvis. Other websites still use the usual browser controls.
+See the [live voice evaluation](docs/bench-chess-voice.md) for results and repeatable commands.
+
+1. Choose a scenario and click **Start test** immediately before giving Jarvis the displayed prompt.
+   Timing otherwise begins at the first square click. The game itself has no microphone access.
+2. Check the result. The first wrong or illegal move ends an attempt. Use **End as incomplete**
+   if Jarvis stops responding. Click **Retry scenario** to repeat or **Next scenario** to continue.
+3. **Export results** saves JSON with each prompt, expected and actual coordinate moves, initial and
+   final positions (FEN), orientation, timed square clicks and elapsed milliseconds. The score uses
+   the latest attempt per scenario. Manual and automated moves count equally. Elapsed time includes
+   speech and approval delays. For comparisons, keep the input method and permission mode consistent.
+4. Export before STOP or closing Jarvis’s disposable browser. Results stay in the current browser’s
+   local storage for that origin. **Clear run** removes them after confirmation.
+
+The rules engine in `web/chess/rules.js` is chess.js 1.4.0 (BSD-2-Clause, see
+[license](web/chess/LICENSE.chess-js)). No package installation or external web requests are needed to play.
 
 ## Settings
 
@@ -1212,7 +1283,7 @@ else the default shown.
 | | `--model`, `--voice` | Settings, else per provider | Voice model and voice. With `local`: the speech-to-text engine (`whisper-server`, `mlx-whisper`, `parakeet-mlx`, `apple-speech`) and `default` or a voice that `say -v ?` lists |
 | | `--language` | Settings, else `en-US` | Language tag |
 | Automation | `--allow-browser` | Off | Enable a separate Chromium window when online |
-| | `--proactive` | Off | Enable reminders, scheduled read jobs and, with browser access, public page watches |
+| | `--proactive` | Off | Enable reminders, project watches, scheduled read jobs and, with browser access, public page watches |
 | Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. Setting a silence duration or threshold selects `server_vad` instead. |
 | | `--vad-silence-ms` | provider's; 700 for `local` | Silence that ends your turn (OpenAI, Gemini, `local`: 200 to 3000) |
 | | `--vad-eagerness` | provider's | OpenAI with `semantic_vad` |

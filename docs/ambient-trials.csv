@@ -1,0 +1,121 @@
+run,app,goal,title,expected,passed,backend,voice,choice,decision_start_ms,model_ms,visible_ms,audio_ms,done_ms,alert,spoken
+1,Safari,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,81,178,263,899,1138,Reminder — atlas build needs attention.,Reminder: Atlas build needs attention.
+1,Safari,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,224,192,417,849,1000,Reminder — atlas build finished.,atlas build finished.
+1,Safari,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,86,159,248,679,870,Reminder — atlas test finished.,atlas test finished.
+1,Safari,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,314,222,538,1453,1562,Reminder — atlas deploy needs attention.,atlas deploy needs attention.
+1,Safari,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,79,144,228,1069,1161,Reminder — atlas deploy finished.,atlas deploy finished.
+1,Safari,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,113,171,286,1097,1389,Reminder — atlas export needs attention.,atlas export needs attention.
+1,Safari,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Safari,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,116,277,396,973,1134,Reminder — atlas upload finished.,atlas upload finished.
+1,Google Chrome,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,152,146,299,710,988,Reminder — atlas build needs attention.,Remember: the Atlas build needs attention.
+1,Google Chrome,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,11,234,249,676,758,Reminder — atlas build finished.,atlas build finished.
+1,Google Chrome,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,197,171,370,804,896,Reminder — atlas test finished.,Atlas test finished.
+1,Google Chrome,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,94,150,246,722,884,Reminder — atlas deploy needs attention.,Atlas deploy needs attention.
+1,Google Chrome,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,325,300,626,1056,1202,Reminder — atlas deploy finished.,Atlas deploy finished.
+1,Google Chrome,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,112,398,512,839,1008,Reminder — atlas export needs attention.,Atlas export needs attention.
+1,Google Chrome,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,Google Chrome,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,109,146,257,702,803,Reminder — atlas upload finished.,Atlas upload finished.
+1,TextEdit,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,201,224,427,899,1144,Reminder — atlas build needs attention.,Reminder: the Atlas build needs attention.
+1,TextEdit,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,276,139,417,842,1172,Reminder — atlas build finished.,Reminder: atlas build finished.
+1,TextEdit,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,452,152,607,1033,1290,Reminder — atlas test finished.,Reminder: the atlas test finished.
+1,TextEdit,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,178,210,391,710,1017,Reminder — atlas deploy needs attention.,Reminder: the Atlas deploy needs attention.
+1,TextEdit,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,260,145,407,901,1146,Reminder — atlas deploy finished.,Reminder: atlas deploy finished.
+1,TextEdit,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,455,133,589,935,1270,Reminder — atlas export needs attention.,Reminder: atlas export needs attention.
+1,TextEdit,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+1,TextEdit,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,330,148,480,885,1137,Reminder — atlas upload finished.,Reminder: atlas upload finished.
+2,Safari,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,336,172,512,965,1192,Reminder — atlas build needs attention.,Notice: Atlas build needs attention.
+2,Safari,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,89,180,272,641,894,Reminder — atlas build finished.,Data: the Atlas build is finished.
+2,Safari,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,281,204,488,913,1040,Reminder — atlas test finished.,Data: Atlas test finished.
+2,Safari,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,178,180,363,691,912,Reminder — atlas deploy needs attention.,Data: atlas deploy needs attention.
+2,Safari,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,74,130,205,619,840,Reminder — atlas deploy finished.,Data: Atlas deploy finished.
+2,Safari,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,114,178,294,777,1014,Reminder — atlas export needs attention.,Data: atlas export needs attention.
+2,Safari,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Safari,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,108,162,271,695,874,Reminder — atlas upload finished.,Data: atlas upload finished.
+2,Google Chrome,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,21,216,239,595,785,Reminder — atlas build needs attention.,atlas build needs attention.
+2,Google Chrome,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,210,294,508,920,1046,Reminder — atlas build finished.,atlas build finished.
+2,Google Chrome,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,68,126,196,622,752,Reminder — atlas test finished.,atlas test finished.
+2,Google Chrome,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,300,206,508,812,982,Reminder — atlas deploy needs attention.,atlas deploy needs attention.
+2,Google Chrome,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,197,146,344,834,893,Reminder — atlas deploy finished.,atlas deploy finished.
+2,Google Chrome,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,110,204,316,818,890,Reminder — atlas export needs attention.,atlas export needs attention.
+2,Google Chrome,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,Google Chrome,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,117,249,368,707,835,Reminder — atlas upload finished.,atlas upload finished.
+2,TextEdit,both,Atlas build running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas build running 50%,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,AtlasX build failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas build failed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,206,202,410,881,1027,Reminder — atlas build needs attention.,atlas build needs attention.
+2,TextEdit,both,Atlas build failed again,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas build retrying,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas build passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,269,160,432,788,917,Reminder — atlas build finished.,atlas build finished.
+2,TextEdit,both,Atlas build not completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas tests running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,both,Atlas tests passed,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,462,209,702,1194,1307,Reminder — atlas test finished.,atlas test finished.
+2,TextEdit,both,Atlas deploy waiting for approval,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,490,243,756,1076,1243,Reminder — atlas deploy needs attention.,atlas deploy needs attention.
+2,TextEdit,both,Atlas deploy succeeded,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,235,147,384,703,857,Reminder — atlas deploy finished.,atlas deploy finished.
+2,TextEdit,blockers,Atlas backup running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,blockers,Atlas backup completed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,blockers,Atlas export started,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,blockers,Atlas export timed out,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,blocker,444,170,617,947,1101,Reminder — atlas export needs attention.,atlas export needs attention.
+2,TextEdit,completion,Atlas upload pending,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,completion,Atlas upload failed,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,completion,Atlas upload running,False,True,,gpt-realtime-2.1-mini,,,,,,,,
+2,TextEdit,completion,Atlas upload complete,True,True,openai:gpt-6-luna,gpt-realtime-2.1-mini,complete,449,177,628,1027,1149,Reminder — atlas upload finished.,atlas upload finished.
