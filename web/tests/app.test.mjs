@@ -4,7 +4,7 @@ import { afterEach, mock, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import {
-  App, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
+  App, insightCard, BLIND_CAMERA_NOTICE, CLOSE_SERVICE_RESTART, CONFIRM_ARM_MS, CONTROL_ACCESS, CONTROL_ACTION, CONTROL_BANNER_TEXT,
   COST_WARN_RATIO, DRY_RUN_BANNER_TEXT, HALT_AFTER_RESTART_REASON, SESSION_OPTION, SnapshotReason, TASK_NOTES_MAX,
   TOOL_NOTICE_MS, UNDO_FAILED_CODE, VOICE_UNAVAILABLE_CODE, backgroundAccessText, backgroundBannerText, costMeterTitle,
   formatCreated, usageView,
@@ -2523,4 +2523,19 @@ test('history ignores stale searches, restores a complete chat with its preview 
   } finally {
     globalThis.window = old;
   }
+});
+
+test('insight panels filter and sort without reassigning spoken row numbers', () => {
+  const card = insightCard({ title: 'Work', kind: 'chart', rows: [['First', '-3'], ['Second', '8']] });
+  const [, controls, list] = card.childNodes;
+  const [filter, sort] = controls.childNodes;
+  assert.equal(list.childNodes[0].value, 1);
+  sort.click();
+  assert.equal(list.childNodes[0].value, 2);
+  filter.value = 'first';
+  filter.dispatch('input');
+  assert.equal(list.childNodes.length, 1);
+  assert.equal(list.childNodes[0].value, 1);
+  assert.equal(insightCard({title: 'Bad', kind: 'chart', rows: [['x', 'Infinity']]}), null);
+  assert.equal(insightCard({title: 'Bad', kind: 'html', rows: [['x', '1']]}), null);
 });

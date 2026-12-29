@@ -496,7 +496,22 @@ public struct BrainState: Codable, Sendable, Equatable {
     public var halted: Bool
 }
 
+public struct InsightPanel: Codable, Sendable, Equatable {
+    public var title: String
+    public var kind: String
+    public var rows: [[String]]
+
+    public var valid: Bool {
+        ["chart", "table"].contains(kind) && title.count <= 80 && (1...20).contains(rows.count)
+            && rows.allSatisfy { row in
+                row.count == 2 && row.allSatisfy { $0.count <= 360 }
+                    && (kind != "chart" || Double(row[1])?.isFinite == true)
+            }
+    }
+}
+
 public struct Transcript: Codable, Sendable, Equatable {
+    public var panel: InsightPanel? = nil
     public var role: String
     public var text: String
     public var final: Bool

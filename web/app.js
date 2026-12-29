@@ -2062,7 +2062,7 @@ export class App {
    * line marked cut holds what the user heard of an interrupted reply; the full generated text may still
    * arrive afterwards for the same turn and must not replace it.
    */
-  onTranscript({ role, text, final, turn, cut = false, image = null }) {
+  onTranscript({ role, text, final, turn, cut = false, image = null, panel = null }) {
     const key = `${this.transcriptSession}:${role}:${turn}`;
     if (!cut && !final && this.lines.get(key)?.dataset.final === 'true') return;
     if (!cut && this.lines.get(key)?.dataset.cut === 'true') {
@@ -2070,6 +2070,14 @@ export class App {
       return;
     }
     this.showTranscript(key, role, text, { final, cut, image: role === 'model' ? image : null });
+    const line = this.lines.get(key);
+    if (line && final && role === 'model' && !cut && panel) {
+      const visual = insightCard(panel);
+      if (visual) {
+        line.querySelector('.insight')?.remove();
+        line.append(visual);
+      }
+    }
   }
 
   /**
@@ -2188,4 +2196,62 @@ export class App {
     this.ui.notice.hidden = true;
     this.ui.notice.textContent = '';
   }
+}
+
+// Only render structured plain text, never markup or event handlers from a model.
+export function insightCard(panel) {
+  if (!['chart', 'table'].includes(panel?.kind) || typeof panel.title !== 'string' || panel.title.length > 80 ||
+      !Array.isArray(panel.rows) || !panel.rows.length || panel.rows.length > 20 ||
+      !panel.rows.every(row => Array.isArray(row) && row.length === 2 &&
+        row.every(cell => typeof cell === 'string' && cell.length <= 360) &&
+        (panel.kind !== 'chart' || (row[1].trim() && Number.isFinite(Number(row[1])))))) return null;
+
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const card = el('details');
+  card.open = true;
+  card.className = 'insight';
+  const controls = el('div');
+  const filter = el('input');
+  filter.type = 'search';
+  filter.value = '';
+  filter.placeholder = 'Filter rows';
+  filter.setAttribute('aria-label', 'Filter ' + panel.title);
+  const sort = el('button');
+  sort.type = 'button';
+  const list = el('ol');
+  const chart = panel.kind === 'chart';
+  const peak = chart ? Math.max(...panel.rows.map(row => Math.abs(Number(row[1])))) : 0;
+  let sorted = false;
+  function render() {
+    list.replaceChildren();
+    sort.textContent = sorted ? 'Original order' : chart ? 'Largest first' : 'Sort A–Z';
+    const rows = panel.rows.map(([label, value], i) => ({label, value, i}))
+      .filter(row => (row.label + ' ' + row.value).toLowerCase().includes(filter.value.toLowerCase()));
+    if (sorted) rows.sort((a, b) => chart ? Number(b.value) - Number(a.value) : a.label.localeCompare(b.label));
+    for (const {label, value, i} of rows) {
+      const item = el('li');
+      item.value = i + 1;
+      item.append(el('strong', label), el('span', value));
+      if (chart) {
+        const bar = el('progress');
+        bar.max = peak || 1;
+        bar.value = Math.abs(Number(value));
+        bar.className = Number(value) < 0 ? 'negative' : 'positive';
+        bar.setAttribute('aria-label', label + ' ' + value);
+        item.append(bar);
+      }
+      list.append(item);
+    }
+    if (!rows.length) list.append(el('li', 'No matching rows'));
+  }
+  sort.addEventListener('click', () => { sorted = !sorted; render(); });
+  filter.addEventListener('input', render);
+  controls.append(filter, sort);
+  card.append(el('summary', panel.title), controls, list);
+  render();
+  return card;
 }

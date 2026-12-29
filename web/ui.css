@@ -1147,3 +1147,14 @@ button.settings-preset[aria-pressed="true"] {
 }
 #history-more, #history-dialog footer { margin-top: 1rem; }
 #history-dialog footer button { flex-shrink: 0; }
+
+.insight { margin-top: .7rem; padding: .85rem; background: var(--panel); border: 1px solid var(--line); border-radius: .9rem; }
+.insight summary { cursor: pointer; color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.insight div { display: flex; gap: .6rem; margin: .75rem 0; }
+.insight input { flex: 1; min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: .5rem; padding: .45rem; }
+.insight ol { max-height: 18rem; overflow: auto; padding-left: 1.75rem; margin-bottom: 0; font-variant-numeric: tabular-nums; }
+.insight li { padding: .6rem .3rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.insight li::marker { color: var(--muted); }
+.insight strong { margin-right: 1rem; }
+.insight progress { display: block; width: 100%; height: .6rem; margin-top: .35rem; accent-color: var(--model); }
+.insight .negative { accent-color: var(--warn); }

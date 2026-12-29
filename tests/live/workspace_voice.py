@@ -128,13 +128,16 @@ def score(row):
 async def main():
     from tests.live.extended_voice import Extended, CASES as EXTRA, score as extra_score
     from tests.live.adaptive_voice import Adaptive, CASES as NEW, score as adaptive_score
+    from tests.live.insight_suite import InsightTrial, CASES as INSIGHTS, score as insight_score
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
-    parser.add_argument("ids", nargs="*", type=int, choices=range(1,201))
+    parser.add_argument("ids", nargs="*", type=int, choices=range(1,301))
     parser.add_argument("--profile", choices=["cloud","hybrid","local"], default="cloud")
     parser.add_argument("--local-silence-ms", type=int, default=260, help="Local speech endpoint, including hybrid")
     args = parser.parse_args()
     ids = args.ids or list(range(1,101))
+    if args.profile == "cloud" and any(i > 200 for i in ids):
+        parser.error("Cases 201–300 use seeded local voice state. Select hybrid or local.")
     if 10 in ids and 2 not in ids:
         parser.error("Case 10 needs case 2.")
     OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -150,6 +153,9 @@ async def main():
         await engines["stt"].load()
         await engines["tts"].load()
         await engines["talk"].check()
+    suites = ((50, Scenario, score), (100, Extended, extra_score),
+              (200, Adaptive, adaptive_score), (300, InsightTrial, insight_score))
+    prompts = CASES + EXTRA + NEW + INSIGHTS
     slots = asyncio.Semaphore(4)
     incomplete = []
 
@@ -159,10 +165,11 @@ async def main():
                 raise RuntimeError("Cost cap reached")
             with tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
-                case = (Scenario if i <= 50 else Extended if i <= 100 else Adaptive)(i, folder)
+                _, scenario, evaluate = next(group for group in suites if i <= group[0])
+                case = scenario(i, folder)
                 try:
                     row = await run(i, args.tag, meter, folder, scenario=case, profile=args.profile, silence_ms=args.local_silence_ms)
-                    print("SCORE",i,(score if i <= 50 else extra_score if i <= 100 else adaptive_score)(row),flush=True)
+                    print("SCORE", i, evaluate(row), flush=True)
                 except Exception as exc:
                     incomplete.append(i)
                     print("ERROR",i,type(exc).__name__,str(exc)[:120],flush=True)
@@ -176,7 +183,7 @@ async def main():
                     await run(i, args.tag, meter, Path(tmp), profile=args.profile, silence_ms=args.local_silence_ms)
     for i in ids:
         if i>11:
-            audio(i, (CASES + EXTRA + NEW)[i-12][0])
+            audio(i, prompts[i-12][0])
     audio(0, "Cancel everything.")
     await asyncio.gather(integrations(), *(trial(i) for i in ids if i>11))
     usage = [resource.getrusage(kind) for kind in (resource.RUSAGE_SELF,resource.RUSAGE_CHILDREN)]

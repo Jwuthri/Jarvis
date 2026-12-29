@@ -158,6 +158,17 @@ class WindowReader:
                 _capture_slots.release()
             time.sleep(.1 * max(1, failures))
 
+    def visible_lines(self) -> list[str]:
+        """Full-window OCR only for explicitly approved change tracking."""
+        import objc
+        with objc.autorelease_pool():
+            jpeg = self._frame()
+            digest = hashlib.sha256(jpeg).digest()
+            if digest != self.digest:
+                self.text = "\n".join(redact(" ".join(line.split()))[:120] for line in recognize(jpeg)[:80])
+                self.digest = digest
+            return self.text.splitlines()
+
     def read(self) -> str:
         import objc
         with objc.autorelease_pool():

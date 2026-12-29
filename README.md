@@ -13,7 +13,11 @@ Hybrid routes short calculations directly. Start a difficult question with “Th
 
 With `--assistant`, memory and workspace MCP enabled, Jarvis can suggest a skill after three successful runs of the same read-only workflow. Say “Save the suggested skill as weekend,” approve the plan, then say “Run my saved skill called weekend.” [See routing, speech timing, skill limits and the 200-command benchmark](docs/bench-adaptive-voice.md).
 
-The [latest 200-command hybrid replay](docs/bench-clarity-voice.md) passed **191/200** with **2.10 s** median time to first audio and **6.90 s** p95. The table below uses the earlier matched 100-command set for comparison across profiles.
+With `--assistant`, try “Show a bar chart of apples five, pears eight, and oranges three,” then “Read the second row.” [Explore interactive panels, window monitoring, personal relationships, reminder corrections and research](docs/insights.md).
+
+The [300-scenario hybrid replay](docs/bench-insight-voice.md) passed **276/300** automated checks with **3.10 s** median first-answer latency and **15.29 s** p95. Two further spoken answers contradicted correct results. The replay used recorded synthetic speech, controlled private data and simulated window text. The report separates the full run from the subset replayed after fixes.
+
+The [earlier 200-command hybrid replay](docs/bench-clarity-voice.md) passed **191/200** with **2.10 s** median time to first audio and **6.90 s** p95. The table below uses the earlier matched 100-command set for comparison across profiles.
 
 Choose a profile in **Settings → Models** on Mac or **Settings → Quick setup** in Chrome. Hybrid passed one fewer task than Cloud voice and used about **97% less metered inference spend** in our [100-command comparison](docs/bench-qwen-voice.md).
 

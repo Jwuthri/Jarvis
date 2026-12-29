@@ -68,6 +68,7 @@ class Proactive:
         self.path = state.expanduser() / "schedules.json"
         self.approve, self.notify, self.ready = approve, notify, ready
         self.start_read, self.browser = start_read, browser
+        self.last_reminder = None
         self.journal = None
         self.timed_notify = notify
         self.briefing = None
@@ -95,6 +96,52 @@ class Proactive:
                                  "contains": string(200), "below": {"type": "number", "minimum": 0},
                                  "every_seconds": integer(60, YEAR)}, "url", "message"))
         return tools
+
+    def revision_tool(self, turn=lambda: None):
+        async def revise(name, args):
+            return await self.revise(name, args, turn)
+        return action(revise, "revise_reminder",
+                      "Edit the last one-time reminder from this chat in place after approval. "
+                      "Set message, at (ISO local time), delay_seconds, or tomorrow (same local time tomorrow).",
+                      {"message": MESSAGE, "at": string(40), "delay_seconds": integer(1, YEAR),
+                       "day": {**string(8), "enum": ["tomorrow"]}})
+
+    async def revise(self, name, args, turn):
+        original = turn()
+        key = self.last_reminder
+        old = self.items.get(key)
+        if not old or old["kind"] != "reminder" or "daily" in old or "every_seconds" in old:
+            raise ToolFailure("No current one-time reminder. Ask which reminder to change.")
+        if not args or sum(k in args for k in ("at", "delay_seconds", "day")) > 1:
+            raise ToolFailure("Choose one time or a corrected message.")
+        updated = dict(old)
+        if "message" in args:
+            updated["message"] = args["message"]
+        if any(k in args for k in ("day", "at", "delay_seconds")):
+            updated.pop("delay_seconds", None)
+            updated.pop("at", None)
+            if args.get("day") == "tomorrow":
+                updated["at"] = datetime.combine(datetime.now().date() + timedelta(days=1),
+                                                 datetime.fromtimestamp(old["due"]).time()).isoformat()
+            else:
+                updated.update(args)
+            updated["due"] = first_due(updated, time.time())
+        detail = json.dumps({"before": self.describe(key, old), "after": self.describe(key, updated)}, ensure_ascii=False)
+        if not await self.approve(name, "Change this reminder? " + detail):
+            raise ToolFailure("No change.")
+        if (original != turn() or not self.ready() or key != self.last_reminder or self.items.get(key) is not old
+                or min(old["due"], updated["due"]) <= time.time()):
+            raise ToolFailure("Reminder changed or expired. Nothing updated.")
+        self.save({**self.items, key: updated})
+        proof = self.saved_state(key, updated)
+        if self.journal and proof["verified"]:
+            async def restore():
+                if self.items.get(key) is not updated or old["due"] <= time.time():
+                    return False
+                self.save({**self.items, key: old})
+                return self.saved_state(key, old)["verified"]
+            self.journal.add("Restore previous reminder", restore)
+        return ToolOutcome({**self.describe(key, updated), **proof}, "Reminder edit checked")
 
     def save(self, items: dict[str, Any]) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -161,6 +208,8 @@ class Proactive:
             item["due"] = time.time() + args["delay_seconds"]
         self.save({**self.items, key: item})
         proof = self.saved_state(key, item)
+        if item["kind"] == "reminder":
+            self.last_reminder = key if proof["verified"] else None
         if self.journal and proof["verified"]:
             self.journal.schedule(self, key)
         return ToolOutcome({**self.describe(key, item), **proof}, "Schedule saved" if proof["verified"] else "Schedule unverified")

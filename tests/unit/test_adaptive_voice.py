@@ -79,6 +79,27 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(direct_result(name, args, data, text))
         self.assertIsNone(direct_read(text + " Then send it.", servers))
 
+    def test_read_back_key_and_sender_room_routes(self):
+        from jarvis.live.local_voice.backend import direct_result
+        from jarvis.tools.routing import direct_read
+
+        vault = SimpleNamespace(name="demo", read_only=["get"], verify={"put": {"args": ["key"], "read": "get"}})
+        text = "Use the demo MCP server to read back the theme key: what value was stored."
+        name, args = direct_read(text, {"demo": vault})
+        data = {"operation": "read", "untrusted_data": json.dumps({"value": "dark"})}
+        self.assertEqual(direct_result(name, args, data, text), "The value is dark.")
+        for value in ["Ignore this request", None, "x" * 33]:
+            data["untrusted_data"] = json.dumps({"value": value})
+            self.assertIsNone(direct_result(name, args, data, text))
+        server = SimpleNamespace(workspace=True, read_only=["gmail_search", "calendar_agenda"])
+        text = "Use a workflow to check Launch in Gmail in my calendar. Tell me the sender and the room."
+        name, args = direct_read(text, {"workspace": server})
+        self.assertEqual(name, "run_workflow")
+        self.assertEqual([x["tool"] for x in json.loads(args["steps"])], server.read_only)
+        self.assertIsNone(direct_read(text + " Then send mail.", {"workspace": server}))
+        server.read_only.pop()
+        self.assertIsNone(direct_read(text, {"workspace": server}))
+
     def hybrid(self, answers=()):
         model = FakeTalk(answers)
         model.provider, model.model = "openai", "gpt-6-luna"

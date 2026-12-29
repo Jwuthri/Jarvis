@@ -163,7 +163,7 @@ def direct_read(text, servers):
     match = re.fullmatch(
         r"(?:please )?use (?:the )?([\w-]+) m\s*c\s*p server to (?:read|get)(?: back)? "
         r"(?:the )?(?:key ([\w-]+)|([\w-]+) key)"
-        r"(?:[., ]+(?:tell me (?:if it is empty|the value)|what value was stored))?[.!? ]*",
+        r"(?:[.,: ]+(?:tell me (?:if it is empty|the value)|what value was stored))?[.!? ]*",
         text.strip(), re.I)
     if match:
         candidates = [s for s in servers.values() if s.name.casefold() == match[1].casefold()]
@@ -190,6 +190,15 @@ def direct_read(text, servers):
         r"what(?: is|'s) my ([\w-]+(?: [\w-]+){0,5}) from memory)[.?! ]*", text.strip(), re.I)
     if recall and not re.search(r"\b(and|or|except|not|never|then|without)\b", text, re.I):
         return "recall_memory", {"query": recall[1] or recall[2]}
+    # An explicit sender + room request needs both read-only sources. ASR may
+    # collapse "and" to "in" between the sources or their requested fields.
+    if re.fullmatch(
+        r"(?:please )?(?:use|run) (?:a |one |the )?workflow to (?:check|search) [\w-]+ in gmail "
+        r"(?:and|in) (?:my |the )?calendar[.,: ]+(?:tell|give) me (?:the )?sender "
+        r"(?:and|in) (?:the )?room[.!? ]*", text.strip(), re.I):
+        decision = route(text, set(workspace.read_only))
+        if decision and decision.name == "run_workflow":
+            return decision.name, decision.args
     calendar = re.fullmatch(
         r"(?:please )?(?:check|search) (?:my |the )?(?:google )?calendar for ([\w-]+)"
         r"[., ]+(?:which|what) (?:room|location) is (?:it|that) in[.?! ]*",

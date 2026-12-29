@@ -169,6 +169,28 @@ class LocalVoiceTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 class PreviewTest(LocalVoiceTestCase):
+    async def test_second_pass_keeps_the_edit_type_and_graph_target(self):
+        original = "In my knowledge, graph links am to Rocket with the relationship own."
+        retry = 'In my knowledge graph, link Sam to Rocket with the relationship "owns".'
+        edit = "Change the message of my last reminder to water the plant."
+        for first, second, expected in (
+            (original, retry, retry),
+            (original, retry.replace("Rocket", "Launch"), original),
+            (original, retry.replace("link ", "unlink "), original),
+            (edit, edit[:-1] + "s.", edit[:-1] + "s."),
+            (edit, edit.replace("plant", "garden"), edit),
+        ):
+            stt = FakeSpeechToText((first, second))
+            stt.engine = "qwen3-asr-test"
+            backend = self.make(stt=stt)
+            backend._language = "en-US"
+            backend._tools = [{"function": {"name": tool}} for tool in ("knowledge_graph", "revise_reminder")]
+            backend._direct_read = lambda _: None
+            result = await backend._recognize(speech(500) + noise(120, -70), 120)
+            self.assertEqual(result, expected)
+            await backend.close()
+
+
     async def test_skill_retry_requires_same_operation_and_matching_stored_name(self):
         original = "Run my saved skill called fros."
         for other, accept in (("Run my saved skill called Frost.", True),
@@ -229,6 +251,16 @@ class PreviewTest(LocalVoiceTestCase):
 
 
 class TurnTest(LocalVoiceTestCase):
+    async def test_repeat_and_pause_do_not_run_another_model_turn(self):
+        self.make(texts=("What is the weather?", "Repeat that.", "Hold on."), replies=(talk_reply("Sunny."),))
+        await self.connect()
+        for count in range(1, 4):
+            await self.utter()
+            await self.wait_for(Idle, count=count)
+        self.assertEqual(self.tts.texts, ["Sunny.", "Sunny."])
+        self.assertEqual(len(self.of(ResponseDone)), 2)
+
+
     async def test_one_turn_in_order(self) -> None:
         answer = "It is three o'clock in the afternoon. Shall I set a timer for you?"
         self.make(texts=("what time is it",), replies=(talk_reply(answer),))

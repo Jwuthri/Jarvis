@@ -166,7 +166,7 @@ async def run(index, tag, meter, folder, *, scenario=None, profile="cloud", sile
     session = Session(backend_factory=Measured, provider=provider, model=model, voice=voice, language="en-US",
                       instructions=voice_instructions(look_closely=False, sees_screen=False, spoken_text=provider=="local",
                                                        **getattr(scenario, "voice_options", {})), vision=None,
-                      browser_downloads=getattr(scenario, "downloads", None) if scenario else folder, allow_macos=not scenario,
+                      browser_downloads=getattr(scenario, "downloads", None) if scenario else folder, allow_macos=not scenario or getattr(scenario, "mac", False),
                       schedule_dir=folder if scenario else None, mcp_servers=servers, meter=meter,
                       memory=getattr(scenario, "memory", None), **getattr(scenario, "session_options", {}))
     browser = session._browser
@@ -213,6 +213,10 @@ async def run(index, tag, meter, folder, *, scenario=None, profile="cloud", sile
                 await mic(audio(0, "Cancel everything."))
                 row["stop_end"] = ms()
                 await mic(silence(24000, 1000))
+            if (getattr(scenario, "quiet", False) and idle and idle > origin and clock()-idle > .65
+                    and not session._tools.busy and row.get("heard") and not row["replies"]):
+                row["quiet_ms"] = round((idle-origin)*1000)
+                break
             if session._halted:
                 row["halted"] = True
                 break

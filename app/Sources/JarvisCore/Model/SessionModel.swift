@@ -92,6 +92,7 @@ public final class SessionModel {
     public private(set) var sharePausedFor: String?
     public private(set) var camera: SourceState = .off
     public private(set) var usage: Usage?
+    public private(set) var insight: InsightPanel?
     public private(set) var transcript: [TranscriptLine] = []
     public private(set) var runningTools: [(callId: String, name: String)] = []
     public private(set) var toolNotice: (text: String, until: Double)?
@@ -369,6 +370,9 @@ public final class SessionModel {
         // A cut line holds what the user heard; the full text may still arrive and must not replace it.
         if !cut, let previous = transcript.last(where: { $0.id == key }),
            previous.cut || (previous.final && !message.final) { return }
+        if role == .model, message.final, !cut, let panel = message.panel, panel.valid {
+            insight = panel
+        }
         let picture = role == .model && message.final && !cut ? message.image : nil
         upsertLine(key, role: role, text: message.text, final: message.final, cut: cut, image: picture)
     }
@@ -765,6 +769,7 @@ public final class SessionModel {
         chatID = chat?.id ?? UUID().uuidString
         freshChat = true
         usage = nil
+        insight = nil
         transcript = chat?.lines ?? []
         localLines = 0
         job = nil

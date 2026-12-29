@@ -42,7 +42,8 @@ SAY_WORDS_PER_MINUTE = 175  # the rate Kokoro's speed 1.0 is taken to match
 WARM_UP_TEXT = "Hello."
 # Only fixed, public acknowledgements. Cache PCM per engine, speaker and rate in RAM.
 FIXED_REPLIES = frozenset({"Started.", "Saved for later.", "Reminder set.", "Remembered.", "Saved and verified.",
-                           "Copied and verified.", "Skill cancelled."})
+                           "Copied and verified.", "Skill cancelled.", "Here it is.", "Reminder updated.",
+                           "Moved to tomorrow.", "No new changes.", "Still watching.", "Stopped watching."})
 STREAM_INTERVAL_S = 0.24  # Three 12.5 Hz codec frames per streaming chunk.
 
 

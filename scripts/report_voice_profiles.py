@@ -9,7 +9,7 @@ import sys
 
 from scripts.report_speech_voice import OUT, metrics
 
-GROUPS = (11, 33, 50, 70, 80, 90, 100, 120, 135, 145, 160, 170, 180, 200)
+GROUPS = (11, 33, 50, 70, 80, 90, 100, 120, 135, 145, 160, 170, 180, 200, 220, 240, 260, 280, 300)
 
 
 def timing(rows, field):
@@ -31,7 +31,7 @@ def summarize(tag, rows):
         run=tag, passed=len(rows) - len(failed), n=len(rows), failed=failed,
         groups=[sum(bool(r["passed"]) for r in rows if start < r["id"] <= end)
                 for start, end in zip((0, *GROUPS[:-1]), GROUPS)],
-        answers=timing(rows, "answer_ms"),
+        answers=timing(rows, "answer_ms"), quiet=timing(rows, "quiet_ms"),
         reply_done=timing(rows, "reply_done_ms"),
         successful_answers=timing([r for r in rows if r["passed"]], "answer_ms"),
         first_call=timing(rows, "first_call_ms"), stop=timing(rows, "stop_ms"),
@@ -48,8 +48,8 @@ def main():
                         help="Include transcripts and word errors for recordings with complete segments")
     parser.add_argument("--ids", nargs="+", type=int, default=list(range(1, 101)))
     args = parser.parse_args()
-    if len(set(args.ids)) != len(args.ids) or not set(args.ids) <= set(range(1, 201)):
-        parser.error("Use unique IDs from 1 to 200.")
+    if len(set(args.ids)) != len(args.ids) or not set(args.ids) <= set(range(1, 301)):
+        parser.error("Use unique IDs from 1 to 300.")
     hashes = {}
     writer = None
     for tag in args.tags:
@@ -69,6 +69,7 @@ def main():
             else:
                 for key in ("word_errors", "reference_words"):
                     item.pop(key)
+            item["quiet_ms"] = row.get("quiet_ms")
             item.update(errors=" ".join(row["errors"]), profile=row.get("profile", "cloud"), model=row["model"])
             item.update(routes=" ".join(row.get("routes", [])), preview_hits=row.get("previews"))
             done = row.get("reply_ms")

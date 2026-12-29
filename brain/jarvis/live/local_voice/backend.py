@@ -415,6 +415,31 @@ class LocalVoiceBackend:
         raw = await self._stt.transcribe(pcm[:-tail] + bytes(tail), language=self._language, vocabulary=self._vocabulary)
         if not self._language.lower().startswith("en") or not self._direct_read:
             return raw
+        # Restore trailing consonants only for explicit, approval-gated edits.
+        # VAD kept 120 ms of audio. Pad the second decode without waiting on the mic.
+        if not self.adaptive.private and self._tools:
+            enabled = {t["function"]["name"] for t in self._tools}
+            graph = "knowledge_graph" in enabled and re.fullmatch(
+                r"in my knowledge,? graph,? links? [\w '-]+ to ([\w-]+) with the relationship [\w-]+[.! ]*",
+                raw.strip(), re.I)
+            edit = "revise_reminder" in enabled and re.fullmatch(
+                r"change the message of my last reminder to [\w '-]+[.! ]*", raw.strip(), re.I)
+            if graph or edit:
+                hints = list(self._vocabulary)
+                if graph:
+                    hints.extend(["knowledge graph link", "relationship", "manages", "owns", "uses", "leads",
+                                  "works with", "reports to", "visits"])
+                try:
+                    other = await self._stt.transcribe(pcm + bytes(200 // FRAME_MS * FRAME_BYTES),
+                                                       language=self._language, vocabulary=hints)
+                except SpeechError:
+                    return raw
+                if edit and other.strip().rstrip(".! ").casefold() == raw.strip().rstrip(".! ").casefold() + "s":
+                    return other
+                if graph and re.fullmatch(
+                        r"in my knowledge graph,? link [\w'-]+ to " + re.escape(graph[1])
+                        + r' with the relationship "?[\w-]+[.!" ]*', other.strip(), re.I):
+                    return other
         # Do not reinterpret a valid action or switch the verb on a second pass.
         short = re.fullmatch(r"(what(?: is|'s) in (?:my|the) local [\w-]+)[.?! ]*", raw.strip(), re.I)
         # A missing saved skill may have lost its last consonant. Require independent
@@ -513,7 +538,12 @@ class LocalVoiceBackend:
             if is_noise_phrase(text) and (entry.level_db < QUIET_NOISE_DB or entry.voiced_ms < SHORT_NOISE_MS):
                 text = ""
             self._emit(Transcript("user", text, True, recv_t_us=now_us()))
-            if entry.answer and text:
+            quiet = self._language.lower().startswith("en") and re.fullmatch(
+                r"(?:jarvis[, ]+)?(?:hold on|pause for a second|stop talking|let me finish)[.!? ]*", text, re.I)
+            if entry.answer and quiet:
+                self._want_reply = False
+                self._turn = None
+            elif entry.answer and text:
                 self._prepared = (text, proposal)
                 self.adaptive.begin(text)
                 self._append_user(text, "speech")
@@ -656,6 +686,15 @@ class LocalVoiceBackend:
             if (not self.adaptive.private and reply.turn and not answered and not self._open_calls
                     and self._history and self._origins.get(id(self._history[-1])) == "speech"):
                 request = self._history[-1]["content"]
+                if (self._language.lower().startswith("en")
+                        and re.fullmatch(r"(?:please )?(?:say that again|repeat that|repeat your last answer)[.!? ]*", request, re.I)):
+                    previous = next((m.get("content") for m in reversed(self._history[:-1])
+                                     if m["role"] == "assistant" and m.get("content") and not m.get("tool_calls")), None)
+                    if previous:
+                        self.routes.append("repeat")
+                        self._say(reply, previous)
+                        await self._speech_done(reply, previous)
+                        return
                 if self._language.lower().startswith("en") and (answer_text := fast_answer(request)):
                     self.routes.append("arithmetic")
                     self._say(reply, answer_text)
@@ -1193,6 +1232,23 @@ def direct_result(tool, args, data, request=""):
     if (tool == "mcp_call" and args.get("server") == "workspace" and args.get("tool") == "note_save"
             and data.get("verified") is True):
         return "Saved and verified."
+    if (tool == "mcp_call" and data.get("operation") == "read" and not data.get("truncated")
+            and not data.get("error") and re.search(r"\bm\s*c\s*p server to (?:get|read)\b", request, re.I)):
+        try:
+            params = json.loads(args.get("arguments", ""))
+            payload = json.loads(data.get("untrusted_data", ""))
+        except (TypeError, ValueError):
+            return None
+        if (isinstance(params, dict) and set(params) == {"key"}
+                and isinstance(payload, dict) and set(payload) == {"value"}):
+            literal = payload["value"]
+            if literal == "":
+                return "The value is empty."
+            if isinstance(literal, str) and re.fullmatch(r"[\w-]{1,32}", literal):
+                return f"The value is {literal}."
+    if tool in ("knowledge_graph", "screen_changes", "revise_reminder", "research_topics", "show_panel"):
+        from jarvis.live.local_voice.insight_replies import insight_reply
+        return insight_reply(tool, args, data, request)
     if tool == "recall_memory":
         matches = data.get("untrusted_matches")
         if isinstance(matches, list) and len(matches) == 1 and isinstance(matches[0], dict):
@@ -1259,6 +1315,12 @@ def direct_result(tool, args, data, request=""):
 
 def standalone_result(request, tool, data):
     """Report the built-in verification for single actions. Leave explicit rechecks intact."""
+    if (tool == "show_panel" and data.get("displayed") and not data.get("error")
+            and len(data.get("untrusted_rows") or []) == 2 and re.fullmatch(
+                r"(?:please )?show (?:a |me a )?(?:bar chart of [\w-]+ [\w-]+,? and [\w-]+ [\w-]+|"
+                r"two[- ]row table with [\w-]+ paired with [\w-]+,? and [\w-]+ paired with [\w-]+)[.! ]*",
+                request, re.I)):
+        return "Here it is."
     if tool == "mac_open_app":
         app = data.get("app")
         if not isinstance(app, str) or not app or not re.fullmatch(

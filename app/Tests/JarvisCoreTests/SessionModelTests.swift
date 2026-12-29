@@ -251,6 +251,17 @@ private final class Harness {
         #expect(h.m.canStart && h.m.canSwitchChat)
     }
 
+    @Test func insightPanelsRequireFinalModelRows() {
+        let h = Harness()
+        h.open()
+        h.receive(#"{"type":"transcript","role":"model","text":"Plan","final":true,"turn":1,"panel":{"title":"Plan","kind":"chart","rows":[["May","42"]]}}"#)
+        #expect(h.m.insight?.rows == [["May", "42"]])
+        h.receive(#"{"type":"transcript","role":"model","text":"Bad","final":true,"turn":2,"panel":{"title":"Bad","kind":"chart","rows":[["May","NaN"]]}}"#)
+        #expect(h.m.insight?.title == "Plan")
+        h.receive(#"{"type":"transcript","role":"user","text":"Test","final":true,"turn":3,"panel":{"title":"Test","kind":"table","rows":[["June","43"]]}}"#)
+        #expect(h.m.insight?.title == "Plan")
+    }
+
     @Test func latePartialDoesNotReplaceTheFinalTranscript() {
         let h = Harness()
         h.open()

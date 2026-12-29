@@ -34,6 +34,8 @@ def metrics(tag, row):
     index = row["id"]
     from tests.live.adaptive_voice import score as adaptive
     scorer = integration if index <= 11 else workspace if index <= 50 else extended if index <= 100 else adaptive
+    if index > 200:
+        from tests.live.insight_suite import score as scorer
     calls = row["calls"]
     # STOP overwrites the first transcript in the original harness. Exclude it from WER.
     reference = words(row["spoken"]) if index != 46 else []
@@ -43,7 +45,7 @@ def metrics(tag, row):
     notices = row.get("notices", [])
     # One top-level plan can include independent reads and conditional writes.
     # Case 8 explicitly requires a second, independent verification.
-    budget = 0 if index in (44,45) else 2 if index == 8 else 1
+    budget = 0 if index in (44,45) or 241 <= index <= 248 else 2 if index == 8 else 1
     return dict(run=tag, id=index, passed=scorer(row), reference_words=len(reference),
                 word_errors=errors, calls=len(calls), above_budget=max(0,len(calls)-budget),
                 proposals=" ".join(c["name"] for c in calls),

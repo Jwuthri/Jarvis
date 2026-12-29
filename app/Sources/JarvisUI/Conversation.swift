@@ -58,6 +58,9 @@ struct Conversation: View {
     @State private var selecting = false
 
     var body: some View {
+        if let panel = model.insight {
+            InsightView(panel: panel)
+        }
         if ui.finder.open { FindBar(finder: ui.finder) }
         ScrollViewReader { proxy in
             ScrollView {
@@ -589,5 +592,66 @@ extension UIState {
 
     func answer(_ id: String) -> Binding<String> {
         Binding(get: { self.answers[id, default: ""] }, set: { self.answers[id] = $0 })
+    }
+}
+
+private struct InsightView: View {
+    let panel: InsightPanel
+    @State private var expanded = true
+    @State private var descending = false
+    @State private var filter = ""
+
+    private var indices: [Int] {
+        let visible = panel.rows.indices.filter {
+            filter.isEmpty || panel.rows[$0].joined(separator: " ").localizedCaseInsensitiveContains(filter)
+        }
+        guard descending else { return visible }
+        return visible.sorted {
+            if panel.kind == "chart" {
+                return (Double(panel.rows[$0][1]) ?? 0) > (Double(panel.rows[$1][1]) ?? 0)
+            }
+            return panel.rows[$0][0].localizedStandardCompare(panel.rows[$1][0]) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            HStack {
+                TextField("Filter rows", text: $filter)
+                Button(descending ? "Original order" : panel.kind == "chart" ? "Largest first" : "Sort A–Z") {
+                    descending.toggle()
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if indices.isEmpty { Text("No matching rows").foregroundStyle(.secondary) }
+                    ForEach(indices, id: \.self) { index in
+                        let row = panel.rows[index]
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("\(index + 1)").foregroundStyle(.secondary).monospacedDigit()
+                                Text(verbatim: row[0]).font(Typeface.smallStrong)
+                                Spacer()
+                                Text(verbatim: row[1]).textSelection(.enabled).monospacedDigit()
+                            }
+                            if panel.kind == "chart" {
+                                let peak = panel.rows.compactMap { Double($0[1]).map { abs($0) } }.max() ?? 0
+                                let value = Double(row[1]) ?? 0
+                                ProgressView(value: peak == 0 ? 0 : abs(value) / peak)
+                                    .tint(value < 0 ? Color.orange : Palette.accent)
+                            }
+                        }
+                    }
+                }
+            }.frame(maxHeight: 190)
+        } label: {
+            Text(verbatim: panel.title).font(Typeface.smallStrong)
+        }
+        .padding(12).card(radius: Radius.insetCard)
+        .onChange(of: panel) {
+            expanded = true
+            descending = false
+            filter = ""
+        }
     }
 }
