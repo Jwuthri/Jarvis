@@ -51,19 +51,26 @@ def repository_arguments(arguments, transcript):
     return args
 
 
+def explicit_note_read(transcript):
+    """Return the literal name from a complete, single-note read instruction."""
+    import re
+    target = re.fullmatch(
+        r"(?:please )?(?:look up|read|check|open) (?:the |my )?local ([\w-]+) note"
+        r"(?: and tell me (?:the |my )?[\w-]+(?: [\w-]+)?)?[.?! ]*",
+        transcript.strip(), re.I | re.ASCII)
+    return target[1] if target else None
+
+
 def note_read_arguments(args, transcript):
     """Distinguish 'the local X note' from a note explicitly named 'local X'."""
     import re
     name = args.get("name")
     if isinstance(name, str):
         # Prefer a literal, unambiguous read target over model abbreviations.
-        target = re.fullmatch(
-            r"(?:please )?(?:look up|read|check|open) (?:the |my )?local ([\w-]+) note"
-            r"(?: and tell me (?:the |my )?[\w-]+(?: [\w-]+)?)?[.?! ]*",
-            transcript.strip(), re.I | re.ASCII)
+        target = explicit_note_read(transcript)
         bare = re.sub(r"^local[ _-]+", "", name, flags=re.I)
-        if target and bare != name and len(bare) >= 3 and target[1].casefold().startswith(bare.casefold()):
-            return {**args, "name": target[1]}
+        if target and bare != name and len(bare) >= 3 and target.casefold().startswith(bare.casefold()):
+            return {**args, "name": target}
         bare = re.sub(r"[ _-]+note$", "", bare, flags=re.I)
         if bare != name and re.search(r"\blocal\s+" + re.escape(bare) + r"\s+no(?:te|de)\b", transcript, re.I):
             return {**args, "name": bare}
@@ -81,3 +88,23 @@ def conflicting_destination(args, transcript):
         r"(?=[\"”.,!?]|\s+(?:containing|saying|with|then|and|that says|only if|if found|using (?:one|a) workflow)\b|$)",
         transcript, re.I | re.ASCII)
     return len(matches) == 1 and matches[0].strip().lower() != str(args.get("name", "")).strip().lower()
+
+
+def literal_draft(args, transcript):
+    """Drop a model-added label only when the remaining text matches the dictated draft."""
+    import re
+
+    value = args.get("text")
+    if not isinstance(value, str) or not value.lower().startswith("draft:"):
+        return args
+    request = re.fullmatch(
+        r'(?:please )?save a draft in (?:the |my )?local note (?:called|named) ["“]?'
+        r'([\w-]+)[,"]*[”]? saying ["“]?([^"”!?]{1,240}?)[.]?["”]?'
+        r'(?: do not send (?:it|this)\.?["”]?)?',
+        transcript.strip(), re.IGNORECASE)
+    if not request or request[1].casefold() != str(args.get("name", "")).casefold():
+        return args
+    body = value[len("draft:"):].strip()
+    if body and body.rstrip(".") == request[2]:
+        return {**args, "text": body}
+    return args

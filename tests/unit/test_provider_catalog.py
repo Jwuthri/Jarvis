@@ -57,6 +57,10 @@ class ModelsTest(unittest.TestCase):
         tested = {(m.role, m.provider, m.id, m.tested_note) for m in catalog.MODELS if m.tested}
         self.assertEqual(tested, {
             ("voice", "openai", "gpt-realtime-2.1", None),
+            ("voice", "openai", "gpt-realtime-2.1-mini", "100 voice commands"),
+            ("voice", "local", "qwen3-asr-0.6b", "with Qwen3-TTS Ryan"),
+            ("talk", "openai", "gpt-6-luna", "hybrid voice"),
+            ("talk", "local", "qwen3.5-4b-selfjev", "local voice"),
             ("vision", "anthropic", "claude-haiku-5-5", None),
             ("worker", "anthropic", "claude-sonnet-5-5", "read jobs only"),
         })
@@ -119,7 +123,7 @@ class ChoicesTest(unittest.TestCase):
 
     def test_presets_in_order(self) -> None:
         presets = message()["presets"]
-        self.assertEqual([p["id"] for p in presets], ["recommended", "all_openai", "all_google", "all_xai", "openrouter", "on_this_mac"])
+        self.assertEqual([p["id"] for p in presets], ["recommended", "cloud_voice", "local_voice", "claude_voice", "all_openai", "all_google", "all_xai", "openrouter", "on_this_mac"])
         curated = {(m.role, m.provider, m.id) for m in catalog.MODELS}
         for preset in presets:
             for role, fields in preset["roles"].items():
@@ -128,10 +132,17 @@ class ChoicesTest(unittest.TestCase):
                     if role == "voice":
                         self.assertIn(fields["voice"], catalog.VOICES[fields["provider"]])
         by_id = {p["id"]: p for p in presets}
+        self.assertEqual(by_id["recommended"]["roles"], {
+            "voice": {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "qwen3-tts:Ryan"},
+            "talk": {"provider": "openai", "model": "gpt-6-luna"},
+        })
+        self.assertEqual(by_id["cloud_voice"]["roles"]["voice"]["model"], "gpt-realtime-2.1-mini")
+        self.assertEqual(by_id["local_voice"]["roles"]["voice"], by_id["recommended"]["roles"]["voice"])
+        self.assertEqual(by_id["local_voice"]["roles"]["talk"]["model"], "qwen3.5-4b-selfjev")
         self.assertNotIn("control", by_id["all_xai"]["roles"])
         self.assertEqual(by_id["openrouter"]["roles"]["voice"], {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"})
         self.assertEqual({r["provider"] for k, r in by_id["openrouter"]["roles"].items() if k != "voice"}, {"openrouter"})
-        self.assertEqual([p["limits"] for p in presets], [{"offline": False}] * 5 + [{"offline": True}])
+        self.assertEqual([p["limits"] for p in presets], [{"offline": False}] * 8 + [{"offline": True}])
 
     def test_the_on_this_mac_preset_puts_every_role_on_this_mac(self) -> None:
         preset = next(p for p in message()["presets"] if p["id"] == "on_this_mac")
@@ -222,7 +233,7 @@ class OnThisMacTest(unittest.TestCase):
                 "calling, such as qwen3-vl:8b."
             ),
             ("talk", "local"): (
-                "Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on "
+                "A small model mishears and starts jobs you did not ask for more often: keep job approval on "
                 "Ask every time."
             ),
             ("worker", "local"): (
@@ -253,8 +264,8 @@ class OnThisMacTest(unittest.TestCase):
             "qwen3-vl:4b-instruct", "qwen3:8b", "qwen3-vl:8b", "qwen3:4b-instruct-2507", "qwen3:4b-instruct-2507",
         ])
         local = [m for m in catalog.MODELS if m.provider == "local"]
-        self.assertFalse(any(m.tested for m in local))
-        self.assertEqual({m.hint for m in local if m.role != "voice"}, {"suggested, not tested"})
+        self.assertEqual({m.id for m in local if m.tested}, {"qwen3-asr-0.6b", "qwen3.5-4b-selfjev"})
+        self.assertEqual({m.hint for m in local if m.role != "voice" and not m.tested}, {"suggested, not tested"})
         self.assertEqual({m.hint for m in local if m.role == "voice"}, {None})
         self.assertEqual(catalog.owner_of_model("qwen3:8b"), {"local"})
         self.assertTrue(catalog.is_priced("talk", "local", "anything"))

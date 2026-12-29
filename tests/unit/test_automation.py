@@ -8,10 +8,22 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 from jarvis.config import config_from, parse_start, resolve_start
-from jarvis.tools.browser import Browser, check_url, public_route
+from jarvis.tools.browser import Browser, check_url, explicit_fill_tab, public_route
 from jarvis.tools.proactive import Proactive, first_due, matches
 from jarvis.tools.registry import ToolFailure
 from .test_session import SessionTestCase
+
+
+class BrowserArgumentTest(unittest.TestCase):
+    def test_fill_tab_requires_the_explicit_matching_field_and_value(self):
+        args = {"label": "Town", "text": "Rome"}
+        command = "In browser tab three, enter Rome in the town field."
+        self.assertEqual(explicit_fill_tab(command, args), 3)
+        self.assertEqual(explicit_fill_tab(command.replace("three", "42"), args), 42)
+        for other in ("Do not " + command, command + " Then submit.", "Enter Rome in the town field.",
+                      command.replace("Rome", "Lyon"), command.replace("town", "country")):
+            self.assertIsNone(explicit_fill_tab(other, args))
+        self.assertIsNone(explicit_fill_tab(command, {**args, "tab": 1}))
 
 
 class AutomationSessionTest(SessionTestCase):

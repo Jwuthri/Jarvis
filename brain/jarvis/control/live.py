@@ -1410,13 +1410,25 @@ class LiveControl:
     async def _choose(self, description: str, numbers: list[int], *, allow_none: bool) -> int | None:
         """The Decider's ``target`` choice among these elements (and "none of these" when none matched by words)."""
         assert self._table is not None
-        lines = {option: n for n, option in zip(self._table.items, self._table.options()) if n in numbers}
+        table = self._table
+        lines = {option: n for n, option in zip(table.items, table.options()) if n in numbers}
         options = list(lines) + ([NONE_OF_THESE] if allow_none else [])
         if len(options) < 2:
             return next(iter(lines.values()), None)
         (answer,) = await self._decider.decide([decide.target(options)], text=description, images=self._images())
         log.info("live target: %s chose %r of %d (%.0f ms)", answer.backend, answer.choice, len(options), answer.latency_ms)
-        return lines.get(answer.choice or "")
+        number = lines.get(answer.choice or "")
+        if number is not None and allow_none and answer.backend.startswith("local:selfjev"):
+            element, _ = table.items[number]
+            if element.name and not (_words(description) & _words(element.name)):
+                # A forced choice can pick a related but wrong button. Ask independently
+                # about that single label, without repeating the screenshot prefill.
+                (check,) = await self._decider.decide(
+                    [decide.matches_action()], text=description, state={"control": element.name},
+                )
+                if check.backend != answer.backend or (check.probability or 0.0) < 0.5:
+                    return None
+        return number if self._table is table else None
 
     # Routing and escalation.
 

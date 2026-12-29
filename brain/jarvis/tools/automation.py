@@ -30,8 +30,11 @@ def requested(view: SessionView) -> str | None:
 
 def action(dispatch: Dispatch, name: str, description: str, fields: Fields, *required: str) -> Tool:
     async def run(args: dict[str, Any]) -> ToolOutcome:
-        if args.keys() - fields.keys() or not set(required).issubset(args):
-            raise ToolFailure(f"Check the required fields for {name}.")
+        missing = [key for key in required if key not in args]
+        if missing:
+            raise ToolFailure(f"Missing required fields for {name}: {', '.join(missing)}. Nothing ran.")
+        if args.keys() - fields.keys():
+            raise ToolFailure(f"Unknown fields for {name}. Use only {', '.join(fields) or 'an empty object'}. Nothing ran.")
         # Some voice providers emit empty placeholders for optional strings.
         # Only opt-in fields with minLength zero may be omitted this way.
         args = {k: v for k, v in args.items()

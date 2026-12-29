@@ -30,6 +30,22 @@ class LevelTest(unittest.TestCase):
 
 
 class VadTest(unittest.TestCase):
+    def test_tail_preserves_quiet_audio_without_moving_endpoint(self):
+        pcm = quiet(1000) + speech(600) + quiet(700, seed=3)
+        end_ms, end = run(pcm, settings=VadSettings(tail_ms=120))[-1]
+        self.assertEqual(end_ms, 2300)
+        self.assertEqual(end.silence_ms, 120)
+        self.assertEqual(end.pcm[-120 * MS_BYTES:], quiet(700, seed=3)[:120 * MS_BYTES])
+        self.assertEqual(end.pcm[:-120 * MS_BYTES], run(pcm)[-1][1].pcm)
+
+    def test_duration_limit_preserves_voiced_ending(self):
+        setting = VadSettings(tail_ms=120, max_utterance_ms=600)
+        end = run(quiet(1000) + speech(660), settings=setting)[-1][1]
+        self.assertEqual((end.kind, end.silence_ms), ("end", 0))
+        self.assertEqual(end.pcm[-100 * MS_BYTES:], speech(660)[-100 * MS_BYTES:])
+        with self.assertRaises(ValueError):
+            VadSettings(tail_ms=800)
+
     def test_a_pause_can_end_the_turn_unless_the_user_goes_on(self) -> None:
         vad = Vad(VadSettings(end_silence_ms=1400, pauses_ms=(300,)))
         start, pause = vad.feed(quiet(1000) + speech(600) + quiet(300, seed=1))

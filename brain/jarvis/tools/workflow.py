@@ -48,6 +48,7 @@ def resolve(value: Any, results: list[dict]) -> Any:
 class Workflow:
     def __init__(self, client: MCPClient, local: list[Tool], ready: Callable[[], bool]):
         self.background_group = None
+        self.skills = None
         self.client, self.ready = client, ready
         self.local = {t.name: t for t in local if t.name in LOCAL}
 
@@ -144,7 +145,7 @@ class Workflow:
             steps.append(Step(tool, args, server, when))
         return steps
 
-    async def run(self, name: str, args: dict) -> ToolOutcome:
+    async def run(self, name: str, args: dict, *, learn=True) -> ToolOutcome:
         steps = self.parse(args["steps"])
         if self.background_group and self.client.transcript and all(s.server and s.server.workspace and
                 s.tool in s.server.read_only and not s.when for s in steps):
@@ -206,12 +207,27 @@ class Workflow:
                     raise ToolFailure("A step failed or was unverified. Do not repeat actions.")
             except ToolFailure as exc:
                 completed = [r["tool"] for r in results if r["ok"]]
+                verified_changes = [r["tool"] for step, r in zip(steps, results)
+                                    if r["ok"] and step.server and step.tool in step.server.verify]
                 failed = next((n for n, r in enumerate(results, 1) if not r["ok"]), i+1)
+                guidance = (f"Report failure of {steps[failed-1].tool}. Never claim that step succeeded. "
+                            "Only completed_tools ran successfully.")
+                if verified_changes:
+                    guidance = ("First report that these changes already succeeded and were verified: "
+                                + ", ".join(verified_changes) + ". They were not rolled back. "
+                                "Do not repeat them. " + guidance)
                 return ToolOutcome({"status": "stopped", "error": str(exc), "steps": results,
-                                    "completed_tools": completed, "stopped_at": failed,
+                                    "completed_tools": completed, "verified_changes": verified_changes, "stopped_at": failed,
                                     "stopped_tool": steps[failed-1].tool,
-                                    "guidance": f"Report failure of {steps[failed-1].tool}. Never claim that step succeeded. Only completed_tools ran successfully."}, "Workflow stopped", "denied")
-        return ToolOutcome({"status": "completed", "steps": results, "verified_steps": sum(bool(r["verification"] and r["ok"]) for r in results)}, "Workflow completed")
+                                    "guidance": guidance}, "Workflow stopped", "denied")
+        outcome = {"status":"completed", "steps":results, "verified_steps":sum(bool(r["verification"] and r["ok"]) for r in results)}
+        if learn and self.skills:
+            try:
+                if self.skills.observe(steps, results):
+                    outcome["suggestion"] = "Offer to save this repeated routine. Say: Save the suggested skill as, followed by a name."
+            except (ToolFailure, OSError, ValueError, TypeError, AttributeError):
+                pass  # Recording an optional suggestion must never turn a completed task into a failure.
+        return ToolOutcome(outcome, "Workflow completed")
 
     @staticmethod
     def mcp_args(step: Step, results: list[dict]) -> dict:

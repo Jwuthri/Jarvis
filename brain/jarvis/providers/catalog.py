@@ -142,7 +142,7 @@ CHOICE_NOTES: Mapping[tuple[Role, Provider], str] = MappingProxyType({
         "such as qwen3-vl:8b."
     ),
     ("talk", "local"): (
-        "Not tested. A small model mishears and starts jobs you did not ask for more often: keep job approval on Ask every time."
+        "A small model mishears and starts jobs you did not ask for more often: keep job approval on Ask every time."
     ),
     ("worker", "local"): (
         "Not tested. Small models follow text inside files more easily; the sandbox, the folders and the Allow click still apply."
@@ -180,6 +180,10 @@ _HINTS = {
 # Measured on the real model in this role; write jobs ran with fakes only.
 _TESTED: dict[tuple[Role, Provider, str], str | None] = {
     ("voice", "openai", "gpt-realtime-2.1"): None,
+    ("voice", "openai", "gpt-realtime-2.1-mini"): "100 voice commands",
+    ("voice", "local", "qwen3-asr-0.6b"): "with Qwen3-TTS Ryan",
+    ("talk", "openai", "gpt-6-luna"): "hybrid voice",
+    ("talk", "local", mlx_model.CHAT_MODEL): "local voice",
     ("vision", "anthropic", "claude-haiku-5-5"): None,
     ("worker", "anthropic", "claude-sonnet-5-5"): "read jobs only",
 }
@@ -257,7 +261,7 @@ _CURATED: dict[Role, dict[Provider, tuple[str, ...]]] = {
 
 def _hint(role: str, provider: str, model: str) -> str | None:
     if provider == "local":
-        return None if role == "voice" else LOCAL_HINT
+        return None if role == "voice" or (role, provider, model) in _TESTED else LOCAL_HINT
     return _HINTS.get(model)
 
 
@@ -300,10 +304,30 @@ def _role(provider: str, model: str, voice: str | None = None) -> Mapping[str, s
 
 _OPENAI_VOICE = _role("openai", "gpt-realtime-2.1", "marin")
 _DECISION = _role("openai", "gpt-6-luna")
+_QWEN_VOICE = _role("local", "qwen3-asr-0.6b", DEFAULT_VOICE)
+HYBRID = MappingProxyType({"voice": _QWEN_VOICE, "talk": _role("openai", "gpt-6-luna")})
 # The agent is one model: a preset gives jobs, control and zoom the same one where the provider can do all three.
 PRESETS: tuple[Preset, ...] = (
     Preset(
-        "recommended", "Recommended",
+        "recommended", "Hybrid · Recommended",
+        "Qwen3-ASR and Qwen3-TTS Ryan run on this Mac. GPT-6 Luna receives transcripts and tool context on OpenAI. "
+        "93/100 tasks · 2.71 s median · about $0.012 per 100 commands.",
+        HYBRID,
+    ),
+    Preset(
+        "cloud_voice", "Cloud voice",
+        "OpenAI processes audio with GPT Realtime 2.1 Mini and Marin. "
+        "94/100 tasks · 1.73 s median · about $0.42 per 100 commands.",
+        MappingProxyType({"voice": _role("openai", "gpt-realtime-2.1-mini", "marin")}),
+    ),
+    Preset(
+        "local_voice", "Local voice",
+        "Qwen3-ASR, Qwen3.5-4B and Qwen3-TTS Ryan run on this Mac. Other tools can still go online. "
+        "89/100 tasks · 4.73 s median · $0 metered inference.",
+        MappingProxyType({"voice": _QWEN_VOICE, "talk": _role("local", LOCAL_LLM)}),
+    ),
+    Preset(
+        "claude_voice", "OpenAI + Claude",
         "Claude has no live voice in Jarvis, so the voice is OpenAI; Claude does the rest. This mix needs two keys. "
         "Tested on real models: voice and read jobs. Pick All OpenAI for one key (not tested yet).",
         MappingProxyType({

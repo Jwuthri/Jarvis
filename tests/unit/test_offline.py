@@ -8,6 +8,7 @@ import copy
 import json
 import socket
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from jarvis import net_guard
@@ -40,7 +41,10 @@ class OfflineBuildTest(LocalCase):
         (self.helper.parent / "fake_helper.json").write_text(json.dumps({"text": "what time is it", "mode": None}))
         self.server.reply_with(chat_answer("It is noon."))
         with self.assertLogs("jarvis", "INFO") as logs:
-            await self.build(local_values(self.home, self.docs, self.server.url, str(self.helper), offline=True))
+            # The synthetic noise burst is not human speech. Keep the loudness detector
+            # deterministic even on a Mac with optional Silero weights installed.
+            await self.build(local_values(self.home, self.docs, self.server.url, str(self.helper), offline=True),
+                             start=replace(self.start, vad_silence_ms=700))
             self.assertTrue(net_guard.offline())
             net_guard.assert_offline_ready()
             link = await self.attach(mic_rates=[16000])

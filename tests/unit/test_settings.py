@@ -48,7 +48,10 @@ class Folders(unittest.TestCase):
         return StartOptions(**{**fields, **options})
 
     def values(self) -> dict[str, Any]:
+        # A saved realtime profile, independent of the first-run hybrid defaults.
         values = settings.default_values(self.home)
+        values["roles"]["voice"] = {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"}
+        values["roles"]["talk"] = {"provider": "local", "model": "qwen3:4b-instruct-2507"}
         values["access"]["read_roots"] = [str(self.docs)]
         return values
 
@@ -66,12 +69,12 @@ class DefaultsTest(Folders):
         values = settings.default_values(self.home)
         self.assertEqual(values, {
             "roles": {
-                "voice": {"provider": "openai", "model": "gpt-realtime-2.1", "voice": "marin"},
+                "voice": {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "qwen3-tts:Ryan"},
                 "vision": {"provider": "anthropic", "model": "claude-haiku-5-5"},
                 "worker": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
                 "control": {"provider": "anthropic", "model": "claude-sonnet-5-5"},
                 "summary": {"provider": "anthropic", "model": "claude-haiku-5-5"},
-                "talk": {"provider": "local", "model": "qwen3:4b-instruct-2507"},
+                "talk": {"provider": "openai", "model": "gpt-6-luna"},
                 "decision": {"provider": "openai", "model": "gpt-6-luna"},
             },
             "language": "en-US",
@@ -641,9 +644,9 @@ class StartTest(Folders):
 
     def test_the_voice_on_this_mac_and_offline_mode_from_the_flags(self) -> None:
         resolved = self.resolve("--backend", "local")
-        self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "default"})
+        self.assertEqual(resolved.values["roles"]["voice"], {"provider": "local", "model": "qwen3-asr-0.6b", "voice": "qwen3-tts:Ryan"})
         config = config_from(self.start(), resolved)
-        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "qwen3-asr-0.6b", "default", None))
+        self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "qwen3-asr-0.6b", "qwen3-tts:Ryan", None))
         local = ("--backend", "local", *(f for role in ("look", "worker", "control", "summary") for f in (f"--{role}-provider", "local")))
         offline = self.resolve(*local, "--offline", "--vad-silence-ms", "900")
         self.assertTrue(offline.values["limits"]["offline"])

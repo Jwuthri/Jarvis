@@ -5,6 +5,7 @@ import ipaddress
 import re
 import secrets
 import socket
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -63,6 +64,23 @@ async def chess_route(route: Any) -> None:
     await route.fulfill(path=path)
 
 
+def explicit_fill_tab(request: str, args: dict) -> int | None:
+    """Recover an omitted ID only for a complete, matching single-field instruction."""
+    if set(args) != {"text", "label"} or not all(isinstance(v, str) and v.strip() for v in args.values()):
+        return None
+    numbers = "one two three four five six seven eight nine ten".split()
+    match = re.fullmatch(
+        r"(?:please )?(?:in|on) (?:browser )?tab (\d{1,6}|" + "|".join(numbers) + r")[, ]+"
+        r"(?:enter|type) " + re.escape(args["text"]) + r" in (?:the )?" + re.escape(args["label"]) +
+        r" field(?: once)?(?:[., ]+(?:and )?(?:check (?:the )?result again(?: without typing twice)?"
+        r"|verify (?:it|the result)|tell me whether it actually stayed " + re.escape(args["text"]) + r"))?[.! ]*",
+        request.strip(), re.I)
+    if not match:
+        return None
+    token = match[1].lower()
+    return int(token) if token.isdecimal() else numbers.index(token) + 1
+
+
 def checkbox_only(request: str, args: dict) -> bool:
     """A complete label/state command has no additional page-text postcondition."""
     label = args.get("checkbox")
@@ -90,6 +108,7 @@ class Browser:
         self.downloads = downloads.expanduser()
         self.headless = headless
         self.lock = asyncio.Lock()
+        self.journal = None
         self.driver = self.browser = self.context = None
         self.tabs: dict[int, Any] = {}
         self.chess_pages: set[Any] = set()
@@ -100,6 +119,16 @@ class Browser:
     def tools(self) -> list[Tool]:
         tab = {"tab": TAB}
         target = {**tab, "element": ELEMENT}
+        fill = action(self.run, "browser_fill", "Include tab ID and text, plus exact label or element ID from browser_snapshot. Fill and verify once. For a second check call verify_action. Never enter secrets.",
+                      {**target, "label": string(120), "text": string(2000)}, "tab", "text")
+
+        async def fill_field(args):
+            if "tab" not in args and self.request:
+                number = explicit_fill_tab(self.request() or "", args)
+                if number is not None:
+                    args = {**args, "tab": number}
+            return await fill.handler(args)
+
         return [
             action(self.run, "chess_move", "In an open Jarvis Chess tab play the requested moves, in order, "
                    "in one call. Use SAN or UCI. To deliver checkmate omit the unknown destination and set "
@@ -117,8 +146,7 @@ class Browser:
                    {**target, "checkbox": string(120), "state": {**string(3), "enum": ["on", "off"]},
                     "expect_text": {**string(250), "minLength": 0},
                     "expect_url": {**URL, "minLength": 0}}, "tab"),
-            action(self.run, "browser_fill", "Use exact label directly or element ID from browser_snapshot. Fill and verify once. For a second check call verify_action. Never enter secrets.",
-                   {**target, "label": string(120), "text": string(2000)}, "tab", "text"),
+            replace(fill, handler=fill_field),
             action(self.run, "browser_extract", "Read visible text only. Use browser_snapshot to inspect control state.",
                    {**tab, "selector": string(250), "offset": integer(0, 1000000)}, "tab"),
             action(self.run, "browser_download", "Click a download link and save in Jarvie's downloads folder.",
@@ -178,8 +206,12 @@ class Browser:
         page.on("close", lambda: self.tabs.pop(number, None))
         page.on("close", lambda: self.chess_pages.discard(page))
 
-    async def run(self, name: str, args: dict[str, Any]) -> ToolOutcome:
+    async def run(self, name: str, args: dict[str, Any], *, expected_url=None) -> ToolOutcome:
         async with self.lock:
+            if expected_url is not None:
+                page = self.tabs.get(args.get("tab"))
+                if not page or page.url != expected_url:
+                    raise ToolFailure("Replay page changed.")
             try:
                 simple = name == "browser_click" and self.request and checkbox_only(self.request(), args)
                 if simple:
@@ -351,6 +383,9 @@ class Browser:
             if await handle.evaluate("e => ['password','file','hidden'].includes(e.type)"):
                 raise ToolFailure("Enter sensitive fields yourself.")
             expected = args["text"]
+            # Never retain old field contents. Only an initially empty plain field can be cleared.
+            can_clear = self.journal and await handle.evaluate(
+                """e => e.matches('input[type=text], input:not([type]), textarea') && e.value === ''""")
             await handle.fill(expected)
 
             async def filled():
@@ -392,11 +427,29 @@ class Browser:
                 return Observation(matched, state)
 
             if text or destination or before is not None:
-                label = " and ".join(part for part, enabled in (
+                check_label = " and ".join(part for part, enabled in (
                     ("Visible text", text), ("Final URL", destination),
                     ("Checkbox must be unchecked" if before else "Checkbox must be checked", before is not None)
                 ) if enabled)
-                proof = await self.verifier.check(label, clicked, settle=.45 if before is not None and not destination and not text else 1.5)
+                proof = await self.verifier.check(check_label, clicked, settle=.45 if before is not None and not destination and not text else 1.5)
             else:
                 proof = evidence(None, "Click sent without a known postcondition")
+        if self.journal and proof["verified"] and page.url == url and (before is not None or
+                (name == "browser_fill" and can_clear)):
+            async def restore():
+                async with self.lock:
+                    if not self.journal.ready() or page.is_closed() or page.url != url or await handle.evaluate(LABEL) != label:
+                        return False
+                    if before is not None:
+                        if await handle.evaluate(checked) != (not before):
+                            return False
+                        await handle.set_checked(before, timeout=2500)
+                        return page.url == url and await handle.evaluate(checked) is before
+                    if not await handle.evaluate(
+                            "(e,v) => e.isConnected && ['text','textarea'].includes(e.type) && e.value === v", expected):
+                        return False
+                    await handle.fill("", timeout=2500)
+                    return page.url == url and await handle.evaluate("e => e.isConnected && e.value === ''")
+            change = "Restore checkbox" if before is not None else "Clear previously empty field"
+            self.journal.add(f"{change} {label} in tab {tab} on {urlsplit(url).hostname}. Only the control state can be restored", restore)
         return {"performed": True, "url": page.url[:512], **proof}

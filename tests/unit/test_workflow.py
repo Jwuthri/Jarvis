@@ -68,6 +68,15 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 await job
             self.assertEqual(stopped, ["note_read"]*2)
 
+    async def test_stopped_workflow_identifies_verified_changes(self):
+        saved = ToolOutcome({"verified": True, "verification": {"status": "verified"}}, "Saved")
+        with patch.object(self.client, "run", AsyncMock(side_effect=[saved, ToolFailure("Read declined")])):
+            result = await self.plan({"tool": "note_save", "args": {"name": "draft", "text": "hello"}}, READ)
+        self.assertEqual(result["status"], "stopped")
+        self.assertEqual(result["verified_changes"], ["note_save"])
+        self.assertEqual(result["stopped_tool"], "note_read")
+        self.assertIn("not rolled back", result["guidance"])
+
     async def test_stop_on_mismatch_missing_data_and_condition(self):
         with patch.object(self.client, "run", AsyncMock(return_value=ToolOutcome(
                 {"operation": "read", "untrusted_data": '{"found":false}'}, "Read"))) as call:

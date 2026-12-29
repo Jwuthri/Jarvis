@@ -30,6 +30,8 @@ def voice_tools(
     inspect_screen: Tool | None = None,
     act: LiveControl | None = None,
     automation: tuple[Tool, ...] = (),
+    assistant: bool = False,
+    assistant_request: Callable[[], Awaitable[str]] | None = None,
 ) -> ToolRegistry:
     """The registry of every tool the voice model may call.
 
@@ -61,4 +63,7 @@ def voice_tools(
         tools.append(inspect_screen)
     if screenshot is not None:
         tools.append(screenshot)
+    if assistant:
+        from jarvis.tools.assistant import specialize
+        tools.extend(specialize(tools, assistant_request))
     return ToolRegistry([*tools, *automation])

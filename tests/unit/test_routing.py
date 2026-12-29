@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from jarvis.tools.automation import action
-from jarvis.tools.routing import WorkspaceRouter, mode, route
+from jarvis.tools.routing import WorkspaceRouter, direct_read, mode, route
 from jarvis.tools.registry import ToolFailure, ToolOutcome
 
 ENABLED = {"note_read", "note_save", "gmail_search", "drive_find", "notion_search",
@@ -13,6 +13,102 @@ ENABLED = {"note_read", "note_save", "gmail_search", "drive_find", "notion_searc
 
 
 class RoutingTests(unittest.IsolatedAsyncioTestCase):
+    def test_direct_lookup_needs_a_complete_request(self):
+        workspace = SimpleNamespace(workspace=True, read_only=["note_read", "drive_find", "calendar_agenda"])
+        servers = {"workspace": workspace}
+        question = "What is my favorite soup from memory?"
+        search = "Search my saved memories for my favorite soup."
+        for text in (search, question):
+            self.assertEqual(direct_read(text, servers), ("recall_memory", {"query": "favorite soup"}))
+        bookmark = "Defer a lookup of my local seed note for later."
+        self.assertEqual(direct_read(bookmark, servers), ("defer_lookup", {"tool":"note_read","value":"seed"}))
+        pair = "In one workflow search Tulip on Drive and Calendar. Give the file title and room."
+        self.assertEqual(direct_read(pair, servers)[0], "run_workflow")
+        for text in (search + " Send it.", "Never " + bookmark, question.replace(" from memory", ""),
+                     "What is my memory usage?", pair + " Then save it.", "Do not " + pair):
+            self.assertIsNone(direct_read(text, servers), text)
+        workspace.read_only.remove("drive_find")
+        self.assertIsNone(direct_read(pair, servers))
+
+    def test_explicit_write_plan_requires_readback_and_no_extra_instructions(self):
+        from jarvis.tools.routing import workspace_action
+        server = SimpleNamespace(workspace=True, tools=ENABLED, read_only=["note_read"],
+                                 verify={"note_save": {"read": "note_read"}})
+        servers = {"workspace": server}
+        replace = "Replace my local list note with just the word Juice."
+        copy = "Copy the entire text of my local list note to a new note named food. Use the workflow."
+        self.assertEqual(json.loads(workspace_action(replace, servers)[1]["arguments"]),
+                         {"name": "list", "text": "Juice"})
+        self.assertEqual(workspace_action(copy, servers)[0], "run_workflow")
+        for request in (replace, copy):
+            for other in ("Never " + request, request + " Unless it exists.", request + " Email it."):
+                self.assertIsNone(workspace_action(other, servers))
+        server.verify.clear()
+        self.assertIsNone(workspace_action(replace, servers))
+        self.assertIsNone(workspace_action(copy, servers))
+
+    def test_draft_label_is_only_removed_for_exact_dictation(self):
+        from jarvis.workspace_config import literal_draft
+        text = 'Save a draft in the local note called "Trip," saying "Meet at noon. Do not send it."'
+        args = {"name": "Trip", "text": "Draft: Meet at noon."}
+        self.assertEqual(literal_draft(args, text)["text"], "Meet at noon.")
+        for other in (text.replace("Trip", "Plan"), text.replace("noon", "six"),
+                      text.replace("Meet", "Draft: Meet"), text + " Add an RSVP."):
+            self.assertEqual(literal_draft(args, other), args)
+
+    def test_misheard_deferral_needs_explicit_timing(self):
+        enabled = ENABLED | {"defer_lookup"}
+        text = "Deferred a lookup of the local travel note for later."
+        self.assertEqual(mode(text), "defer")
+        self.assertEqual(route(text, enabled).name, "defer_lookup")
+        for other in ("I " + text, "Don't " + text, text.replace(" for later", ""), text + " Read it now."):
+            self.assertIsNone(route(other, enabled))
+        self.assertEqual(mode("Resume my deferred lookup now."), "resume")
+
+    def test_direct_pair_is_read_only_and_exact(self):
+        servers = {"workspace": SimpleNamespace(workspace=True, read_only=["note_read"])}
+        single = "Look up my local Packing note and tell me the destination."
+        self.assertEqual(json.loads(direct_read(single, servers)[1]["arguments"]), {"name": "Packing"})
+        self.assertIsNone(direct_read(single + " Delete it.", servers))
+        text = "Use a workflow to read my local travel and grocery notes."
+        name, args = direct_read(text, servers)
+        self.assertEqual(name, "run_workflow")
+        self.assertEqual([s["args"]["name"] for s in json.loads(args["steps"])], ["travel", "grocery"])
+        self.assertIsNone(direct_read(text + " Then change them.", servers))
+        self.assertIsNone(direct_read("Never " + text, servers))
+        servers["workspace"].read_only = []
+        self.assertIsNone(direct_read(single, servers))
+        self.assertIsNone(direct_read(text, servers))
+
+    async def test_missing_arguments_name_the_field_without_echoing_input(self):
+        handler = AsyncMock()
+        tool = action(handler, "fill", "Fill a form", {"tab": {}, "text": {}}, "tab", "text")
+        with self.assertRaisesRegex(ToolFailure, r"^Missing required fields for fill: tab\. Nothing ran\.$"):
+            await tool.handler({"text": "private"})
+        handler.assert_not_awaited()
+
+    def test_direct_read_requires_an_unambiguous_configured_reader(self):
+        server = SimpleNamespace(name="store", read_only=["fetch"],
+                                 verify={"save": {"args": ["key"], "read": "fetch"}})
+        servers = {"store": server}
+        text = "Use the Store M C P server to read the key Foo."
+        name, args = direct_read(text, servers)
+        self.assertEqual((name, args["tool"], json.loads(args["arguments"])), ("mcp_call", "fetch", {"key": "Foo"}))
+        for other in ("Don't " + text, text + " Then delete it.", text.replace("Store", "Another")):
+            self.assertIsNone(direct_read(other, servers))
+        server.read_only = []
+        self.assertIsNone(direct_read(text, servers))
+        server.read_only = ["fetch", "scan"]
+        server.verify["put"] = {"args": ["key"], "read": "scan"}
+        self.assertIsNone(direct_read(text, servers))
+
+    def test_direct_background_reads_require_the_entire_command(self):
+        servers = {"workspace": SimpleNamespace(workspace=True, read_only=["drive_find"])}
+        text = "Launch a background Drive search for Delta"
+        self.assertEqual(direct_read(text, servers)[1]["tool"], "drive_find")
+        for other in ("Never " + text, text + " tomorrow", text + " and send it", text.replace("Drive", "Gmail")):
+            self.assertIsNone(direct_read(other, servers))
+
     def test_modes(self):
         for text, expected in [
             ("Run a background search on Drive for Delta", "background"),

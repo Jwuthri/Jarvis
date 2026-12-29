@@ -76,6 +76,14 @@ class StoreCase(unittest.TestCase):
 
 
 class MemoryStoreTest(StoreCase):
+    def test_search_prefers_exact_matches_and_finds_consonant_y_plurals(self) -> None:
+        store = self.store()
+        first = store.add("My delivery arrives tomorrow.")
+        second = store.add("Deliveries arrive on Mondays.")
+        self.assertEqual([item["id"] for item in store.search("delivery")], [first.memory_id, second.memory_id])
+        self.assertEqual([item["id"] for item in store.search("deliveries")], [second.memory_id, first.memory_id])
+        self.assertEqual(store.search("deliver"), [])
+
     def test_facts_are_stored_in_private_files_and_survive_a_restart(self) -> None:
         store = self.store()
         first = store.add("Prefers metric units.")

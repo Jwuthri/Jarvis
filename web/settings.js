@@ -679,7 +679,8 @@ export class SettingsPanel {
   drawPresets() {
     this.presetButtons.clear();
     const buttons = this.current.catalog.presets.map((preset) => {
-      const button = textButton(preset.label, 'settings-preset');
+      const button = textButton(preset.label, preset.id === 'recommended' ? 'settings-preset recommended' : 'settings-preset');
+      button.title = preset.note;
       button.addEventListener('click', () => this.choosePreset(preset));
       this.presetButtons.set(preset.id, button);
       this.controls.push([button, () => false]);

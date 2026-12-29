@@ -1723,6 +1723,9 @@
         "id": {
           "enum": [
             "recommended",
+            "cloud_voice",
+            "local_voice",
+            "claude_voice",
             "all_openai",
             "all_google",
             "all_xai",
@@ -1766,10 +1769,7 @@
             }
           },
           "required": [
-            "voice",
-            "vision",
-            "worker",
-            "summary"
+            "voice"
           ]
         },
         "limits": {

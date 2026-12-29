@@ -202,6 +202,7 @@ class StartOptions:
     allow_macos: bool = False
     mcp_servers: tuple[Server, ...] = ()
     proactive: bool = False
+    assistant: bool = False
     # --control-route and --control-fast-steps (config.Config.control_route, control_fast_steps).
     control_route: str = "auto"
     control_fast_steps: int = 8
@@ -341,11 +342,10 @@ def path_entries(values: Any) -> frozenset[str]:
 
 def default_values(home: Path) -> dict[str, Any]:
     roles: dict[str, Any] = {
-        "voice": {"provider": "openai", "model": catalog.default_model("voice", "openai"), "voice": catalog.default_voice("openai")},
+        role: dict(fields) for role, fields in catalog.HYBRID.items()
     }
     for role in catalog.CHAT_ROLES:
         roles[role] = {"provider": "anthropic", "model": catalog.default_model(role, "anthropic")}
-    roles["talk"] = _default_talk()
     roles["decision"] = _default_decision(offline=False)
     return {
         "roles": roles,
@@ -505,6 +505,8 @@ def apply_flags(args: Any, start: StartOptions, file_values: dict[str, Any] | No
             set_field(values, field, getattr(args, dest))
             sources[field] = flag
     if values["limits"].get("offline") is True and sources.get("limits.offline") == "--offline":
+        if file_values is None and not _given(args, "talk_provider") and not _given(args, "talk_model"):
+            set_provider("talk", LOCAL, "--offline")
         set_provider("decision", LOCAL, "--offline")  # no flag of its own: offline means SelfJev on this Mac
     defaults = default_values(start.home)["access"]
     if _given_flags(args, FOLDER_FLAGS):

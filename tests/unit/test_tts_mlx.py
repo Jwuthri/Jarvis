@@ -90,6 +90,25 @@ class TtsMlxTest(unittest.IsolatedAsyncioTestCase):
         await engine.synthesize("Again.")
         self.assertEqual(len(self.opened), 2)  # closed: the next sentence loads again
 
+    async def test_only_complete_fixed_responses_are_shared_by_a_voice(self):
+        self.cached(tts_mlx.REPOS["qwen3-tts"])
+        engine = MlxAudioSpeech("qwen3-tts:ryan")
+
+        async def collect(text):
+            return [chunk async for chunk in engine.stream(text)]
+
+        first, second = await asyncio.gather(collect("Started."), collect("Started."))
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(first, await collect("Started."))
+        await collect("The note says Berlin.")
+        await collect("The note says Berlin.")
+        self.assertEqual([item[1] for item in self.spoken], ["Hello.", "Started.", "The note says Berlin.",
+                                                            "The note says Berlin."])
+        await engine.close()
+        await collect("Started.")
+        self.assertEqual(len(self.spoken), 6)
+
     async def test_stream_gives_each_chunk_as_the_model_makes_it(self) -> None:
         self.cached(tts_mlx.REPOS["qwen3-tts"])
         engine = MlxAudioSpeech("qwen3-tts:ryan")

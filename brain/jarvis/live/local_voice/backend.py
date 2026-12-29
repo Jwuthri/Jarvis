@@ -31,6 +31,7 @@ import copy
 import itertools
 import json
 import logging
+import re
 import statistics
 import time
 from collections import OrderedDict, deque
@@ -39,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from jarvis.live.base import (
+    REMINDER_PREFIX,
     AudioOut,
     BackendClosedError,
     Capabilities,
@@ -59,12 +61,14 @@ from jarvis.live.base import (
     Transcript,
     Usage,
 )
+from jarvis.live.local_voice.adaptive import AdaptiveTalk, fast_answer
 from jarvis.live.local_voice.base import (
     IN_RATE,
     OUT_RATE,
     LocalVoiceError,
     SpeechError,
     SpeechToText,
+    TalkCall,
     TalkError,
     TalkModel,
     TalkReply,
@@ -113,6 +117,8 @@ class _Pending:
     t_end: float
     level_db: float
     voiced_ms: int
+    retained_ms: int = 0
+    preview: asyncio.Task | None = None
     typed_after: list[str] = field(default_factory=list)  # text typed while this utterance waited: it comes after
 
 
@@ -191,6 +197,16 @@ class LocalVoiceBackend:
         self._stt = stt
         self._tts = tts
         self._talk = talk
+        self.adaptive = AdaptiveTalk(talk)
+        self.routes = []
+        self._direct_owner = None
+        self._known_skill = None
+        self.preview_hits = 0
+        self._preview = None
+        self._predict = stt.engine.startswith("qwen3-asr")
+        if self._predict and vad.end_silence_ms > 260:
+            vad = replace(vad, tail_ms=120)
+            vad = replace(vad, pauses_ms=tuple(sorted(set(vad.pauses_ms) | {240})))
         self._vad_settings = vad
         self._vad = Vad(vad)
         self._pace = pace
@@ -263,9 +279,12 @@ class LocalVoiceBackend:
             raise LocalVoiceError(exc.reason) from exc
         self._turn_models = None if self._load_turn is None else await self._load_turn()
         if self._turn_models is not None:
-            settings = replace(self._vad_settings, end_silence_ms=UNFINISHED_SILENCE_MS, pauses_ms=tuple(FINISHED_AT))
+            settings = replace(self._vad_settings, end_silence_ms=UNFINISHED_SILENCE_MS, pauses_ms=tuple(FINISHED_AT) + ((240,) if self._predict else ()))
             self._vad_settings = settings
             self._vad = Vad(settings, self._turn_models.speech_gate())
+        self.adaptive.private = cfg.private_voice
+        self._direct_read = cfg.direct_read
+        self._known_skill = cfg.known_skill
         self._instructions = cfg.instructions
         # Converted once, so the start of every request stays the same and a server can reuse its prompt cache.
         self._tools = [
@@ -302,6 +321,7 @@ class LocalVoiceBackend:
                 # Said before it was typed: it joins the conversation after those words.
                 self._pending_stt[-1].typed_after.append(text)
                 return
+            self.adaptive.begin(text)
             self._append_user(text, "typed")
             self._want_reply = True
             self._settle()
@@ -387,6 +407,49 @@ class LocalVoiceBackend:
 
     # Speech in.
 
+    async def _recognize(self, pcm: bytes, retained_ms: int) -> str:
+        """Give Qwen a clean ending. Retry ambiguous endings with the original quiet frames."""
+        tail = retained_ms // FRAME_MS * FRAME_BYTES if self._predict else 0
+        if not tail or len(pcm) <= tail:
+            return await self._stt.transcribe(pcm, language=self._language, vocabulary=self._vocabulary)
+        raw = await self._stt.transcribe(pcm[:-tail] + bytes(tail), language=self._language, vocabulary=self._vocabulary)
+        if not self._language.lower().startswith("en") or not self._direct_read:
+            return raw
+        # Do not reinterpret a valid action or switch the verb on a second pass.
+        short = re.fullmatch(r"(what(?: is|'s) in (?:my|the) local [\w-]+)[.?! ]*", raw.strip(), re.I)
+        # A missing saved skill may have lost its last consonant. Require independent
+        # acoustic evidence and an existing name. The normal named approval still applies.
+        skill = None
+        if self._known_skill and not self.adaptive.private:
+            from jarvis.tools.skills import command
+            request = command(raw)
+            if (request and request["operation"] in ("run", "delete")
+                    and len(request["name"]) >= 3 and not self._known_skill(request["name"])):
+                skill = request
+        if (short or skill) and any(pcm[-tail:]):
+            try:
+                other = await self._stt.transcribe(pcm, language=self._language, vocabulary=self._vocabulary)
+            except SpeechError:
+                return raw
+            if short and re.fullmatch(re.escape(short[1]) + r"[.?]? note[.?! ]*", other.strip(), re.I):
+                return other
+            if skill and self._known_skill:
+                candidate = command(other)
+                if (candidate and candidate["operation"] == skill["operation"]
+                        and candidate["name"][:2] == skill["name"][:2]
+                        and self._known_skill(candidate["name"])):
+                    return other
+        return raw
+
+    async def _preview_turn(self, pcm):
+        # Only local inference and pure argument preparation. Never dispatch a provisional tool.
+        try:
+            raw = await self._recognize(pcm, self._vad_settings.tail_ms)
+            proposal = self._direct_read(clean_transcript(raw)) if self._direct_read else None
+            return raw, proposal
+        except Exception:
+            return None  # the normal final transcription owns error reporting
+
     def _on_vad(self, event: VadEvent) -> None:
         if event.kind == "start":
             self._utterance = True
@@ -394,11 +457,24 @@ class LocalVoiceBackend:
             self._stop_for_input()
             return
         if event.kind == "pause":
-            self._spawn(self._end_if_finished(event))
+            if event.silence_ms == 240 and self._predict:
+                cut = (event.silence_ms - self._vad_settings.tail_ms) // FRAME_MS
+                pcm = event.pcm[:-cut * FRAME_BYTES] if cut else event.pcm
+                if self._preview is None or self._preview[1].done():
+                    self._preview = pcm, self._spawn(self._preview_turn(pcm))
+            elif self._turn_models:
+                self._spawn(self._end_if_finished(event))
             return
         self._utterance = False
         self._emit(SpeechStopped(recv_t_us=now_us()))
-        self._pending_stt.append(_Pending(event.pcm, True, self._clock(), event.level_db, event.voiced_ms))
+        self._pending_stt.append(_Pending(event.pcm, True, self._clock(), event.level_db, event.voiced_ms, event.silence_ms))
+        if self._preview is not None:
+            pcm, task = self._preview
+            self._preview = None
+            if pcm == event.pcm:
+                self._pending_stt[-1].preview = task
+            elif not task.done():
+                task.cancel()
         if self._stt_task is None:
             self._stt_task = self._spawn(self._transcribe_pending())
 
@@ -417,7 +493,13 @@ class LocalVoiceBackend:
             entry = self._pending_stt[0]
             started = self._clock()
             try:
-                raw = await self._stt.transcribe(entry.pcm, language=self._language, vocabulary=self._vocabulary)
+                prepared = await entry.preview if entry.preview else None
+                if prepared is not None:
+                    raw, proposal = prepared
+                    self.preview_hits += 1
+                else:
+                    raw = await self._recognize(entry.pcm, entry.retained_ms)
+                    proposal = None
             except SpeechError as exc:
                 self._pending_stt.popleft()
                 self._emit(Error("speech_to_text_failed", False, exc.reason, recv_t_us=now_us()))
@@ -432,6 +514,8 @@ class LocalVoiceBackend:
                 text = ""
             self._emit(Transcript("user", text, True, recv_t_us=now_us()))
             if entry.answer and text:
+                self._prepared = (text, proposal)
+                self.adaptive.begin(text)
                 self._append_user(text, "speech")
                 self._want_reply = True
                 self._turn = _Turn(
@@ -477,7 +561,76 @@ class LocalVoiceBackend:
         if self._quiet():
             self._emit(Idle(recv_t_us=now_us()))
 
+    def _record_calls(self, reply: _Reply, text: str, proposals: tuple[TalkCall, ...]) -> None:
+        calls = [(self._next_call_id(), call) for call in proposals]
+        message = self._message(reply)
+        message["content"] = text or None
+        if calls:
+            message["tool_calls"] = [
+                {"id": call_id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args)}}
+                for call_id, call in calls
+            ]
+        for call_id, call in calls:
+            self._open_calls[call_id] = message
+            self._emit(ToolCall(call_id, call.name, dict(call.args), recv_t_us=now_us()))
+
+    def _repeated_invalid_call(self, answered: list[str], calls: tuple[TalkCall, ...]) -> bool:
+        """Allow corrected arguments, but stop an identical schema failure on the same turn."""
+        if len(answered) != 1 or len(calls) != 1:
+            return False
+        result = self._result(answered[0])
+        owner = self._owner(answered[0])
+        if result is None or self._history[-1] is not result or not owner or len(owner["tool_calls"]) != 1:
+            return False
+        previous = owner["tool_calls"][0]["function"]
+        error = json.loads(result["content"]).get("error")
+        return (isinstance(error, str) and error.startswith(("Missing required fields for ", "Unknown fields for "))
+                and calls[0].name == previous["name"] and calls[0].args == json.loads(previous["arguments"]))
+
+    def _confirmed_action(self, answered: list[str]) -> str | None:
+        """Acknowledge a standalone success using the action actually performed."""
+        if len(answered) != 1 or not self._language.lower().startswith("en"):
+            return None
+        result = self._result(answered[0])
+        if result is None or self._history[-1] is not result:
+            return None
+        owner = self._owner(answered[0])
+        if not owner or len(owner["tool_calls"]) != 1 or owner.get("content"):
+            return None
+        data = json.loads(result["content"])
+        fn = owner["tool_calls"][0]["function"]
+        if error := data.get("error"):
+            if owner is self._direct_owner and fn["name"] == "voice_skill":
+                if error == "Skill cancelled.":
+                    return "Skill cancelled."
+                if error == "No such suggestion or saved skill.":
+                    request = json.loads(fn["arguments"])
+                    if request.get("operation") == "save":
+                        return "There's no pending skill suggestion."
+                    return f"I couldn't find a skill called {request['name']}. Please check the name."
+            return None
+        tool = data.get("routed_tool", fn["name"])
+        if tool == fn["name"] and not self.adaptive.private:
+            args = json.loads(fn["arguments"])
+            index = self._index(owner)
+            if index and self._origins.get(id(self._history[index - 1])) == "speech":
+                request = self._history[index - 1]["content"]
+                if owner is self._direct_owner and (text := direct_result(tool, args, data, request)):
+                    return text
+                if text := standalone_result(request, tool, data):
+                    return text
+        if tool == "defer_lookup" and data.get("saved"):
+            return "Saved for later."
+        if tool == "schedule_task" and data.get("kind") == "reminder" and data.get("verified") is True:
+            return "Reminder set."
+        jobs = data.get("jobs")
+        if (data.get("status") == "started" and isinstance(jobs, list) and jobs and data.get("job") == jobs[0]
+                and all(isinstance(job, str) and job.startswith("lookup-") for job in jobs)):
+            return "Started."
+        return None
+
     async def _run_reply(self, reply: _Reply) -> None:
+        del self.routes[:-255]
         answered = [call_id for call_id, _ in reply.answers]
         self._trim(HISTORY_MAX_CHARS, keep=answered)
         stream = SentenceStream()
@@ -490,10 +643,43 @@ class LocalVoiceBackend:
 
         retried = False
         try:
+            if (not answered and not reply.turn and self._history
+                    and self._origins.get(id(self._history[-1])) == "notify"):
+                notice = self._history[-1]["content"]
+                if notice.startswith(REMINDER_PREFIX) and notice.endswith('"'):
+                    message = notice[len(REMINDER_PREFIX):-1].strip()
+                    if message:
+                        self.routes.append("reminder")
+                        self._say(reply, message)
+                        await self._speech_done(reply, message)
+                        return
+            if (not self.adaptive.private and reply.turn and not answered and not self._open_calls
+                    and self._history and self._origins.get(id(self._history[-1])) == "speech"):
+                request = self._history[-1]["content"]
+                if self._language.lower().startswith("en") and (answer_text := fast_answer(request)):
+                    self.routes.append("arithmetic")
+                    self._say(reply, answer_text)
+                    await self._speech_done(reply, answer_text)
+                    return
+                prepared = getattr(self, "_prepared", None)
+                proposal = prepared[1] if prepared and prepared[0] == request else None
+                if not proposal and self._direct_read:
+                    proposal = self._direct_read(request)
+                if proposal and any(t["function"]["name"] == proposal[0] for t in self._tools):
+                    self.routes.append("direct")
+                    self._record_calls(reply, "", (TalkCall(*proposal),))
+                    self._direct_owner = reply.assistant
+                    self._end_reply(reply, heard=False)
+                    return
+            if confirmation := self._confirmed_action(answered):
+                self._say(reply, confirmation)
+                await self._speech_done(reply, confirmation)
+                return
             while True:
                 started = self._clock()
                 try:
-                    answer = await self._talk.reply(self._request(answered), self._tools, on_text)
+                    answer = await self.adaptive.reply(self._request(answered), self._tools, on_text)
+                    self.routes.append(self.adaptive.route)
                 except TalkError as exc:
                     if exc.too_long and not retried and not reply.said:
                         retried = True
@@ -508,6 +694,11 @@ class LocalVoiceBackend:
                 return
             self._note_talk_time(reply, _ms(self._clock() - started), answer)
             text = spoken_text(answer.text)
+            if self._repeated_invalid_call(answered, answer.calls):
+                if not reply.said:
+                    self._say(reply, "I couldn't run that step. The tool arguments were invalid.")
+                await self._speech_done(reply, " ".join(reply.said))
+                return
             if not text and not answer.calls:
                 if answer.finish == "max_tokens":
                     reason = (
@@ -518,17 +709,7 @@ class LocalVoiceBackend:
                     reason = f"the talk model {self._talk.model} gave an empty answer"
                 await self._talk_failed(reply, reason)
                 return
-            calls = [(self._next_call_id(), call) for call in answer.calls]
-            message = self._message(reply)
-            message["content"] = text or None
-            if calls:
-                message["tool_calls"] = [
-                    {"id": call_id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args)}}
-                    for call_id, call in calls
-                ]
-            for call_id, call in calls:
-                self._open_calls[call_id] = message
-                self._emit(ToolCall(call_id, call.name, dict(call.args), recv_t_us=now_us()))
+            self._record_calls(reply, text, answer.calls)
             # A model that gave nothing piece by piece is spoken from its whole answer.
             for part in stream.finish() if reply.said else sentences(text):
                 self._say(reply, part)
@@ -707,6 +888,10 @@ class LocalVoiceBackend:
 
     def _discard(self) -> None:
         """interrupt(0, None): drop the running reply, the turn in progress and everything queued."""
+        if self._preview:
+            self._preview[1].cancel()
+            self._preview = None
+        self._prepared = None
         reply = self._reply
         if reply is not None:
             self._reply = None
@@ -724,6 +909,7 @@ class LocalVoiceBackend:
             entry.answer = False
             # Typed text is kept, as typed text is at a discard, and not answered.
             for text in entry.typed_after:
+                self.adaptive.begin(text)
                 self._append_user(text, "typed")
             entry.typed_after.clear()
         self._vad.reset()
@@ -813,6 +999,7 @@ class LocalVoiceBackend:
     def _append_typed(self, texts: list[str]) -> None:
         """Text typed while an utterance waited for speech to text, after that utterance's words."""
         for text in texts:
+            self.adaptive.begin(text)
             self._append_user(text, "typed")
             self._want_reply = True
 
@@ -993,3 +1180,99 @@ async def _drop(task: asyncio.Task[Any]) -> None:
     """Cancel a synthesis nobody needs any more and wait for it, so its process is stopped."""
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+def direct_result(tool, args, data, request=""):
+    """Speak short literal values only after the normal tool dispatcher returned success."""
+    def value(note):
+        if isinstance(note, dict) and note.get("found") is True:
+            text = note.get("text")
+            if isinstance(text, str) and re.fullmatch(r"[\w-]+(?: [\w-]+){0,3}", text) and len(text) <= 48:
+                return text
+
+    if (tool == "mcp_call" and args.get("server") == "workspace" and args.get("tool") == "note_save"
+            and data.get("verified") is True):
+        return "Saved and verified."
+    if tool == "recall_memory":
+        matches = data.get("untrusted_matches")
+        if isinstance(matches, list) and len(matches) == 1 and isinstance(matches[0], dict):
+            fact = matches[0].get("text")
+            topic = args.get("query", "")
+            if topic and isinstance(fact, str) and re.fullmatch(
+                    rf"My {re.escape(topic)} is [\w-]+(?: [\w-]+){{0,3}}[.]?", fact, re.I):
+                return "Your " + fact[3:].rstrip(".") + "."
+    if tool == "run_workflow" and data.get("status") == "condition_not_met":
+        steps = data.get("steps", [])
+        if (len(steps) == 1 and steps[0].get("tool") == "note_read"
+                and steps[0].get("ok") and steps[0].get("data", {}).get("found") is False):
+            return "Source note not found. Nothing was copied."
+    if tool == "run_workflow" and data.get("status") == "completed":
+        steps = data.get("steps", [])
+        if (len(steps) == 2 and all(step.get("ok") for step in steps)
+                and steps[0].get("tool") == "note_read" and steps[1].get("tool") == "note_save"
+                and (steps[1].get("verification") or {}).get("status") == "verified"):
+            return "Copied and verified."
+        if (len(steps) == 2 and all(step.get("ok") for step in steps)
+                and [step.get("tool") for step in steps] == ["drive_find", "calendar_agenda"]):
+            if not all(isinstance(step.get("data"), dict) for step in steps):
+                return None
+            files = steps[0]["data"].get("files")
+            events = steps[1]["data"].get("events")
+            if (isinstance(files, list) and isinstance(events, list) and len(files) == len(events) == 1
+                    and isinstance(files[0], dict) and isinstance(events[0], dict)):
+                title, room = files[0].get("name"), events[0].get("location")
+                if all(isinstance(x, str) and re.fullmatch(r"[\w .-]{1,60}", x) for x in (title, room)):
+                    return f"File title, {title}. Room, {room}."
+    if (tool == "mcp_call" and args.get("server") == "workspace" and data.get("operation") == "read"
+            and not data.get("truncated")):
+        try:
+            payload = json.loads(data.get("untrusted_data", ""))
+        except (TypeError, ValueError):
+            return None
+        if args.get("tool") == "note_read" and (text := value(payload)):
+            return f"The note says {text}."
+        if (args.get("tool") == "calendar_agenda" and isinstance(payload, dict)
+                and re.search(r"\b(?:which|what) (?:room|location)\b", request, re.I)):
+            events = payload.get("events")
+            if isinstance(events, list) and len(events) == 1 and isinstance(events[0], dict):
+                room = events[0].get("location")
+                if isinstance(room, str) and re.fullmatch(r"[\w -]{1,48}", room):
+                    return f"The location is {room}."
+    if tool == "voice_skill" and args.get("name") == data.get("skill"):
+        if args.get("operation") in ("save", "delete") and data.get("status") == args["operation"] + "d":
+            return f"Skill {data['skill']} {data['status']}."
+    if tool in ("run_workflow", "voice_skill") and data.get("status") == "completed":
+        lines = []
+        for step in data.get("steps", []):
+            if not step.get("ok") or step.get("tool") != "note_read":
+                return None
+            text = value(step.get("data"))
+            name = step.get("note_name")
+            if not text or not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,48}", name):
+                return None
+            lines.append(f"{name.capitalize()} says {text}.")
+        if lines:
+            if data.get("suggestion"):
+                lines.append("Would you like to save this as a skill?")
+            return " ".join(lines)
+
+
+def standalone_result(request, tool, data):
+    """Report the built-in verification for single actions. Leave explicit rechecks intact."""
+    if tool == "mac_open_app":
+        app = data.get("app")
+        if not isinstance(app, str) or not app or not re.fullmatch(
+            r"(?:please )?(?:open|launch) " + re.escape(app) +
+            r"(?: on my mac)?(?: and (?:verify|check)(?: that)? (?:it['’]s|it is) in front)?[.! ]*",
+            request, re.I):
+            return None
+        status = data.get("verification", {}).get("status")
+        if status == "verified" and data.get("verified") is True:
+            return f"{app} is in front."
+        if status in ("unknown", "mismatch") and data.get("verified") is False:
+            return f"I couldn't verify that {app} is in front."
+    if tool == "remember" and data.get("memory_id") and re.fullmatch(
+            r"(?:please )?remember(?: for (?:next time|future chats))?[,]? (?:that )?[\w '-]{1,100}[.!]?",
+            request, re.I) and not re.search(r"\b(?:and|then|also|instead|but|or|not|never)\b", request, re.I):
+        return "Remembered."
+    return None

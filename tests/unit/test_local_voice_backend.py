@@ -168,6 +168,66 @@ class LocalVoiceTestCase(unittest.IsolatedAsyncioTestCase):
         return [e for e in self.of(Transcript) if e.role == "model"]
 
 
+class PreviewTest(LocalVoiceTestCase):
+    async def test_skill_retry_requires_same_operation_and_matching_stored_name(self):
+        original = "Run my saved skill called fros."
+        for other, accept in (("Run my saved skill called Frost.", True),
+                              ("Delete my saved skill called Frost.", False),
+                              ("Run my saved skill called Fresh.", False),
+                              ("Run my saved skill called Sun.", False)):
+            stt = FakeSpeechToText((original, other))
+            stt.engine = "qwen3-asr-test"
+            backend = self.make(stt=stt)
+            backend._language = "en-US"
+            backend._direct_read = lambda _: None
+            backend._known_skill = {"frost", "sun"}.__contains__
+            result = await backend._recognize(speech(500) + noise(120, -70), 120)
+            self.assertEqual(result, other if accept else original)
+            await backend.close()
+
+    async def test_ambiguous_final_word_cannot_change_target_or_action(self):
+        for alternative, expected in (
+            ("What is in my local seed? Note.", "What is in my local seed? Note."),
+            ("What is in my local secret note?", "What is in my local seed?"),
+            ("Delete my local seed note.", "What is in my local seed?"),
+        ):
+            stt = FakeSpeechToText(("What is in my local seed?", alternative))
+            stt.engine = "qwen3-asr-test"
+            backend = self.make(stt=stt)
+            backend._language = "en-US"
+            backend._direct_read = lambda _: None
+            result = await backend._recognize(speech(500) + noise(120, -70), 120)
+            self.assertEqual(result, expected)
+            self.assertEqual(len(stt.calls), 2)
+            await backend.close()
+
+    async def test_preview_waits_for_endpoint_and_reuses_unchanged_audio(self):
+        stt = FakeSpeechToText(("hello there",))
+        stt.engine = "qwen3-asr-test"
+        self.make(stt=stt, replies=(talk_reply("Hello again."),))
+        await self.connect()
+        await self.backend.send_audio(speech(600) + noise(300, -70.0))
+        await self.until(lambda: stt.calls)
+        self.assertFalse(self.talk.requests)
+        self.assertFalse(self.of(ToolCall))
+        await self.backend.send_audio(noise(600, -70.0))
+        await self.wait_for(ResponseDone)
+        self.assertEqual(len(stt.calls), 1)
+        self.assertEqual(self.backend.preview_hits, 1)
+
+    async def test_resumed_speech_replaces_preview_before_any_action(self):
+        stt = FakeSpeechToText(("what is two plus two", "what is two plus two times three"))
+        stt.engine = "qwen3-asr-test"
+        self.make(stt=stt, replies=(talk_reply("Eight."),))
+        await self.connect()
+        await self.backend.send_audio(speech(600) + noise(300, -70.0))
+        await self.until(lambda: stt.calls)
+        await self.backend.send_audio(speech(500) + noise(900, -70.0))
+        await self.wait_for(ResponseDone)
+        self.assertEqual(len(stt.calls), 2)
+        self.assertEqual(user_texts(self.talk.requests[0][0]), ["what is two plus two times three"])
+
+
 class TurnTest(LocalVoiceTestCase):
     async def test_one_turn_in_order(self) -> None:
         answer = "It is three o'clock in the afternoon. Shall I set a timer for you?"
@@ -588,6 +648,59 @@ class ToolTest(LocalVoiceTestCase):
         third = await self.wait_for(ToolCall, 3)
         self.assertEqual(third.call_id, f"{session_id}-3")
 
+    async def test_repeated_missing_argument_does_not_loop(self) -> None:
+        invalid = talk_reply(calls=(("look_closely", {}),))
+        self.make(texts=("read the label",), replies=(invalid, invalid))
+        await self.connect()
+        await self.utter()
+        call = await self.wait_for(ToolCall)
+        error = {"error": "Missing required fields for look_closely: question. Nothing ran."}
+        await self.backend.send_tool_result(call.call_id, call.name, error, "when_idle")
+        await self.wait_for(ResponseDone)
+        self.assertEqual(sum(isinstance(e, ToolCall) for e in self.events), 1)
+
+    async def test_direct_speech_read_uses_normal_tool_result_flow(self) -> None:
+        self.make(texts=("read the label",), replies=(talk_reply("The label says Friday."),))
+        await self.connect()
+        self.backend._direct_read = lambda text: ("look_closely", {"question": text})
+        await self.utter()
+        call = await self.wait_for(ToolCall)
+        self.assertEqual(call.args, {"question": "read the label"})
+        self.assertFalse(self.talk.requests)
+        await self.backend.send_tool_result(call.call_id, call.name, {"answer": "Friday"}, "when_idle")
+        await self.wait_for(Transcript, text="The label says Friday.", final=True)
+        self.assertEqual(len(self.talk.requests), 1)
+
+    async def test_unavailable_direct_tool_falls_back_to_the_model(self) -> None:
+        self.make(texts=("read the label",), replies=(talk_reply("Which label?"),))
+        await self.connect()
+        self.backend._direct_read = lambda text: ("disabled", {})
+        await self.utter()
+        await self.wait_for(Transcript, text="Which label?", final=True)
+        self.assertFalse(any(isinstance(e, ToolCall) for e in self.events))
+
+    async def test_lookup_announcement_follows_the_actual_routed_action(self) -> None:
+        self.make(texts=("defer this for later",), replies=(talk_reply(calls=(("resume_lookup", {}),)),))
+        await self.connect()
+        await self.utter()
+        call = await self.wait_for(ToolCall)
+        await self.wait_for(Idle)
+        saved = {"routed_tool": "defer_lookup", "saved": "m-1"}
+        await self.backend.send_tool_result(call.call_id, "resume_lookup", saved, "when_idle")
+        await self.wait_for(Transcript, text="Saved for later.", final=True)
+        self.assertEqual(len(self.talk.requests), 1)
+
+    async def test_background_lookup_start_needs_no_second_model_request(self) -> None:
+        self.make(texts=("check in the background",), replies=(talk_reply(calls=(("resume_lookup", {}),)),))
+        await self.connect()
+        await self.utter()
+        call = await self.wait_for(ToolCall)
+        await self.wait_for(Idle)
+        launch = {"status": "started", "job": "lookup-1", "jobs": ["lookup-1"]}
+        await self.backend.send_tool_result(call.call_id, "resume_lookup", launch, "when_idle")
+        await self.wait_for(Transcript, text="Started.", final=True)
+        self.assertEqual(len(self.talk.requests), 1)
+
     async def test_a_silent_result_starts_no_reply(self) -> None:
         self.make(texts=("remember this",), replies=(talk_reply(calls=(("run_task", {"task": "x"}),)),))
         await self.connect()
@@ -876,6 +989,17 @@ class DiscardTest(LocalVoiceTestCase):
 
 
 class TextKindsTest(LocalVoiceTestCase):
+    async def test_reminder_is_spoken_once_without_tools(self):
+        from jarvis.live.base import REMINDER_PREFIX
+        self.make()
+        await self.connect()
+        await self.backend.send_text(REMINDER_PREFIX + 'Check the oven."', "notify")
+        await self.wait_for(ResponseDone)
+        self.assertFalse(self.talk.requests)
+        self.assertFalse(self.of(ToolCall))
+        self.assertEqual([t.text for t in self.of(Transcript)], ["Check the oven."])
+
+
     async def test_notify_waits_until_every_call_has_its_result(self) -> None:
         self.make(texts=("start it",), replies=(talk_reply(calls=(("run_task", {"task": "x"}),)), talk_reply("The job has finished now.")))
         await self.connect()

@@ -40,7 +40,10 @@ QWEN3_SPEAKERS = ("Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eri
 DEFAULT_VOICES = {QWEN3_TTS: f"{QWEN3_TTS}:Ryan", KOKORO: f"{KOKORO}:af_heart"}
 SAY_WORDS_PER_MINUTE = 175  # the rate Kokoro's speed 1.0 is taken to match
 WARM_UP_TEXT = "Hello."
-STREAM_INTERVAL_S = 0.32  # Qwen3-TTS audio per chunk; it makes ~3x real time, so the first chunk is ready in ~0.2 s
+# Only fixed, public acknowledgements. Cache PCM per engine, speaker and rate in RAM.
+FIXED_REPLIES = frozenset({"Started.", "Saved for later.", "Reminder set.", "Remembered.", "Saved and verified.",
+                           "Copied and verified.", "Skill cancelled."})
+STREAM_INTERVAL_S = 0.24  # Three 12.5 Hz codec frames per streaming chunk.
 
 
 def split_voice(voice: str) -> tuple[str, str] | None:
@@ -98,6 +101,7 @@ class MlxAudioSpeech:
         self._lock = threading.Lock()  # the model serves one thread at a time
         self._state: Any = None
         self._model_rate = OUT_RATE
+        self._fixed: dict[str, tuple[bytes, ...]] = {}
 
     async def load(self) -> None:
         await self._load()
@@ -151,6 +155,11 @@ class MlxAudioSpeech:
     async def stream(self, text: str) -> AsyncIterator[bytes]:
         """PCM16 LE mono at 24 kHz for one sentence, chunk by chunk. Closing it stops the model at its next chunk."""
         await self.load()
+        cache = self._fixed
+        if cached := cache.get(text):
+            for part in cached:
+                yield part
+            return
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[bytes | SpeechError | None] = asyncio.Queue()
         stop = threading.Event()
@@ -162,10 +171,23 @@ class MlxAudioSpeech:
         def run() -> None:
             try:
                 with self._lock:
+                    if stop.is_set():
+                        return
+                    # Another stream may have populated the cache while this worker waited.
+                    if cached := cache.get(text):
+                        for part in cached:
+                            put(part)
+                        return
+                    parts = []
                     for chunk in _chunks(self.engine, self._state, text, self.speaker, self.speed):
                         if stop.is_set():
                             return
-                        put(_pcm16([chunk], self._model_rate))
+                        pcm = _pcm16([chunk], self._model_rate)
+                        put(pcm)
+                        if text in FIXED_REPLIES:
+                            parts.append(pcm)
+                    if parts and not stop.is_set() and 0 < sum(map(len, parts)) <= 10 * OUT_RATE:
+                        cache[text] = tuple(parts)
             except Exception as exc:
                 put(SpeechError(f"{self.engine} could not speak the sentence ({type(exc).__name__})"))
             finally:
@@ -182,5 +204,6 @@ class MlxAudioSpeech:
 
     async def close(self) -> None:
         """Drop the model, so its memory is freed once a running sentence ends. A later call loads again."""
+        self._fixed = {}  # Detach any in-flight worker from the new cache.
         self._state = None
         self._load.reset()

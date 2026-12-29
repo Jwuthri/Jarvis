@@ -32,7 +32,8 @@ def distance(reference, actual):
 
 def metrics(tag, row):
     index = row["id"]
-    scorer = integration if index <= 11 else workspace if index <= 50 else extended
+    from tests.live.adaptive_voice import score as adaptive
+    scorer = integration if index <= 11 else workspace if index <= 50 else extended if index <= 100 else adaptive
     calls = row["calls"]
     # STOP overwrites the first transcript in the original harness. Exclude it from WER.
     reference = words(row["spoken"]) if index != 46 else []

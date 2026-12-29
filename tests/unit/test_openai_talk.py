@@ -133,7 +133,7 @@ class OpenAITalkTest(unittest.IsolatedAsyncioTestCase):
         await talk_model(MODEL).reply(MESSAGES, TOOLS)
         await talk_model(MODEL).reply(MESSAGES, [])
         first, second = self.openai.requests  # type: ignore[attr-defined]
-        self.assertEqual(first, {"model": MODEL, "messages": MESSAGES, "tools": TOOLS, "max_completion_tokens": 512})
+        self.assertEqual(first, {"model": MODEL, "messages": MESSAGES, "tools": TOOLS, "max_completion_tokens": 512, "reasoning_effort": "none"})
         self.assertEqual(second, {"model": MODEL, "messages": MESSAGES, "max_completion_tokens": 512})
 
     async def test_answer_usage_and_cost(self) -> None:

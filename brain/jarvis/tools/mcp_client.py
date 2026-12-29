@@ -153,6 +153,8 @@ class MCPClient:
                 fields = ", ".join(dict.fromkeys([*rule["args"], rule["equals"]]))
                 automatic.append(f"{s.name}/{name}({fields}) automatically calls {rule['read']}({keys})")
         hint = " Known argument names: " + ". ".join(automatic) if automatic and len(str(automatic)) < 500 else ""
+        if hint:
+            hint += " For a write with automatic verification, call only the write. Do not plan a separate read to verify it."
         if any(s.workspace and s.name == "workspace" for s in self.servers.values()):
             hint += " Start a background read immediately with this tool. A completion notification is included."
         return [
@@ -180,7 +182,7 @@ class MCPClient:
                 raise ToolFailure("No preliminary read requested. Use one note_save with automatic verification.")
             if call.get("tool") not in ("github_repo", "note_read", "note_save"):
                 return call
-            from jarvis.workspace_config import repository_arguments, note_read_arguments, conflicting_destination
+            from jarvis.workspace_config import repository_arguments, note_read_arguments, conflicting_destination, literal_draft
             try:
                 args = json.loads(call.get("arguments", "{}"))
             except (ValueError, RecursionError):
@@ -189,7 +191,8 @@ class MCPClient:
                 if call["tool"] == "note_save":
                     if conflicting_destination(args, text):
                         raise ToolFailure("Note name disagrees with the request. Nothing saved. Ask the user to spell it.")
-                    return call
+                    normalized = literal_draft(args, text)
+                    return call if normalized is args else {**call, "arguments": json.dumps(normalized)}
                 normalize = repository_arguments if call["tool"] == "github_repo" else note_read_arguments
                 args = normalize(args, text)
                 return {**call, "arguments": json.dumps(args)}

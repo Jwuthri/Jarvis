@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import re
+import resource
 import tempfile
 from pathlib import Path
 
@@ -126,9 +127,12 @@ def score(row):
 
 async def main():
     from tests.live.extended_voice import Extended, CASES as EXTRA, score as extra_score
+    from tests.live.adaptive_voice import Adaptive, CASES as NEW, score as adaptive_score
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
-    parser.add_argument("ids", nargs="*", type=int, choices=range(1,101))
+    parser.add_argument("ids", nargs="*", type=int, choices=range(1,201))
+    parser.add_argument("--profile", choices=["cloud","hybrid","local"], default="cloud")
+    parser.add_argument("--local-silence-ms", type=int, default=260, help="Local speech endpoint, including hybrid")
     args = parser.parse_args()
     ids = args.ids or list(range(1,101))
     if 10 in ids and 2 not in ids:
@@ -137,8 +141,17 @@ async def main():
     if (not re.fullmatch("[a-z0-9-]+",args.tag) or len(ids)!=len(set(ids))
             or any((OUT / f"{args.tag}-{i}.json").exists() for i in ids)):
         parser.error("Use a new tag and unique case IDs.")
-    meter = CostMeter(OUT, MODEL, LIVE_PRICES[MODEL])
+    if args.profile == "cloud":
+        meter = CostMeter(OUT, MODEL, LIVE_PRICES[MODEL])
+    else:
+        from tests.live.voice_profiles import ASR, LOCAL_VOICE_PRICE, components
+        meter = CostMeter(OUT, ASR, LOCAL_VOICE_PRICE)
+        engines = components(args.profile, args.local_silence_ms)
+        await engines["stt"].load()
+        await engines["tts"].load()
+        await engines["talk"].check()
     slots = asyncio.Semaphore(4)
+    incomplete = []
 
     async def trial(i):
         async with slots:
@@ -146,11 +159,12 @@ async def main():
                 raise RuntimeError("Cost cap reached")
             with tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
-                case = (Scenario if i <= 50 else Extended)(i, folder)
+                case = (Scenario if i <= 50 else Extended if i <= 100 else Adaptive)(i, folder)
                 try:
-                    row = await run(i, args.tag, meter, folder, scenario=case)
-                    print("SCORE",i,(score if i <= 50 else extra_score)(row),flush=True)
+                    row = await run(i, args.tag, meter, folder, scenario=case, profile=args.profile, silence_ms=args.local_silence_ms)
+                    print("SCORE",i,(score if i <= 50 else extra_score if i <= 100 else adaptive_score)(row),flush=True)
                 except Exception as exc:
+                    incomplete.append(i)
                     print("ERROR",i,type(exc).__name__,str(exc)[:120],flush=True)
 
     async def integrations():
@@ -159,12 +173,21 @@ async def main():
                 if i in ids:
                     if meter.capped:
                         raise RuntimeError("Cost cap reached")
-                    await run(i, args.tag, meter, Path(tmp))
+                    await run(i, args.tag, meter, Path(tmp), profile=args.profile, silence_ms=args.local_silence_ms)
     for i in ids:
         if i>11:
-            audio(i, (CASES + EXTRA)[i-12][0])
+            audio(i, (CASES + EXTRA + NEW)[i-12][0])
     audio(0, "Cancel everything.")
     await asyncio.gather(integrations(), *(trial(i) for i in ids if i>11))
+    usage = [resource.getrusage(kind) for kind in (resource.RUSAGE_SELF,resource.RUSAGE_CHILDREN)]
+    totals = dict(cpu_s=sum(r.ru_utime+r.ru_stime for r in usage),usd=meter.reading().session_usd)
+    if args.profile != "cloud":
+        import mlx.core as mx
+        totals["mlx_peak_mib"] = mx.get_peak_memory() / 2**20
+    (OUT/f"usage-{args.tag}.json").write_text(json.dumps(totals))
+    print("TOTAL", totals)
+    if incomplete:
+        raise RuntimeError(f"Replay incomplete for IDs {sorted(incomplete)}")
 
 
 if __name__ == "__main__":

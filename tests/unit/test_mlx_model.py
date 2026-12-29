@@ -145,6 +145,28 @@ class TranslationTest(unittest.TestCase):
 
 
 class EngineTest(unittest.TestCase):
+    @unittest.skipIf(importlib.util.find_spec("mlx_vlm") is None, "mlx-vlm is not installed")
+    def test_cached_system_forks_only_an_exact_system_prefix(self) -> None:
+        import mlx.core as mx
+
+        engine = mlx_model.Engine()
+        engine._processor = mock.Mock()
+        encode = engine._processor.tokenizer.encode
+        encode.side_effect = lambda text, **kw: list(text.encode())
+        engine._model = mock.Mock()
+        engine._model.language_model.make_cache.side_effect = lambda: [mock.Mock(state=mx.array([0]), cache=[1])]
+        self.assertEqual(engine._cached_system("user only"), {})
+        self.assertEqual(engine._cached_system("<|im_start|>system\nshort<|im_end|>"), {})
+        prefix = "<|im_start|>system\n" + "a" * 520 + "<|im_end|>"
+        first = engine._cached_system(prefix + "first question")["prompt_cache_state"]
+        first.cache[0].cache[0] = 2
+        second = engine._cached_system(prefix + "second question")["prompt_cache_state"]
+        self.assertEqual(second.cache[0].cache, [1])
+        self.assertEqual(second.token_ids, list(prefix.encode()))
+        engine._model.assert_called_once()
+        engine._cached_system(prefix.replace("aaa", "bbb"))
+        self.assertEqual(engine._model.call_count, 2)
+
     @unittest.skipIf(importlib.util.find_spec("mlx") is None, "mlx is not installed")
     def test_lora_layer_switches(self) -> None:
         import mlx.core as mx

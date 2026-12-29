@@ -263,7 +263,8 @@ public struct BrainStatus: Sendable, Equatable {
     public var currentPreset: Preset? {
         presets.first { preset in
             (preset.offline == nil || preset.offline == (offline ?? false)) && !preset.roles.isEmpty
-                && preset.roles.allSatisfy { role, chosen in roles[role]?.provider == chosen.provider && roles[role]?.model == chosen.model }
+                && preset.roles.allSatisfy { role, chosen in roles[role]?.provider == chosen.provider && roles[role]?.model == chosen.model
+                    && (chosen.voice == nil || roles[role]?.voice == chosen.voice) }
         }
     }
 

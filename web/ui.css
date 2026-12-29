@@ -810,6 +810,11 @@ button.root-add {
   font-size: 0.85rem;
 }
 
+button.settings-preset.recommended {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 button.settings-preset[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);

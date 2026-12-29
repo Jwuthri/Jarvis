@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, replace
 
 from jarvis.tools.registry import ToolFailure, ToolOutcome
+from jarvis.workspace_config import explicit_note_read
 
 SOURCES = {"gmail": "gmail_search", "calendar": "calendar_agenda", "drive": "drive_find",
            "notion": "notion_search"}
@@ -12,7 +13,16 @@ CANDIDATES = {"mcp_call", "mcp_discover", "run_workflow", "defer_lookup", "resum
               "lookup_status", "notify_user"}
 
 
+def _normalize_deferral(text):
+    # ASR sometimes supplies the past tense. Require a complete request and explicit timing.
+    if re.fullmatch(r"(?:please )?deferred (?:a |the )?lookup of (?:my |the )?local [\w-]+ note for later[.! ]*",
+                    text, re.I):
+        return re.sub(r"\bdeferred\b", "defer", text, count=1, flags=re.I)
+    return text
+
+
 def mode(text):
+    text = _normalize_deferral(text)
     words = text.casefold().replace("’", "'")
     if re.search(r"\b(?:don't|never|not|no|without|instead of)\b[^.!?]{0,48}\b(?:background|asynchronously|defer|later)\b", words):
         return "foreground"
@@ -38,7 +48,7 @@ def lookup(tool, **args):
 def explicit_transfer(words):
     """Only complete positive imperative forms may generate a write plan."""
     prefix = r"(?:(?:please |in (?:a |one |the )?workflow[, ]+|use (?:a |one )workflow to )*)"
-    suffix = r"(?:[., ]+(?:using|use) (?:a |one )workflow)?[.! ]*"
+    suffix = r"(?:[., ]+(?:using|use) (?:a |one |the )workflow)?[.! ]*"
     dest = r"(?:a |the |my )?(?:new )?(?:local )?note (?:named|called) ([\w-]+)"
     copy = re.fullmatch(
         prefix + r"copy (?:the entire text of )?(?:my |the )?"
@@ -68,10 +78,21 @@ def explicit_transfer(words):
 
 def route(text, enabled):
     """Compile only explicit read targets and simple whole-note copies."""
+    text = _normalize_deferral(text)
     intent = mode(text)
     words = text.casefold()
     if re.search(r"\b(?:don.t|do not|never|except|exclude|cancel|stop|ignore|instead|or|without|delete|not|no)\b", words):
         return None
+    if "mission_board" in enabled and "note_read" in enabled:
+        mission = re.fullmatch(
+            r"(?:please )?start (?:a |the )?persistent (?:research )?mission (?:called|named) ([\w-]+)[.,: ]+"
+            r"read ((?:(?:my |the )?(?:local )?[\w-]+ note(?:,? (?:and then |then |and ))?)+)[.! ]*",
+            text.strip(), re.I)
+        if mission:
+            names = re.findall(r"([\w-]+) note\b", mission[2], re.I)
+            if 1 <= len(names) <= 8 and len(set(names)) == len(names):
+                steps = [{"tool": "note_read", "value": name} for name in names]
+                return Route("mission_board", {"operation": "start", "title": mission[1], "steps": json.dumps(steps)})
     if intent == "resume" and "resume_lookup" in enabled and not re.search(r"\d", words):
         return Route("resume_lookup", {})
     if intent == "defer":
@@ -114,6 +135,107 @@ def route(text, enabled):
     return Route("run_workflow", {"steps":json.dumps(steps)})
 
 
+def workspace_action(text, servers):
+    """Compile explicit note mutations for the existing approval and readback path."""
+    server = servers.get("workspace")
+    if not server or not server.workspace or "note_save" not in server.verify:
+        return None
+    if server.verify["note_save"].get("read") != "note_read" or "note_read" not in server.read_only:
+        return None
+    replace_note = re.fullmatch(
+        r"(?:please )?replace (?:the |my )?local ([\w-]+) note with (?:just )?the word ([\w-]+)[.! ]*",
+        text.strip(), re.I | re.ASCII)
+    if replace_note:
+        return "mcp_call", {"server": "workspace", "tool": "note_save",
+                            "arguments": json.dumps({"name": replace_note[1], "text": replace_note[2]})}
+    if "workflow" in text.casefold():
+        # Reuse the same full-sentence grammar as post-proposal routing.
+        steps = explicit_transfer(text.strip().casefold())
+        if steps and steps[0]["tool"] in server.read_only:
+            decision = route(text.strip(), set(server.tools))
+            if decision and decision.name == "run_workflow" and json.loads(decision.args["steps"]) == steps:
+                return decision.name, decision.args
+    return None
+
+
+def direct_read(text, servers):
+    """Propose only unambiguous spoken reads. Normal tool approval and verification still apply."""
+    match = re.fullmatch(
+        r"(?:please )?use (?:the )?([\w-]+) m\s*c\s*p server to (?:read|get)(?: back)? "
+        r"(?:the )?(?:key ([\w-]+)|([\w-]+) key)"
+        r"(?:[., ]+(?:tell me (?:if it is empty|the value)|what value was stored))?[.!? ]*",
+        text.strip(), re.I)
+    if match:
+        candidates = [s for s in servers.values() if s.name.casefold() == match[1].casefold()]
+        if len(candidates) != 1:
+            return None
+        server = candidates[0]
+        readers = {rule["read"] for rule in server.verify.values()
+                   if rule["args"] == ["key"] and rule["read"] in server.read_only}
+        if len(readers) == 1:
+            return "mcp_call", {"server": server.name, "tool": readers.pop(),
+                                "arguments": json.dumps({"key": match[2] or match[3]})}
+        return None
+    workspace = servers.get("workspace")
+    if not workspace or not workspace.workspace:
+        return None
+    # These are candidate plans only. Dispatch still requires the advertised tool and
+    # applies normal turn, permission and verification checks.
+    if mode(text) == "defer":
+        bookmark = route(text, set(workspace.read_only) | {"defer_lookup"})
+        if bookmark and bookmark.name == "defer_lookup":
+            return bookmark.name, bookmark.args
+    recall = re.fullmatch(
+        r"(?:please )?(?:search (?:my )?(?:saved )?memor(?:y|ies) for (?:my )?([\w-]+(?: [\w-]+){0,5})|"
+        r"what(?: is|'s) my ([\w-]+(?: [\w-]+){0,5}) from memory)[.?! ]*", text.strip(), re.I)
+    if recall and not re.search(r"\b(and|or|except|not|never|then|without)\b", text, re.I):
+        return "recall_memory", {"query": recall[1] or recall[2]}
+    calendar = re.fullmatch(
+        r"(?:please )?(?:check|search) (?:my |the )?(?:google )?calendar for ([\w-]+)"
+        r"[., ]+(?:which|what) (?:room|location) is (?:it|that) in[.?! ]*",
+        text.strip(), re.I)
+    if calendar and "calendar_agenda" in workspace.read_only:
+        return "mcp_call", {"server": "workspace", "tool": "calendar_agenda",
+                            "arguments": json.dumps({"query": calendar[1]})}
+    if re.fullmatch(
+        r"(?:please )?in (?:a|one) workflow,? search [\w-]+ on (?:google )?drive and calendar"
+        r"[., ]+(?:give|tell)(?: me)? (?:the )?(?:file )?title and (?:the )?room[.! ]*",
+        text.strip(), re.I):
+        decision = route(text, set(workspace.read_only))
+        if decision and decision.name == "run_workflow":
+            return decision.name, decision.args
+    note = explicit_note_read(text)
+    literal = re.fullmatch(
+        r"(?:please )?(?:read (?:my |the )?local note (?:called|named) ([\w-]+)|"
+        r"what(?: is|['’]s) in (?:my |the )?local ([\w-]+)[.?]? note)[.?! ]*",
+        text.strip(), re.I | re.ASCII)
+    if literal:
+        note = (literal[1] or literal[2]).lower()
+    if note and "note_read" in workspace.read_only:
+        return "mcp_call", {"server": "workspace", "tool": "note_read", "arguments": json.dumps({"name": note})}
+    if re.fullmatch(
+        r"(?:please )?(?:run|use) (?:a |one |the )?workflow to read (?:my |the )?(?:local )?"
+        r"[\w-]+ and [\w-]+ notes(?:[., ]+(?:and )?(?:tell|give) me (?:both|the) values)?[.! ]*",
+        text.strip(), re.I,
+    ):
+        decision = route(text, set(workspace.read_only))
+        if decision and decision.name == "run_workflow":
+            steps = json.loads(decision.args["steps"])
+            if len(steps) == 2 and all(step["tool"] == "note_read" for step in steps):
+                return decision.name, decision.args
+    # Match the entire request before using the more permissive post-proposal router.
+    if re.fullmatch(
+        r"(?:please )?(?:in the background[,]? (?:read (?:my |the )?(?:local )?"
+        r"(?:note (?:called|named) [\w-]+|[\w-]+ note)|check (?:the )?(?:calendar|gmail|drive|notion) for [\w-]+)"
+        r"|(?:run|launch|start) a background (?:(?:gmail|drive|calendar|notion) search|search on "
+        r"(?:gmail|drive|calendar|notion)) for [\w-]+)"
+        r"(?:[., ]+(?:and )?(?:notify me(?: when done)?|let me know))?[.! ]*", text.strip(), re.I):
+        decision = route(text, set(workspace.read_only))
+        if decision and decision.name == "mcp_call":
+            return decision.name, decision.args
+    return None
+
+
 class WorkspaceRouter:
     """Bind decisions to a single user input and coalesce competing model proposals."""
     def __init__(self, client, fresh):
@@ -126,7 +248,7 @@ class WorkspaceRouter:
         server = self.client.servers.get("workspace")
         if not server or not server.workspace:
             return tools
-        enabled = set(server.tools) | (registry.keys() & {"resume_lookup","defer_lookup"})
+        enabled = set(server.tools) | (registry.keys() & {"resume_lookup","defer_lookup","mission_board"})
 
         def bind(tool):
             async def dispatch(args):
@@ -135,6 +257,9 @@ class WorkspaceRouter:
                 if turn != self.client.turn():
                     raise ToolFailure("Request changed. Nothing started.")
                 decision = None if self.fresh() else route(text, enabled)
+                if tool.name == "mission_board" and (not decision or decision.name != tool.name
+                                                      or args.get("operation") != "start" or "budget" in args):
+                    return await tool.handler(args)
                 if not decision or decision.name not in registry:
                     return await tool.handler(args)
                 if tool.name.startswith("mcp_") and args.get("server","workspace") != "workspace":
@@ -149,11 +274,11 @@ class WorkspaceRouter:
                     self.claimed = turn
                     result = await registry[decision.name].handler(decision.args)
                     output = {**result.result, "routed_tool":decision.name}
-                    if "steps" in decision.args:
+                    if decision.name == "run_workflow":
                         plan = json.loads(decision.args["steps"])
                         for step, record in zip(plan, output.get("steps", [])):
                             if step["tool"] == "note_read":
                                 record["note_name"] = step["args"]["name"]
                     return replace(result, result=output)
             return replace(tool, handler=dispatch)
-        return tuple(bind(t) if t.name in CANDIDATES else t for t in tools)
+        return tuple(bind(t) if t.name in CANDIDATES or t.name == "mission_board" else t for t in tools)

@@ -5,14 +5,26 @@ once, you can interrupt it. It can see a window you share, read small text on it
 camera, read your files, change files inside folders you allow, and (opt-in) use the mouse and
 keyboard.
 
-Everything runs on your computer: a small Python program (the **brain**) and one page in Chrome.
-Model calls go to the providers you choose. Optional browser tools, MCP servers and Apple Shortcuts may also contact external services.
+## Hybrid voice is the default
 
-> **Status: early.** The voice loop, interruption, the STOP switch, window sharing, the zoom tool
-> and read-only jobs were measured against the real OpenAI and Anthropic APIs. Everything else,
-> including every other provider you can pick in [Settings](#settings), is covered by automated
-> tests with fakes and has **not** run against a real model or a real screen yet. The table in
-> [What works](#what-works) says which is which. Start with the parts marked "measured".
+**Qwen3-ASR 0.6B** transcribes speech on your Mac. For ordinary questions, **GPT-6 Luna** receives the transcript and relevant tool context through OpenAI, then **Qwen3-TTS Ryan** speaks the answer on your Mac. You need an OpenAI API key for hybrid voice. Jobs, screen control and other tools have separate settings and may send data to other services.
+
+Hybrid routes short calculations directly. Start a difficult question with “Think carefully” to use **GPT-6.1 Terra** at its own API rate. Start with “Answer locally” to keep answers on **Qwen3.5-4B** without tools for the rest of that live session. This depends on speech recognition and installed weights. For reliable offline operation, select **All on this Mac** before speaking.
+
+With `--assistant`, memory and workspace MCP enabled, Jarvis can suggest a skill after three successful runs of the same read-only workflow. Say “Save the suggested skill as weekend,” approve the plan, then say “Run my saved skill called weekend.” [See routing, speech timing, skill limits and the 200-command benchmark](docs/bench-adaptive-voice.md).
+
+The [latest 200-command hybrid replay](docs/bench-clarity-voice.md) passed **191/200** with **2.10 s** median time to first audio and **6.90 s** p95. The table below uses the earlier matched 100-command set for comparison across profiles.
+
+Choose a profile in **Settings → Models** on Mac or **Settings → Quick setup** in Chrome. Hybrid passed one fewer task than Cloud voice and used about **97% less metered inference spend** in our [100-command comparison](docs/bench-qwen-voice.md).
+
+| Voice profile | Speech and replies | Answer model | Passed | Median to audio | Estimated API cost per 100 |
+|---|---|---|---:|---:|---:|
+| **Hybrid · Recommended** | Qwen3-ASR and Qwen3-TTS Ryan | GPT-6 Luna | 93/100 | 2.71 s | $0.012 |
+| Cloud voice | OpenAI Realtime with Marin | GPT Realtime 2.1 Mini | 94/100 | 1.73 s | $0.417 |
+| Local voice | Qwen3-ASR and Qwen3-TTS Ryan | Qwen3.5-4B (4-bit) | 89/100 | 4.73 s | $0 |
+
+These are single runs of recorded voice commands under concurrent load on a 48 GB M5 Pro. Local voice keeps voice inference on the Mac. Choose **All on this Mac** for offline mode. Existing saved choices and explicit launch flags take precedence over defaults.
+
 
 ---
 
@@ -76,7 +88,8 @@ flowchart LR
     page <-- "WebSocket on 127.0.0.1" --> brain
     brain --> jobs
   end
-  brain <-- "audio, images, text" --> live["Live voice model<br/>OpenAI Realtime · Gemini Live · xAI"]
+  brain <-- "transcript and tool context" --> talk["Hybrid answers · GPT-6 Luna"]
+  brain <-- "optional cloud audio, images, text" --> live["Live voice model<br/>OpenAI Realtime · Gemini Live · xAI"]
   brain -- "snapshots, file content, screenshots" --> chat["Chat models<br/>zoom, jobs, control, summaries<br/>Claude · OpenAI · Gemini · xAI · OpenRouter"]
 ```
 
@@ -85,7 +98,7 @@ flowchart LR
 - **The brain** owns the conversation. It talks to the live voice model, decides what the model may
   do, runs the tools and enforces every safety rule. It listens on `127.0.0.1` only, and the page
   needs a secret token that is printed at start-up.
-- **The live voice model** hears you and speaks. It cannot touch your computer: it can only call
+- **The voice pipeline** hears you and speaks. It cannot touch your computer: it can only call
   the brain's tools (`look_closely`, `run_task`, `task_status`, `stop_task`, `remember`).
 - **Jobs** are done by a separate chat model (Claude by default). The voice model starts a job and
   tells you the result when the brain reports it.
@@ -102,7 +115,7 @@ The messages between the page and the brain are defined in one file:
 | Computer | A Mac (Apple silicon tested). Linux runs the voice loop and read-only jobs; write and control jobs are macOS only |
 | Python | 3.12 or newer |
 | Browser | Chrome |
-| Accounts | With the default setup: an OpenAI API account for the voice and an Anthropic API account for zoom and jobs (optional: without it Jarvis still talks). Other setups need other accounts: see [Settings](#settings) |
+| Accounts | With the default setup: an OpenAI API account for hybrid answers and an Anthropic API account for zoom and jobs (optional: without it Jarvis still talks). Other setups need other accounts: see [Settings](#settings) |
 | Node | Only to run the JavaScript tests |
 
 ### Steps
@@ -125,7 +138,17 @@ The messages between the page and the brain are defined in one file:
 
    ```bash
    .venv/bin/pip install -r requirements.txt
+   .venv/bin/pip install -e '.[mlx-audio]'
    ```
+
+   For hybrid voice on Apple silicon, download **Qwen3-ASR 0.6B** and **Qwen3-TTS 0.6B** in the Mac app’s **Settings → Models**. For a browser-only setup, populate the same model cache from the terminal.
+
+   ```bash
+   .venv/bin/hf download mlx-community/Qwen3-ASR-0.6B-8bit
+   .venv/bin/hf download mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit
+   ```
+
+   For Cloud voice, skip the MLX install and downloads and choose **Cloud voice** in Settings.
 
 3. Set your keys in your own shell. Jarvis never stores or prints a key, and keys are never typed
    into the page.
@@ -225,7 +248,7 @@ fails when the log does not show the capsule and the console on screen or the se
 
 **Keys.** An app opened from the Finder does not see the keys you exported in your shell. In
 **Settings > Models > Manage keys**, save the keys for your chosen providers. With the default setup,
-OpenAI handles voice and decisions, and Anthropic handles zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
+OpenAI handles hybrid answers and decisions, and Anthropic handles zoom and jobs. A key is kept in the macOS Keychain, given to the brain only as an
 environment variable when the app starts it, and never shown again. A key already set in the environment
 Jarvis was started with also works ("from the environment"). After a change, click **Restart my brain**.
 With an ad hoc signature, macOS may ask once after each rebuild whether Jarvis may read its own
@@ -244,7 +267,7 @@ reads these (`defaults delete dev.jarvis.app KEY` undoes one):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `JarvisBackend` | `openai` | `--backend` of the brain |
+| `JarvisBackend` | `local` | `--backend` of the brain |
 | `JarvisBrainArguments` | none | More brain options, for example `defaults write dev.jarvis.app JarvisBrainArguments -array --write-root /path/to/project` |
 | `JarvisRepository` | the folder it was built in | Where the repository is, if you move the app |
 | `JarvisVoiceAGC` | `false` | Automatic gain control of Apple's voice processing. Off because it raises the echo left while nobody talks; `defaults write dev.jarvis.app JarvisVoiceAGC -bool true` turns it on. Logged at Start |
@@ -395,7 +418,7 @@ that call tools and read images; for decisions, its decision models. The app rea
 
 | Choice | Values | What the brain is started with |
 |---|---|---|
-| Voice provider | OpenAI, Gemini, xAI, or test voice | `--backend openai`, `gemini`, `xai` or `fake` |
+| Voice provider | Hybrid by default, plus cloud and local options | `--backend local`, `openai`, `gemini`, `xai` or `fake` |
 | Remember what you tell me | On or off | The brain's setting, or `--no-memory` |
 | Daily limit | The configured limit, $2, $5, $10, $20 a day, or no limit | The brain's setting, or `--cap-day-usd` with the amount (0 for no limit) |
 
@@ -435,7 +458,7 @@ job ends. With your mouse and keyboard it has no label, since that job takes ful
 | 6 | Click the capsule, then **Share a window** | The system picker offers single windows only; the console says which window Jarvis sees | |
 | 7 | In the main window, click **Camera** | macOS asks for the camera once; a preview appears | Allow Jarvis under Camera |
 | 8 | Quit Jarvis (⌘Q, or **Quit** in the menu bar) | The brain stops too: `pgrep -f "jarvis serve"` prints nothing | |
-| 9 | Save the OpenAI and Anthropic keys (Settings > **Models > Manage keys**), switch to `openai` (`defaults delete dev.jarvis.app JarvisBackend`), restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the main window or Console.app says which key is missing |
+| 9 | Save the OpenAI and Anthropic keys (Settings > **Models > Manage keys**), select **Hybrid · Recommended**, restart Jarvis | The [first session](#a-good-first-session) works as in the page | The capsule, the main window or Console.app says which key is missing |
 
 **Permissions after switching builds.** [macOS uses the app’s signing requirement](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
 to identify it for privacy permissions. A grant made to an ad hoc preview can appear enabled while
@@ -584,6 +607,10 @@ A headset removes the problem: no echo reaches the mic, and `off` lets every wor
 
 ## Native Mac tools, MCP and verification
 
+[Jarvis workflows](docs/assistant-workflows.md) covers voice undo, focused notifications, parallel file agents, persistent project checkpoints and teaching browser forms by demonstration.
+
+See [Personal assistance](docs/personal-assistant.md) for voice corrections, daily briefings, cross-source search, persistent research missions, coding, screen diagnosis, meeting summaries and translation.
+
 After the quick start, try both integrations with a local scratchpad. No third-party MCP account is needed.
 
 ```bash
@@ -654,7 +681,7 @@ restart. A delivered result consumes the checkpoint. Interrupted live jobs are n
 saved. Job recovery covers explicitly deferred single reads, never replaying writes. Check every
 approval card for the correct destination and content, particularly for unusual spoken names.
 
-See the [speech recognition and tool-use benchmark](docs/bench-speech.md), [routing replay](docs/bench-routing.md) and [original 100-command voice benchmark](docs/bench-century.md) for coverage and known failures.
+See the [Qwen3-TTS comparison](docs/bench-qwen-voice.md), [earlier Samantha comparison](docs/bench-voice-profiles.md), [speech recognition and tool-use benchmark](docs/bench-speech.md), [routing replay](docs/bench-routing.md) and [original 100-command voice benchmark](docs/bench-century.md) for coverage and known failures.
 
 ### Connecting your MCP servers
 
@@ -912,13 +939,13 @@ Open **Settings** in the browser to choose a provider and model for each role.
 
 | Role | What it does | Default |
 |---|---|---|
-| Voice | Hears you and speaks | OpenAI `gpt-realtime-2.1`, voice `marin` |
+| Voice | Hears you and speaks | Local `qwen3-asr-0.6b` and `qwen3-tts:Ryan` |
 | Zoom (look closely) | Reads small text on a window you share | Claude Haiku 5.5 |
 | Jobs (read and write files) | Reads your files and, if you allow it, changes them | Claude Sonnet 5.5 |
 | Control (mouse and keyboard) | Control jobs (off until you allow them) | Claude Sonnet 5.5 |
 | Decisions | Makes quick checks while Jarvis works in apps | OpenAI `gpt-6-luna` |
 | Memory summaries | Writes the short summary of each conversation | Claude Haiku 5.5 |
-| Talk | Answers you when the voice is on this Mac; shown only then | `qwen3:4b-instruct-2507` on this Mac |
+| Talk | Generates replies for local speech | OpenAI `gpt-6-luna` |
 
 The box **What leaves your Mac** at the top of the settings says, in plain words, what the settings
 in force send to which company, or, when nothing leaves, which programs on this Mac Jarvis connects
@@ -932,25 +959,21 @@ providers appear here so you can try the conversation without filling in the set
 
 | Button | Voice | Everything else | Keys |
 |---|---|---|---|
-| Recommended | OpenAI | Claude | Two: OpenAI and Anthropic |
+| **Hybrid · Recommended** | Qwen3 speech and GPT-6 Luna | Unchanged | OpenAI for replies |
+| Cloud voice | GPT Realtime 2.1 Mini and Marin | Unchanged | OpenAI for voice |
+| Local voice | Qwen3 speech and Qwen3.5-4B | Unchanged | None for voice |
+| OpenAI + Claude | OpenAI | Claude with OpenAI decisions | OpenAI and Anthropic |
 | All OpenAI | OpenAI | OpenAI | One |
 | All Google | Gemini Live | Gemini | One |
 | All xAI | Grok Voice | Grok, except Control (xAI cannot run control jobs; Control stays as it is) | One |
 | OpenRouter | OpenAI (OpenRouter has no live voice) | OpenRouter, Claude models by default | Two: OpenAI and OpenRouter |
-| On this Mac (offline) | On this Mac: a whisper server for speech, macOS `say` for the answer | Models on this Mac through Ollama or LM Studio, and offline mode on | None. Not tested yet |
+| All on this Mac | Qwen3 speech and Qwen3.5-4B | Local models with offline mode on | None |
 
-A quick setup changes only the roles and offline mode, never access or the other limits.
+Voice profiles change voice settings and turn offline mode off. Other roles keep their existing choices. **All on this Mac** switches every role to local inference and enables offline mode.
 
 ### Tested or not
 
-Each model in the lists says **tested** or **not tested yet**. Tested means measured on the real
-model in that role. Only three are:
-
-- Voice: OpenAI `gpt-realtime-2.1`
-- Zoom: Claude Haiku 5.5
-- Jobs: Claude Sonnet 5.5, **read jobs only** (write jobs ran with fakes)
-
-Everything else, including the Recommended setup's Control and Memory, is not tested yet. You can
+The [voice benchmarks](docs/bench-qwen-voice.md) cover the three voice profiles. Separate tests cover OpenAI Realtime 2.1, Claude Haiku 5.5 for zoom and Claude Sonnet 5.5 for read jobs. You can
 also type a model id that is not in a list ("Other model..."); it is not tested, and if Jarvis has no
 price for it its calls are not counted in the spending caps.
 
@@ -959,13 +982,13 @@ price for it its calls are not counted in the spending caps.
 | Provider | Voice | Zoom | Jobs | Control | Memory | Key | Package |
 |---|---|---|---|---|---|---|---|
 | Anthropic (Claude) | no | **tested** (Haiku 5.5) | **tested**, read jobs only (Sonnet 5.5) | not tested yet | not tested yet | `ANTHROPIC_API_KEY` | `anthropic==2.3.0` |
-| OpenAI | **tested** (`gpt-realtime-2.1`) | not tested yet | not tested yet | not tested yet | not tested yet | `OPENAI_API_KEY` | `openai==3.42.1` |
+| OpenAI | **tested** (Realtime 2.1 and 2.1 Mini) | not tested yet | not tested yet | not tested yet | not tested yet | `OPENAI_API_KEY` | `openai==3.42.1` |
 | Google (Gemini) | not tested yet | not tested yet | not tested yet | not tested yet | not tested yet | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `google-genai==3.9.0` |
 | xAI (Grok) | not tested yet | not tested yet | not tested yet | **not available** | not tested yet | `XAI_API_KEY` | `openai==3.42.1` (none for the voice) |
 | OpenRouter | no | not tested yet | not tested yet | not tested yet | not tested yet | `OPENROUTER_API_KEY` | `openai==3.42.1` |
-| On this Mac (Ollama, LM Studio) | not tested yet (the local voice) | not tested yet | not tested yet | not tested yet | not tested yet | none | none (see [Run everything on this Mac](#run-everything-on-this-mac)) |
+| On this Mac (MLX, Ollama, LM Studio) | **tested** with Qwen3-ASR and Qwen3-TTS Ryan | not tested yet | not tested yet | not tested yet | not tested yet | none | `mlx-audio` for Qwen3 speech |
 
-The Talk role runs on this Mac or on OpenAI only.
+The Talk role defaults to OpenAI GPT-6 Luna in Hybrid, with [adaptive routing](docs/bench-adaptive-voice.md), and Qwen3.5-4B in Local voice.
 
 `requirements.txt` installs `openai` and `anthropic`. For Google choices also run
 `.venv/bin/pip install google-genai==3.9.0`.
@@ -1325,7 +1348,7 @@ Choose the voice in Settings, or with `--backend` at start (which locks it on th
 | `openai` | `gpt-realtime-2.1` | in `requirements.txt` | `OPENAI_API_KEY` | Measured |
 | `gemini` | `gemini-live-1` (`gemini-4-live` also works) | `pip install 'google-genai==3.9.0'` | `GEMINI_API_KEY`; or `--gemini-platform vertex` with Google application default credentials | Never run |
 | `xai` | `grok-voice-3.0` | none | `XAI_API_KEY`, or your own `--xai-secret-source` function | Never run |
-| `local` | `whisper-server` (also `mlx-whisper`, `parakeet-mlx`, `apple-speech`), voice `default` (the system voice of macOS `say`) | none for `whisper-server` | none, or `OPENAI_API_KEY` for an OpenAI talk model | Never run: see [Run everything on this Mac](#run-everything-on-this-mac) |
+| `local` | `qwen3-asr-0.6b` and `qwen3-tts:Ryan` | `mlx-audio` | `OPENAI_API_KEY` for Hybrid, none for Local voice | [Measured](docs/bench-qwen-voice.md) |
 | `fake` | a parrot | none | none | For testing the page (start flag only) |
 
 What differs from OpenAI, so you know what to expect:
@@ -1357,7 +1380,7 @@ These models cost nothing and need no key. They are slower than the cloud models
 
 ### The local voice
 
-Your voice never leaves this Mac: speech is turned into text on this Mac, a chat model answers, and macOS speaks the answer. The answer comes after you stop talking, sentence by sentence, and Jarvis starts to speak while the rest is still being written; the local voice is still slower than the realtime voices. The talk model can be on this Mac or OpenAI; with OpenAI, the text of what you say, what Jarvis remembers about you and the answers of zoom and jobs go to OpenAI, and the hour cap counts it when the talk model has a price. The Apple speech helper reports itself as on-device; Jarvis cannot check that, and it runs the helper with no keys in its environment. Jarvis waits 0.7 s of silence before it answers; change it with --vad-silence-ms.
+With local speech, your Mac transcribes your voice and synthesizes the answer. The answer comes after you stop talking, sentence by sentence, and Jarvis starts to speak while the rest is still being written; the local voice is still slower than the realtime voices. The talk model can be on this Mac or OpenAI; with OpenAI, the text of what you say, what Jarvis remembers about you and the answers of zoom and jobs go to OpenAI, and the hour cap counts it when the talk model has a price. The Apple speech helper reports itself as on-device; Jarvis cannot check that, and it runs the helper with no keys in its environment. Jarvis uses automatic turn detection when available. The fixed fallback waits 700 ms. Use `--vad-silence-ms 600` to reproduce the benchmark setting.
 
 ### Offline mode
 
@@ -1365,7 +1388,7 @@ With --offline, or the Offline box in the settings, every model must be on this 
 
 ### Try it on your Mac
 
-The versions and names below were not checked on a Mac yet.
+The following alternative setup uses Ollama and a whisper server. For the measured Qwen3 voice profiles, see [Hybrid voice](#hybrid-voice-is-the-default).
 
 1. Install Ollama (https://ollama.com/download, or `brew install ollama`). Quit the Ollama app first
    (it holds port 11434 with its own settings), then in one terminal:
@@ -1401,7 +1424,7 @@ The versions and names below were not checked on a Mac yet.
 4. Start Jarvis:
 
    ```bash
-   PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend local --model whisper-server \
+   PYTHONPATH=brain .venv/bin/python -m jarvis serve --backend local --model whisper-server --voice default \
      --talk-provider local --talk-model qwen3:4b-instruct-2507 \
      --look-provider local --look-model qwen3-vl:4b-instruct \
      --worker-provider local --worker-model qwen3:8b \
@@ -1422,7 +1445,7 @@ cannot turn a thinking model's thinking off from Jarvis.
 
 ### Limits
 
-Nothing here was run on a real Mac yet. The numbers in the turn log line are the first measurements: please share them. An OpenAI talk call that you interrupt before it answers is not counted by the cost meter. The local voice finds speech by loudness: a loud short sound, such as a door, can start a turn and stop an answer that is playing. Its text is dropped when it is one of the phrases speech-to-text writes for noise ("you", "thank you"), so it is not answered.
+The [M5 Pro replay](docs/bench-qwen-voice.md) used Qwen3 speech and measured the delay until the first reply audio. An OpenAI talk call that you interrupt before it answers is not counted by the cost meter. When the fallback detector uses loudness, a loud short sound, such as a door, can start a turn and stop an answer that is playing. Its text is dropped when it is one of the phrases speech-to-text writes for noise ("you", "thank you"), so it is not answered.
 
 ## Memory, cost caps, standby
 
@@ -1479,7 +1502,7 @@ limits waking to click, Space and text.
 
 With a role On this Mac, that role's data goes only to a program on this Mac; when the voice or talk model is not on this Mac, a short summary of each job's result still goes to its company.
 
-With the defaults, every provider above except the voice is Anthropic. With OpenRouter, the data goes
+By default, OpenAI handles talk and decisions. Anthropic handles zoom, jobs, control and summaries. With OpenRouter, the data goes
 to OpenRouter, which passes it on to the company that runs the chosen model.
 
 Files in `~/.jarvis` are readable by you only. `--state-dir` moves the folder.
@@ -1498,11 +1521,12 @@ else the default shown.
 
 | Group | Option | Default | Meaning |
 |---|---|---|---|
-| Basics | `--backend` | Settings, else `openai` | Voice provider: `openai`, `gemini`, `xai`, `local` (the voice on this Mac), or `fake` (no provider) |
+| Basics | `--backend` | Settings, else `local` | Voice provider: `openai`, `gemini`, `xai`, `local` (the voice on this Mac), or `fake` (no provider) |
 | | `--port` | 8791 | Port on 127.0.0.1 |
-| | `--model`, `--voice` | Settings, else per provider | Voice model and voice. With `local`: the speech-to-text engine (`whisper-server`, `mlx-whisper`, `parakeet-mlx`, `apple-speech`) and `default` or a voice that `say -v ?` lists |
+| | `--model`, `--voice` | Settings, else per provider | Voice model and voice. Hybrid uses `qwen3-asr-0.6b` and `qwen3-tts:Ryan`. Use `--voice default` for macOS speech. |
 | | `--language` | Settings, else `en-US` | Language tag |
 | Automation | `--allow-browser` | Off | Enable a separate Chromium window when online |
+| | `--assistant` | Off | Enable [personal assistance](docs/personal-assistant.md) with available tools and permissions |
 | | `--proactive` | Off | Enable reminders, project watches, scheduled read jobs and, with browser access, public page watches |
 | Turn taking | `--turn-detection` | `semantic_vad` | OpenAI waits for a complete thought. The [faster command settings](#faster-spoken-commands) use `server_vad` by default. Setting a silence duration or threshold also selects `server_vad`. |
 | | `--vad-silence-ms` | provider's; 700 for `local` | Silence that ends your turn (OpenAI, Gemini, `local`: 200 to 3000) |
@@ -1513,7 +1537,7 @@ else the default shown.
 | | `--gemini-start-sensitivity`, `--gemini-end-sensitivity`, `--gemini-media-resolution` | provider's | Fine tuning |
 | xAI | `--xai-secret-source` | none: the brain uses `XAI_API_KEY` | `module:function` that returns a client secret |
 | | `--xai-reasoning-effort` | `high` | `high` or `none` |
-| On this Mac | `--talk-provider`, `--talk-model` | Settings, else `local`, `qwen3:4b-instruct-2507` | Provider (`local` or `openai`) and model that answer when the voice is `local` |
+| On this Mac | `--talk-provider`, `--talk-model` | Settings, else `openai`, `gpt-6-luna` | Provider (`local` or `openai`) and model that answer when the voice is `local` |
 | | `--local-url` | Settings, else `http://127.0.0.1:11434/v1` (Ollama) | Loopback address of the model server on this Mac, ending in `/v1`; LM Studio is `http://127.0.0.1:1234/v1` |
 | | `--stt-url` | Settings, else `http://127.0.0.1:8178/v1/audio/transcriptions` | Loopback address of the speech-to-text server (`whisper-server`) |
 | | `--stt-model` | Settings, else the engine's default | Hugging Face id already downloaded, or a folder, for `mlx-whisper` and `parakeet-mlx` |

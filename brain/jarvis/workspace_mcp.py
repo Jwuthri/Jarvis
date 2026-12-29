@@ -81,6 +81,7 @@ async def calendar_agenda(query: str = "") -> dict[str, Any]:
                          params={"timeMin": datetime.now(timezone.utc).isoformat(), "q": query,
                                  "singleEvents": "true", "orderBy": "startTime", "maxResults": 6})
     return {"events": [{"title": e.get("summary", "")[:160], "start": e["start"].get("dateTime") or e["start"].get("date"),
+                        "end": e.get("end", {}).get("dateTime") or e.get("end", {}).get("date"),
                         "location": e.get("location", "")[:160]} for e in data.get("items", [])[:6]]}
 
 

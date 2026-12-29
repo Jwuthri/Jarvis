@@ -1527,6 +1527,37 @@ class ElementTableTest(unittest.TestCase):
 
 
 class DeciderTest(unittest.IsolatedAsyncioTestCase):
+    async def test_local_unrelated_control_needs_an_independent_match(self) -> None:
+        model = Mock()
+        live = LiveControl(Mock(), LiveModel(), model, mode="background", denied=frozenset(),
+                           elements=None, show=AsyncMock(), user_inputs=lambda: 1, last_user_text=lambda: "",
+                           audit=Mock())
+        table = ElementTable([Element("AXButton", "Inbox", 0, 0, 30, 25)],
+                             Frame(ImageSize(100, 100), ScreenSize(100, 100)))
+        live._table = table
+        backend = "local:selfjev-4b-vision"
+        picked = decide.Answer("target", "choice", choice=table.options()[0], backend=backend)
+        for text, confidence, expected in [("Show incoming mail", .9, 1), ("Translate the email", .2, None)]:
+            check = decide.Answer("matches_action", "predicate", probability=confidence, backend=backend)
+            model.decide = AsyncMock(side_effect=[[picked], [check]])
+            self.assertEqual(await live._choose(text, [1], allow_none=True), expected)
+            self.assertEqual(model.decide.await_args.kwargs["state"], {"control": "Inbox"})
+        model.decide = AsyncMock(return_value=[picked])
+        self.assertEqual(await live._choose("Open Inbox", [1], allow_none=True), 1)
+        model.decide.assert_awaited_once()
+
+    async def test_abstention_instruction_only_when_offered(self) -> None:
+        labels = ['#1 button "Save"', '#2 button "Save as"']
+        self.assertNotIn("none of these", decide.target(labels).instructions)
+        optional = decide.target([*labels, "none of these"])
+        self.assertIn("none of these", decide._wire_question(optional)["instructions"])
+        self.assertEqual(optional.options, (*labels, "none of these"))
+        post = AsyncMock(return_value={"answers": [{"type": "choice", "name": "target", "choice": labels[0]}]})
+        await decide.OpenAIDecider("sk-test", post=post).decide([optional], text="Save")
+        content = post.await_args.args[1]["input"][0]["content"]
+        self.assertIn(json.dumps(labels), content[0]["text"])
+        self.assertIn('Spoken request: "Save"', content[0]["text"])
+
     async def test_the_offline_heuristic(self) -> None:
         local = decide.LocalDecider()
         (send,) = await local.decide([decide.risk()], text='Action: click. On the element: button "Ｓｅ\u200bnd".')

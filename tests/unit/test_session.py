@@ -3213,6 +3213,8 @@ class TaskSessionTest(SessionTestCase):
             Step("read_file", "read brain/jarvis/lifecycle/frames.py lines 1-400", 0.02),
         ]
         await self.start_job(link)
+        # The backend receives the result before the UI receives the final phase.
+        await until(lambda: len(self.phases(link, "call_run")) >= 2)
         self.assertEqual(self.phases(link, "call_run"), [("start", "Starting a job"), ("ok", "Started job-1")])
         await until(lambda: len(link.messages("task")) == 3)
         self.assertEqual(self.notices(), [])
@@ -3348,6 +3350,7 @@ class TaskSessionTest(SessionTestCase):
             (await self.result("s3"))[2],
             {"job_id": "job-1", "state": "done", "access": "read", "elapsed_s": 5.0, "steps": 1, "notes": ["read a.py lines 1-400"], "summary": SUMMARY},
         )
+        await until(lambda: len(self.phases(link, "s3")) >= 2)
         self.assertEqual(self.phases(link, "s3")[-1], ("ok", "job-1 is done"))
 
     async def test_stop_task_stops_the_job_without_a_notice(self) -> None:

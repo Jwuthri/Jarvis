@@ -181,7 +181,7 @@ public struct BrainSettings: Sendable, Equatable {
     /// The Apple speech helper inside the app, for the voice on this Mac; nil when the app has none.
     public var speechHelper: String?
     /// The speech model of the voice on this Mac.
-    public var localSpeech = "apple-speech"
+    public var localSpeech = "qwen3-asr-0.6b"
     /// Whether the user chose offline on or off here; else the brain's settings file decides.
     public var offlineChosen = false
 
@@ -202,11 +202,11 @@ public struct BrainSettings: Sendable, Equatable {
     }
 
     /// Read the settings: the user's defaults first, then the repository folder the build script wrote
-    /// into Info.plist, then openai as the backend (the web page's start script uses it too). A control
+    /// into Info.plist, then local speech as the backend (the web page's start script uses it too). A control
     /// or echo value this version does not know reads as the safest choice (control off, speakers).
     public static func load(defaults: [String: Any], infoPlist: [String: Any], speechHelper: String? = nil) -> BrainSettings {
         let repository = (defaults[repositoryKey] as? String) ?? (infoPlist[repositoryKey] as? String)
-        let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "openai"
+        let backend = (defaults[backendKey] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "local"
         let extra = defaults[extraArgumentsKey] as? [String] ?? []
         let control = (defaults[controlKey] as? String).flatMap(ControlChoice.init(rawValue:)) ?? .off
         let echo = (defaults[echoKey] as? String).flatMap(EchoChoice.init(rawValue:)) ?? .speakers

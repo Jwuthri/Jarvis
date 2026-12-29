@@ -28,6 +28,13 @@ class RememberToolTest(unittest.IsolatedAsyncioTestCase):
     async def call(self, fact: Any) -> Any:
         return await self.tool.handler({"fact": fact})
 
+    async def test_explicit_search_cannot_write_back_a_result(self) -> None:
+        transcript = mock.AsyncMock(return_value="Search my saved memories for the project. Who owns it?")
+        tool = remember_tool(self.store, self.on_added, transcript=transcript)
+        with self.assertRaisesRegex(ToolFailure, "read-only"):
+            await tool.handler({"fact": "Ari owns the project."})
+        self.assertEqual(self.store.facts(), [])
+
     async def test_a_fact_is_stored_and_announced(self) -> None:
         outcome = await self.call("Prefers metric units.")
         self.assertEqual(outcome.result, {"memory_id": "m-1"})

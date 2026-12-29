@@ -226,6 +226,7 @@ class Engine:
         self._model: Any = None
         self._processor: Any = None
         self._switch = Switch()
+        self._system_cache = None
         self._yes_no: tuple[int, int] | None = None
         self.loaded_s: float | None = None
         self.has_adapter = False  # whether decisions run with the SelfJev LoRA (known once loaded)
@@ -285,6 +286,26 @@ class Engine:
 
     # chat (adapter off)
 
+    def _cached_system(self, prompt: str) -> dict[str, Any]:
+        """Fork one exact text-only system prefix. Never rewind a DeltaNet state or reuse a user turn."""
+        if not prompt.startswith("<|im_start|>system\n") or "<|im_end|>" not in prompt:
+            return {}
+        prefix = prompt.partition("<|im_end|>")[0] + "<|im_end|>"
+        ids = self._processor.tokenizer.encode(prefix, add_special_tokens=False)
+        if not 512 <= len(ids) <= 8192:
+            return {}
+        import mlx.core as mx
+        from mlx_vlm.generate.common import PromptCacheState
+
+        if self._system_cache is None or self._system_cache[0] != ids:
+            cache = self._model.language_model.make_cache()
+            self._model(mx.array([ids]), cache=cache, skip_logits=True)
+            mx.eval([entry.state for entry in cache])
+            self._system_cache = ids, cache
+        state = PromptCacheState()
+        state.update(ids, _fork(self._system_cache[1]))
+        return {"prompt_cache_state": state}
+
     def chat_sync(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int,
         on_token: Callable[[str], None] | None = None,
@@ -300,8 +321,9 @@ class Engine:
         images = [load_image(url) for url in urls]
         self._switch.on = False
         text, last = [], None
+        reuse = self._cached_system(prompt) if tools and not images else {}
         for last in stream_generate(
-            self._model, self._processor, prompt, image=images or None, max_tokens=max_tokens, temperature=0.0,
+            self._model, self._processor, prompt, image=images or None, max_tokens=max_tokens, temperature=0.0, **reuse,
         ):
             text.append(last.text)
             if on_token is not None:

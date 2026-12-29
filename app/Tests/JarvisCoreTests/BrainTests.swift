@@ -64,7 +64,7 @@ import Testing
 
     @Test func letterChoicesBecomeStartFlags() {
         func arguments(_ defaults: [String: Any]) -> [String] {
-            BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(7).filter { $0 != "--voice-from-app" }
+            BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:])).dropFirst(9).filter { $0 != "--voice-from-app" }
         }
         #expect(arguments([:]) == ["--permission-mode", "auto", "--no-control", "--echo-guard", "auto"], "memory and the cap stay with the brain's settings")
         #expect(arguments(["JarvisControl": "background", "JarvisPermissionMode": "safe", "JarvisControlApproval": "each"]).prefix(7) == ["--permission-mode", "safe", "--allow-control", "--control-mode", "background", "--control-approval", "each"])
@@ -169,7 +169,7 @@ import Testing
     @Test func settingsPrecedence() {
         let plist: [String: Any] = ["JarvisRepository": "/built/here"]
         var settings = BrainSettings.load(defaults: [:], infoPlist: plist)
-        #expect(settings == BrainSettings(repository: "/built/here", backend: "openai", extraArguments: []))
+        #expect(settings == BrainSettings(repository: "/built/here", backend: "local", extraArguments: []))
         settings = BrainSettings.load(defaults: ["JarvisRepository": "/mine", "JarvisBackend": "fake", "JarvisBrainArguments": ["--no-memory"]], infoPlist: plist)
         #expect(settings == BrainSettings(repository: "/mine", backend: "fake", extraArguments: ["--no-memory"]))
     }

@@ -612,6 +612,7 @@ class Supervisor:
             mcp_servers=config.mcp_servers if not config.offline else (),
             browser_downloads=config.state_dir / "downloads" if config.allow_browser and not config.offline else None,
             schedule_dir=config.state_dir if config.proactive else None,
+            assistant=config.assistant, assistant_roots=config.read_roots if worker else (),
             backend_factory=new_backend,
             provider=config.backend,
             model=config.model,

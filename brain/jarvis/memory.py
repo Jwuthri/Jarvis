@@ -164,11 +164,20 @@ class MemoryStore:
         """Rank matching active memories, with newer records winning ties."""
         import re
         tokens = set(re.findall(r"\w+", query.casefold())) - {"the", "is", "my", "a", "what", "of"}
+        # Keep literal matches first. Allow English consonant+y plurals as a fallback.
+        def forms(words: set[str]) -> set[str]:
+            return {re.sub(r"(?<=[bcdfghjklmnpqrstvwxyz])ies$", "y", word)
+                    if len(word) >= 5 and word.isalpha() else word for word in words}
+
+        query_forms = forms(tokens)
         records = [(f.created, f.memory_id, f.text) for f in self.facts()]
         records.extend((s.created, s.summary_id, " / ".join(s.lines)) for s in self.summaries())
         matches = []
         for created, key, text in reversed(records):
-            score = len(tokens.intersection(re.findall(r"\w+", text.casefold())))
+            words = set(re.findall(r"\w+", text.casefold()))
+            score = len(tokens & words)
+            if not score and query_forms & forms(words):
+                score = 0.5
             if score:
                 matches.append((score, created, {"id":key, "date":created[:10], "text":neutral(text)[:400]}))
         matches.sort(key=lambda m: m[:2], reverse=True)

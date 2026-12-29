@@ -68,6 +68,9 @@ class Proactive:
         self.path = state.expanduser() / "schedules.json"
         self.approve, self.notify, self.ready = approve, notify, ready
         self.start_read, self.browser = start_read, browser
+        self.journal = None
+        self.timed_notify = notify
+        self.briefing = None
         self.items = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.runner: asyncio.Task[None] | None = None
         self.poller: asyncio.Task[None] | None = None
@@ -158,6 +161,8 @@ class Proactive:
             item["due"] = time.time() + args["delay_seconds"]
         self.save({**self.items, key: item})
         proof = self.saved_state(key, item)
+        if self.journal and proof["verified"]:
+            self.journal.schedule(self, key)
         return ToolOutcome({**self.describe(key, item), **proof}, "Schedule saved" if proof["verified"] else "Schedule unverified")
 
     def start(self) -> None:
@@ -220,10 +225,18 @@ class Proactive:
                     if "error" in item and "error" not in original:
                         await self.notify(f"Watch {key} could not read its target. Will retry.")
                     continue
-            if item["kind"] == "read":
+            if item["kind"] == "briefing":
+                if not self.briefing:
+                    continue
+                digest = await self.briefing(item["sources"])
+                if self.items.get(key) is not original or not self.ready() or not digest:
+                    continue
+                if not await self.notify(digest):
+                    continue
+            elif item["kind"] == "read":
                 if not self.start_read or not self.start_read(message):
                     continue
-            elif not await self.notify(message):
+            elif not await (self.timed_notify if item["kind"] == "reminder" else self.notify)(message):
                 continue
             if self.items.get(key) is not original:
                 continue

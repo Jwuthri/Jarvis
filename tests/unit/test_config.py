@@ -1092,7 +1092,7 @@ class LocalOptionsTest(ConfigTestCase):
     def test_the_voice_on_this_mac(self) -> None:
         config = config_of(["serve", "--backend", "local", "--model", "apple-speech", "--voice", "Samantha", "--vad-silence-ms", "900"])
         self.assertEqual((config.backend, config.model, config.voice, config.vad_silence_ms), ("local", "apple-speech", "Samantha", 900))
-        self.assertEqual((config.talk_provider, config.talk_model), ("local", "qwen3:4b-instruct-2507"))
+        self.assertEqual((config.talk_provider, config.talk_model), ("openai", "gpt-6-luna"))
         self.assertIsNone(config.turn_detection)
         self.assertEqual(
             (config.local_url, config.stt_url, config.stt_model, config.speech_helper, config.speech_rate, config.offline),
@@ -1112,7 +1112,7 @@ class LocalOptionsTest(ConfigTestCase):
         )
 
     def test_offline_names_the_flag_to_give(self) -> None:
-        self.assertIn("jarvis: error: --offline: the voice role is on openai, and offline mode allows only models on this Mac; give --backend local", self.usage_error(["serve", "--offline"]))
+        self.assertIn("jarvis: error: --offline: the voice role is on openai, and offline mode allows only models on this Mac; give --backend local", self.usage_error(["serve", "--backend", "openai", "--offline"]))
         self.assertIn(
             "jarvis: error: --offline: the vision role is on anthropic, and offline mode allows only models on this Mac; give --look-provider local",
             self.usage_error(["serve", "--backend", "local", "--offline"]),
@@ -1152,7 +1152,7 @@ class LocalOptionsTest(ConfigTestCase):
         self.assertIs(priced.live_prices["qwen3-asr-0.6b"], sup.LOCAL_VOICE_PRICE)
         unpriced = config_of(["serve", "--backend", "local", "--talk-provider", "openai", "--talk-model", "typed-model"])
         self.assertNotIn("qwen3-asr-0.6b", unpriced.live_prices)
-        self.assertEqual(config_of(["serve"]).live_prices, LIVE_PRICES)
+        self.assertEqual(config_of(["serve", "--backend", "openai"]).live_prices, LIVE_PRICES)
 
     def test_spoken_text_adds_one_sentence(self) -> None:
         plain = voice_instructions(look_closely=True, sees_screen=False)

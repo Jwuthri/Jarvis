@@ -91,17 +91,17 @@ private let localSettings = #"""
         BrainLaunch.arguments(BrainSettings.load(defaults: defaults, infoPlist: [:], speechHelper: helper))
     }
 
-    @Test func theVoiceOnThisMacUsesAppleSpeechThroughTheHelper() {
-        let args = arguments(["JarvisBackend": "local"])
+    @Test func hybridUsesQwenSpeechUnlessOverridden() {
+        let args = arguments([:])
         #expect(Array(args.prefix(11)) == [
             "-m", "jarvis", "serve", "--backend", "local", "--port", "0",
-            "--model", "apple-speech", "--speech-helper", "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech",
+            "--model", "qwen3-asr-0.6b", "--speech-helper", "/Applications/Jarvis.app/Contents/Helpers/jarvis-speech",
         ])
         #expect(arguments(["JarvisBackend": "openai"]).contains("--voice-from-app"), "Settings may change the voice while the brain runs")
         #expect(!arguments(["JarvisBackend": "openai"]).contains("--model"))
         #expect(arguments(["JarvisBackend": "local", "JarvisLocalSpeech": "whisper-small"]).contains("whisper-small"))
         let noHelper = arguments(["JarvisBackend": "local"], helper: nil)
-        #expect(noHelper.contains("apple-speech") && !noHelper.contains("--speech-helper"), "without a helper the brain reports it")
+        #expect(noHelper.contains("qwen3-asr-0.6b") && !noHelper.contains("--speech-helper"), "Qwen speech works without the helper")
     }
 
     @Test func offlineIsOneFlag() {
@@ -119,7 +119,7 @@ private let localSettings = #"""
             let json = #"{"values":{"roles":{"voice":{"provider":"\#(provider)","model":"\#(model)"}},"limits":{"offline":\#(offline)}}}"#
             return BrainStatus(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
         }
-        #expect(try !BrainSettings.remember(status("openai", "gpt-realtime-2.1", offline: false), in: store))
+        #expect(try !BrainSettings.remember(status("local", "qwen3-asr-0.6b", offline: false), in: store))
         #expect(try BrainSettings.remember(status("local", "qwen3-asr-0.6b", offline: true), in: store))
         let kept = BrainLaunch.arguments(BrainSettings.load(defaults: store.dictionaryRepresentation(), infoPlist: [:]))
         #expect(kept.contains("local") && kept.contains("qwen3-asr-0.6b") && kept.contains("--offline"))

@@ -78,6 +78,7 @@ class NativeMac:
         self.denied = denied
         self.approve, self.verifier = approve, verifier
         self.lock = asyncio.Lock()
+        self.journal = None
 
     def tools(self) -> list[Tool]:
         tools = [
@@ -128,13 +129,27 @@ class NativeMac:
                 desired["muted"] = args["mute"] == "on"
                 script += " with output muted" if desired["muted"] else " without output muted"
             await self.allow(name, f"Change Mac audio to {desired}?")
+            before = await audio_state() if self.journal else None
             await command(OSA, "-e", script)
 
             async def check_audio():
                 state = await audio_state()
                 return all(state[k] == v for k, v in desired.items())
 
-            return {"requested": desired, **await self.verifier.check("Mac output settings", check_audio, settle=.4)}
+            result = {"requested": desired, **await self.verifier.check("Mac output settings", check_audio, settle=.4)}
+            if before and result["verified"]:
+                after = await audio_state()
+                if before != after and all(after[k] == v for k, v in desired.items()):
+                    async def restore():
+                        async with self.lock:
+                            if not self.journal.ready() or await audio_state() != after:
+                                return False
+                            original = f'set volume output volume {int(before["volume"])}'
+                            original += " with output muted" if before["muted"] else " without output muted"
+                            await command(OSA, "-e", original)
+                            return await audio_state() == before
+                    self.journal.add(f"Restore Mac audio to {before}", restore)
+            return result
         if name == "mac_open_app":
             apps = await asyncio.to_thread(find_installed, args["app"])
             if len(apps) != 1 or apps[0].bundle_id in self.denied:

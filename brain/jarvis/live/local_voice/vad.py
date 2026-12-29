@@ -56,6 +56,7 @@ class VadSettings:
     preroll_ms: int = 500  # audio kept before the start frame
     floor_window_ms: int = 3000  # the noise floor is a low percentile of this much recent audio
     floor_percentile: float = 10.0
+    tail_ms: int = 0  # Retain quiet final consonants for recognizers that benefit from context.
 
     def __post_init__(self) -> None:
         if not 1 <= self.start_frames <= RECENT_FRAMES:
@@ -63,6 +64,8 @@ class VadSettings:
         for name in ("min_speech_ms", "end_silence_ms", "max_utterance_ms", "floor_window_ms"):
             if getattr(self, name) < FRAME_MS:
                 raise ValueError(f"{name} must be at least {FRAME_MS} ms, got {getattr(self, name)}")
+        if not 0 <= self.tail_ms <= self.end_silence_ms:
+            raise ValueError("tail_ms must fit inside the endpoint silence")
         if self.preroll_ms < 0:
             raise ValueError(f"preroll_ms must not be negative, got {self.preroll_ms}")
         if not 0.0 <= self.floor_percentile <= 100.0:
@@ -75,7 +78,7 @@ class VadEvent:
     pcm: bytes = b""  # "end": the utterance, pre-roll included, trailing silence cut
     voiced_ms: int = 0  # "end"
     level_db: float = 0.0  # "end": mean level of the voiced frames minus the floor at the end, in dB
-    silence_ms: int = 0  # "pause": how long it is; its ``pcm`` holds the silence too
+    silence_ms: int = 0  # Quiet audio retained at the end of a pause or completed turn.
     at: int = 0  # "pause": which silence it is, for ``finish``
 
 
@@ -197,11 +200,14 @@ class Vad:
         return None
 
     def _end(self, *, cut: int) -> VadEvent:
+        tail = min(cut, self._settings.tail_ms // FRAME_MS)
+        cut -= tail
         frames = self._frames[: len(self._frames) - cut]
         mean = self._voiced_levels / self._voiced_frames if self._voiced_frames else self._floor
         event = VadEvent(
             "end",
             pcm=b"".join(frames),
+            silence_ms=tail * FRAME_MS,
             voiced_ms=self._voiced_frames * FRAME_MS,
             level_db=mean - self._floor,
         )

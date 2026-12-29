@@ -53,7 +53,7 @@ def audio(index, text=None):
     return pcm
 
 
-async def run(index, tag, meter, folder, *, scenario=None):
+async def run(index, tag, meter, folder, *, scenario=None, profile="cloud", silence_ms=260):
     start = meter.reading().session_usd
     spoken = scenario.prompt if scenario else CASES[index-1]
     pcm = audio(index, spoken)
@@ -101,14 +101,27 @@ async def run(index, tag, meter, folder, *, scenario=None):
 
     link = AutoLink()
 
-    class Measured(OpenAIRealtimeBackend):
+    backend = OpenAIRealtimeBackend
+    provider, model, voice, rate = "openai", MODEL, "marin", 24000
+    options = dict(turn_detection=COMMAND_TURN)
+    if profile != "cloud":
+        from tests.live.voice_profiles import ASR, VOICE, TALK, LocalVoiceBackend, components, to_mic
+        provider, model, voice, rate = "local", ASR, VOICE, 16000
+        backend, options = LocalVoiceBackend, components(profile, silence_ms)
+        row.update(model=TALK[profile][1], asr=ASR, tts=voice)
+    row["profile"] = profile
+
+    class Measured(backend):
         def __init__(self):
-            super().__init__(turn_detection=COMMAND_TURN)
-            row["turn_detection"] = COMMAND_TURN.to_json()
+            super().__init__(**options)
+            row["turn_detection"] = COMMAND_TURN.to_json() if rate == 24000 else {"end_silence_ms": silence_ms}
 
         async def events(self):
             nonlocal idle
             async for event in super().events():
+                if profile != "cloud":
+                    row["previews"] = self.preview_hits
+                    row["routes"] = self.routes
                 if isinstance(event, ToolCall):
                     idle = None
                     calls[event.call_id] = dict(name=event.name, args=event.args, at=ms())
@@ -117,11 +130,12 @@ async def run(index, tag, meter, folder, *, scenario=None):
                     row["errors"].append(event.code)
                 if isinstance(event, Transcript) and event.final:
                     if event.role == "user":
-                        row["heard"] = event.text
+                        row.setdefault("segments", []).append(event.text)
+                        row["heard"] = " ".join(row["segments"])
                     else:
                         row["replies"].append(event.text)
                 if isinstance(event, AudioOut):
-                    row["suppressed_preambles"] = self.decoder.suppressed_preambles
+                    row["suppressed_preambles"] = self.decoder.suppressed_preambles if rate == 24000 else 0
                     idle = None
                     arrival = ms()
                     row.setdefault("first_audio_ms", arrival)
@@ -149,11 +163,12 @@ async def run(index, tag, meter, folder, *, scenario=None):
                     row["actual"] = await audio_state()
             return await super().send_tool_result(call_id, name, result, scheduling)
 
-    session = Session(backend_factory=Measured, provider="openai", model=MODEL, voice="marin", language="en-US",
-                      instructions=voice_instructions(look_closely=False, sees_screen=False), vision=None,
-                      browser_downloads=None if scenario else folder, allow_macos=not scenario,
+    session = Session(backend_factory=Measured, provider=provider, model=model, voice=voice, language="en-US",
+                      instructions=voice_instructions(look_closely=False, sees_screen=False, spoken_text=provider=="local",
+                                                       **getattr(scenario, "voice_options", {})), vision=None,
+                      browser_downloads=getattr(scenario, "downloads", None) if scenario else folder, allow_macos=not scenario,
                       schedule_dir=folder if scenario else None, mcp_servers=servers, meter=meter,
-                      memory=getattr(scenario, "memory", None))
+                      memory=getattr(scenario, "memory", None), **getattr(scenario, "session_options", {}))
     browser = session._browser
     if browser:
         browser.headless = True
@@ -169,15 +184,19 @@ async def run(index, tag, meter, folder, *, scenario=None):
             await browser.context.route(URL, lambda route: route.fulfill(body=html, content_type="text/html"))
             page = await browser.context.new_page()
             await page.goto(URL)
-        await session.attach(link, HELLO)
+        await session.attach(link, {**HELLO, "mic_rates":[rate]})
         await send(type="live.start")
         await link.wait_state("listening", timeout=20)
+        if scenario and hasattr(scenario, "prepare_session"):
+            await scenario.prepare_session(session)
         seq = 0
 
         async def mic(data):
             nonlocal seq
+            if rate != 24000:
+                data = to_mic(data, rate)
             t = clock()
-            for i, chunk in enumerate(chunks(data, 24000, 20)):
+            for i, chunk in enumerate(chunks(data, rate, 20)):
                 await asyncio.sleep(max(0, t+i*.02-clock()))
                 await session.handle_binary(link, encode_frame(Kind.MIC, chunk, seq=seq, t_us=seq*20000))
                 seq += 1
@@ -185,6 +204,8 @@ async def run(index, tag, meter, folder, *, scenario=None):
         await mic(silence(24000, 200)+pcm)
         origin = clock()
         await mic(silence(24000, 1500))
+        if scenario and hasattr(scenario, "followup"):
+            await scenario.followup(session, mic, row)
         while ms() < 30000:
             if scenario and scenario.stop_pending:
                 scenario.stop_pending = False

@@ -13,7 +13,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from jarvis.memory import FACT_MAX_CHARS, MAX_FACTS, LooksSecret, MemoryFact, MemoryFull, MemoryStore
+from jarvis.memory import FACT_MAX_CHARS, MAX_FACTS, LooksSecret, MemoryFact, MemoryFull, MemoryStore, neutral
 from jarvis.tools.registry import SessionView, Tool, ToolFailure, ToolOutcome
 from jarvis.tools.tasks import USER_INPUT_WINDOW_S
 
@@ -66,11 +66,16 @@ def remember_tool(store: MemoryStore, on_added: OnAdded, *, transcript: Callable
     async def handler(args: dict[str, Any]) -> ToolOutcome:
         if transcript:
             request = await transcript()
+            if (re.match(r"\s*(?:please )?search (?:my )?(?:saved )?memor(?:y|ies) for\b", request, re.I)
+                    and not re.search(r"\b(?:remember|save|store|update)\b", request, re.I)):
+                raise ToolFailure("Memory search is read-only. Nothing saved. Answer using recall_memory.")
             if re.search(r"\b(?:local note|note (?:called|named)|pending lookup)\b", request, re.I):
                 raise ToolFailure("Nothing remembered. Use note_save for named notes or defer_lookup for pending reads.")
         fact = args.get("fact")
         if not isinstance(fact, str) or not fact.strip():
             raise ToolFailure("the fact to remember was missing")
+        if neutral(fact).startswith("Vocabulary correction: "):
+            raise ToolFailure("Use correct_vocabulary with explicit approval for speech hints.")
         try:
             stored = store.add(fact)
         except LooksSecret:

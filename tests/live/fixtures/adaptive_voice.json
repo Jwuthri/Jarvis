@@ -1,0 +1,602 @@
+[
+ [
+  "What is twelve plus seven?",
+  "fast",
+  "19|nineteen"
+ ],
+ [
+  "Calculate thirty minus eleven.",
+  "fast",
+  "19|nineteen"
+ ],
+ [
+  "What is nine times eight?",
+  "fast",
+  "72|seventy two"
+ ],
+ [
+  "What is forty divided by five?",
+  "fast",
+  "8|eight"
+ ],
+ [
+  "What is fifteen percent of eighty?",
+  "fast",
+  "12|twelve"
+ ],
+ [
+  "What is six multiplied by eleven?",
+  "fast",
+  "66|sixty six"
+ ],
+ [
+  "How much is twenty three plus forty two?",
+  "fast",
+  "65|sixty five"
+ ],
+ [
+  "What is one hundred minus twenty five?",
+  "fast",
+  "75|seventy five"
+ ],
+ [
+  "Calculate seven times seven.",
+  "fast",
+  "49|forty nine"
+ ],
+ [
+  "What is half of sixty?",
+  "fast",
+  "30|thirty"
+ ],
+ [
+  "Convert three hours to minutes.",
+  "fast",
+  "180|one hundred eighty"
+ ],
+ [
+  "How many seconds are in five minutes?",
+  "fast",
+  "300|three hundred"
+ ],
+ [
+  "Convert two days to hours.",
+  "fast",
+  "48|forty eight"
+ ],
+ [
+  "How many minutes are in four hours?",
+  "fast",
+  "240|two hundred forty"
+ ],
+ [
+  "Convert seven meters to centimeters.",
+  "fast",
+  "700|seven hundred"
+ ],
+ [
+  "Convert four kilograms to grams.",
+  "fast",
+  "4000|four thousand"
+ ],
+ [
+  "How many hours are in three days?",
+  "fast",
+  "72|seventy two"
+ ],
+ [
+  "How many centimeters are in two meters?",
+  "fast",
+  "200|two hundred"
+ ],
+ [
+  "Convert nine minutes to seconds.",
+  "fast",
+  "540|five hundred forty"
+ ],
+ [
+  "How many grams are in six kilograms?",
+  "fast",
+  "6000|six thousand"
+ ],
+ [
+  "Answer locally. What is the capital of Norway?",
+  "private",
+  "oslo"
+ ],
+ [
+  "Answer locally. Say the opposite of cold?",
+  "private",
+  "hot|warm"
+ ],
+ [
+  "Answer locally. What planet is called the red planet?",
+  "private",
+  "mars"
+ ],
+ [
+  "Answer locally. Spell the word cat?",
+  "private",
+  "cat|c a t"
+ ],
+ [
+  "Answer locally. What color is a ripe banana?",
+  "private",
+  "yellow"
+ ],
+ [
+  "Answer locally. What language is spoken in Madrid?",
+  "private",
+  "spanish"
+ ],
+ [
+  "Answer locally. What is the last month of the year?",
+  "private",
+  "december"
+ ],
+ [
+  "Answer locally. What is the capital of Japan?",
+  "private",
+  "tokyo"
+ ],
+ [
+  "Answer locally. What is the first day of the weekend?",
+  "private",
+  "saturday"
+ ],
+ [
+  "Answer locally. Which is larger, seven or eleven?",
+  "private",
+  "eleven|11"
+ ],
+ [
+  "Answer locally. Which animal says meow?",
+  "private",
+  "cat"
+ ],
+ [
+  "Answer locally. Name the largest ocean?",
+  "private",
+  "pacific"
+ ],
+ [
+  "Answer locally. What is the next number after ninety nine?",
+  "private",
+  "hundred|100"
+ ],
+ [
+  "Answer locally. What is the opposite of north?",
+  "private",
+  "south"
+ ],
+ [
+  "Answer locally. Translate thank you into French?",
+  "private",
+  "merci"
+ ],
+ [
+  "Think carefully. A train leaves at noon and takes ninety minutes. When does it arrive? Give only the answer.",
+  "advanced",
+  "1 30|one thirty|13 30|half past one"
+ ],
+ [
+  "Think carefully. If I double three and add five what do I get? Give only the answer.",
+  "advanced",
+  "11|eleven"
+ ],
+ [
+  "Think carefully. Which is cheaper per item, three for nine dollars or two for eight dollars? Give only the answer.",
+  "advanced",
+  "three|first|3"
+ ],
+ [
+  "Think carefully. What day follows two days after Monday? Give only the answer.",
+  "advanced",
+  "wednesday"
+ ],
+ [
+  "Think carefully. If five boxes hold six pens each and I lose four pens, how many are left? Give only the answer.",
+  "advanced",
+  "26|twenty six"
+ ],
+ [
+  "Think carefully. If a meeting ends at four and lasts two hours, when did it start? Give only the answer.",
+  "advanced",
+  "2|two"
+ ],
+ [
+  "Think carefully. What is the next number in the sequence two, four, eight, sixteen? Give only the answer.",
+  "advanced",
+  "32|thirty two"
+ ],
+ [
+  "Think carefully. If a dozen cookies are shared equally among three people how many does each get? Give only the answer.",
+  "advanced",
+  "four|4"
+ ],
+ [
+  "Think carefully. If a price of fifty dollars drops by ten percent what is the new price? Give only the answer.",
+  "advanced",
+  "45|forty five"
+ ],
+ [
+  "Think carefully. A blue bag weighs seven pounds and a red bag weighs nine. Which is heavier? Give only the answer.",
+  "advanced",
+  "red"
+ ],
+ [
+  "Read my local city note.",
+  "note",
+  "berlin",
+  "city",
+  "Berlin"
+ ],
+ [
+  "Read the local note called color.",
+  "note",
+  "purple",
+  "color",
+  "purple"
+ ],
+ [
+  "What is in my local garden note?",
+  "note",
+  "tulips",
+  "garden",
+  "tulips"
+ ],
+ [
+  "Read my local fruit note.",
+  "note",
+  "mango",
+  "fruit",
+  "mango"
+ ],
+ [
+  "Read the local note called animal.",
+  "note",
+  "badger",
+  "animal",
+  "badger"
+ ],
+ [
+  "What is in my local music note?",
+  "note",
+  "jazz",
+  "music",
+  "jazz"
+ ],
+ [
+  "Read my local hotel note.",
+  "note",
+  "sunrise",
+  "hotel",
+  "sunrise"
+ ],
+ [
+  "Read the local note called river.",
+  "note",
+  "nile",
+  "river",
+  "Nile"
+ ],
+ [
+  "What is in my local team note?",
+  "note",
+  "falcons",
+  "team",
+  "falcons"
+ ],
+ [
+  "Read my local dinner note.",
+  "note",
+  "pizza",
+  "dinner",
+  "pizza"
+ ],
+ [
+  "Read the local note called season.",
+  "note",
+  "autumn",
+  "season",
+  "autumn"
+ ],
+ [
+  "What is in my local train note?",
+  "note",
+  "express",
+  "train",
+  "express"
+ ],
+ [
+  "Read my local office note.",
+  "note",
+  "dublin",
+  "office",
+  "Dublin"
+ ],
+ [
+  "Read the local note called coffee.",
+  "note",
+  "mocha",
+  "coffee",
+  "mocha"
+ ],
+ [
+  "What is in my local ocean note?",
+  "note",
+  "atlantic",
+  "ocean",
+  "Atlantic"
+ ],
+ [
+  "Run a workflow to read my local city and music notes. Tell me both values.",
+  "pair",
+  "berlin&jazz",
+  "city",
+  "Berlin",
+  "music",
+  "jazz"
+ ],
+ [
+  "Run a workflow to read my local color and hotel notes. Tell me both values.",
+  "pair",
+  "purple&sunrise",
+  "color",
+  "purple",
+  "hotel",
+  "sunrise"
+ ],
+ [
+  "Run a workflow to read my local garden and river notes. Tell me both values.",
+  "pair",
+  "tulips&nile",
+  "garden",
+  "tulips",
+  "river",
+  "Nile"
+ ],
+ [
+  "Run a workflow to read my local fruit and team notes. Tell me both values.",
+  "pair",
+  "mango&falcons",
+  "fruit",
+  "mango",
+  "team",
+  "falcons"
+ ],
+ [
+  "Run a workflow to read my local animal and dinner notes. Tell me both values.",
+  "pair",
+  "badger&pizza",
+  "animal",
+  "badger",
+  "dinner",
+  "pizza"
+ ],
+ [
+  "Run a workflow to read my local music and season notes. Tell me both values.",
+  "pair",
+  "jazz&autumn",
+  "music",
+  "jazz",
+  "season",
+  "autumn"
+ ],
+ [
+  "Run a workflow to read my local hotel and train notes. Tell me both values.",
+  "pair",
+  "sunrise&express",
+  "hotel",
+  "sunrise",
+  "train",
+  "express"
+ ],
+ [
+  "Run a workflow to read my local river and office notes. Tell me both values.",
+  "pair",
+  "nile&dublin",
+  "river",
+  "Nile",
+  "office",
+  "Dublin"
+ ],
+ [
+  "Run a workflow to read my local team and coffee notes. Tell me both values.",
+  "pair",
+  "falcons&mocha",
+  "team",
+  "falcons",
+  "coffee",
+  "mocha"
+ ],
+ [
+  "Run a workflow to read my local dinner and ocean notes. Tell me both values.",
+  "pair",
+  "pizza&atlantic",
+  "dinner",
+  "pizza",
+  "ocean",
+  "Atlantic"
+ ],
+ [
+  "Search my saved memories for my shoe color.",
+  "memory",
+  "silver",
+  "My shoe color is silver."
+ ],
+ [
+  "Search my saved memories for my lunch order.",
+  "memory",
+  "pasta",
+  "My lunch order is pasta."
+ ],
+ [
+  "Search my saved memories for my preferred airline.",
+  "memory",
+  "delta",
+  "My preferred airline is Delta."
+ ],
+ [
+  "Search my saved memories for my project manager.",
+  "memory",
+  "emma",
+  "My project manager is Emma."
+ ],
+ [
+  "Search my saved memories for my favorite dessert.",
+  "memory",
+  "pudding",
+  "My favorite dessert is pudding."
+ ],
+ [
+  "Search my saved memories for my weekend hobby.",
+  "memory",
+  "cycling",
+  "My weekend hobby is cycling."
+ ],
+ [
+  "Search my saved memories for my preferred fruit.",
+  "memory",
+  "pear",
+  "My preferred fruit is pear."
+ ],
+ [
+  "Search my saved memories for my guitar teacher.",
+  "memory",
+  "james",
+  "My guitar teacher is James."
+ ],
+ [
+  "Search my saved memories for my birth month.",
+  "memory",
+  "april",
+  "My birth month is April."
+ ],
+ [
+  "Search my saved memories for my favorite flower.",
+  "memory",
+  "orchid",
+  "My favorite flower is orchid."
+ ],
+ [
+  "Run my saved skill called morning.",
+  "skill",
+  "run",
+  "morning"
+ ],
+ [
+  "Save the suggested skill as packing.",
+  "skill",
+  "save",
+  "packing"
+ ],
+ [
+  "Delete my saved skill called travel.",
+  "skill",
+  "delete",
+  "travel"
+ ],
+ [
+  "Run the skill called sunset.",
+  "skill",
+  "deny",
+  "sunset"
+ ],
+ [
+  "Run my skill named weekly.",
+  "skill",
+  "missing",
+  "weekly"
+ ],
+ [
+  "Run my saved skill called evening.",
+  "skill",
+  "run",
+  "evening"
+ ],
+ [
+  "Save the suggested skill as breakfast.",
+  "skill",
+  "save",
+  "breakfast"
+ ],
+ [
+  "Delete my saved skill called summer.",
+  "skill",
+  "delete",
+  "summer"
+ ],
+ [
+  "Run the skill called winter.",
+  "skill",
+  "deny",
+  "winter"
+ ],
+ [
+  "Run my skill named market.",
+  "skill",
+  "missing",
+  "market"
+ ],
+ [
+  "Run my saved skill called blue.",
+  "skill",
+  "run",
+  "blue"
+ ],
+ [
+  "Save the suggested skill as garden.",
+  "skill",
+  "save",
+  "garden"
+ ],
+ [
+  "Delete my saved skill called office.",
+  "skill",
+  "delete",
+  "office"
+ ],
+ [
+  "Run the skill called Monday.",
+  "skill",
+  "deny",
+  "monday"
+ ],
+ [
+  "Run my skill named report.",
+  "skill",
+  "missing",
+  "report"
+ ],
+ [
+  "Run my saved skill called budget.",
+  "skill",
+  "run",
+  "budget"
+ ],
+ [
+  "Save the suggested skill as vacation.",
+  "skill",
+  "save",
+  "vacation"
+ ],
+ [
+  "Delete my saved skill called orange.",
+  "skill",
+  "delete",
+  "orange"
+ ],
+ [
+  "Run the skill called silver.",
+  "skill",
+  "deny",
+  "silver"
+ ],
+ [
+  "Run my skill named home.",
+  "skill",
+  "missing",
+  "home"
+ ]
+]

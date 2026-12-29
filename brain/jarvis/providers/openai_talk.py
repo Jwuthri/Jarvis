@@ -76,6 +76,9 @@ class OpenAITalkModel:
         request: dict[str, Any] = {"model": self.model, "messages": messages, "max_completion_tokens": TALK_MAX_TOKENS}
         if tools:
             request["tools"] = tools
+            # Luna rejects Chat Completions tools with its default reasoning setting.
+            if self.model in ("gpt-6-luna", "gpt-6.1-terra"):
+                request["reasoning_effort"] = "none"
         try:
             if on_text is None:
                 response = await self._client.chat.completions.create(**request)

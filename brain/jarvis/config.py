@@ -461,6 +461,7 @@ class Config:
     allow_macos: bool = False
     mcp_servers: tuple[Server, ...] = ()
     proactive: bool = False
+    assistant: bool = False
     # Live control: how a request is routed between the voice's quick steps and a full control job ("auto" asks
     # the decision model, "fast", "agent"), and how many quick steps one request may take before it hands over.
     control_route: str = "auto"
@@ -604,8 +605,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--backend", choices=BACKENDS,
         help=(
-            "live-model backend of the voice (default: the settings, else openai; fake needs no provider; local: speech "
-            "to text, a talk model and the say program on this Mac)"
+            "live-model backend of the voice (default: hybrid with local speech and OpenAI talk; fake needs no provider; local: speech "
+            "to text, a talk model and speech synthesis on this Mac)"
         ),
     )
     serve.add_argument(
@@ -692,10 +693,10 @@ def build_parser() -> argparse.ArgumentParser:
         serve.add_argument(f"{flag}-model", help=f"model of {what} (default: the settings, else {default})")
     serve.add_argument(
         "--talk-provider", choices=catalog.PROVIDERS,
-        help="provider of the talk model, which answers when the voice is local: local or openai (default: the settings, else local)",
+        help="provider of the talk model, which answers when the voice is local: local or openai (default: the settings, else openai)",
     )
     serve.add_argument(
-        "--talk-model", help=f"model of the talk model (default: the settings, else {catalog.default_model('talk', 'local')})",
+        "--talk-model", help=f"model of the talk model (default: the settings, else {catalog.default_model('talk', 'openai')})",
     )
     serve.add_argument(
         "--local-url", metavar="URL",
@@ -763,6 +764,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--allow-browser", action="store_true", help="Enable isolated Playwright Chromium tools when online")
     serve.add_argument("--allow-macos", action="store_true", help="Enable native Mac app, audio, clipboard and Shortcut tools when online")
     serve.add_argument("--mcp-config", type=Path, help="Trusted JSON file of allowed MCP servers and tools (online only)")
+    serve.add_argument("--assistant", action="store_true", help="Enable personal assistance, workspace missions and live microphone modes")
     serve.add_argument("--proactive", action="store_true", help="Enable persistent reminders, scheduled read jobs and web watches")
     serve.add_argument(
         "--allow-control", action="store_const", const=True,
@@ -954,7 +956,7 @@ def parse_start(argv: Sequence[str] | None = None) -> tuple[argparse.ArgumentPar
         permission_mode=permission_mode,
         echo_guard=args.echo_guard,
         allow_macos=args.allow_macos, mcp_servers=servers,
-        allow_browser=args.allow_browser, proactive=args.proactive,
+        allow_browser=args.allow_browser, proactive=args.proactive, assistant=args.assistant,
         control_loop=bool(getattr(args, "control_loop", False)),
         control_route=getattr(args, "control_route", None) or "auto",
         control_fast_steps=getattr(args, "control_fast_steps", None) or 8,
@@ -1106,7 +1108,7 @@ def config_from(start: StartOptions, resolved: Resolved) -> Config:
         decision_provider=roles["decision"]["provider"],
         decision_model=roles["decision"]["model"],
         allow_macos=start.allow_macos, mcp_servers=start.mcp_servers,
-        allow_browser=start.allow_browser, proactive=start.proactive,
+        allow_browser=start.allow_browser, proactive=start.proactive, assistant=start.assistant,
         control_loop=start.control_loop,
         control_route=start.control_route,
         control_fast_steps=start.control_fast_steps,

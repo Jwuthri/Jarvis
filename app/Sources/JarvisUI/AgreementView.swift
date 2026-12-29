@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 @Observable
 public final class AgreementDraft {
-    public var backend: VoiceBackend = .openai
+    public var backend: VoiceBackend = .local
     public var echo: EchoChoice = .speakers
     public var control: ControlChoice = .off
     public var permissionMode: PermissionMode = .defaultMode
@@ -346,10 +346,9 @@ public struct AgreementView: View {
 
     @ViewBuilder private var modelsPage: some View {
         if let status, let localModels, status.now(.speech) != nil {
-            SettingsSection("What Jarvis runs on") { localModels }
             if !status.presets.isEmpty {
-                SettingsSection("Change them all at once") {
-                    SettingsRow("Run Jarvis on", help: status.currentPreset?.note ?? "Your own mix. Pick one to change every part; Jarvis restarts with it.") {
+                SettingsSection("Voice profiles and presets") {
+                    SettingsRow("Run Jarvis on", help: status.currentPreset?.note ?? "Hybrid is recommended. It uses Qwen3 speech on this Mac and GPT-6 Luna for answers.") {
                         Picker("Run Jarvis on", selection: Binding(get: { status.currentPreset?.id ?? "" }, set: { if !$0.isEmpty { localModels.action(.choose(.preset($0))) } })) {
                             if status.currentPreset == nil { Text("My own mix").tag("") }
                             ForEach(status.presets) { Text($0.label).tag($0.id) }
@@ -358,6 +357,7 @@ public struct AgreementView: View {
                     }
                 }
             }
+            SettingsSection("What Jarvis runs on") { localModels }
         } else {
             Text("The models show here once Jarvis is running.").font(Typeface.body).foregroundStyle(Palette.secondary)
         }
